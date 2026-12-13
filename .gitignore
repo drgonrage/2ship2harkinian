@@ -74,3 +74,6 @@ _packages/
 
 build/
 .cache
+# MM Online server build output
+server/build/
+*.z64
