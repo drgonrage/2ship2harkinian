@@ -1,0 +1,454 @@
+#include "Server.hpp"
+
+#include <chrono>
+#include <cstdio>
+#include <thread>
+#include <vector>
+
+namespace {
+constexpr const char* ALLOWED_VERSION = "MMO000001";
+constexpr int IDLE_TIMEOUT_SECONDS = 20;
+constexpr int POLL_TIMEOUT_US = 20000;
+constexpr int RECV_CHUNK = 8192;
+constexpr uint32_t MAX_FRAME = 4 * 1024 * 1024;
+
+void AppendLength(std::string& out, uint32_t length) {
+    out.push_back((char)(length & 0xFF));
+    out.push_back((char)((length >> 8) & 0xFF));
+    out.push_back((char)((length >> 16) & 0xFF));
+    out.push_back((char)((length >> 24) & 0xFF));
+}
+
+uint32_t ReadLength(const unsigned char* data) {
+    return (uint32_t)data[0] | ((uint32_t)data[1] << 8) | ((uint32_t)data[2] << 16) | ((uint32_t)data[3] << 24);
+}
+} // namespace
+
+namespace MMOnline {
+
+Server::Server(int port) : m_port(port) {
+}
+
+Server::~Server() {
+    if (m_listenSocket != INVALID_SOCKET) {
+        soxCloseSocket(m_listenSocket);
+    }
+    soxCleanup();
+}
+
+int Server::Run() {
+    soxInitialize();
+
+    m_listenSocket = soxCreateTcpSocket();
+    if (m_listenSocket == INVALID_SOCKET) {
+        printf("MMOnlineServer: could not create listen socket\n");
+        return 1;
+    }
+
+    soxUnblockSocket(m_listenSocket);
+
+    if (!soxTcpListen(m_listenSocket, m_port)) {
+        printf("MMOnlineServer: could not listen on port %d\n", m_port);
+        return 1;
+    }
+
+    printf("MMOnlineServer listening on port %d\n", m_port);
+    fflush(stdout);
+
+    m_running = true;
+
+    while (m_running) {
+        AcceptClients();
+        PollClients();
+        ReapClients();
+
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+
+    return 0;
+}
+
+void Server::AcceptClients() {
+    for (;;) {
+        SoxHandle socket = soxTcpAccept(m_listenSocket);
+        if (socket == INVALID_SOCKET) {
+            return;
+        }
+
+        soxUnblockSocket(socket);
+        soxDisableNagle(socket);
+        soxEnableKeepAlive(socket);
+
+        auto client = std::make_unique<Client>();
+        client->socket = socket;
+        client->connectedAt = time(nullptr);
+        client->lastReceivedAt = client->connectedAt;
+
+        // Buffer the client until the handshake assigns an id. The high
+        // range cannot collide with the ids handed out after a handshake.
+        client->id = m_nextPendingId++;
+
+        printf("MMOnlineServer: connection from client, waiting for handshake\n");
+        fflush(stdout);
+
+        m_clients[client->id] = std::move(client);
+    }
+}
+
+void Server::PollClients() {
+    fd_set readSet;
+    fd_set writeSet;
+    FD_ZERO(&readSet);
+    FD_ZERO(&writeSet);
+
+    SoxHandle maxSocket = m_listenSocket;
+
+    for (auto& [id, client] : m_clients) {
+        if (!client->Connected()) {
+            continue;
+        }
+        FD_SET(client->socket, &readSet);
+        if (!client->sendBuffer.empty()) {
+            FD_SET(client->socket, &writeSet);
+        }
+        if (client->socket > maxSocket) {
+            maxSocket = client->socket;
+        }
+    }
+
+    struct timeval timeout;
+    timeout.tv_sec = 0;
+    timeout.tv_usec = POLL_TIMEOUT_US;
+
+    int ready = select((int)maxSocket + 1, &readSet, &writeSet, nullptr, &timeout);
+    if (ready <= 0) {
+        return;
+    }
+
+    std::vector<Client*> toRead;
+    std::vector<Client*> toWrite;
+
+    for (auto& [id, client] : m_clients) {
+        if (!client->Connected()) {
+            continue;
+        }
+        if (FD_ISSET(client->socket, &readSet)) {
+            toRead.push_back(client.get());
+        }
+        if (FD_ISSET(client->socket, &writeSet)) {
+            toWrite.push_back(client.get());
+        }
+    }
+
+    for (Client* client : toRead) {
+        ReadClient(*client);
+    }
+
+    for (Client* client : toWrite) {
+        FlushClient(*client);
+    }
+}
+
+void Server::ReadClient(Client& client) {
+    for (;;) {
+        char chunk[RECV_CHUNK];
+        int got = soxTcpRead(client.socket, chunk, sizeof(chunk));
+
+        if (got > 0) {
+            client.recvBuffer.append(chunk, (size_t)got);
+            client.lastReceivedAt = time(nullptr);
+            ProcessFrames(client);
+            continue;
+        }
+
+        if (got == 0) {
+            Disconnect(client, "peer closed");
+            return;
+        }
+
+        int err = soxLastError();
+        if (err == EWOULDBLOCK) {
+            return;
+        }
+#if !defined(_WIN32) && !defined(WIN32)
+        if (err == EINTR) {
+            continue;
+        }
+#endif
+        Disconnect(client, "read error " + std::to_string(err));
+        return;
+    }
+}
+
+void Server::ProcessFrames(Client& client) {
+    for (;;) {
+        if (client.recvBuffer.size() < 4) {
+            return;
+        }
+
+        uint32_t length = ReadLength(reinterpret_cast<const unsigned char*>(client.recvBuffer.data()));
+        if (length == 0 || length > MAX_FRAME) {
+            Disconnect(client, "bad frame length");
+            return;
+        }
+
+        if (client.recvBuffer.size() < (size_t)length + 4) {
+            return;
+        }
+
+        std::string text = client.recvBuffer.substr(4, length);
+        client.recvBuffer.erase(0, (size_t)length + 4);
+
+        nlohmann::json payload;
+        try {
+            payload = nlohmann::json::parse(text);
+        } catch (const std::exception&) {
+            continue;
+        }
+
+        HandlePacket(client, payload);
+
+        if (!client.Connected()) {
+            return;
+        }
+    }
+}
+
+void Server::HandlePacket(Client& client, nlohmann::json& payload) {
+    if (!payload.contains("type")) {
+        return;
+    }
+
+    std::string type = payload["type"].get<std::string>();
+
+    if (type == "HANDSHAKE") {
+        if (client.handshaken) {
+            return;
+        }
+
+        std::string version = payload.contains("state") ? payload["state"].value("version", std::string(""))
+                                                       : std::string("");
+
+        if (version != ALLOWED_VERSION) {
+            Send(client, nlohmann::json{ { "type", "SERVER_MESSAGE" },
+                                         { "message", "Version " + std::string(ALLOWED_VERSION) + " is required" } });
+            FlushClient(client);
+            Disconnect(client, "version mismatch");
+            return;
+        }
+
+        uint32_t requested = payload.value("clientId", 0u);
+        uint32_t newId = 0;
+
+        if (requested != 0) {
+            auto existing = m_clients.find(requested);
+            if (existing == m_clients.end()) {
+                newId = requested;
+            } else if (!existing->second->Connected() || !existing->second->handshaken) {
+                // The old connection for this id is dead or half open. Take
+                // the id back so a reconnect does not create a duplicate.
+                printf("MMOnlineServer: replacing stale client id %u\n", requested);
+                fflush(stdout);
+                m_clients.erase(existing);
+                newId = requested;
+            }
+        }
+
+        if (newId == 0) {
+            newId = m_nextClientId++;
+            while (newId == 0 || m_clients.find(newId) != m_clients.end()) {
+                newId = m_nextClientId++;
+            }
+        }
+
+        // Move the object to the new key. The object itself does not move.
+        std::unique_ptr<Client> owner = std::move(m_clients[client.id]);
+        m_clients.erase(client.id);
+
+        owner->id = newId;
+        owner->handshaken = true;
+        owner->room = payload.value("room", std::string("default"));
+        owner->state = payload.contains("state") ? payload["state"] : nlohmann::json::object();
+
+        m_clients[newId] = std::move(owner);
+
+        Client& joined = *m_clients[newId];
+        printf("MMOnlineServer: client %u joined room '%s' as %s\n", joined.id, joined.room.c_str(),
+               joined.state.value("name", std::string("Player")).c_str());
+        fflush(stdout);
+
+        BroadcastState(joined.room);
+        return;
+    }
+
+    if (!client.handshaken) {
+        Disconnect(client, "packet before handshake");
+        return;
+    }
+
+    if (type == "UPDATE_CLIENT_STATE") {
+        if (payload.contains("state")) {
+            client.state = payload["state"];
+        }
+
+        nlohmann::json out;
+        out["type"] = "UPDATE_CLIENT_STATE";
+        out["clientId"] = client.id;
+        out["state"] = client.state;
+        // Send it to the sender too, so its own entry is not stale.
+        BroadcastToRoom(client.room, out, 0);
+        return;
+    }
+
+    if (type == "PLAYER_UPDATE") {
+        // Cache the slow fields so new joiners start in the right scene.
+        client.state["sceneNum"] = payload.value("sceneNum", -1);
+        client.state["roomNum"] = payload.value("roomNum", -1);
+        client.state["entranceIndex"] = payload.value("entranceIndex", 0);
+        client.state["form"] = payload.value("form", 0);
+
+        uint32_t targetId = payload.value("targetClientId", 0u);
+        auto it = m_clients.find(targetId);
+        if (it == m_clients.end() || !it->second->Connected() || !it->second->handshaken) {
+            return;
+        }
+
+        nlohmann::json out = payload;
+        out["clientId"] = client.id;
+        Send(*it->second, out);
+        return;
+    }
+
+    if (type == "NPC_UPDATE") {
+        // NPC positions only matter to the other players in the room.
+        nlohmann::json out = payload;
+        out["clientId"] = client.id;
+        BroadcastToRoom(client.room, out, client.id);
+        return;
+    }
+
+    if (type == "HEARTBEAT") {
+        return;
+    }
+
+    Send(client, nlohmann::json{ { "type", "SERVER_MESSAGE" }, { "message", "Unknown packet type " + type } });
+}
+
+void Server::Send(Client& client, nlohmann::json payload) {
+    if (!client.Connected()) {
+        return;
+    }
+
+    std::string text = payload.dump();
+    AppendLength(client.sendBuffer, (uint32_t)text.size());
+    client.sendBuffer += text;
+}
+
+void Server::FlushClient(Client& client) {
+    if (!client.Connected()) {
+        return;
+    }
+
+    while (!client.sendBuffer.empty()) {
+        int wrote = soxTcpWrite(client.socket, client.sendBuffer.data(), client.sendBuffer.size());
+        if (wrote > 0) {
+            client.sendBuffer.erase(0, (size_t)wrote);
+            continue;
+        }
+
+        int err = soxLastError();
+        if (err == EWOULDBLOCK) {
+            return;
+        }
+#if !defined(_WIN32) && !defined(WIN32)
+        if (err == EINTR) {
+            continue;
+        }
+#endif
+        Disconnect(client, "write error " + std::to_string(err));
+        return;
+    }
+}
+
+void Server::BroadcastState(const std::string& room) {
+    std::vector<Client*> viewers;
+
+    for (auto& [id, client] : m_clients) {
+        if (client->Connected() && client->handshaken && client->room == room) {
+            viewers.push_back(client.get());
+        }
+    }
+
+    for (Client* viewer : viewers) {
+        nlohmann::json array = nlohmann::json::array();
+
+        for (Client* other : viewers) {
+            nlohmann::json entry = other->state;
+            entry["clientId"] = other->id;
+            entry["self"] = (other->id == viewer->id);
+            entry["room"] = other->room;
+            entry["online"] = true;
+            array.push_back(entry);
+        }
+
+        nlohmann::json out;
+        out["type"] = "ALL_CLIENT_STATE";
+        out["state"] = array;
+        Send(*viewer, out);
+        FlushClient(*viewer);
+    }
+}
+
+void Server::BroadcastToRoom(const std::string& room, nlohmann::json payload, uint32_t exceptId) {
+    for (auto& [id, client] : m_clients) {
+        if (id == exceptId || !client->Connected() || !client->handshaken || client->room != room) {
+            continue;
+        }
+        Send(*client, payload);
+        FlushClient(*client);
+    }
+}
+
+void Server::Disconnect(Client& client, const std::string& reason) {
+    if (client.socket != INVALID_SOCKET) {
+        soxCloseSocket(client.socket);
+        client.socket = INVALID_SOCKET;
+    }
+
+    if (!client.handshaken) {
+        return;
+    }
+
+    printf("MMOnlineServer: client %u left (%s)\n", client.id, reason.c_str());
+    fflush(stdout);
+
+    std::string room = client.room;
+    client.handshaken = false;
+    BroadcastState(room);
+}
+
+void Server::ReapClients() {
+    time_t now = time(nullptr);
+
+    for (auto it = m_clients.begin(); it != m_clients.end();) {
+        Client& client = *it->second;
+
+        if (client.Connected() && client.handshaken && now - client.lastReceivedAt > IDLE_TIMEOUT_SECONDS) {
+            Disconnect(client, "idle timeout");
+        }
+
+        if (client.Connected() && !client.handshaken && now - client.connectedAt > 10) {
+            printf("MMOnlineServer: dropping connection (handshake timeout)\n");
+            fflush(stdout);
+            Disconnect(client, "handshake timeout");
+        }
+
+        if (!client.Connected()) {
+            it = m_clients.erase(it);
+        } else {
+            ++it;
+        }
+    }
+}
+
+} // namespace MMOnline
