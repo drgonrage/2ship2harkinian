@@ -1,0 +1,514 @@
+#include "MMOnline.h"
+
+#include <cmath>
+#include <cstring>
+#include <unordered_map>
+
+#include <libultraship/bridge/consolevariablebridge.h>
+#include <spdlog/spdlog.h>
+
+#include "2s2h/NameTag/NameTag.h"
+
+extern "C" {
+#include "z64.h"
+#include "z64malloc.h"
+extern PlayState* gPlayState;
+extern ActorOverlay gActorOverlayTable[ACTOR_ID_MAX];
+extern PlayerAgeProperties sPlayerAgeProperties[PLAYER_FORM_MAX];
+void KaleidoScopeCall_LoadPlayer(void);
+void ResourceMgr_UnregisterSkeleton(SkelAnime* skelAnime);
+}
+
+// Puppets are real ACTOR_PLAYER actors, but they must never run the normal
+// Player_Init or Player_Destroy code. Those functions write to gSaveContext,
+// spawn Tatl, allocate memory and reset magic. Instead the puppet uses a
+// small init that only sets up the skeleton and colliders, and a destroy that
+// only unregisters the skeleton. See Puppet_Init and Puppet_Destroy below.
+namespace {
+
+// Which client a puppet actor belongs to.
+std::unordered_map<Actor*, uint32_t> sPuppetClientId;
+
+// Do not fill the actor list or the arena with puppets.
+constexpr size_t MAX_PUPPETS = 7;
+constexpr s32 MAX_LOADED_ACTORS = 240;
+
+// Set while Actor_Spawn runs, so Puppet_Init can report success and use the
+// form and mask of the remote player instead of the local player.
+bool sPuppetInitOk = false;
+u8 sSpawnForm = PLAYER_FORM_HUMAN;
+u8 sSpawnMask = PLAYER_MASK_NONE;
+
+void Puppet_Update(Actor* actor, PlayState* play);
+void Puppet_Destroy(Actor* actor, PlayState* play);
+void Puppet_Draw(Actor* actor, PlayState* play);
+
+bool IsFinite(const Vec3f& v) {
+    return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z);
+}
+
+// Returns the actor only when the pointer is still a live puppet. This makes
+// stale pointers after a scene change or an engine kill harmless.
+Actor* FindLivePuppet(Actor* actor) {
+    if (actor == nullptr || gPlayState == nullptr) {
+        return nullptr;
+    }
+
+    for (Actor* it = gPlayState->actorCtx.actorLists[ACTORCAT_NPC].first; it != nullptr; it = it->next) {
+        if (it == actor) {
+            if (it->id == ACTOR_PLAYER && it->update == Puppet_Update) {
+                return it;
+            }
+            return nullptr;
+        }
+    }
+
+    return nullptr;
+}
+
+void KillPuppet(Actor*& puppet) {
+    Actor* live = FindLivePuppet(puppet);
+    if (live != nullptr) {
+        Actor_Kill(live);
+    }
+    puppet = nullptr;
+}
+
+// Runs in place of Player_Init. It never reads or writes gSaveContext.
+void Puppet_Init(Actor* thisx, PlayState* play) {
+    sPuppetInitOk = false;
+
+    Player* player = (Player*)thisx;
+    Player* local = GET_PLAYER(play);
+
+    if (local == nullptr || local->ageProperties == nullptr || play->playerInit == nullptr) {
+        // The local player is not ready. Spawning now would leave a broken
+        // actor, so remove it.
+        Actor_Kill(thisx);
+        return;
+    }
+
+    // Player_InitCommon lives in the player overlay. Make sure it is loaded,
+    // the same way PlayerCall_Init does.
+    KaleidoScopeCall_LoadPlayer();
+
+    // Use the form that the remote player has. All player skeletons are in
+    // the game data, so no object load is needed for another form.
+    u8 form = sSpawnForm;
+    if (form >= PLAYER_FORM_MAX) {
+        form = PLAYER_FORM_HUMAN;
+    }
+
+    player->transformation = form;
+    player->ageProperties = &sPlayerAgeProperties[form];
+    player->modelAnimType = PLAYER_ANIMTYPE_DEFAULT;
+    player->modelGroup = PLAYER_MODELGROUP_DEFAULT;
+    player->currentBoots = local->currentBoots;
+    player->currentShield = local->currentShield;
+    player->leftHandType = local->leftHandType;
+    player->rightHandType = local->rightHandType;
+    player->sheathType = local->sheathType;
+    player->currentMask = sSpawnMask < PLAYER_MASK_MAX ? sSpawnMask : (u8)PLAYER_MASK_NONE;
+    player->prevMask = player->currentMask;
+    player->maskId = player->currentMask;
+    player->maskObjectLoadState = 0;
+    player->heldItemAction = PLAYER_IA_NONE;
+    player->itemAction = PLAYER_IA_NONE;
+    player->stateFlags1 = 0;
+    player->stateFlags2 = 0;
+    player->stateFlags3 = 0;
+    player->yaw = thisx->world.rot.y;
+
+    if ((u32)player->transformation >= PLAYER_FORM_MAX) {
+        Actor_Kill(thisx);
+        return;
+    }
+
+    // Use the object slot of the local player, so the draw code finds the
+    // same player model. The puppet does not load or free the object.
+    thisx->objectSlot = local->actor.objectSlot;
+
+    // Sets up the skeleton, animation and colliders only. No save writes.
+    play->playerInit(player, play, gPlayerSkeletons[player->transformation]);
+
+    // The real player gets this buffer in Player_Init. Masks with an animated
+    // texture use it, so give the puppet its own buffer.
+    player->maskObjectSegment = ZeldaArena_Malloc(0x3800);
+
+    // Build the hand, sheath and waist display lists. Player_Draw uses them,
+    // and they are normally set up by Player_SetEquipmentData in Player_Init.
+    // Without this the puppet has null display lists and crashes on draw.
+    Player_SetEquipmentData(play, player);
+
+    player->prevMask = player->currentMask;
+    player->maskId = player->currentMask;
+    sPuppetInitOk = true;
+}
+
+// Runs in place of Player_Destroy. It only unregisters the skeletons that
+// Puppet_Init registered. Effect, light and arena cleanup belongs to the real
+// player only, and Magic_Reset would change the local game state.
+void Puppet_Destroy(Actor* thisx, PlayState* play) {
+    Player* player = (Player*)thisx;
+
+    ResourceMgr_UnregisterSkeleton(&player->skelAnime);
+    ResourceMgr_UnregisterSkeleton(&player->skelAnimeUpper);
+
+    if (player->maskObjectSegment != nullptr) {
+        ZeldaArena_Free(player->maskObjectSegment);
+        player->maskObjectSegment = nullptr;
+    }
+}
+
+Actor* SpawnPuppet(uint32_t clientId, MMOnlineClientState& client) {
+    if (gPlayState == nullptr || GET_PLAYER(gPlayState) == nullptr) {
+        return nullptr;
+    }
+
+    if (gPlayState->actorCtx.totalLoadedActors >= MAX_LOADED_ACTORS) {
+        SPDLOG_WARN("[MMOnline] Actor list is full, cannot spawn puppet for {}", client.name);
+        return nullptr;
+    }
+
+    if (!IsFinite(client.posRot.pos)) {
+        SPDLOG_WARN("[MMOnline] Bad position from {}, puppet not spawned", client.name);
+        return nullptr;
+    }
+
+    ActorProfile* profile = gActorOverlayTable[ACTOR_PLAYER].profile;
+    if (profile == nullptr) {
+        return nullptr;
+    }
+
+    // Spawn through the normal actor path, but with the puppet init and with
+    // the NPC category. The NPC category keeps GET_PLAYER() on the local
+    // player. Restore both fields right after the spawn, even on failure.
+    ActorFunc savedInit = profile->init;
+    u8 savedType = profile->type;
+
+    sPuppetInitOk = false;
+    sSpawnForm = client.form < PLAYER_FORM_MAX ? client.form : (u8)PLAYER_FORM_HUMAN;
+    sSpawnMask = client.currentMask < PLAYER_MASK_MAX ? client.currentMask : (u8)PLAYER_MASK_NONE;
+
+    profile->init = Puppet_Init;
+    profile->type = ACTORCAT_NPC;
+
+    Actor* actor = Actor_Spawn(&gPlayState->actorCtx, gPlayState, ACTOR_PLAYER, client.posRot.pos.x,
+                               client.posRot.pos.y, client.posRot.pos.z, 0, client.posRot.rot.y, 0, 0);
+
+    profile->init = savedInit;
+    profile->type = savedType;
+
+    if (actor == nullptr || !sPuppetInitOk) {
+        MMO_DEBUG_LOG("[MMOnline] Could not spawn puppet for {}", client.name);
+        return nullptr;
+    }
+
+    actor->destroy = Puppet_Destroy;
+    actor->update = Puppet_Update;
+    actor->draw = Puppet_Draw;
+    actor->room = -1;
+    actor->flags |= ACTOR_FLAG_UPDATE_CULLING_DISABLED | ACTOR_FLAG_DRAW_CULLING_DISABLED;
+    // Keep Tatl and the camera from targeting the puppet.
+    actor->flags &= ~ACTOR_FLAG_ATTENTION_ENABLED;
+    actor->focus.pos = actor->world.pos;
+    actor->focus.rot = actor->shape.rot;
+
+    sPuppetClientId[actor] = clientId;
+
+    NameTagOptions options{};
+    options.tag = "mmo_name";
+    options.yOffset = 20;
+    options.textColor = Color_RGBA8{ 255, 255, 255, 255 };
+    NameTag_RegisterForActorWithOptions(actor, client.name.c_str(), options);
+
+    MMO_DEBUG_LOG("[MMOnline] Spawned puppet for {} (client {}) at scene {} local {}", client.name, clientId,
+                  client.sceneNum, gPlayState->sceneId);
+    return actor;
+}
+
+void Puppet_Update(Actor* actor, PlayState* play) {
+    if (actor == nullptr || play == nullptr || MMOnline::Instance == nullptr) {
+        return;
+    }
+
+    auto mapping = sPuppetClientId.find(actor);
+    if (mapping == sPuppetClientId.end()) {
+        Actor_Kill(actor);
+        return;
+    }
+
+    auto it = MMOnline::Instance->clients.find(mapping->second);
+    // Never show a puppet for this machine's own client, even if the server
+    // marks the entry wrong after a reconnect.
+    bool isSelf = mapping->second == MMOnline::Instance->ownClientId;
+    if (it == MMOnline::Instance->clients.end() || !it->second.online || it->second.self || isSelf ||
+        it->second.sceneNum != play->sceneId) {
+        MMO_DEBUG_LOG("[MMOnline] Dropping puppet for client {}: found={} online={} self={} scene={} local={}",
+                      mapping->second, it != MMOnline::Instance->clients.end(),
+                      it != MMOnline::Instance->clients.end() ? it->second.online : false,
+                      it != MMOnline::Instance->clients.end() ? (it->second.self || isSelf) : false,
+                      it != MMOnline::Instance->clients.end() ? it->second.sceneNum : -1, play->sceneId);
+        Actor_Kill(actor);
+        return;
+    }
+
+    MMOnlineClientState& client = it->second;
+    Player* player = (Player*)actor;
+
+    // A different form needs a different skeleton. Kill the actor and let
+    // RefreshPuppets spawn it again with the new form.
+    if (client.form < PLAYER_FORM_MAX && client.form != player->transformation) {
+        MMO_DEBUG_LOG("[MMOnline] Form of {} changed to {}, respawning puppet", client.name, client.form);
+        Actor_Kill(actor);
+        return;
+    }
+
+    // Keep the last good position when the packet holds bad data.
+    if (IsFinite(client.posRot.pos)) {
+        Vec3f target = client.posRot.pos;
+        f32 dx = target.x - actor->world.pos.x;
+        f32 dy = target.y - actor->world.pos.y;
+        f32 dz = target.z - actor->world.pos.z;
+
+        // Snap when the gap is large, for example after a teleport.
+        if ((dx * dx + dy * dy + dz * dz) > (2000.0f * 2000.0f)) {
+            actor->world.pos = target;
+        } else {
+            actor->world.pos.x += dx * 0.5f;
+            actor->world.pos.y += dy * 0.5f;
+            actor->world.pos.z += dz * 0.5f;
+        }
+
+        actor->prevPos = actor->world.pos;
+        actor->focus.pos = actor->world.pos;
+    }
+
+    actor->velocity = gZeroVec3f;
+
+    actor->shape.rot.x = 0;
+    actor->shape.rot.y = client.posRot.rot.y;
+    actor->shape.rot.z = 0;
+    actor->world.rot.y = client.posRot.rot.y;
+    actor->focus.rot = actor->shape.rot;
+
+    // Copy the remote pose straight into the skeleton. The table belongs to
+    // this actor, and limbCount comes from this actor, so the copy stays in
+    // bounds.
+    if (player->skelAnime.jointTable != nullptr) {
+        s32 limbCount = player->skelAnime.limbCount;
+        if (limbCount > (s32)PLAYER_LIMB_MAX) {
+            limbCount = (s32)PLAYER_LIMB_MAX;
+        }
+        if (limbCount > 0) {
+            std::memcpy(player->skelAnime.jointTable, client.joints, sizeof(Vec3s) * limbCount);
+        }
+    }
+
+    player->skelAnime.prevTransl = client.prevTransl;
+
+    // Only use model groups this machine can draw. Masks need their own
+    // object, so the puppet always shows no mask.
+    if (client.modelGroup < PLAYER_MODELGROUP_MAX) {
+        player->modelGroup = client.modelGroup;
+        // Rebuild the display lists for the new model group, so the puppet
+        // keeps drawing after the remote player changes form or equipment.
+        Player_SetModels(player, (PlayerModelGroup)player->modelGroup);
+    }
+
+    // The shield model comes from this field. The sword is read from the save
+    // file during the draw, see Puppet_Draw.
+    if (client.shield < PLAYER_SHIELD_MAX) {
+        player->currentShield = client.shield;
+    }
+
+    player->currentMask = client.currentMask < PLAYER_MASK_MAX ? client.currentMask : (u8)PLAYER_MASK_NONE;
+    player->prevMask = player->currentMask;
+    player->maskId = player->currentMask;
+    player->maskObjectLoadState = 0;
+    player->heldItemAction = PLAYER_IA_NONE;
+    player->itemAction = PLAYER_IA_NONE;
+
+    // Non-human forms draw a worn mask only after frame 10. The puppet copies
+    // the pose from the packet, so the frame number has no other effect.
+    if (player->transformation != PLAYER_FORM_HUMAN && player->skelAnime.curFrame < 10.0f) {
+        player->skelAnime.curFrame = 10.0f;
+    }
+}
+
+// The player draw code reads the sword from the save file, and the puppet has
+// no save of its own. Put the remote sword in the save for this one draw and
+// put the local value back right after it.
+//
+// Safety rules:
+//  - Only the sword bits are touched. The shield comes from the puppet's own
+//    currentShield field, so the shield bits stay as they are.
+//  - The restore runs in a destructor, so an early return or a reset can not
+//    leave the remote sword in the local save.
+//  - The swap is skipped when the save is not in normal gameplay, and when the
+//    two values are already equal. In both cases the save is not touched.
+struct SaveSwordSwap {
+    u16 savedEquipment = 0;
+    bool active = false;
+
+    explicit SaveSwordSwap(u8 sword) {
+        if (gSaveContext.gameMode != GAMEMODE_NORMAL) {
+            return;
+        }
+
+        if ((u8)GET_CUR_EQUIP_VALUE(EQUIP_TYPE_SWORD) == sword) {
+            return;
+        }
+
+        savedEquipment = gSaveContext.save.saveInfo.equips.equipment;
+        SET_EQUIP_VALUE(EQUIP_TYPE_SWORD, sword);
+        active = true;
+    }
+
+    ~SaveSwordSwap() {
+        if (active) {
+            gSaveContext.save.saveInfo.equips.equipment = savedEquipment;
+        }
+    }
+};
+
+void Puppet_Draw(Actor* actor, PlayState* play) {
+    if (actor == nullptr || play == nullptr || MMOnline::Instance == nullptr) {
+        return;
+    }
+
+    auto mapping = sPuppetClientId.find(actor);
+    if (mapping == sPuppetClientId.end()) {
+        return;
+    }
+
+    auto it = MMOnline::Instance->clients.find(mapping->second);
+    if (it == MMOnline::Instance->clients.end()) {
+        return;
+    }
+
+    u8 sword = it->second.sword;
+    u8 shield = it->second.shield;
+    if (sword > EQUIP_VALUE_SWORD_GILDED) {
+        sword = EQUIP_VALUE_SWORD_NONE;
+    }
+    if (shield >= PLAYER_SHIELD_MAX) {
+        shield = PLAYER_SHIELD_NONE;
+    }
+
+    {
+        // The guard restores the local sword when it leaves this block.
+        SaveSwordSwap swap(sword);
+        PlayerCall_Draw(actor, play);
+    }
+
+    // Log only when the drawn values change, to keep the log small. The local
+    // save values are read here, after the restore.
+    static std::map<uint32_t, u32> sLastDrawValues;
+    u32 key = ((u32)sword << 8) | shield;
+    u32& last = sLastDrawValues[mapping->second];
+    if (last != key) {
+        last = key;
+        MMO_DEBUG_LOG("[MMOnline] Puppet draw client {}: sword {} shield {} local save sword {} shield {}",
+                      mapping->second, sword, shield, (int)GET_CUR_EQUIP_VALUE(EQUIP_TYPE_SWORD),
+                      (int)GET_CUR_EQUIP_VALUE(EQUIP_TYPE_SHIELD));
+    }
+}
+
+} // namespace
+
+void MMOnline::RefreshPuppets() {
+    if (gPlayState == nullptr || !IsSaveLoaded()) {
+        RemovePuppets();
+        return;
+    }
+
+    bool showOthers = CVarGetInteger(MMOnlineCVar::ShowOtherPlayers, 1) != 0;
+    s16 localScene = gPlayState->sceneId;
+
+    size_t puppetCount = 0;
+    for (auto& [clientId, client] : clients) {
+        if (FindLivePuppet(client.puppet) != nullptr) {
+            puppetCount++;
+        }
+    }
+
+    for (auto& [clientId, client] : clients) {
+        // Treat this machine's own client as self, even if the server flag is
+        // wrong. Otherwise a reconnect can spawn a puppet of yourself.
+        bool isSelf = client.self || clientId == ownClientId;
+        bool shouldBeVisible =
+            showOthers && client.online && !isSelf && client.isSaveLoaded && client.sceneNum == localScene;
+
+        if (!shouldBeVisible) {
+            if (FindLivePuppet(client.puppet) != nullptr) {
+                MMO_DEBUG_LOG("[MMOnline] Removed puppet for {} (client {})", client.name, clientId);
+            }
+            KillPuppet(client.puppet);
+            continue;
+        }
+
+        if (FindLivePuppet(client.puppet) == nullptr) {
+            // The actor is gone (scene change or engine kill). Drop the stale
+            // pointer before it can be used.
+            client.puppet = nullptr;
+
+            if (puppetCount >= MAX_PUPPETS) {
+                continue;
+            }
+
+            client.puppet = SpawnPuppet(clientId, client);
+            if (client.puppet != nullptr) {
+                puppetCount++;
+            }
+        }
+    }
+}
+
+void MMOnline::KillPuppetForClient(uint32_t clientId) {
+    auto it = clients.find(clientId);
+    if (it != clients.end()) {
+        if (FindLivePuppet(it->second.puppet) != nullptr) {
+            MMO_DEBUG_LOG("[MMOnline] Removed puppet for {} (client {})", it->second.name, clientId);
+        }
+        KillPuppet(it->second.puppet);
+    }
+}
+
+void MMOnline::RemovePuppets() {
+    for (auto& [clientId, client] : clients) {
+        // Do not touch actor memory when there is no actor context.
+        if (client.puppet != nullptr && gPlayState != nullptr) {
+            Actor* live = FindLivePuppet(client.puppet);
+            if (live != nullptr) {
+                Actor_Kill(live);
+            }
+        }
+        client.puppet = nullptr;
+    }
+
+    sPuppetClientId.clear();
+}
+
+void MMOnline::OnPuppetActorKilled(Actor* actor) {
+    if (actor == nullptr) {
+        return;
+    }
+
+    auto mapping = sPuppetClientId.find(actor);
+    if (mapping == sPuppetClientId.end()) {
+        return;
+    }
+
+    uint32_t clientId = mapping->second;
+    sPuppetClientId.erase(mapping);
+
+    MMO_DEBUG_LOG("[MMOnline] Puppet actor killed (client {})", clientId);
+
+    auto client = clients.find(clientId);
+    if (client != clients.end() && client->second.puppet == actor) {
+        client->second.puppet = nullptr;
+    }
+
+    NameTag_RemoveAllForActor(actor);
+}

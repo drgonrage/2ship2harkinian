@@ -1,0 +1,227 @@
+#include "MMOnline.h"
+
+#include <chrono>
+
+#include <libultraship/bridge/consolevariablebridge.h>
+#include <spdlog/spdlog.h>
+
+#include "2s2h/GameInteractor/GameInteractor.h"
+#include "2s2h/ShipInit.hpp"
+
+extern "C" {
+#include "z64.h"
+extern PlayState* gPlayState;
+}
+
+MMOnline* MMOnline::Instance = nullptr;
+
+bool MMOnline::DebugLogsEnabled() {
+    return CVarGetInteger(MMOnlineCVar::Debug, 0) != 0;
+}
+
+void MMOnline_RegisterHooks();
+
+// MARK: - Lifecycle
+
+void MMOnline::Enable() {
+    if (isEnabled) {
+        return;
+    }
+
+    std::string host = CVarGetString(MMOnlineCVar::Host, "127.0.0.1");
+    uint16_t port = (uint16_t)CVarGetInteger(MMOnlineCVar::Port, 21051);
+
+    if (host.empty()) {
+        host = "127.0.0.1";
+    }
+
+    ownClientId = 0;
+
+    SPDLOG_INFO("[MMOnline] Connecting to {}:{}", host, port);
+    Network::Enable(host.c_str(), port);
+}
+
+void MMOnline::Disable() {
+    if (!isEnabled) {
+        return;
+    }
+
+    Network::Disable();
+    RemovePuppets();
+    clients.clear();
+    remoteNpcs.clear();
+    remoteNpcTimeMs.clear();
+    remoteTime.clear();
+    remoteDay.clear();
+    ownClientId = 0;
+    m_lastSignature.clear();
+}
+
+void MMOnline::OnConnected() {
+    SPDLOG_INFO("[MMOnline] Connected");
+    SendPacket_Handshake();
+}
+
+void MMOnline::OnDisconnected() {
+    SPDLOG_INFO("[MMOnline] Disconnected: {}", disconnectReason);
+}
+
+void MMOnline::OnIncomingJson(nlohmann::json payload) {
+    if (!payload.contains("type")) {
+        return;
+    }
+
+    // The network thread only queues. The game thread parses the contents.
+    std::lock_guard<std::mutex> lock(m_incomingMutex);
+    m_incoming.push(std::move(payload));
+}
+
+bool MMOnline::IsSaveLoaded() const {
+    if (gPlayState == nullptr) {
+        return false;
+    }
+
+    if (GET_PLAYER(gPlayState) == nullptr) {
+        return false;
+    }
+
+    // Only a real gameplay save counts. Without this guard the network would
+    // send state and spawn puppets during cutscenes and the title screen.
+    return gSaveContext.gameMode == GAMEMODE_NORMAL;
+}
+
+std::string MMOnline::CurrentRoomSceneSignature() const {
+    if (gPlayState == nullptr) {
+        return "none";
+    }
+
+    return std::to_string((int)gPlayState->sceneId) + ":" + std::to_string((int)gPlayState->roomCtx.curRoom.num) + ":" +
+           std::to_string((int)gSaveContext.save.entrance);
+}
+
+// MARK: - Game thread tick
+
+void MMOnline::Tick() {
+    bool wantEnabled = CVarGetInteger(MMOnlineCVar::Enabled, 0) != 0;
+
+    if (wantEnabled && !isEnabled) {
+        Enable();
+    } else if (!wantEnabled && isEnabled) {
+        Disable();
+        return;
+    }
+
+    if (!isEnabled) {
+        return;
+    }
+
+    ProcessIncoming();
+
+    if (!isConnected) {
+        // Drop stale puppets once after a disconnect. Keep ownClientId so the
+        // next handshake can ask for the same id and avoid a duplicate entry.
+        if (!clients.empty()) {
+            RemovePuppets();
+            clients.clear();
+        }
+        return;
+    }
+
+    time_t now = time(nullptr);
+
+    if (now - m_lastStateCheck >= 1) {
+        m_lastStateCheck = now;
+
+        std::string signature = CurrentRoomSceneSignature();
+        if (signature != m_lastSignature) {
+            m_lastSignature = signature;
+            MMO_DEBUG_LOG("[MMOnline] Scene changed to {}", signature);
+            SendPacket_UpdateClientState();
+        }
+        // Also brings back puppets after an expected kill, for example when a
+        // remote player changes form and the puppet must respawn.
+        RefreshPuppets();
+    }
+
+    SendPacket_PlayerUpdate();
+
+    // NPCs move slowly. Ten packets per second are enough.
+    int64_t nowMs = std::chrono::duration_cast<std::chrono::milliseconds>(
+                        std::chrono::steady_clock::now().time_since_epoch())
+                        .count();
+    if (nowMs - m_lastNpcUpdateMs >= 100) {
+        m_lastNpcUpdateMs = nowMs;
+        SendPacket_NpcUpdate();
+    }
+
+    ApplyRemoteNpcs();
+
+    if (now - m_lastHeartbeat >= 5) {
+        m_lastHeartbeat = now;
+        SendJsonToRemote(nlohmann::json{ { "type", HEARTBEAT }, { "clientId", ownClientId } });
+    }
+}
+
+void MMOnline::ProcessIncoming() {
+    std::queue<nlohmann::json> packets;
+    {
+        std::lock_guard<std::mutex> lock(m_incomingMutex);
+        packets.swap(m_incoming);
+    }
+
+    while (!packets.empty()) {
+        nlohmann::json payload = std::move(packets.front());
+        packets.pop();
+
+        if (!payload.contains("type")) {
+            continue;
+        }
+
+        std::string type = payload["type"].get<std::string>();
+
+        try {
+            if (type == ALL_CLIENT_STATE) {
+                HandlePacket_AllClientState(payload);
+            } else if (type == UPDATE_CLIENT_STATE) {
+                HandlePacket_UpdateClientState(payload);
+            } else if (type == PLAYER_UPDATE) {
+                HandlePacket_PlayerUpdate(payload);
+            } else if (type == NPC_UPDATE) {
+                HandlePacket_NpcUpdate(payload);
+            } else if (type == SERVER_MESSAGE) {
+                HandlePacket_ServerMessage(payload);
+            }
+        } catch (const std::exception& e) {
+            SPDLOG_ERROR("[MMOnline] Failed to handle {}: {}", type, e.what());
+        }
+    }
+}
+
+// MARK: - Hooks
+
+void MMOnline_RegisterHooks() {
+    COND_HOOK(OnGameStateMainFinish, true, []() {
+        if (MMOnline::Instance != nullptr) {
+            MMOnline::Instance->Tick();
+        }
+    });
+
+    COND_HOOK(OnActorKill, true, [](Actor* actor) {
+        if (MMOnline::Instance != nullptr && actor != nullptr && actor->id == ACTOR_PLAYER) {
+            MMOnline::Instance->OnPuppetActorKilled(actor);
+        }
+    });
+}
+
+// This runs once at startup and again when one of the listed CVars changes.
+// It must be idempotent: a second MMOnline would leak the first one and leave
+// its network thread connected, which shows up as ghost players.
+static RegisterShipInitFunc initFunc([]() {
+    if (MMOnline::Instance != nullptr) {
+        return;
+    }
+    MMOnline::Instance = new MMOnline();
+    MMOnline_RegisterHooks();
+},
+                     { MMOnlineCVar::Enabled, MMOnlineCVar::Host, MMOnlineCVar::Port, MMOnlineCVar::Name,
+                       MMOnlineCVar::Room, MMOnlineCVar::ShowOtherPlayers, MMOnlineCVar::Debug });

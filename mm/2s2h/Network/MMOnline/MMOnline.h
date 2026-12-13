@@ -1,0 +1,166 @@
+#ifndef MM_ONLINE_H
+#define MM_ONLINE_H
+#ifdef __cplusplus
+
+#include <cstdint>
+#include <ctime>
+#include <map>
+#include <mutex>
+#include <queue>
+#include <string>
+
+#include <nlohmann/json.hpp>
+#include <spdlog/spdlog.h>
+
+#include "2s2h/Network/Network.h"
+
+extern "C" {
+#include "z64.h"
+#include "variables.h"
+#include "functions.h"
+}
+
+// Verbose logs. They print only when the debug CVar is on.
+#define MMO_DEBUG_LOG(...)                     \
+    do {                                       \
+        if (MMOnline::DebugLogsEnabled()) {    \
+            SPDLOG_INFO(__VA_ARGS__);          \
+        }                                      \
+    } while (0)
+
+// The CVar names are shared by the menu and the network code.
+namespace MMOnlineCVar {
+inline constexpr const char* Enabled = "gMMOnline.Enabled";
+inline constexpr const char* Host = "gMMOnline.Host";
+inline constexpr const char* Port = "gMMOnline.Port";
+inline constexpr const char* Name = "gMMOnline.Name";
+inline constexpr const char* Room = "gMMOnline.Room";
+inline constexpr const char* ShowOtherPlayers = "gMMOnline.ShowOtherPlayers";
+inline constexpr const char* Debug = "gMMOnline.Debug";
+} // namespace MMOnlineCVar
+
+// One connected client, as this machine knows it.
+struct MMOnlineClientState {
+    uint32_t clientId = 0;
+    std::string name;
+    std::string room;
+    std::string version;
+    bool online = false;
+    bool self = false;
+    bool isSaveLoaded = false;
+
+    // Slow changing data, sent on scene changes.
+    s16 sceneNum = -1;
+    s8 roomNum = -1;
+    s32 entranceIndex = 0;
+    u8 form = PLAYER_FORM_HUMAN;
+
+    // Realtime data, sent every frame while another player is in the scene.
+    PosRot posRot{};
+    Vec3s joints[PLAYER_LIMB_MAX]{};
+    u8 modelGroup = 0;
+    u8 currentMask = 0;
+    u8 sword = 0;
+    u8 shield = 0;
+    u8 movementFlags = 0;
+    Vec3s prevTransl{};
+
+    // Local puppet actor (null when the player is not in this scene).
+    Actor* puppet = nullptr;
+};
+
+// One NPC actor of another client, as this machine sees it.
+struct MMOnlineNpcState {
+    s16 id = 0;
+    s16 params = 0;
+    // Number of this actor among the actors with the same id and params. Both
+    // machines sort that group by home position, so the number is the same on
+    // both sides and the match never swaps to another actor.
+    s16 variant = 0;
+    Vec3f pos{};
+    s16 rotX = 0;
+    s16 rotY = 0;
+    s16 rotZ = 0;
+    Vec3f velocity{};
+};
+
+class MMOnline : public Network {
+  public:
+    static MMOnline* Instance;
+
+    static constexpr const char* ClientVersion = "MMO000001";
+
+    // Set by the gMMOnline.Debug CVar. Guards the verbose puppet logs.
+    static bool DebugLogsEnabled();
+
+    inline static const std::string HANDSHAKE = "HANDSHAKE";
+    inline static const std::string ALL_CLIENT_STATE = "ALL_CLIENT_STATE";
+    inline static const std::string UPDATE_CLIENT_STATE = "UPDATE_CLIENT_STATE";
+    inline static const std::string PLAYER_UPDATE = "PLAYER_UPDATE";
+    inline static const std::string NPC_UPDATE = "NPC_UPDATE";
+    inline static const std::string SERVER_MESSAGE = "SERVER_MESSAGE";
+    inline static const std::string HEARTBEAT = "HEARTBEAT";
+
+    uint32_t ownClientId = 0;
+    std::map<uint32_t, MMOnlineClientState> clients;
+    // Latest NPC list per client. Only the authority client is applied.
+    std::map<uint32_t, std::vector<MMOnlineNpcState>> remoteNpcs;
+    // Time when each NPC list arrived, in milliseconds.
+    std::map<uint32_t, int64_t> remoteNpcTimeMs;
+    // Clock time of each client, from the same packet.
+    std::map<uint32_t, u16> remoteTime;
+    // Day of each client, from the same packet.
+    std::map<uint32_t, u8> remoteDay;
+
+    void Enable();
+    void Disable();
+
+    void OnConnected() override;
+    void OnDisconnected() override;
+    void OnIncomingJson(nlohmann::json payload) override;
+
+    // Runs on the game thread once per frame.
+    void Tick();
+
+    // Puppet handling lives in RemotePlayer.cpp.
+    void RefreshPuppets();
+    void RemovePuppets();
+    void OnPuppetActorKilled(Actor* actor);
+    // Removes the puppet of one client, for example when the server drops it.
+    void KillPuppetForClient(uint32_t clientId);
+
+    bool IsSaveLoaded() const;
+
+    void SendPacket_Handshake();
+    void SendPacket_UpdateClientState();
+    void SendPacket_PlayerUpdate();
+    void SendPacket_NpcUpdate();
+
+    void HandlePacket_AllClientState(nlohmann::json& payload);
+    void HandlePacket_UpdateClientState(nlohmann::json& payload);
+    void HandlePacket_PlayerUpdate(nlohmann::json& payload);
+    void HandlePacket_NpcUpdate(nlohmann::json& payload);
+    // Moves the local NPCs to the positions of the authority client.
+    void ApplyRemoteNpcs();
+    void HandlePacket_ServerMessage(nlohmann::json& payload);
+
+    nlohmann::json PrepClientState();
+
+  private:
+    void ProcessIncoming();
+    std::string CurrentRoomSceneSignature() const;
+    // Lowest client id that is in this scene. Its NPC positions win.
+    uint32_t NpcAuthorityClientId() const;
+
+    std::mutex m_incomingMutex;
+    std::queue<nlohmann::json> m_incoming;
+
+    time_t m_lastPlayerUpdate = 0;
+    int64_t m_lastNpcUpdateMs = 0;
+    time_t m_lastHeartbeat = 0;
+    time_t m_lastStateCheck = 0;
+    std::string m_lastSignature;
+};
+
+#endif // __cplusplus
+#endif // MM_ONLINE_H

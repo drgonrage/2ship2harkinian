@@ -1,0 +1,79 @@
+#include "2s2h/BenGui/BenMenu.h"
+#include "2s2h/Network/MMOnline/MMOnline.h"
+
+#include <libultraship/bridge/consolevariablebridge.h>
+
+namespace BenGui {
+
+void BenMenu::AddNetwork() {
+    AddMenuEntry("Network", "gSettings.Menu.NetworkSidebarSection");
+
+    WidgetPath path = { "Network", "MM Online", SECTION_COLUMN_1 };
+    AddSidebarEntry("Network", "MM Online", 1);
+
+    AddWidget(path, "About MM Online", WIDGET_SEPARATOR_TEXT);
+    AddWidget(path,
+              "MM Online lets you play with other people. It is a work in progress.\n"
+              "It needs an MM Online server. See server/README.md in the project.\n"
+              "Other players show up as puppets when they are in the same scene.",
+              WIDGET_TEXT);
+
+    AddWidget(path, "Connection", WIDGET_SEPARATOR_TEXT);
+    AddWidget(path, "Enable MM Online", WIDGET_CVAR_CHECKBOX)
+        .CVar(MMOnlineCVar::Enabled)
+        .Options(UIWidgets::CheckboxOptions().Tooltip("Connect to the MM Online server with the host and port below."));
+
+    AddWidget(path, "Host & Port", WIDGET_CUSTOM).CustomFunction([](WidgetInfo& info) {
+        ImGui::Text("%s", info.name.c_str());
+        UIWidgets::CVarInputString("##MMOnlineHost", MMOnlineCVar::Host,
+                                   UIWidgets::InputOptions()
+                                       .PlaceholderText("127.0.0.1")
+                                       .DefaultValue("127.0.0.1")
+                                       .Size(ImVec2(ImGui::GetFontSize() * 15, 0))
+                                       .LabelPosition(UIWidgets::LabelPosition::None));
+        ImGui::SameLine();
+        ImGui::Text(":");
+        ImGui::SameLine();
+        UIWidgets::CVarInputInt("##MMOnlinePort", MMOnlineCVar::Port,
+                                UIWidgets::InputOptions()
+                                    .PlaceholderText("21051")
+                                    .DefaultValue("21051")
+                                    .Size(ImVec2(ImGui::GetFontSize() * 5, 0))
+                                    .LabelPosition(UIWidgets::LabelPosition::None));
+    });
+
+    AddWidget(path, "Player", WIDGET_SEPARATOR_TEXT);
+    AddWidget(path, "Name", WIDGET_CUSTOM).CustomFunction([](WidgetInfo& info) {
+        ImGui::Text("%s", info.name.c_str());
+        UIWidgets::CVarInputString("##MMOnlineName", MMOnlineCVar::Name,
+                                   UIWidgets::InputOptions()
+                                       .PlaceholderText("Link")
+                                       .DefaultValue("Link")
+                                       .Size(ImVec2(ImGui::GetFontSize() * 15, 0))
+                                       .LabelPosition(UIWidgets::LabelPosition::None));
+    });
+
+    AddWidget(path, "Room", WIDGET_CUSTOM).CustomFunction([](WidgetInfo& info) {
+        ImGui::Text("%s", info.name.c_str());
+        UIWidgets::CVarInputString("##MMOnlineRoom", MMOnlineCVar::Room,
+                                   UIWidgets::InputOptions()
+                                       .PlaceholderText("default")
+                                       .DefaultValue("default")
+                                       .Size(ImVec2(ImGui::GetFontSize() * 15, 0))
+                                       .LabelPosition(UIWidgets::LabelPosition::None));
+    });
+
+    AddWidget(path, "Show Other Players", WIDGET_CVAR_CHECKBOX)
+        .CVar(MMOnlineCVar::ShowOtherPlayers)
+        .Options(UIWidgets::CheckboxOptions()
+                     .Tooltip("Spawn a puppet for each player in your scene.")
+                     .DefaultValue(true));
+
+    AddWidget(path, "Debug Logs", WIDGET_CVAR_CHECKBOX)
+        .CVar(MMOnlineCVar::Debug)
+        .Options(UIWidgets::CheckboxOptions()
+                     .Tooltip("Print puppet spawn, removal and scene change logs to the console.")
+                     .DefaultValue(false));
+}
+
+} // namespace BenGui
