@@ -23,6 +23,9 @@ struct Client {
     time_t connectedAt = 0;
     time_t lastReceivedAt = 0;
     bool handshaken = false;
+    // From the last TIME_STATE packet. A paused client must not stop the room
+    // clock while another client still plays.
+    bool paused = true;
 
     bool Connected() const {
         return socket != INVALID_SOCKET;
@@ -37,6 +40,12 @@ struct RoomClock {
     uint16_t time = 0;
     uint8_t day = 0;
     uint32_t sourceId = 0;
+    // The server advances the clock itself. The room clock only stops when
+    // every loaded client in the room is paused.
+    bool paused = true;
+    uint64_t lastTickMs = 0;
+    uint64_t lastSendMs = 0;
+    uint64_t unitRemainder = 0;
 };
 
 class Server {
@@ -65,6 +74,10 @@ class Server {
     // Sends the room clock to one client. Does nothing without a clock.
     void SendWorldTime(Client& client);
     void BroadcastWorldTime(const std::string& room);
+    // Advances every room clock by the game rate. Stops a clock only when all
+    // loaded clients in that room are paused.
+    void TickClocks();
+    bool RoomAllPaused(const std::string& room) const;
 
     int m_port;
     SoxHandle m_listenSocket = INVALID_SOCKET;

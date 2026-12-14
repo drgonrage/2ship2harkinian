@@ -31,10 +31,12 @@ Each JSON object has a `type` field:
 | `HANDSHAKE` | client → server | First packet. Carries `room`, `clientId` (0 for a new one) and the full client state. The server answers with `ALL_CLIENT_STATE` and fixes the client id. |
 | `ALL_CLIENT_STATE` | server → client | Full list of clients in the room. Each entry has `self` set for the receiving client. Sent on join, leave and disconnect. |
 | `UPDATE_CLIENT_STATE` | both | One client's slow state changed (scene, room, entrance, form, name). The server stores it and relays it to the room. |
-| `PLAYER_UPDATE` | both | Realtime player position, rotation, pose and form. Sent per frame, only when another client is in the same scene. The server forwards it to `targetClientId` only. |
-| `NPC_UPDATE` | both | NPC positions and angles, ten times a second. It also carries the clock and the day as a report for the server. The server forwards the actor data to the rest of the room. |
-| `ENEMY_UPDATE` | both | Enemy positions, angles and velocity, ten times a second. The server forwards it to the rest of the room. |
-| `WORLD_TIME` | server → client | The clock of the room: `time`, `day` and the client id that reported it. The server owns it. Sent when a client joins and on every accepted NPC update. |
+| `PLAYER_UPDATE` | both | Realtime player position, rotation, pose, form and the tip of the hookshot while it is out. Sent per frame, only when another client is in the same scene. The server forwards it to `targetClientId` only. |
+| `NPC_UPDATE` | both | NPC positions and angles, ten times a second. The server forwards it to the rest of the room. |
+| `ENEMY_UPDATE` | both | Enemy positions, angles, velocity, health and the colour filter of the last hit, ten times a second. The server forwards it to the rest of the room. |
+| `ENEMY_DEATH` | both | One enemy died: id, params and variant. The authority sends it, and the followers kill their copy. The server relays it to the rest of the room. |
+| `TIME_STATE` | client → server | The pause state, `day` and `time` of one client, once a second. The server uses it to start the room clock and to stop the clock only when every loaded client is paused. |
+| `WORLD_TIME` | server → client | The clock of the room: `time`, `day` and the client id that reported it. The server owns it and advances it. Sent when a client joins, four times a second, and when the clock starts or stops. |
 | `HEARTBEAT` | client → server | Keeps an idle client connected. |
 | `SERVER_MESSAGE` | server → client | Info or error, for example a version mismatch. |
 
@@ -53,8 +55,13 @@ python3 server/test/mmo_proxy_test.py --case day  # one case
 
 - `stable match` sends two NPC entries with the same id and params. The second
   client must move only the entry with variant 0.
-- `server clock` makes the first client report clock `0x2AAA`. The server
-  must send that clock to both clients, and the second client must take it.
+- `server clock` reports clock `0x2AAA`, then pauses only the first client,
+  then both clients. The server clock must tick in the first two phases and
+  stop in the last one. The second client must take the clock from the server.
+- `enemy death` uses the same spot. The proxy sets the health of the
+  authority's enemies to 1, and the authority kills its enemies with the
+  `gMMOnline.DebugKillEnemies` test CVar. The follower must take the health,
+  receive the death and kill its own Deku Baba.
 - `enemy sync` runs in Termina Field and moves every enemy in the packets of
   the first client. The second client must match the enemies and follow them.
   Both clients start next to the Deku Babas near the south of the field. The
@@ -71,12 +78,34 @@ python3 server/test/mmo_proxy_test.py --case day  # one case
 
 ## The clock
 
-The server owns the in-game clock of each room. The client with the lowest id
-in the room reports its clock in `NPC_UPDATE`. The server stores that value and
-sends it back to every client, including the reporter. A client takes the value
-when its own clock is more than 50 units away (about 0.8 seconds of game time).
-The client never changes the day from the server value. This keeps a client
-that is on another day from jumping across the day change.
+The server owns the in-game clock of each room. The first loaded client starts
+the clock at its local time. After that the server advances the clock itself at
+the game rate: 60 units per real second (3 units per logic frame at 20 frames a
+second). The server sends the clock to every client, including the source
+client. A client takes the value when its own clock is more than 50 units away
+(about 0.8 seconds of game time). The client never changes the day from the
+server value. This keeps a client that is on another day from jumping across
+the day change.
+
+Every client sends `TIME_STATE` once a second with its pause state. The clock
+stops only when all loaded clients in the room are paused, for example in the
+pause menu, a message or a cutscene. A clock with no loaded clients is also
+stopped. A client that is not paused keeps the room clock running.
+
+## Test aid
+
+`gMMOnline.DebugKillEnemies` is for the two-client test only. With value 1, the
+client kills the enemies within 2000 units of the local player, eight seconds
+after another player enters the scene. It uses the normal kill path, so the
+death goes to the server. The client resets the value to 0 after the kill.
+
+## Puppet effects
+
+The puppet draws the hookshot chain from its hand height to the remote tip.
+The chain is visual only: it has no collision and does no damage on the
+follower. A spin charge is not drawn as an extra effect. The spin motion
+itself is still visible, because the puppet copies the pose of the remote
+player.
 
 ## Limits
 

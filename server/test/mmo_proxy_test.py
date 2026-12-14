@@ -9,8 +9,10 @@ Case 1, stable match: the first NPC entry is sent twice with the same id and
 params, one with variant 0 at x+100 and one with variant 1 at x-300. The
 follower must move only variant 0 and count variant 1 as skipped.
 
-Case 2, server clock: the proxy makes client 1 report clock 0x2AAA. The server
-owns the clock and must send it to both clients. The follower must take it.
+Case 2, server clock: the server owns the clock and ticks it. In three phases
+the proxy reports clock 0x2AAA, pauses only client 1, then pauses both clients.
+The clock must run in the first two phases and stop in the last one. The
+follower must take the clock from the server.
 
 The script uses its own ports and stops only the processes it started. It
 returns exit code 0 when every case passes.
@@ -46,12 +48,17 @@ ENEMY_RE = re.compile(
     r"skippedFar (\d+) skippedVar (\d+)"
     r"(?: furthest id (-?\d+) v(-?\d+) at \((-?[\d.]+),(-?[\d.]+),(-?[\d.]+)\) "
     r"target \((-?[\d.]+),(-?[\d.]+),(-?[\d.]+)\))?"
-    r"(?: first id (-?\d+) v(-?\d+) at \((-?[\d.]+),(-?[\d.]+),(-?[\d.]+)\) "
+    r"(?: first id (-?\d+) v(-?\d+) hp (-?\d+) at \((-?[\d.]+),(-?[\d.]+),(-?[\d.]+)\) "
     r"target \((-?[\d.]+),(-?[\d.]+),(-?[\d.]+)\))?"
+)
+
+DEATH_RE = re.compile(
+    r"Enemy death: client (\d+) killed id (-?\d+) v(-?\d+) at \((-?[\d.]+),(-?[\d.]+),(-?[\d.]+)\)"
 )
 
 CLOCK = 0x2AAA
 CLOCK_TOLERANCE = 0x200
+CLOCK_PHASE_SECONDS = 15
 TWO_CLIENTS_ENTRANCE = 53760  # East Clock Town
 ENEMY_ENTRANCE = 21504  # Termina Field, spawn 0
 
@@ -86,17 +93,25 @@ class Proxy:
         self.rewrite = None
         self.observe = self._observe
         self.world_times = []
+        self.deaths = []
         self.notes = []
         self.socket = None
 
     def _observe(self, pkt):
-        """Records every clock packet that the server sends."""
+        """Records the clock and death packets that the server sends."""
+        if pkt.get("type") == "ENEMY_DEATH":
+            entry = (int(pkt.get("id", -1)), int(pkt.get("variant", -1)))
+            self.deaths.append(entry)
+            if len(self.deaths) == 1:
+                self.note("death id=%d v=%d" % entry)
+            return
+
         if pkt.get("type") != "WORLD_TIME":
             return
-        entry = (int(pkt.get("time", -1)), int(pkt.get("day", -1)))
+        entry = (time.time(), int(pkt.get("time", -1)), int(pkt.get("day", -1)))
         self.world_times.append(entry)
         if len(self.world_times) == 1:
-            self.note("server clock 0x%04X day %d" % entry)
+            self.note("server clock 0x%04X day %d" % entry[1:])
 
     def note(self, text):
         self.notes.append(text)
@@ -254,24 +269,39 @@ class EnemyRewriter:
 
 
 class ServerClockRewriter:
-    """Makes client 1 report the clock 0x2AAA to the server."""
+    """Reports clock 0x2AAA, then pauses one client, then both."""
 
     def __init__(self, proxy):
         self.proxy = proxy
-        self.reports = 0
+        self.start = None
+        self.phase = 0
 
     def __call__(self, pkt):
-        if pkt.get("type") != "NPC_UPDATE" or pkt.get("clientId") != 1:
+        if pkt.get("type") != "TIME_STATE":
             return pkt
 
-        pkt["time"] = CLOCK
-        self.reports += 1
-        if self.reports == 1:
-            self.proxy.note("report clock=0x%04X" % CLOCK)
+        now = time.time()
+        if self.start is None:
+            self.start = now
+            self.proxy.note("phase1 epoch=%.3f" % now)
+
+        phase = min(2, int((now - self.start) // CLOCK_PHASE_SECONDS))
+        if phase != self.phase:
+            self.phase = phase
+            self.proxy.note("phase%d epoch=%.3f" % (phase + 1, now))
+
+        if pkt.get("clientId") == 1:
+            pkt["time"] = CLOCK
+            pkt["day"] = 1
+            if phase >= 1:
+                pkt["paused"] = True
+        elif phase >= 2:
+            pkt["paused"] = True
+
         return pkt
 
 
-def prepare_home(repo, template, dest, name, port, entrance=53760, pos=(0.0, 0.0, 0.0)):
+def prepare_home(repo, template, dest, name, port, entrance=53760, pos=(0.0, 0.0, 0.0), extra_cvars=None):
     """Creates one SHIP_HOME for a test client."""
     os.makedirs(dest, exist_ok=True)
 
@@ -290,6 +320,7 @@ def prepare_home(repo, template, dest, name, port, entrance=53760, pos=(0.0, 0.0
             "ShowOtherPlayers": 1,
         }
     )
+    cvars["gMMOnline"].update(extra_cvars or {})
     cvars.setdefault("gSettings", {}).setdefault("Audio", {})["MasterVolume"] = 0.0
     config["WarpPoints"] = {
         "Test": {
@@ -332,13 +363,14 @@ def read_game_log(home):
     return "".join(parts)
 
 
-def run_case(args, repo, name, make_rewriter, beta_wait, server_port, proxy_port, entrance, pos=(0.0, 0.0, 0.0)):
+def run_case(args, repo, name, make_rewriter, beta_wait, server_port, proxy_port, entrance, pos=(0.0, 0.0, 0.0),
+             alpha_cvars=None):
     """Runs one case and returns (beta log text, proxy)."""
     print("\n== %s ==" % name, flush=True)
     home_root = tempfile.mkdtemp(prefix="mmo_test_")
     home_a = os.path.join(home_root, "alpha")
     home_b = os.path.join(home_root, "beta")
-    prepare_home(repo, args.template, home_a, "Alpha", proxy_port, entrance, pos)
+    prepare_home(repo, args.template, home_a, "Alpha", proxy_port, entrance, pos, alpha_cvars)
     prepare_home(repo, args.template, home_b, "Beta", proxy_port, entrance, pos)
 
     env = dict(os.environ)
@@ -346,7 +378,7 @@ def run_case(args, repo, name, make_rewriter, beta_wait, server_port, proxy_port
     env.setdefault("WAYLAND_DISPLAY", args.wayland_display)
 
     proxy = Proxy(proxy_port, server_port)
-    proxy.rewrite = make_rewriter(proxy)
+    proxy.rewrite = make_rewriter(proxy) if make_rewriter is not None else None
     processes = []
     logs = []
 
@@ -379,13 +411,17 @@ def run_case(args, repo, name, make_rewriter, beta_wait, server_port, proxy_port
 
         for process in processes:
             if process.poll() not in (None, 0):
-                print("  warning: a process exited with %s" % process.returncode, flush=True)
+                print(
+                    "  warning: %s exited with %s" % (os.path.basename(process.args[0]), process.returncode),
+                    flush=True,
+                )
 
         text = read_game_log(home_b)
         if args.keep:
-            shutil.copyfile(
-                os.path.join(home_root, "beta.log"), os.path.join(tempfile.gettempdir(), "mmo_beta.log")
-            )
+            for name in ("beta.log", "alpha.log", "server.log"):
+                source = os.path.join(home_root, name)
+                if os.path.exists(source):
+                    shutil.copyfile(source, os.path.join(tempfile.gettempdir(), "mmo_" + name))
             with open(os.path.join(tempfile.gettempdir(), "mmo_beta_game.log"), "w", encoding="utf-8") as handle:
                 handle.write(text)
     finally:
@@ -431,6 +467,29 @@ def run_clock(args, repo):
     )
 
 
+class DeathRewriter:
+    """Sets the health of client 1's enemies to 1, so the follower shows it."""
+
+    def __init__(self, proxy):
+        self.proxy = proxy
+        self.noted = False
+
+    def __call__(self, pkt):
+        if pkt.get("type") != "ENEMY_UPDATE" or pkt.get("clientId") != 1:
+            return pkt
+
+        changed = 0
+        for entry in pkt.get("enemies") or []:
+            if len(entry) >= 15:
+                entry[12] = 1
+                changed += 1
+
+        if changed and not self.noted:
+            self.noted = True
+            self.proxy.note("health set to 1 on %d enemies" % changed)
+        return pkt
+
+
 def run_enemy(args, repo):
     return run_case(
         args,
@@ -442,6 +501,23 @@ def run_enemy(args, repo):
         args.proxy_port + 20,
         args.entrance or ENEMY_ENTRANCE,
         args.pos or ENEMY_POS,
+    )
+
+
+def run_death(args, repo):
+    # The authority kills its enemies through the debug CVar. The follower must
+    # get the health and then the death through the server.
+    return run_case(
+        args,
+        repo,
+        "enemy death",
+        DeathRewriter,
+        args.death_wait,
+        args.server_port + 30,
+        args.proxy_port + 30,
+        args.entrance or ENEMY_ENTRANCE,
+        args.pos or ENEMY_POS,
+        {"DebugKillEnemies": 1},
     )
 
 
@@ -533,11 +609,50 @@ def parse_enemy_lines(text):
             entry["first"] = {
                 "id": int(match.group(18)),
                 "variant": int(match.group(19)),
-                "at_x": float(match.group(20)),
-                "target_x": float(match.group(23)),
+                "hp": int(match.group(20)),
+                "at_x": float(match.group(21)),
+                "target_x": float(match.group(24)),
             }
         lines.append(entry)
     return lines
+
+
+def parse_death_lines(text):
+    """Returns one dict per enemy death line of the follower log."""
+    lines = []
+    for line in text.splitlines():
+        match = DEATH_RE.search(line)
+        if match is None:
+            continue
+        lines.append(
+            {
+                "client": int(match.group(1)),
+                "id": int(match.group(2)),
+                "variant": int(match.group(3)),
+                "at_x": float(match.group(4)),
+            }
+        )
+    return lines
+
+
+def check_enemy_death(deaths, lines, enemy_lines, notes):
+    results = []
+    if not any(note.startswith("health set to 1") for note in notes):
+        return [(False, "the proxy did not change an enemy health")]
+
+    results.append((bool(deaths), "the server relayed %d enemy death packets" % len(deaths)))
+    results.append((any(item[0] == DEKUBABA_ID for item in deaths), "a Deku Baba death was relayed"))
+    results.append((bool(lines), "the follower killed %d enemies" % len(lines)))
+    results.append((any(item["id"] == DEKUBABA_ID for item in lines), "the follower's Deku Baba died"))
+
+    health = [entry["first"].get("hp") for entry in enemy_lines if entry.get("first", {}).get("id") == DEKUBABA_ID]
+    results.append(
+        (
+            any(value == 1 for value in health),
+            "the follower took health 1 from the authority (seen: %s)" % health[:6],
+        )
+    )
+    return results
 
 
 def check_enemy_sync(lines, notes):
@@ -587,24 +702,55 @@ def check_enemy_sync(lines, notes):
 
 
 def check_server_clock(lines, notes, world_times):
-    """Checks that the server owns the clock and every client takes it."""
+    """Checks the ticking clock and the pause rule on the server."""
     results = []
-    if not any(note.startswith("report clock=") for note in notes):
-        return [(False, "the proxy did not report a clock")]
+    starts = {}
+    for note in notes:
+        if note.startswith("phase"):
+            starts[note.split()[0]] = float(note.split("epoch=")[1])
 
-    results.append((bool(world_times), "the server sent %d WORLD_TIME packets" % len(world_times)))
+    if len(starts) < 3:
+        return [(False, "the proxy reached %d of 3 phases" % len(starts))]
+
+    order = ["phase1", "phase2", "phase3"]
+    bounds = [starts[name] for name in order] + [starts[order[-1]] + 1.0e9]
+
+    def values(index):
+        return [time_value for stamp, time_value, _ in world_times if bounds[index] <= stamp < bounds[index + 1]]
+
+    phase1 = values(0)
+    phase2 = values(1)
+    phase3 = values(2)
+
+    results.append((len(phase1) >= 5, "the server sent %d clock packets in phase 1" % len(phase1)))
     results.append(
         (
-            any(abs(time_value - CLOCK) <= CLOCK_TOLERANCE for time_value, _ in world_times),
-            "the server clock is 0x%04X" % CLOCK,
+            bool(phase1) and max(phase1) - min(phase1) > 100,
+            "the clock ticked with no client paused (%d units)" % ((max(phase1) - min(phase1)) if phase1 else 0),
         )
     )
-    results.append((len(lines) >= 5, "the follower logged %d NPC sync lines" % len(lines)))
-    near = [entry for entry in lines if abs(entry["clock"] - CLOCK) <= CLOCK_TOLERANCE]
     results.append(
         (
-            len(near) >= 3,
-            "the follower took the server clock (%d of %d lines near 0x%04X)" % (len(near), len(lines), CLOCK),
+            bool(phase2) and max(phase2) - min(phase2) > 100,
+            "the clock kept ticking with one client paused (%d units)"
+            % ((max(phase2) - min(phase2)) if phase2 else 0),
+        )
+    )
+    results.append(
+        (
+            bool(phase3) and max(phase3) - min(phase3) == 0,
+            "the clock stopped when all clients paused (%s)"
+            % ("%d to %d" % (min(phase3), max(phase3)) if phase3 else "no packet"),
+        )
+    )
+
+    last_server = world_times[-1][1] if world_times else 0
+    near = [entry for entry in lines if abs(entry["clock"] - last_server) <= CLOCK_TOLERANCE]
+    results.append(
+        (
+            bool(lines) and bool(near),
+            "the follower took the server clock (last server 0x%04X, %d of %d lines near it)"
+            % (last_server, len(near), len(lines)),
         )
     )
     return results
@@ -629,8 +775,9 @@ def main():
     parser.add_argument("--proxy-port", type=int, default=21072)
     parser.add_argument("--start-delay", type=int, default=14, help="seconds before the second client starts")
     parser.add_argument("--stable-wait", type=int, default=70, help="seconds to watch the stable match")
-    parser.add_argument("--clock-wait", type=int, default=55, help="seconds to watch the server clock")
+    parser.add_argument("--clock-wait", type=int, default=55, help="seconds to watch the server clock (3 phases of 15 s)")
     parser.add_argument("--enemy-wait", type=int, default=75, help="seconds to watch the enemy sync")
+    parser.add_argument("--death-wait", type=int, default=55, help="seconds to watch the enemy death")
     parser.add_argument("--entrance", type=int, default=None, help="entrance id for the enemy case (default: Termina Field)")
     parser.add_argument(
         "--pos",
@@ -641,7 +788,7 @@ def main():
     parser.add_argument("--keep", action="store_true", help="copy the client logs to the temp folder")
     parser.add_argument("--display", default=os.environ.get("DISPLAY", ":0"))
     parser.add_argument("--wayland-display", default=os.environ.get("WAYLAND_DISPLAY", "wayland-0"))
-    parser.add_argument("--case", choices=("all", "stable", "clock", "enemy"), default="all")
+    parser.add_argument("--case", choices=("all", "stable", "clock", "enemy", "death"), default="all")
     args = parser.parse_args()
 
     args.repo = os.path.abspath(args.repo)
@@ -673,6 +820,12 @@ def main():
             if ok is None:
                 print("  SKIP %s" % message)
                 continue
+            print("  %s %s" % ("PASS" if ok else "FAIL", message))
+            passed = passed and ok
+
+    if args.case in ("all", "death"):
+        text, proxy = run_death(args, args.repo)
+        for ok, message in check_enemy_death(proxy.deaths, parse_death_lines(text), parse_enemy_lines(text), proxy.notes):
             print("  %s %s" % ("PASS" if ok else "FAIL", message))
             passed = passed and ok
 

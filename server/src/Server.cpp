@@ -12,6 +12,28 @@ constexpr int POLL_TIMEOUT_US = 20000;
 constexpr int RECV_CHUNK = 8192;
 constexpr uint32_t MAX_FRAME = 4 * 1024 * 1024;
 
+// Game time units per real second. The game moves the clock by 3 units per
+// logic frame, and it runs 20 logic frames a second.
+constexpr uint64_t GAME_TIME_UNITS_PER_SECOND = 60;
+
+// Accepts a bool or a number for a flag. A wrong type must not abort the
+// server.
+bool JsonFlag(const nlohmann::json& value, bool fallback) {
+    if (value.is_boolean()) {
+        return value.get<bool>();
+    }
+    if (value.is_number()) {
+        return value.get<int>() != 0;
+    }
+    return fallback;
+}
+
+uint64_t SteadyMs() {
+    return (uint64_t)std::chrono::duration_cast<std::chrono::milliseconds>(
+               std::chrono::steady_clock::now().time_since_epoch())
+        .count();
+}
+
 void AppendLength(std::string& out, uint32_t length) {
     out.push_back((char)(length & 0xFF));
     out.push_back((char)((length >> 8) & 0xFF));
@@ -61,6 +83,7 @@ int Server::Run() {
         AcceptClients();
         PollClients();
         ReapClients();
+        TickClocks();
 
         std::this_thread::sleep_for(std::chrono::milliseconds(1));
     }
@@ -327,23 +350,47 @@ void Server::HandlePacket(Client& client, nlohmann::json& payload) {
         nlohmann::json out = payload;
         out["clientId"] = client.id;
         BroadcastToRoom(client.room, out, client.id);
+        return;
+    }
 
-        // The server owns the clock. The lowest id reports it, and every
-        // client, including the reporter, follows the value from the server.
-        if (payload.contains("time") && payload["time"].is_number() && payload.contains("day") &&
-            payload["day"].is_number() && client.id == LowestClientIdInRoom(client.room)) {
-            RoomClock& clock = m_roomClocks[client.room];
-            clock.valid = true;
-            clock.time = (uint16_t)payload["time"].get<int>();
-            clock.day = (uint8_t)payload["day"].get<int>();
-            clock.sourceId = client.id;
-            BroadcastWorldTime(client.room);
+    if (type == "TIME_STATE") {
+        // Pause state and the day of the room clock. The clock itself is
+        // advanced on the server.
+        client.paused = payload.contains("paused") ? JsonFlag(payload["paused"], true) : true;
+        client.state["paused"] = client.paused;
+        if (payload.contains("isSaveLoaded")) {
+            client.state["isSaveLoaded"] = JsonFlag(payload["isSaveLoaded"], false);
+        }
+
+        bool loaded = client.state.contains("isSaveLoaded") ? JsonFlag(client.state["isSaveLoaded"], false) : false;
+        RoomClock& clock = m_roomClocks[client.room];
+
+        if (!clock.valid) {
+            // The first loaded client starts the clock at its local time.
+            if (loaded && payload.contains("time") && payload.contains("day")) {
+                clock.valid = true;
+                clock.time = (uint16_t)payload["time"].get<int>();
+                clock.day = (uint8_t)payload["day"].get<int>();
+                clock.sourceId = client.id;
+                clock.lastTickMs = SteadyMs();
+                clock.unitRemainder = 0;
+                BroadcastWorldTime(client.room);
+            }
+            return;
+        }
+
+        // Only the lowest client id sets the day, so all clients agree.
+        if (client.id == LowestClientIdInRoom(client.room)) {
+            if (payload.contains("day") && payload["day"].is_number()) {
+                clock.day = (uint8_t)payload["day"].get<int>();
+                clock.sourceId = client.id;
+            }
         }
         return;
     }
 
-    if (type == "ENEMY_UPDATE") {
-        // Actor positions only matter to the other players in the room.
+    if (type == "ENEMY_UPDATE" || type == "ENEMY_DEATH") {
+        // Enemy data only matters to the other players in the room.
         nlohmann::json out = payload;
         out["clientId"] = client.id;
         BroadcastToRoom(client.room, out, client.id);
@@ -445,6 +492,67 @@ uint32_t Server::LowestClientIdInRoom(const std::string& room) const {
     }
 
     return lowest;
+}
+
+void Server::TickClocks() {
+    uint64_t now = SteadyMs();
+
+    for (auto& [room, clock] : m_roomClocks) {
+        if (!clock.valid) {
+            continue;
+        }
+
+        if (clock.lastTickMs == 0) {
+            clock.lastTickMs = now;
+            continue;
+        }
+
+        uint64_t elapsed = now - clock.lastTickMs;
+        clock.lastTickMs = now;
+
+        if (RoomAllPaused(room)) {
+            if (!clock.paused) {
+                clock.paused = true;
+                // Send the frozen value once, so every client stops together.
+                BroadcastWorldTime(room);
+            }
+            continue;
+        }
+
+        clock.paused = false;
+        clock.unitRemainder += elapsed * GAME_TIME_UNITS_PER_SECOND;
+        uint32_t advance = (uint32_t)(clock.unitRemainder / 1000);
+        clock.unitRemainder %= 1000;
+        clock.time = (uint16_t)(clock.time + advance);
+
+        if (now - clock.lastSendMs >= 250) {
+            clock.lastSendMs = now;
+            BroadcastWorldTime(room);
+        }
+    }
+}
+
+bool Server::RoomAllPaused(const std::string& room) const {
+    bool anyLoaded = false;
+
+    for (auto& [id, client] : m_clients) {
+        if (!client->Connected() || !client->handshaken || client->room != room) {
+            continue;
+        }
+
+        auto loadedIt = client->state.find("isSaveLoaded");
+        if (loadedIt == client->state.end() || !JsonFlag(*loadedIt, false)) {
+            continue;
+        }
+
+        anyLoaded = true;
+        if (!client->paused) {
+            return false;
+        }
+    }
+
+    // All loaded clients are paused, or no client has a save loaded.
+    return true;
 }
 
 void Server::SendWorldTime(Client& client) {
