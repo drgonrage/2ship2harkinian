@@ -66,7 +66,6 @@ struct MMOnlineClientState {
     u8 currentMask = 0;
     u8 sword = 0;
     u8 shield = 0;
-    u8 movementFlags = 0;
     Vec3s prevTransl{};
 
     // Tip of the remote hookshot while it is out. Not used when inactive.
@@ -204,8 +203,9 @@ class MMOnline : public Network {
     void ProcessIncoming();
     bool HasOtherPlayerInScene() const;
     std::string CurrentRoomSceneSignature() const;
-    // Lowest client id that is in this scene. Its NPC positions win.
-    uint32_t NpcAuthorityClientId() const;
+    // Lowest client id that is in this scene. Its NPCs, enemies and clock
+    // win.
+    uint32_t AuthorityClientId() const;
 
     std::mutex m_incomingMutex;
     std::queue<nlohmann::json> m_incoming;

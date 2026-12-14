@@ -49,8 +49,8 @@ game clients. The proxy changes the NPC packets of the first client, so the
 script can check how the second client reacts.
 
 ```sh
-python3 server/test/mmo_proxy_test.py             # both cases
-python3 server/test/mmo_proxy_test.py --case day  # one case
+python3 server/test/mmo_proxy_test.py                # every case
+python3 server/test/mmo_proxy_test.py --case clock   # one case
 ```
 
 - `stable match` sends two NPC entries with the same id and params. The second

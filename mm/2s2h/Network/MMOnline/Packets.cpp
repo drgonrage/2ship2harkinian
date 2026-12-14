@@ -164,7 +164,7 @@ std::vector<ActorGroupEntry> CollectActorGroup(PlayState* play, u8 category, s16
 // Drops cache entries whose actor pointer is no longer in the game's enemy
 // list. After a scene reload the freed memory can be used by a new actor, and
 // a stale pointer would then pick the wrong variant.
-void PruneEnemyHome(PlayState* play, const std::vector<ActorGroupEntry>& all) {
+void PruneEnemyHome(const std::vector<ActorGroupEntry>& all) {
     for (auto it = sEnemyHome.begin(); it != sEnemyHome.end();) {
         bool found = false;
         for (const ActorGroupEntry& entry : all) {
@@ -208,7 +208,7 @@ nlohmann::json BuildActorListJson(PlayState* play, u8 category, const Vec3f& ori
     // after home.pos has moved. NPCs need no such cache.
     std::map<Actor*, EnemyHome>* home = nullptr;
     if (category == ACTORCAT_ENEMY) {
-        PruneEnemyHome(play, all);
+        PruneEnemyHome(all);
         for (const ActorGroupEntry& entry : all) {
             auto it = sEnemyHome.find(entry.actor);
             if (it == sEnemyHome.end() || it->second.id != entry.id || it->second.params != entry.params) {
@@ -347,7 +347,6 @@ void MMOnline::SendPacket_PlayerUpdate() {
     payload["mask"] = (int)player->currentMask;
     payload["sword"] = (int)GET_CUR_EQUIP_VALUE(EQUIP_TYPE_SWORD);
     payload["shield"] = (int)player->currentShield;
-    payload["movementFlags"] = (int)player->skelAnime.movementFlags;
     payload["prevTransl"] = Vec3sToJson(player->skelAnime.prevTransl);
 
     // The hookshot tip draws the chain on the puppets of the other clients.
@@ -580,7 +579,6 @@ void MMOnline::HandlePacket_PlayerUpdate(nlohmann::json& payload) {
     client.currentMask = (u8)payload.value("mask", 0);
     client.sword = (u8)payload.value("sword", (int)client.sword);
     client.shield = (u8)payload.value("shield", (int)client.shield);
-    client.movementFlags = (u8)payload.value("movementFlags", 0);
     if (payload.contains("hook") && payload["hook"].is_array()) {
         client.hookTip = JsonToVec3f(payload["hook"], client.hookTip);
         client.hookActive = true;
@@ -658,7 +656,7 @@ void MMOnline::HandlePacket_NpcUpdate(nlohmann::json& payload) {
     }
 }
 
-uint32_t MMOnline::NpcAuthorityClientId() const {
+uint32_t MMOnline::AuthorityClientId() const {
     if (gPlayState == nullptr || ownClientId == 0) {
         // Without our own id we cannot tell if we are the authority, so never
         // follow anybody.
@@ -702,7 +700,7 @@ void MMOnline::ApplyRemoteNpcs() {
         return;
     }
 
-    uint32_t authority = NpcAuthorityClientId();
+    uint32_t authority = AuthorityClientId();
 
     if (authority != sNpcSync.lastAuthority) {
         sNpcSync.lastAuthority = authority;
@@ -806,7 +804,7 @@ void MMOnline::ApplyRemoteNpcs() {
         best->world.pos.y += dy * t;
         best->world.pos.z += dz * t;
 
-                if (t > 0.0f) {
+        if (t > 0.0f) {
             moved++;
         }
 
@@ -854,10 +852,10 @@ void MMOnline::HandlePacket_EnemyUpdate(nlohmann::json& payload) {
     }
 
     // Drop the list when the sender is not in this scene any more. The saved
-    // home positions belong to the old scene, so they go too.
+    // home positions are pruned against the local actors every frame, so they
+    // need no reset here.
     if (payload.value("sceneNum", -1) != (int)gPlayState->sceneId) {
         remoteEnemies.erase(clientId);
-        ResetEnemySyncState();
         return;
     }
 
@@ -908,7 +906,7 @@ void MMOnline::ApplyRemoteEnemies() {
         return;
     }
 
-    uint32_t authority = NpcAuthorityClientId();
+    uint32_t authority = AuthorityClientId();
     if (authority == 0 || ownClientId == 0 || authority >= ownClientId) {
         return;
     }
@@ -959,7 +957,7 @@ void MMOnline::ApplyRemoteEnemies() {
             entry.params = actor->params;
             allEnemies.push_back(entry);
         }
-        PruneEnemyHome(gPlayState, allEnemies);
+        PruneEnemyHome(allEnemies);
     }
 
     for (const MMOnlineEnemyState& enemy : list->second) {
@@ -1088,7 +1086,7 @@ void MMOnline::SendPacket_EnemyDeath(Actor* actor) {
 
     // Only the authority owns the enemy state. A follower that kills its own
     // copy because of a death packet must not send the death back.
-    if (ownClientId == 0 || NpcAuthorityClientId() != ownClientId) {
+    if (ownClientId == 0 || AuthorityClientId() != ownClientId) {
         return;
     }
 

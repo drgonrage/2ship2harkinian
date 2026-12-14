@@ -229,7 +229,13 @@ void Server::ProcessFrames(Client& client) {
             continue;
         }
 
-        HandlePacket(client, payload);
+        // A malformed packet must not stop the server.
+        try {
+            HandlePacket(client, payload);
+        } catch (const std::exception& e) {
+            printf("MMOnlineServer: bad packet: %s\n", e.what());
+            fflush(stdout);
+        }
 
         if (!client.Connected()) {
             return;
@@ -357,7 +363,6 @@ void Server::HandlePacket(Client& client, nlohmann::json& payload) {
         // Pause state and the day of the room clock. The clock itself is
         // advanced on the server.
         client.paused = payload.contains("paused") ? JsonFlag(payload["paused"], true) : true;
-        client.state["paused"] = client.paused;
         if (payload.contains("isSaveLoaded")) {
             client.state["isSaveLoaded"] = JsonFlag(payload["isSaveLoaded"], false);
         }
