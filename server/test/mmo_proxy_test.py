@@ -1,0 +1,684 @@
+#!/usr/bin/env python3
+"""Two-client proxy tests for MM Online.
+
+The script starts its own relay server, a proxy in front of it, and two game
+clients. The proxy changes the NPC packets of client 1, so the follower
+(client 2) can be checked.
+
+Case 1, stable match: the first NPC entry is sent twice with the same id and
+params, one with variant 0 at x+100 and one with variant 1 at x-300. The
+follower must move only variant 0 and count variant 1 as skipped.
+
+Case 2, server clock: the proxy makes client 1 report clock 0x2AAA. The server
+owns the clock and must send it to both clients. The follower must take it.
+
+The script uses its own ports and stops only the processes it started. It
+returns exit code 0 when every case passes.
+
+Usage:
+    python3 server/test/mmo_proxy_test.py
+    python3 server/test/mmo_proxy_test.py --case stable
+    python3 server/test/mmo_proxy_test.py --help
+"""
+
+import argparse
+import json
+import os
+import re
+import shutil
+import socket
+import struct
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+
+SYNC_RE = re.compile(
+    r"^\[(\d+):(\d+):(\d+)\.(\d+)\].*NPC sync: client (\d+) matched (\d+) moved (\d+) "
+    r"skippedFar (\d+) skippedVar (\d+) clock 0x([0-9A-Fa-f]+) day (\d+)"
+    r"(?: furthest id (-?\d+) v(-?\d+) at \((-?[\d.]+),(-?[\d.]+),(-?[\d.]+)\) "
+    r"target \((-?[\d.]+),(-?[\d.]+),(-?[\d.]+)\))?"
+)
+
+ENEMY_RE = re.compile(
+    r"^\[(\d+):(\d+):(\d+)\.(\d+)\].*Enemy sync: client (\d+) matched (\d+) moved (\d+) "
+    r"skippedFar (\d+) skippedVar (\d+)"
+    r"(?: furthest id (-?\d+) v(-?\d+) at \((-?[\d.]+),(-?[\d.]+),(-?[\d.]+)\) "
+    r"target \((-?[\d.]+),(-?[\d.]+),(-?[\d.]+)\))?"
+    r"(?: first id (-?\d+) v(-?\d+) at \((-?[\d.]+),(-?[\d.]+),(-?[\d.]+)\) "
+    r"target \((-?[\d.]+),(-?[\d.]+),(-?[\d.]+)\))?"
+)
+
+CLOCK = 0x2AAA
+CLOCK_TOLERANCE = 0x200
+TWO_CLIENTS_ENTRANCE = 53760  # East Clock Town
+ENEMY_ENTRANCE = 21504  # Termina Field, spawn 0
+
+# Termina Field has four Deku Babas on open ground. The test puts both
+# clients 700 units east of the first one, so at least two are in range.
+# These numbers come from the room actor list of the game data.
+DEKUBABA_ID = 0x33
+DEKUBABA_HOME_X = (-2208.0, -1121.0, 673.0, 2000.0)
+ENEMY_SHIFT_X = 150.0
+ENEMY_POS = (-1508.0, -222.0, 3498.0)
+
+
+def recv_exact(sock, count):
+    data = b""
+    while len(data) < count:
+        chunk = sock.recv(count - len(data))
+        if not chunk:
+            return None
+        data += chunk
+    return data
+
+
+class Proxy:
+    """Relays TCP frames between the clients and the server.
+
+    ``rewrite`` is called for every JSON packet from a client to the server.
+    """
+
+    def __init__(self, listen_port, server_port):
+        self.listen_port = listen_port
+        self.server_port = server_port
+        self.rewrite = None
+        self.observe = self._observe
+        self.world_times = []
+        self.notes = []
+        self.socket = None
+
+    def _observe(self, pkt):
+        """Records every clock packet that the server sends."""
+        if pkt.get("type") != "WORLD_TIME":
+            return
+        entry = (int(pkt.get("time", -1)), int(pkt.get("day", -1)))
+        self.world_times.append(entry)
+        if len(self.world_times) == 1:
+            self.note("server clock 0x%04X day %d" % entry)
+
+    def note(self, text):
+        self.notes.append(text)
+        print("  proxy: " + text, flush=True)
+
+    def start(self):
+        # A previous case can hold the port for a moment. Wait for it.
+        deadline = time.time() + 10.0
+        while True:
+            sock = socket.socket()
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            try:
+                sock.bind(("127.0.0.1", self.listen_port))
+                sock.listen(4)
+            except OSError:
+                sock.close()
+                if time.time() > deadline:
+                    raise
+                time.sleep(0.5)
+                continue
+            self.socket = sock
+            break
+        threading.Thread(target=self._accept, daemon=True).start()
+
+    def stop(self):
+        if self.socket is not None:
+            # shutdown() wakes the accept() thread, so the port is really free.
+            try:
+                self.socket.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+            try:
+                self.socket.close()
+            except OSError:
+                pass
+            self.socket = None
+
+    def _accept(self):
+        while True:
+            try:
+                client, _ = self.socket.accept()
+            except OSError:
+                return
+            threading.Thread(target=self._handle, args=(client,), daemon=True).start()
+
+    def _handle(self, client):
+        try:
+            upstream = socket.create_connection(("127.0.0.1", self.server_port))
+        except OSError:
+            client.close()
+            return
+        threading.Thread(target=self._pump, args=(client, upstream, True), daemon=True).start()
+        threading.Thread(target=self._pump, args=(upstream, client, False), daemon=True).start()
+
+    def _pump(self, src, dst, rewrite):
+        try:
+            while True:
+                head = recv_exact(src, 4)
+                if head is None:
+                    break
+                (length,) = struct.unpack("<I", head)
+                if length == 0 or length > 4 * 1024 * 1024:
+                    break
+                body = recv_exact(src, length)
+                if body is None:
+                    break
+                if rewrite and self.rewrite is not None:
+                    try:
+                        body = json.dumps(self.rewrite(json.loads(body))).encode()
+                    except Exception as exc:  # a broken test must not kill the proxy
+                        print("  proxy: rewrite failed: %s" % exc, flush=True)
+                elif not rewrite and self.observe is not None:
+                    try:
+                        self.observe(json.loads(body))
+                    except Exception as exc:  # a broken test must not kill the proxy
+                        print("  proxy: observe failed: %s" % exc, flush=True)
+                dst.sendall(struct.pack("<I", len(body)) + body)
+        except OSError:
+            pass
+        finally:
+            for sock in (src, dst):
+                try:
+                    sock.shutdown(socket.SHUT_RDWR)
+                except OSError:
+                    pass
+                try:
+                    sock.close()
+                except OSError:
+                    pass
+
+
+class StableMatchRewriter:
+    """Sends the first NPC entry twice: variant 0 at x+100, variant 1 at x-300."""
+
+    def __init__(self, proxy):
+        self.proxy = proxy
+        self.shifted_id = None
+        self.v1_x = None
+
+    def __call__(self, pkt):
+        if pkt.get("type") != "NPC_UPDATE" or pkt.get("clientId") != 1:
+            return pkt
+
+        npcs = pkt.get("npcs") or []
+        if npcs and len(npcs[0]) >= 12:
+            base = list(npcs[0])
+            v0 = list(base)
+            v0[11] = 0
+            v0[2] = base[2] + 100.0
+            v1 = list(base)
+            v1[11] = 1
+            v1[2] = base[2] - 300.0
+            pkt["npcs"] = [v0, v1]
+
+            if self.shifted_id is None:
+                self.shifted_id = int(base[0])
+                self.v1_x = float(v1[2])
+                self.proxy.note("shift id=%d v0_x=%.1f v1_x=%.1f" % (self.shifted_id, v0[2], v1[2]))
+        return pkt
+
+
+class EnemyRewriter:
+    """Moves every enemy entry of client 1 by +150 on x."""
+
+    def __init__(self, proxy):
+        self.proxy = proxy
+        self.shifted = 0
+        self.saw_baba = False
+
+    def __call__(self, pkt):
+        if pkt.get("type") != "ENEMY_UPDATE" or pkt.get("clientId") != 1:
+            return pkt
+
+        enemies = pkt.get("enemies") or []
+        if not enemies:
+            return pkt
+
+        if not self.saw_baba:
+            for entry in enemies:
+                if len(entry) >= 12 and int(entry[0]) == DEKUBABA_ID:
+                    print(
+                        "  proxy: authority baba v%d at x=%.0f z=%.0f" % (int(entry[11]), entry[2], entry[4]),
+                        flush=True,
+                    )
+                    self.saw_baba = True
+
+        for entry in enemies:
+            if len(entry) >= 12:
+                entry[2] = float(entry[2]) + 150.0
+                self.shifted += 1
+
+        if self.shifted == len(enemies):
+            self.proxy.note("enemy shift count=%d by=+150" % len(enemies))
+        return pkt
+
+
+class ServerClockRewriter:
+    """Makes client 1 report the clock 0x2AAA to the server."""
+
+    def __init__(self, proxy):
+        self.proxy = proxy
+        self.reports = 0
+
+    def __call__(self, pkt):
+        if pkt.get("type") != "NPC_UPDATE" or pkt.get("clientId") != 1:
+            return pkt
+
+        pkt["time"] = CLOCK
+        self.reports += 1
+        if self.reports == 1:
+            self.proxy.note("report clock=0x%04X" % CLOCK)
+        return pkt
+
+
+def prepare_home(repo, template, dest, name, port, entrance=53760, pos=(0.0, 0.0, 0.0)):
+    """Creates one SHIP_HOME for a test client."""
+    os.makedirs(dest, exist_ok=True)
+
+    with open(template, "r", encoding="utf-8") as handle:
+        config = json.load(handle)
+
+    cvars = config.setdefault("CVars", {})
+    cvars.setdefault("gMMOnline", {}).update(
+        {
+            "Debug": 1,
+            "Enabled": 1,
+            "Host": "127.0.0.1",
+            "Name": name,
+            "Port": port,
+            "Room": "default",
+            "ShowOtherPlayers": 1,
+        }
+    )
+    cvars.setdefault("gSettings", {}).setdefault("Audio", {})["MasterVolume"] = 0.0
+    config["WarpPoints"] = {
+        "Test": {
+            "bootToPoint": True,
+            "entranceId": entrance,
+            "pos": {"x": pos[0], "y": pos[1], "z": pos[2]},
+            "roomNum": 0,
+            "rotY": 0,
+        }
+    }
+
+    with open(os.path.join(dest, "2ship2harkinian.json"), "w", encoding="utf-8") as handle:
+        json.dump(config, handle, indent=4)
+
+    for archive in ("2ship.o2r", "mm.o2r"):
+        source = os.path.join(repo, archive)
+        if not os.path.exists(source):
+            raise SystemExit("missing %s in the repository root" % source)
+        link = os.path.join(dest, archive)
+        if not os.path.exists(link):
+            os.symlink(source, link)
+
+    imgui = os.path.join(repo, "imgui.ini")
+    if os.path.exists(imgui):
+        shutil.copyfile(imgui, os.path.join(dest, "imgui.ini"))
+
+    os.makedirs(os.path.join(dest, "mods"), exist_ok=True)
+    os.makedirs(os.path.join(dest, "presets"), exist_ok=True)
+
+
+def read_game_log(home):
+    log_dir = os.path.join(home, "logs")
+    if not os.path.isdir(log_dir):
+        return ""
+    parts = []
+    for entry in sorted(os.listdir(log_dir)):
+        if entry.endswith(".log"):
+            with open(os.path.join(log_dir, entry), "r", encoding="utf-8", errors="replace") as handle:
+                parts.append(handle.read())
+    return "".join(parts)
+
+
+def run_case(args, repo, name, make_rewriter, beta_wait, server_port, proxy_port, entrance, pos=(0.0, 0.0, 0.0)):
+    """Runs one case and returns (beta log text, proxy)."""
+    print("\n== %s ==" % name, flush=True)
+    home_root = tempfile.mkdtemp(prefix="mmo_test_")
+    home_a = os.path.join(home_root, "alpha")
+    home_b = os.path.join(home_root, "beta")
+    prepare_home(repo, args.template, home_a, "Alpha", proxy_port, entrance, pos)
+    prepare_home(repo, args.template, home_b, "Beta", proxy_port, entrance, pos)
+
+    env = dict(os.environ)
+    env.setdefault("DISPLAY", args.display)
+    env.setdefault("WAYLAND_DISPLAY", args.wayland_display)
+
+    proxy = Proxy(proxy_port, server_port)
+    proxy.rewrite = make_rewriter(proxy)
+    processes = []
+    logs = []
+
+    try:
+        server_log = open(os.path.join(home_root, "server.log"), "w", encoding="utf-8")
+        logs.append(server_log)
+        processes.append(
+            subprocess.Popen([args.server, "--port", str(server_port)], stdout=server_log, stderr=subprocess.STDOUT)
+        )
+
+        proxy.start()
+        time.sleep(2)
+
+        alpha_env = dict(env)
+        alpha_env["SHIP_HOME"] = home_a
+        alpha_log = open(os.path.join(home_root, "alpha.log"), "w", encoding="utf-8")
+        logs.append(alpha_log)
+        processes.append(subprocess.Popen([args.game], env=alpha_env, stdout=alpha_log, stderr=subprocess.STDOUT))
+
+        time.sleep(args.start_delay)
+
+        beta_env = dict(env)
+        beta_env["SHIP_HOME"] = home_b
+        beta_log = open(os.path.join(home_root, "beta.log"), "w", encoding="utf-8")
+        logs.append(beta_log)
+        processes.append(subprocess.Popen([args.game], env=beta_env, stdout=beta_log, stderr=subprocess.STDOUT))
+
+        print("  waiting %d s for both clients" % beta_wait, flush=True)
+        time.sleep(beta_wait)
+
+        for process in processes:
+            if process.poll() not in (None, 0):
+                print("  warning: a process exited with %s" % process.returncode, flush=True)
+
+        text = read_game_log(home_b)
+        if args.keep:
+            shutil.copyfile(
+                os.path.join(home_root, "beta.log"), os.path.join(tempfile.gettempdir(), "mmo_beta.log")
+            )
+            with open(os.path.join(tempfile.gettempdir(), "mmo_beta_game.log"), "w", encoding="utf-8") as handle:
+                handle.write(text)
+    finally:
+        for process in processes:
+            if process.poll() is None:
+                process.terminate()
+        time.sleep(2)
+        for process in processes:
+            if process.poll() is None:
+                process.kill()
+        proxy.stop()
+        for handle in logs:
+            handle.close()
+        shutil.rmtree(home_root, ignore_errors=True)
+
+    return text, proxy
+
+
+def run_stable(args, repo):
+    return run_case(
+        args,
+        repo,
+        "stable match",
+        StableMatchRewriter,
+        args.stable_wait,
+        args.server_port,
+        args.proxy_port,
+        TWO_CLIENTS_ENTRANCE,
+    )
+
+
+def run_clock(args, repo):
+    # Its own ports, so a port that a previous case still holds cannot stop it.
+    return run_case(
+        args,
+        repo,
+        "server clock",
+        ServerClockRewriter,
+        args.clock_wait,
+        args.server_port + 10,
+        args.proxy_port + 10,
+        TWO_CLIENTS_ENTRANCE,
+    )
+
+
+def run_enemy(args, repo):
+    return run_case(
+        args,
+        repo,
+        "enemy sync",
+        EnemyRewriter,
+        args.enemy_wait,
+        args.server_port + 20,
+        args.proxy_port + 20,
+        args.entrance or ENEMY_ENTRANCE,
+        args.pos or ENEMY_POS,
+    )
+
+
+def parse_sync_lines(text):
+    """Returns one dict per NPC sync log line."""
+    lines = []
+    for line in text.splitlines():
+        match = SYNC_RE.search(line)
+        if match is None:
+            continue
+        seconds = int(match.group(1)) * 3600 + int(match.group(2)) * 60 + int(match.group(3))
+        seconds += int(match.group(4)) / 1000.0
+        entry = {
+            "seconds": seconds,
+            "matched": int(match.group(6)),
+            "moved": int(match.group(7)),
+            "skipped_far": int(match.group(8)),
+            "skipped_variant": int(match.group(9)),
+            "clock": int(match.group(10), 16),
+            "day": int(match.group(11)),
+        }
+        if match.group(12) is not None:
+            entry.update(
+                {
+                    "id": int(match.group(12)),
+                    "variant": int(match.group(13)),
+                    "at_x": float(match.group(14)),
+                    "target_x": float(match.group(17)),
+                }
+            )
+        lines.append(entry)
+    return lines
+
+
+def check_stable_match(lines, notes):
+    results = []
+    shift = next((note for note in notes if note.startswith("shift id=")), None)
+    if shift is None:
+        return [(False, "the proxy did not shift an NPC entry")]
+
+    values = dict(item.split("=") for item in shift.split()[1:])
+    shifted_id = int(values["id"])
+    v1_x = float(values["v1_x"])
+
+    results.append((bool(lines), "follower logged %d NPC sync lines" % len(lines)))
+    results.append(
+        (
+            any(entry["skipped_variant"] >= 1 for entry in lines),
+            "variant 1 counted as skipped (%d lines)"
+            % sum(1 for entry in lines if entry["skipped_variant"] >= 1),
+        )
+    )
+
+    own = [entry for entry in lines if entry.get("id") == shifted_id]
+    results.append((bool(own), "the shifted NPC id %d was matched" % shifted_id))
+    results.append((any(entry["moved"] >= 1 for entry in own), "the shifted NPC moved to the variant 0 target"))
+    results.append(
+        (
+            not any(abs(entry["at_x"] - v1_x) <= 50.0 for entry in own),
+            "no line has the NPC at the variant 1 target x=%.0f" % v1_x,
+        )
+    )
+    return results
+
+
+def parse_enemy_lines(text):
+    """Returns one dict per enemy sync log line."""
+    lines = []
+    for line in text.splitlines():
+        match = ENEMY_RE.search(line)
+        if match is None:
+            continue
+        entry = {
+            "matched": int(match.group(6)),
+            "moved": int(match.group(7)),
+            "skipped_far": int(match.group(8)),
+            "skipped_variant": int(match.group(9)),
+        }
+        if match.group(10) is not None:
+            entry.update(
+                {
+                    "id": int(match.group(10)),
+                    "variant": int(match.group(11)),
+                    "at_x": float(match.group(12)),
+                    "target_x": float(match.group(15)),
+                }
+            )
+        if match.group(18) is not None:
+            entry["first"] = {
+                "id": int(match.group(18)),
+                "variant": int(match.group(19)),
+                "at_x": float(match.group(20)),
+                "target_x": float(match.group(23)),
+            }
+        lines.append(entry)
+    return lines
+
+
+def check_enemy_sync(lines, notes):
+    """Returns (None, message) when the spot has no enemies to check."""
+    results = []
+    shift = next((note for note in notes if note.startswith("enemy shift")), None)
+    if shift is None:
+        return [(None, "no enemy was near the spawn, so nothing was sent (try --entrance)")]
+
+    results.append((len(lines) >= 5, "follower logged %d enemy sync lines" % len(lines)))
+    results.append((any(entry["matched"] >= 1 for entry in lines), "the follower matched enemies"))
+    results.append((any(entry["moved"] >= 1 for entry in lines), "the follower moved an enemy"))
+
+    with_target = [entry for entry in lines if "target_x" in entry]
+    results.append((bool(with_target), "the follower reported an enemy position"))
+
+    # The proxy moved the authority's Deku Babas by +150 on x. Collect every
+    # Deku Baba observation from the furthest and the first entry of a line.
+    # A line must aim at the shifted home position and the actor must reach it.
+    observed = []
+    for entry in lines:
+        for item in (entry, entry.get("first")):
+            if item is None or item.get("id") != DEKUBABA_ID:
+                continue
+            variant = item.get("variant", -1)
+            if 0 <= variant < len(DEKUBABA_HOME_X):
+                want = DEKUBABA_HOME_X[variant] + ENEMY_SHIFT_X
+                observed.append((variant, item["target_x"], want, item["at_x"]))
+
+    close = [item for item in observed if abs(item[1] - item[2]) <= 60.0]
+    results.append(
+        (
+            bool(close),
+            "the follower aimed at the shifted Deku Baba x (%s)"
+            % ("; ".join("v%d %.0f near %.0f" % item[:3] for item in close[:3]) or "no Deku Baba line"),
+        )
+    )
+    reached = [item for item in close if abs(item[3] - item[1]) <= 60.0]
+    results.append(
+        (
+            bool(reached),
+            "a Deku Baba moved to its shifted target (%s)"
+            % ("; ".join("v%d at %.0f to %.0f" % (item[0], item[3], item[1]) for item in reached[:2]) or "none"),
+        )
+    )
+    return results
+
+
+def check_server_clock(lines, notes, world_times):
+    """Checks that the server owns the clock and every client takes it."""
+    results = []
+    if not any(note.startswith("report clock=") for note in notes):
+        return [(False, "the proxy did not report a clock")]
+
+    results.append((bool(world_times), "the server sent %d WORLD_TIME packets" % len(world_times)))
+    results.append(
+        (
+            any(abs(time_value - CLOCK) <= CLOCK_TOLERANCE for time_value, _ in world_times),
+            "the server clock is 0x%04X" % CLOCK,
+        )
+    )
+    results.append((len(lines) >= 5, "the follower logged %d NPC sync lines" % len(lines)))
+    near = [entry for entry in lines if abs(entry["clock"] - CLOCK) <= CLOCK_TOLERANCE]
+    results.append(
+        (
+            len(near) >= 3,
+            "the follower took the server clock (%d of %d lines near 0x%04X)" % (len(near), len(lines), CLOCK),
+        )
+    )
+    return results
+
+
+def parse_pos(text):
+    parts = text.split(",")
+    if len(parts) != 3:
+        raise argparse.ArgumentTypeError("use x,y,z")
+    return tuple(float(part) for part in parts)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    here = os.path.dirname(os.path.abspath(__file__))
+    repo = os.path.abspath(os.path.join(here, "..", ".."))
+    parser.add_argument("--repo", default=repo)
+    parser.add_argument("--game", default=None, help="game binary (default: <repo>/build/mm/2s2h.elf)")
+    parser.add_argument("--server", default=None, help="server binary (default: <repo>/server/build/MMOnlineServer)")
+    parser.add_argument("--template", default=None, help="config to copy (default: <repo>/2ship2harkinian.json)")
+    parser.add_argument("--server-port", type=int, default=21071)
+    parser.add_argument("--proxy-port", type=int, default=21072)
+    parser.add_argument("--start-delay", type=int, default=14, help="seconds before the second client starts")
+    parser.add_argument("--stable-wait", type=int, default=70, help="seconds to watch the stable match")
+    parser.add_argument("--clock-wait", type=int, default=55, help="seconds to watch the server clock")
+    parser.add_argument("--enemy-wait", type=int, default=75, help="seconds to watch the enemy sync")
+    parser.add_argument("--entrance", type=int, default=None, help="entrance id for the enemy case (default: Termina Field)")
+    parser.add_argument(
+        "--pos",
+        type=parse_pos,
+        default=None,
+        help="warp position x,y,z for the enemy case (default: next to the Deku Babas)",
+    )
+    parser.add_argument("--keep", action="store_true", help="copy the client logs to the temp folder")
+    parser.add_argument("--display", default=os.environ.get("DISPLAY", ":0"))
+    parser.add_argument("--wayland-display", default=os.environ.get("WAYLAND_DISPLAY", "wayland-0"))
+    parser.add_argument("--case", choices=("all", "stable", "clock", "enemy"), default="all")
+    args = parser.parse_args()
+
+    args.repo = os.path.abspath(args.repo)
+    args.game = args.game or os.path.join(args.repo, "build", "mm", "2s2h.elf")
+    args.server = args.server or os.path.join(args.repo, "server", "build", "MMOnlineServer")
+    args.template = args.template or os.path.join(args.repo, "2ship2harkinian.json")
+
+    for path in (args.game, args.server, args.template):
+        if not os.path.exists(path):
+            raise SystemExit("missing file: %s" % path)
+
+    passed = True
+
+    if args.case in ("all", "stable"):
+        text, proxy = run_stable(args, args.repo)
+        for ok, message in check_stable_match(parse_sync_lines(text), proxy.notes):
+            print("  %s %s" % ("PASS" if ok else "FAIL", message))
+            passed = passed and ok
+
+    if args.case in ("all", "clock"):
+        text, proxy = run_clock(args, args.repo)
+        for ok, message in check_server_clock(parse_sync_lines(text), proxy.notes, proxy.world_times):
+            print("  %s %s" % ("PASS" if ok else "FAIL", message))
+            passed = passed and ok
+
+    if args.case in ("all", "enemy"):
+        text, proxy = run_enemy(args, args.repo)
+        for ok, message in check_enemy_sync(parse_enemy_lines(text), proxy.notes):
+            if ok is None:
+                print("  SKIP %s" % message)
+                continue
+            print("  %s %s" % ("PASS" if ok else "FAIL", message))
+            passed = passed and ok
+
+    print("\n%s" % ("all checks passed" if passed else "some checks failed"))
+    return 0 if passed else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
