@@ -8,6 +8,9 @@
 #include <spdlog/spdlog.h>
 
 #include "2s2h/NameTag/NameTag.h"
+#include "2s2h/Enhancements/FrameInterpolation/FrameInterpolation.h"
+
+#include "objects/gameplay_keep/gameplay_keep.h"
 
 extern "C" {
 #include "z64.h"
@@ -336,6 +339,43 @@ void Puppet_Update(Actor* actor, PlayState* play) {
     }
 }
 
+} // namespace
+
+// Draws the hookshot chain of a remote player, from the hand height of the
+// puppet to the tip that the authority sent. The chain display list lives in
+// gameplay_keep, so no extra object is needed. This uses OPEN_DISPS, whose
+// frame interpolation functions must be at file scope, not in an anonymous
+// namespace.
+void DrawPuppetHookChain(Player* puppet, PlayState* play, const Vec3f& tip) {
+    // Do not use rightHandWorld: the player draw does not fill it when the
+    // puppet is off screen. Use the actor position at hand height instead.
+    Vec3f start = puppet->actor.world.pos;
+    start.y += 35.0f;
+    f32 dx = start.x - tip.x;
+    f32 dy = start.y - tip.y;
+    f32 dz = start.z - tip.z;
+    f32 xz = sqrtf((dx * dx) + (dz * dz));
+    f32 len = sqrtf((dx * dx) + (dy * dy) + (dz * dz));
+
+    // Ignore a tip that is stale, too far away, or still at the hand. A
+    // hookshot at rest must not draw a chain of a few units.
+    if (len < 25.0f || len > 4000.0f) {
+        return;
+    }
+
+    OPEN_DISPS(play->state.gfxCtx);
+    Gfx_SetupDL25_Opa(play->state.gfxCtx);
+    Matrix_Translate(tip.x, tip.y, tip.z, MTXMODE_NEW);
+    Matrix_RotateYS(Math_Atan2S(dx, dz), MTXMODE_APPLY);
+    Matrix_RotateXS(Math_Atan2S(-dy, xz), MTXMODE_APPLY);
+    Matrix_Scale(0.015f, 0.015f, len * 0.01f, MTXMODE_APPLY);
+    MATRIX_FINALIZE_AND_LOAD(POLY_OPA_DISP++, play->state.gfxCtx);
+    gSPDisplayList(POLY_OPA_DISP++, (Gfx*)gHookshotChainDL);
+    CLOSE_DISPS(play->state.gfxCtx);
+}
+
+namespace {
+
 // The player draw code reads the sword from the save file, and the puppet has
 // no save of its own. Put the remote sword in the save for this one draw and
 // put the local value back right after it.
@@ -400,6 +440,13 @@ void Puppet_Draw(Actor* actor, PlayState* play) {
         // The guard restores the local sword when it leaves this block.
         SaveSwordSwap swap(sword);
         PlayerCall_Draw(actor, play);
+    }
+
+    // Draw the hookshot chain after the body, when the remote has a hookshot
+    // out. The chain is at the actor position, because the draw of a puppet
+    // does not fill its hand matrices when it is off screen.
+    if (it->second.hookActive) {
+        DrawPuppetHookChain((Player*)actor, play, it->second.hookTip);
     }
 
     // Log only when the drawn values change, to keep the log small. The local

@@ -172,6 +172,13 @@ void MMOnline::Tick() {
         RefreshPuppets();
     }
 
+    // The server advances the clock. This report lets it stop the clock only
+    // when every client in the room is paused.
+    if (now - m_lastTimeState >= 1) {
+        m_lastTimeState = now;
+        SendPacket_TimeState();
+    }
+
     SendPacket_PlayerUpdate();
 
     // NPCs move slowly. Ten packets per second are enough.
@@ -182,6 +189,11 @@ void MMOnline::Tick() {
         m_lastNpcUpdateMs = nowMs;
         SendPacket_NpcUpdate();
         SendPacket_EnemyUpdate();
+    }
+
+    // Test aid only. The CVar is set to 0 in the config of a normal client.
+    if (CVarGetInteger(MMOnlineCVar::DebugKillEnemies, 0) != 0) {
+        DebugKillNearbyEnemies();
     }
 
     ApplyServerTime();
@@ -222,6 +234,8 @@ void MMOnline::ProcessIncoming() {
                 HandlePacket_NpcUpdate(payload);
             } else if (type == ENEMY_UPDATE) {
                 HandlePacket_EnemyUpdate(payload);
+            } else if (type == ENEMY_DEATH) {
+                HandlePacket_EnemyDeath(payload);
             } else if (type == WORLD_TIME) {
                 HandlePacket_WorldTime(payload);
             } else if (type == SERVER_MESSAGE) {
@@ -243,8 +257,19 @@ void MMOnline_RegisterHooks() {
     });
 
     COND_HOOK(OnActorKill, true, [](Actor* actor) {
-        if (MMOnline::Instance != nullptr && actor != nullptr && actor->id == ACTOR_PLAYER) {
+        if (MMOnline::Instance == nullptr || actor == nullptr) {
+            return;
+        }
+
+        if (actor->id == ACTOR_PLAYER) {
             MMOnline::Instance->OnPuppetActorKilled(actor);
+            return;
+        }
+
+        // Enemies die through the normal kill path. The authority tells the
+        // other clients, so their copy dies too.
+        if (actor->category == ACTORCAT_ENEMY) {
+            MMOnline::Instance->SendPacket_EnemyDeath(actor);
         }
     });
 }
@@ -253,6 +278,9 @@ void MMOnline_RegisterHooks() {
 // It must be idempotent: a second MMOnline would leak the first one and leave
 // its network thread connected, which shows up as ghost players.
 static RegisterShipInitFunc initFunc([]() {
+    // Register the test aid, so the value from the config file is kept.
+    CVarRegisterInteger(MMOnlineCVar::DebugKillEnemies, 0);
+
     if (MMOnline::Instance != nullptr) {
         return;
     }

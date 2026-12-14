@@ -161,6 +161,26 @@ std::vector<ActorGroupEntry> CollectActorGroup(PlayState* play, u8 category, s16
     return group;
 }
 
+// Drops cache entries whose actor pointer is no longer in the game's enemy
+// list. After a scene reload the freed memory can be used by a new actor, and
+// a stale pointer would then pick the wrong variant.
+void PruneEnemyHome(PlayState* play, const std::vector<ActorGroupEntry>& all) {
+    for (auto it = sEnemyHome.begin(); it != sEnemyHome.end();) {
+        bool found = false;
+        for (const ActorGroupEntry& entry : all) {
+            if (entry.actor == it->first) {
+                found = true;
+                break;
+            }
+        }
+        if (found) {
+            ++it;
+        } else {
+            it = sEnemyHome.erase(it);
+        }
+    }
+}
+
 // Builds the packet list of one actor category: id, params, position,
 // rotation, velocity and the variant number.
 nlohmann::json BuildActorListJson(PlayState* play, u8 category, const Vec3f& origin, f32 maxDistSq, int maxCount) {
@@ -183,8 +203,23 @@ nlohmann::json BuildActorListJson(PlayState* play, u8 category, const Vec3f& ori
         all.push_back(entry);
     }
 
-    std::sort(all.begin(), all.end(), [](const ActorGroupEntry& a, const ActorGroupEntry& b) {
-        return ActorGroupLess(a, b, nullptr);
+    // Enemies use the saved scene-load home positions for the order, so the
+    // authority and the followers give an actor the same variant number even
+    // after home.pos has moved. NPCs need no such cache.
+    std::map<Actor*, EnemyHome>* home = nullptr;
+    if (category == ACTORCAT_ENEMY) {
+        PruneEnemyHome(play, all);
+        for (const ActorGroupEntry& entry : all) {
+            auto it = sEnemyHome.find(entry.actor);
+            if (it == sEnemyHome.end() || it->second.id != entry.id || it->second.params != entry.params) {
+                sEnemyHome[entry.actor] = EnemyHome{ entry.id, entry.params, entry.actor->home.pos };
+            }
+        }
+        home = &sEnemyHome;
+    }
+
+    std::sort(all.begin(), all.end(), [home](const ActorGroupEntry& a, const ActorGroupEntry& b) {
+        return ActorGroupLess(a, b, home);
     });
 
     s16 lastId = 0;
@@ -214,7 +249,9 @@ nlohmann::json BuildActorListJson(PlayState* play, u8 category, const Vec3f& ori
         list.push_back(nlohmann::json::array({ (int)entry.id, (int)entry.params, actor->world.pos.x,
                                                actor->world.pos.y, actor->world.pos.z, (int)actor->shape.rot.x,
                                                (int)actor->shape.rot.y, (int)actor->shape.rot.z, actor->velocity.x,
-                                               actor->velocity.y, actor->velocity.z, (int)entry.variant }));
+                                               actor->velocity.y, actor->velocity.z, (int)entry.variant,
+                                               (int)actor->colChkInfo.health, (int)actor->colorFilterParams,
+                                               (int)actor->colorFilterTimer }));
 
         if (++count >= maxCount) {
             break;
@@ -313,6 +350,11 @@ void MMOnline::SendPacket_PlayerUpdate() {
     payload["movementFlags"] = (int)player->skelAnime.movementFlags;
     payload["prevTransl"] = Vec3sToJson(player->skelAnime.prevTransl);
 
+    // The hookshot tip draws the chain on the puppets of the other clients.
+    if (player->heldActor != nullptr && player->heldActor->id == ACTOR_ARMS_HOOK) {
+        payload["hook"] = Vec3fToJson(player->heldActor->world.pos);
+    }
+
     nlohmann::json joints = nlohmann::json::array();
     int limbCount = player->skelAnime.jointTable != nullptr ? (int)player->skelAnime.limbCount : 0;
     limbCount = std::min(limbCount, (int)PLAYER_LIMB_MAX);
@@ -356,6 +398,29 @@ void MMOnline::SendPacket_NpcUpdate() {
     payload["clientId"] = ownClientId;
     payload["sceneNum"] = (int)gPlayState->sceneId;
     payload["npcs"] = npcs;
+
+    SendJsonToRemote(payload);
+}
+
+void MMOnline::SendPacket_TimeState() {
+    if (!isConnected) {
+        return;
+    }
+
+    // The game only moves the clock in normal gameplay. A pause menu, a
+    // message or a cutscene holds it, and this report tells the server so.
+    bool loaded = IsSaveLoaded();
+    bool paused = true;
+    if (loaded) {
+        paused = (gPlayState->pauseCtx.state != PAUSE_STATE_OFF) || (gPlayState->msgCtx.msgMode != MSGMODE_NONE) ||
+                 (gPlayState->csCtx.state != CS_STATE_IDLE);
+    }
+
+    nlohmann::json payload;
+    payload["type"] = TIME_STATE;
+    payload["clientId"] = ownClientId;
+    payload["isSaveLoaded"] = loaded;
+    payload["paused"] = paused;
     payload["time"] = (int)gSaveContext.save.time;
     payload["day"] = (int)gSaveContext.save.day;
 
@@ -431,6 +496,8 @@ void MMOnline::HandlePacket_AllClientState(nlohmann::json& payload) {
             std::copy(std::begin(existing->second.joints), std::end(existing->second.joints),
                       std::begin(client.joints));
             client.puppet = existing->second.puppet;
+            client.hookTip = existing->second.hookTip;
+            client.hookActive = existing->second.hookActive;
 
         }
     }
@@ -514,6 +581,12 @@ void MMOnline::HandlePacket_PlayerUpdate(nlohmann::json& payload) {
     client.sword = (u8)payload.value("sword", (int)client.sword);
     client.shield = (u8)payload.value("shield", (int)client.shield);
     client.movementFlags = (u8)payload.value("movementFlags", 0);
+    if (payload.contains("hook") && payload["hook"].is_array()) {
+        client.hookTip = JsonToVec3f(payload["hook"], client.hookTip);
+        client.hookActive = true;
+    } else {
+        client.hookActive = false;
+    }
 
     if (payload.contains("pos")) {
         client.posRot.pos = JsonToVec3f(payload["pos"], client.posRot.pos);
@@ -797,7 +870,9 @@ void MMOnline::HandlePacket_EnemyUpdate(nlohmann::json& payload) {
     std::vector<MMOnlineEnemyState>& list = remoteEnemies[clientId];
     list.clear();
 
-    // Each entry is: id, params, x, y, z, rotX, rotY, rotZ, vx, vy, vz, variant.
+    // Each entry is: id, params, x, y, z, rotX, rotY, rotZ, vx, vy, vz,
+    // variant, health, colorFilterParams, colorFilterTimer. The last three are
+    // optional, so an older client still works.
     for (auto& entry : payload["enemies"]) {
         if (!entry.is_array() || entry.size() < 12) {
             continue;
@@ -816,6 +891,13 @@ void MMOnline::HandlePacket_EnemyUpdate(nlohmann::json& payload) {
         enemy.velocity.y = entry[9].get<f32>();
         enemy.velocity.z = entry[10].get<f32>();
         enemy.variant = (s16)entry[11].get<int>();
+
+        if (entry.size() >= 15) {
+            enemy.health = (u8)entry[12].get<int>();
+            enemy.colorFilterParams = (u16)entry[13].get<int>();
+            enemy.colorFilterTimer = (u8)entry[14].get<int>();
+            enemy.hasHealth = true;
+        }
 
         list.push_back(enemy);
     }
@@ -864,6 +946,21 @@ void MMOnline::ApplyRemoteEnemies() {
     // entry it shows that a moving enemy both aims at its target and reaches it.
     Actor* firstActor = nullptr;
     const MMOnlineEnemyState* firstEnemy = nullptr;
+
+    // Drop saved homes of actors that left the list, for example after a
+    // scene reload put a new actor at the same address.
+    {
+        std::vector<ActorGroupEntry> allEnemies;
+        for (Actor* actor = gPlayState->actorCtx.actorLists[ACTORCAT_ENEMY].first; actor != nullptr;
+             actor = actor->next) {
+            ActorGroupEntry entry;
+            entry.actor = actor;
+            entry.id = actor->id;
+            entry.params = actor->params;
+            allEnemies.push_back(entry);
+        }
+        PruneEnemyHome(gPlayState, allEnemies);
+    }
 
     for (const MMOnlineEnemyState& enemy : list->second) {
         if (!std::isfinite(enemy.pos.x) || !std::isfinite(enemy.pos.y) || !std::isfinite(enemy.pos.z)) {
@@ -947,6 +1044,14 @@ void MMOnline::ApplyRemoteEnemies() {
             best->velocity = enemy.velocity;
         }
 
+        // Health and the damage flash come from the authority. Copy the raw
+        // filter fields, so the follower shows the same hit flash.
+        if (enemy.hasHealth) {
+            best->colChkInfo.health = enemy.health;
+            best->colorFilterParams = enemy.colorFilterParams;
+            best->colorFilterTimer = enemy.colorFilterTimer;
+        }
+
         best->focus.pos = best->world.pos;
         best->focus.rot = best->shape.rot;
     }
@@ -964,12 +1069,134 @@ void MMOnline::ApplyRemoteEnemies() {
         return;
     }
 
-    MMO_DEBUG_LOG("[MMOnline] Enemy sync: client {} matched {} moved {} skippedFar {} skippedVar {} furthest id {} v{} at ({:.0f},{:.0f},{:.0f}) target ({:.0f},{:.0f},{:.0f}) first id {} v{} at ({:.0f},{:.0f},{:.0f}) target ({:.0f},{:.0f},{:.0f})",
+    MMO_DEBUG_LOG("[MMOnline] Enemy sync: client {} matched {} moved {} skippedFar {} skippedVar {} furthest id {} v{} at ({:.0f},{:.0f},{:.0f}) target ({:.0f},{:.0f},{:.0f}) first id {} v{} hp {} at ({:.0f},{:.0f},{:.0f}) target ({:.0f},{:.0f},{:.0f})",
                   authority, matched, moved, skippedFar, skippedVariant, farEnemy->id, farEnemy->variant,
                   farActor->world.pos.x, farActor->world.pos.y, farActor->world.pos.z, farEnemy->pos.x,
-                  farEnemy->pos.y, farEnemy->pos.z, firstEnemy->id, firstEnemy->variant, firstActor->world.pos.x,
-                  firstActor->world.pos.y, firstActor->world.pos.z, firstEnemy->pos.x, firstEnemy->pos.y,
-                  firstEnemy->pos.z);
+                  farEnemy->pos.y, farEnemy->pos.z, firstEnemy->id, firstEnemy->variant,
+                  (int)firstActor->colChkInfo.health, firstActor->world.pos.x, firstActor->world.pos.y,
+                  firstActor->world.pos.z, firstEnemy->pos.x, firstEnemy->pos.y, firstEnemy->pos.z);
+}
+
+void MMOnline::SendPacket_EnemyDeath(Actor* actor) {
+    if (!isConnected || !IsSaveLoaded() || gPlayState == nullptr || actor == nullptr) {
+        return;
+    }
+
+    if (actor->category != ACTORCAT_ENEMY) {
+        return;
+    }
+
+    // Only the authority owns the enemy state. A follower that kills its own
+    // copy because of a death packet must not send the death back.
+    if (ownClientId == 0 || NpcAuthorityClientId() != ownClientId) {
+        return;
+    }
+
+    std::vector<ActorGroupEntry> group =
+        CollectActorGroup(gPlayState, ACTORCAT_ENEMY, actor->id, actor->params, &sEnemyHome);
+
+    s16 variant = -1;
+    for (const ActorGroupEntry& entry : group) {
+        if (entry.actor == actor) {
+            variant = entry.variant;
+            break;
+        }
+    }
+
+    if (variant < 0) {
+        return;
+    }
+
+    nlohmann::json payload;
+    payload["type"] = ENEMY_DEATH;
+    payload["clientId"] = ownClientId;
+    payload["sceneNum"] = (int)gPlayState->sceneId;
+    payload["id"] = (int)actor->id;
+    payload["params"] = (int)actor->params;
+    payload["variant"] = (int)variant;
+
+    MMO_DEBUG_LOG("[MMOnline] Enemy death sent: id {} v{} at ({:.0f},{:.0f},{:.0f})", actor->id, variant,
+                  actor->world.pos.x, actor->world.pos.y, actor->world.pos.z);
+    SendJsonToRemote(payload);
+}
+
+void MMOnline::HandlePacket_EnemyDeath(nlohmann::json& payload) {
+    uint32_t clientId = payload.value("clientId", 0u);
+    if (clientId == 0 || clientId == ownClientId || gPlayState == nullptr) {
+        return;
+    }
+
+    if (payload.value("sceneNum", -1) != (int)gPlayState->sceneId) {
+        return;
+    }
+
+    s16 id = (s16)payload.value("id", -1);
+    s16 params = (s16)payload.value("params", 0);
+    s16 variant = (s16)payload.value("variant", -1);
+    if (id < 0 || variant < 0) {
+        return;
+    }
+
+    std::vector<ActorGroupEntry> group = CollectActorGroup(gPlayState, ACTORCAT_ENEMY, id, params, &sEnemyHome);
+    if ((size_t)variant >= group.size()) {
+        return;
+    }
+
+    Actor* actor = group[variant].actor;
+    if (actor == nullptr || actor->update == nullptr) {
+        return;
+    }
+
+    MMO_DEBUG_LOG("[MMOnline] Enemy death: client {} killed id {} v{} at ({:.0f},{:.0f},{:.0f})", clientId, id,
+                  variant, actor->world.pos.x, actor->world.pos.y, actor->world.pos.z);
+    Actor_Kill(actor);
+}
+
+void MMOnline::DebugKillNearbyEnemies() {
+    if (gPlayState == nullptr || !IsSaveLoaded() || !HasOtherPlayerInScene()) {
+        return;
+    }
+
+    // Give the follower time to receive and show the enemy state first.
+    static int64_t sKillAtMs = 0;
+    if (sKillAtMs == 0) {
+        sKillAtMs = NowMs() + 8000;
+        return;
+    }
+    if (NowMs() < sKillAtMs) {
+        return;
+    }
+
+    Player* local = GET_PLAYER(gPlayState);
+    if (local == nullptr) {
+        return;
+    }
+
+    sKillAtMs = 0;
+
+    constexpr f32 MAX_DIST_SQ = 2000.0f * 2000.0f;
+    uint32_t killed = 0;
+
+    for (Actor* actor = gPlayState->actorCtx.actorLists[ACTORCAT_ENEMY].first; actor != nullptr; actor = actor->next) {
+        if (actor->update == nullptr) {
+            continue;
+        }
+
+        f32 dx = actor->world.pos.x - local->actor.world.pos.x;
+        f32 dz = actor->world.pos.z - local->actor.world.pos.z;
+        if ((dx * dx) + (dz * dz) > MAX_DIST_SQ) {
+            continue;
+        }
+
+        // The normal kill path, so the death packet and the drop logic run.
+        Actor_Kill(actor);
+        killed++;
+    }
+
+    if (killed != 0) {
+        MMO_DEBUG_LOG("[MMOnline] Debug kill: killed {} enemies", killed);
+        CVarSetInteger(MMOnlineCVar::DebugKillEnemies, 0);
+    }
 }
 
 void MMOnline::ResetEnemySyncState() {

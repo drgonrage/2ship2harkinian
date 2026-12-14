@@ -37,6 +37,10 @@ inline constexpr const char* Name = "gMMOnline.Name";
 inline constexpr const char* Room = "gMMOnline.Room";
 inline constexpr const char* ShowOtherPlayers = "gMMOnline.ShowOtherPlayers";
 inline constexpr const char* Debug = "gMMOnline.Debug";
+// Test aid. When it is 1, the client kills the enemies near the local player
+// once, when another player is in the scene. The test uses it to make an
+// authority kill an enemy without keyboard input.
+inline constexpr const char* DebugKillEnemies = "gMMOnline.DebugKillEnemies";
 } // namespace MMOnlineCVar
 
 // One connected client, as this machine knows it.
@@ -65,6 +69,10 @@ struct MMOnlineClientState {
     u8 movementFlags = 0;
     Vec3s prevTransl{};
 
+    // Tip of the remote hookshot while it is out. Not used when inactive.
+    Vec3f hookTip{};
+    bool hookActive = false;
+
     // Local puppet actor (null when the player is not in this scene).
     Actor* puppet = nullptr;
 };
@@ -79,6 +87,12 @@ struct MMOnlineEnemyState {
     s16 rotY = 0;
     s16 rotZ = 0;
     Vec3f velocity{};
+    // Health and the colour filter of the last hit. The filter draws the
+    // damage flash on the follower's copy.
+    u8 health = 0;
+    u16 colorFilterParams = 0;
+    u8 colorFilterTimer = 0;
+    bool hasHealth = false;
 };
 
 // One NPC actor of another client, as this machine sees it.
@@ -111,7 +125,9 @@ class MMOnline : public Network {
     inline static const std::string PLAYER_UPDATE = "PLAYER_UPDATE";
     inline static const std::string NPC_UPDATE = "NPC_UPDATE";
     inline static const std::string ENEMY_UPDATE = "ENEMY_UPDATE";
+    inline static const std::string ENEMY_DEATH = "ENEMY_DEATH";
     inline static const std::string WORLD_TIME = "WORLD_TIME";
+    inline static const std::string TIME_STATE = "TIME_STATE";
     inline static const std::string SERVER_MESSAGE = "SERVER_MESSAGE";
     inline static const std::string HEARTBEAT = "HEARTBEAT";
 
@@ -154,12 +170,21 @@ class MMOnline : public Network {
     void SendPacket_PlayerUpdate();
     void SendPacket_NpcUpdate();
     void SendPacket_EnemyUpdate();
+    // Sends the pause state and the day to the server, once a second.
+    void SendPacket_TimeState();
+    // Sends the death of one enemy to the other clients. Only the authority
+    // calls this.
+    void SendPacket_EnemyDeath(Actor* actor);
 
     void HandlePacket_AllClientState(nlohmann::json& payload);
     void HandlePacket_UpdateClientState(nlohmann::json& payload);
     void HandlePacket_PlayerUpdate(nlohmann::json& payload);
     void HandlePacket_NpcUpdate(nlohmann::json& payload);
     void HandlePacket_EnemyUpdate(nlohmann::json& payload);
+    void HandlePacket_EnemyDeath(nlohmann::json& payload);
+    // Test aid for the two-client test. Kills the enemies near the local
+    // player. It only runs when gMMOnline.DebugKillEnemies is set.
+    void DebugKillNearbyEnemies();
     void HandlePacket_WorldTime(nlohmann::json& payload);
     // Sets the local clock to the clock of the server.
     void ApplyServerTime();
@@ -189,6 +214,7 @@ class MMOnline : public Network {
     int64_t m_lastNpcUpdateMs = 0;
     time_t m_lastHeartbeat = 0;
     time_t m_lastStateCheck = 0;
+    time_t m_lastTimeState = 0;
     std::string m_lastSignature;
 };
 
