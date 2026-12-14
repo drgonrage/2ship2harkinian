@@ -77,3 +77,4 @@ build/
 # MM Online server build output
 server/build/
 *.z64
+__pycache__/
