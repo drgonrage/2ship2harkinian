@@ -69,6 +69,18 @@ struct MMOnlineClientState {
     Actor* puppet = nullptr;
 };
 
+// One enemy actor of another client, as this machine sees it.
+struct MMOnlineEnemyState {
+    s16 id = 0;
+    s16 params = 0;
+    s16 variant = 0;
+    Vec3f pos{};
+    s16 rotX = 0;
+    s16 rotY = 0;
+    s16 rotZ = 0;
+    Vec3f velocity{};
+};
+
 // One NPC actor of another client, as this machine sees it.
 struct MMOnlineNpcState {
     s16 id = 0;
@@ -98,6 +110,8 @@ class MMOnline : public Network {
     inline static const std::string UPDATE_CLIENT_STATE = "UPDATE_CLIENT_STATE";
     inline static const std::string PLAYER_UPDATE = "PLAYER_UPDATE";
     inline static const std::string NPC_UPDATE = "NPC_UPDATE";
+    inline static const std::string ENEMY_UPDATE = "ENEMY_UPDATE";
+    inline static const std::string WORLD_TIME = "WORLD_TIME";
     inline static const std::string SERVER_MESSAGE = "SERVER_MESSAGE";
     inline static const std::string HEARTBEAT = "HEARTBEAT";
 
@@ -107,10 +121,14 @@ class MMOnline : public Network {
     std::map<uint32_t, std::vector<MMOnlineNpcState>> remoteNpcs;
     // Time when each NPC list arrived, in milliseconds.
     std::map<uint32_t, int64_t> remoteNpcTimeMs;
-    // Clock time of each client, from the same packet.
-    std::map<uint32_t, u16> remoteTime;
-    // Day of each client, from the same packet.
-    std::map<uint32_t, u8> remoteDay;
+    // The clock that the server owns. Every client follows it.
+    bool hasServerTime = false;
+    u16 serverTime = 0;
+    u8 serverDay = 0;
+    int64_t serverTimeMs = 0;
+    // Latest enemy list per client.
+    std::map<uint32_t, std::vector<MMOnlineEnemyState>> remoteEnemies;
+    std::map<uint32_t, int64_t> remoteEnemyTimeMs;
 
     void Enable();
     void Disable();
@@ -135,19 +153,31 @@ class MMOnline : public Network {
     void SendPacket_UpdateClientState();
     void SendPacket_PlayerUpdate();
     void SendPacket_NpcUpdate();
+    void SendPacket_EnemyUpdate();
 
     void HandlePacket_AllClientState(nlohmann::json& payload);
     void HandlePacket_UpdateClientState(nlohmann::json& payload);
     void HandlePacket_PlayerUpdate(nlohmann::json& payload);
     void HandlePacket_NpcUpdate(nlohmann::json& payload);
+    void HandlePacket_EnemyUpdate(nlohmann::json& payload);
+    void HandlePacket_WorldTime(nlohmann::json& payload);
+    // Sets the local clock to the clock of the server.
+    void ApplyServerTime();
     // Moves the local NPCs to the positions of the authority client.
     void ApplyRemoteNpcs();
+    // Moves the local enemies to the positions of the authority client.
+    void ApplyRemoteEnemies();
+    // Drops the saved enemy home positions. Call this when the scene or the
+    // connection changes, because the saved positions then belong to another
+    // set of actors.
+    void ResetEnemySyncState();
     void HandlePacket_ServerMessage(nlohmann::json& payload);
 
     nlohmann::json PrepClientState();
 
   private:
     void ProcessIncoming();
+    bool HasOtherPlayerInScene() const;
     std::string CurrentRoomSceneSignature() const;
     // Lowest client id that is in this scene. Its NPC positions win.
     uint32_t NpcAuthorityClientId() const;

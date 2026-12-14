@@ -51,19 +51,28 @@ void MMOnline::Disable() {
     clients.clear();
     remoteNpcs.clear();
     remoteNpcTimeMs.clear();
-    remoteTime.clear();
-    remoteDay.clear();
+    remoteEnemies.clear();
+    remoteEnemyTimeMs.clear();
+    ResetEnemySyncState();
+    hasServerTime = false;
+    serverTimeMs = 0;
     ownClientId = 0;
     m_lastSignature.clear();
 }
 
 void MMOnline::OnConnected() {
     SPDLOG_INFO("[MMOnline] Connected");
+    // A new session may load different actors. The saved enemy home positions
+    // of the old session must not be used.
+    ResetEnemySyncState();
     SendPacket_Handshake();
 }
 
 void MMOnline::OnDisconnected() {
     SPDLOG_INFO("[MMOnline] Disconnected: {}", disconnectReason);
+    ResetEnemySyncState();
+    hasServerTime = false;
+    serverTimeMs = 0;
 }
 
 void MMOnline::OnIncomingJson(nlohmann::json payload) {
@@ -88,6 +97,23 @@ bool MMOnline::IsSaveLoaded() const {
     // Only a real gameplay save counts. Without this guard the network would
     // send state and spawn puppets during cutscenes and the title screen.
     return gSaveContext.gameMode == GAMEMODE_NORMAL;
+}
+
+bool MMOnline::HasOtherPlayerInScene() const {
+    if (gPlayState == nullptr) {
+        return false;
+    }
+
+    for (const auto& [clientId, client] : clients) {
+        if (client.self || !client.online || !client.isSaveLoaded) {
+            continue;
+        }
+        if (client.sceneNum == gPlayState->sceneId) {
+            return true;
+        }
+    }
+
+    return false;
 }
 
 std::string MMOnline::CurrentRoomSceneSignature() const {
@@ -136,6 +162,9 @@ void MMOnline::Tick() {
         if (signature != m_lastSignature) {
             m_lastSignature = signature;
             MMO_DEBUG_LOG("[MMOnline] Scene changed to {}", signature);
+            // The enemy actors of the old scene are gone. Their saved home
+            // positions must go too.
+            ResetEnemySyncState();
             SendPacket_UpdateClientState();
         }
         // Also brings back puppets after an expected kill, for example when a
@@ -152,9 +181,12 @@ void MMOnline::Tick() {
     if (nowMs - m_lastNpcUpdateMs >= 100) {
         m_lastNpcUpdateMs = nowMs;
         SendPacket_NpcUpdate();
+        SendPacket_EnemyUpdate();
     }
 
+    ApplyServerTime();
     ApplyRemoteNpcs();
+    ApplyRemoteEnemies();
 
     if (now - m_lastHeartbeat >= 5) {
         m_lastHeartbeat = now;
@@ -188,6 +220,10 @@ void MMOnline::ProcessIncoming() {
                 HandlePacket_PlayerUpdate(payload);
             } else if (type == NPC_UPDATE) {
                 HandlePacket_NpcUpdate(payload);
+            } else if (type == ENEMY_UPDATE) {
+                HandlePacket_EnemyUpdate(payload);
+            } else if (type == WORLD_TIME) {
+                HandlePacket_WorldTime(payload);
             } else if (type == SERVER_MESSAGE) {
                 HandlePacket_ServerMessage(payload);
             }

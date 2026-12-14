@@ -278,6 +278,9 @@ void Server::HandlePacket(Client& client, nlohmann::json& payload) {
         fflush(stdout);
 
         BroadcastState(joined.room);
+        // Give the new client the clock at once, so it does not run on its own
+        // clock until the next NPC update.
+        SendWorldTime(joined);
         return;
     }
 
@@ -320,7 +323,27 @@ void Server::HandlePacket(Client& client, nlohmann::json& payload) {
     }
 
     if (type == "NPC_UPDATE") {
-        // NPC positions only matter to the other players in the room.
+        // Actor positions only matter to the other players in the room.
+        nlohmann::json out = payload;
+        out["clientId"] = client.id;
+        BroadcastToRoom(client.room, out, client.id);
+
+        // The server owns the clock. The lowest id reports it, and every
+        // client, including the reporter, follows the value from the server.
+        if (payload.contains("time") && payload["time"].is_number() && payload.contains("day") &&
+            payload["day"].is_number() && client.id == LowestClientIdInRoom(client.room)) {
+            RoomClock& clock = m_roomClocks[client.room];
+            clock.valid = true;
+            clock.time = (uint16_t)payload["time"].get<int>();
+            clock.day = (uint8_t)payload["day"].get<int>();
+            clock.sourceId = client.id;
+            BroadcastWorldTime(client.room);
+        }
+        return;
+    }
+
+    if (type == "ENEMY_UPDATE") {
+        // Actor positions only matter to the other players in the room.
         nlohmann::json out = payload;
         out["clientId"] = client.id;
         BroadcastToRoom(client.room, out, client.id);
@@ -407,6 +430,48 @@ void Server::BroadcastToRoom(const std::string& room, nlohmann::json payload, ui
         Send(*client, payload);
         FlushClient(*client);
     }
+}
+
+uint32_t Server::LowestClientIdInRoom(const std::string& room) const {
+    uint32_t lowest = 0;
+
+    for (auto& [id, client] : m_clients) {
+        if (!client->Connected() || !client->handshaken || client->room != room) {
+            continue;
+        }
+        if (lowest == 0 || id < lowest) {
+            lowest = id;
+        }
+    }
+
+    return lowest;
+}
+
+void Server::SendWorldTime(Client& client) {
+    auto it = m_roomClocks.find(client.room);
+    if (it == m_roomClocks.end() || !it->second.valid) {
+        return;
+    }
+
+    Send(client, nlohmann::json{ { "type", "WORLD_TIME" },
+                                 { "time", it->second.time },
+                                 { "day", it->second.day },
+                                 { "sourceClientId", it->second.sourceId } });
+}
+
+void Server::BroadcastWorldTime(const std::string& room) {
+    auto it = m_roomClocks.find(room);
+    if (it == m_roomClocks.end() || !it->second.valid) {
+        return;
+    }
+
+    nlohmann::json out{ { "type", "WORLD_TIME" },
+                        { "time", it->second.time },
+                        { "day", it->second.day },
+                        { "sourceClientId", it->second.sourceId } };
+
+    // No exception: the reporter follows the server value too.
+    BroadcastToRoom(room, out, 0);
 }
 
 void Server::Disconnect(Client& client, const std::string& reason) {

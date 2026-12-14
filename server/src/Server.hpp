@@ -29,6 +29,16 @@ struct Client {
     }
 };
 
+// The clock of one room. The server owns it and every client follows it. The
+// clock comes from the lowest client id in the room, so the value respects the
+// pauses and cutscenes of a real game.
+struct RoomClock {
+    bool valid = false;
+    uint16_t time = 0;
+    uint8_t day = 0;
+    uint32_t sourceId = 0;
+};
+
 class Server {
   public:
     explicit Server(int port);
@@ -50,6 +60,12 @@ class Server {
     void BroadcastState(const std::string& room);
     void BroadcastToRoom(const std::string& room, nlohmann::json payload, uint32_t exceptId = 0);
 
+    // Smallest handshaken client id in the room. Its clock wins.
+    uint32_t LowestClientIdInRoom(const std::string& room) const;
+    // Sends the room clock to one client. Does nothing without a clock.
+    void SendWorldTime(Client& client);
+    void BroadcastWorldTime(const std::string& room);
+
     int m_port;
     SoxHandle m_listenSocket = INVALID_SOCKET;
     bool m_running = false;
@@ -57,6 +73,7 @@ class Server {
     uint32_t m_nextPendingId = 0x80000000u;
 
     std::unordered_map<uint32_t, std::unique_ptr<Client>> m_clients;
+    std::unordered_map<std::string, RoomClock> m_roomClocks;
 };
 
 } // namespace MMOnline

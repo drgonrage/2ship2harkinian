@@ -4,6 +4,7 @@
 #include <chrono>
 #include <cmath>
 #include <iterator>
+#include <map>
 #include <vector>
 
 #include <libultraship/bridge/consolevariablebridge.h>
@@ -60,60 +61,167 @@ struct NpcSyncState {
 };
 NpcSyncState sNpcSync;
 
-// One NPC in a sorted group of NPCs that share id and params.
-struct NpcGroupEntry {
+// Bookkeeping for the enemy sync log.
+struct EnemySyncState {
+    int64_t lastLogMs = 0;
+};
+EnemySyncState sEnemySync;
+
+// One actor in a sorted group of actors that share id and params.
+struct ActorGroupEntry {
     Actor* actor = nullptr;
     s16 id = 0;
     s16 params = 0;
     s16 variant = 0;
 };
 
+// The enemy sync moves home.pos, because many enemy updates rebuild world.pos
+// from home.pos every frame. The sort must keep using the home position from
+// scene load, or the variant numbers would change and no longer match the
+// authority.
+struct EnemyHome {
+    s16 id = 0;
+    s16 params = 0;
+    Vec3f pos = Vec3f{ 0.0f, 0.0f, 0.0f };
+};
+std::map<Actor*, EnemyHome> sEnemyHome;
+
 // Both machines sort a group by home position. Home positions never change,
 // so the variant number of an actor is the same on every client and does not
 // change when the actors walk around.
-bool NpcGroupLess(const NpcGroupEntry& a, const NpcGroupEntry& b) {
+bool ActorGroupLess(const ActorGroupEntry& a, const ActorGroupEntry& b, const std::map<Actor*, EnemyHome>* home) {
     if (a.id != b.id) {
         return a.id < b.id;
     }
     if (a.params != b.params) {
         return a.params < b.params;
     }
-    if (a.actor->home.pos.x != b.actor->home.pos.x) {
-        return a.actor->home.pos.x < b.actor->home.pos.x;
+
+    auto homeOf = [home](Actor* actor) -> const Vec3f& {
+        if (home != nullptr) {
+            auto it = home->find(actor);
+            if (it != home->end()) {
+                return it->second.pos;
+            }
+        }
+        return actor->home.pos;
+    };
+
+    const Vec3f& aPos = homeOf(a.actor);
+    const Vec3f& bPos = homeOf(b.actor);
+    if (aPos.x != bPos.x) {
+        return aPos.x < bPos.x;
     }
-    if (a.actor->home.pos.z != b.actor->home.pos.z) {
-        return a.actor->home.pos.z < b.actor->home.pos.z;
+    if (aPos.z != bPos.z) {
+        return aPos.z < bPos.z;
     }
-    if (a.actor->home.pos.y != b.actor->home.pos.y) {
-        return a.actor->home.pos.y < b.actor->home.pos.y;
+    if (aPos.y != bPos.y) {
+        return aPos.y < bPos.y;
     }
     // Same spawn point. Use the pointer as the last resort.
     return a.actor < b.actor;
 }
 
-// Collects the local NPCs that share this id and params, in variant order.
-std::vector<NpcGroupEntry> CollectNpcGroup(PlayState* play, s16 id, s16 params) {
-    std::vector<NpcGroupEntry> group;
+// Collects the local actors of this category that share this id and params,
+// in variant order. When enemyHome is set, the home positions from scene load
+// are remembered and used for the order.
+std::vector<ActorGroupEntry> CollectActorGroup(PlayState* play, u8 category, s16 id, s16 params,
+                                               std::map<Actor*, EnemyHome>* enemyHome = nullptr) {
+    std::vector<ActorGroupEntry> group;
 
-    for (Actor* actor = play->actorCtx.actorLists[ACTORCAT_NPC].first; actor != nullptr; actor = actor->next) {
+    for (Actor* actor = play->actorCtx.actorLists[category].first; actor != nullptr; actor = actor->next) {
         if (actor->id != id || actor->params != params) {
             continue;
         }
 
-        NpcGroupEntry entry;
+        ActorGroupEntry entry;
         entry.actor = actor;
         entry.id = id;
         entry.params = params;
         group.push_back(entry);
     }
 
-    std::sort(group.begin(), group.end(), NpcGroupLess);
+    if (enemyHome != nullptr) {
+        for (const ActorGroupEntry& entry : group) {
+            auto it = enemyHome->find(entry.actor);
+            if (it == enemyHome->end() || it->second.id != entry.id || it->second.params != entry.params) {
+                (*enemyHome)[entry.actor] = EnemyHome{ entry.id, entry.params, entry.actor->home.pos };
+            }
+        }
+    }
+
+    std::sort(group.begin(), group.end(), [enemyHome](const ActorGroupEntry& a, const ActorGroupEntry& b) {
+        return ActorGroupLess(a, b, enemyHome);
+    });
 
     for (size_t i = 0; i < group.size(); i++) {
         group[i].variant = (s16)i;
     }
 
     return group;
+}
+
+// Builds the packet list of one actor category: id, params, position,
+// rotation, velocity and the variant number.
+nlohmann::json BuildActorListJson(PlayState* play, u8 category, const Vec3f& origin, f32 maxDistSq, int maxCount) {
+    std::vector<ActorGroupEntry> all;
+
+    for (Actor* actor = play->actorCtx.actorLists[category].first; actor != nullptr; actor = actor->next) {
+        // Dead actors and the local player are not part of the list. A puppet
+        // is a player actor in the NPC list, so it is skipped there.
+        if (actor->update == nullptr) {
+            continue;
+        }
+        if (category == ACTORCAT_NPC && actor->id == ACTOR_PLAYER) {
+            continue;
+        }
+
+        ActorGroupEntry entry;
+        entry.actor = actor;
+        entry.id = actor->id;
+        entry.params = actor->params;
+        all.push_back(entry);
+    }
+
+    std::sort(all.begin(), all.end(), [](const ActorGroupEntry& a, const ActorGroupEntry& b) {
+        return ActorGroupLess(a, b, nullptr);
+    });
+
+    s16 lastId = 0;
+    s16 lastParams = 0;
+    s16 variant = 0;
+    for (ActorGroupEntry& entry : all) {
+        if (entry.id != lastId || entry.params != lastParams) {
+            lastId = entry.id;
+            lastParams = entry.params;
+            variant = 0;
+        }
+        entry.variant = variant++;
+    }
+
+    nlohmann::json list = nlohmann::json::array();
+    int count = 0;
+
+    for (const ActorGroupEntry& entry : all) {
+        Actor* actor = entry.actor;
+
+        f32 dx = actor->world.pos.x - origin.x;
+        f32 dz = actor->world.pos.z - origin.z;
+        if ((dx * dx) + (dz * dz) > maxDistSq) {
+            continue;
+        }
+
+        list.push_back(nlohmann::json::array({ (int)entry.id, (int)entry.params, actor->world.pos.x,
+                                               actor->world.pos.y, actor->world.pos.z, (int)actor->shape.rot.x,
+                                               (int)actor->shape.rot.y, (int)actor->shape.rot.z, actor->velocity.x,
+                                               actor->velocity.y, actor->velocity.z, (int)entry.variant }));
+
+        if (++count >= maxCount) {
+            break;
+        }
+    }
+
+    return list;
 }
 } // namespace
 
@@ -233,75 +341,15 @@ void MMOnline::SendPacket_NpcUpdate() {
     }
 
     // Only send when another player is in the same scene.
-    bool hasTarget = false;
-    for (auto& [clientId, client] : clients) {
-        if (client.self || !client.online || !client.isSaveLoaded) {
-            continue;
-        }
-        if (client.sceneNum == gPlayState->sceneId) {
-            hasTarget = true;
-            break;
-        }
-    }
-
-    if (!hasTarget) {
+    if (!HasOtherPlayerInScene()) {
         return;
     }
 
     constexpr int MAX_NPCS = 48;
     constexpr f32 MAX_DIST_SQ = 2000.0f * 2000.0f;
 
-    // Sort every NPC of the scene and number the actors that share id and
-    // params, so the receiver can tell them apart by number, not by distance.
-    std::vector<NpcGroupEntry> all;
-    for (Actor* actor = gPlayState->actorCtx.actorLists[ACTORCAT_NPC].first; actor != nullptr; actor = actor->next) {
-        // Never send the local player or a puppet of another player.
-        if (actor->id == ACTOR_PLAYER || actor->update == nullptr) {
-            continue;
-        }
-
-        NpcGroupEntry entry;
-        entry.actor = actor;
-        entry.id = actor->id;
-        entry.params = actor->params;
-        all.push_back(entry);
-    }
-
-    std::sort(all.begin(), all.end(), NpcGroupLess);
-
-    s16 lastId = 0;
-    s16 lastParams = 0;
-    s16 variant = 0;
-    for (NpcGroupEntry& entry : all) {
-        if (entry.id != lastId || entry.params != lastParams) {
-            lastId = entry.id;
-            lastParams = entry.params;
-            variant = 0;
-        }
-        entry.variant = variant++;
-    }
-
-    nlohmann::json npcs = nlohmann::json::array();
-    int count = 0;
-
-    for (const NpcGroupEntry& entry : all) {
-        Actor* actor = entry.actor;
-
-        f32 dx = actor->world.pos.x - local->actor.world.pos.x;
-        f32 dz = actor->world.pos.z - local->actor.world.pos.z;
-        if ((dx * dx) + (dz * dz) > MAX_DIST_SQ) {
-            continue;
-        }
-
-        npcs.push_back(nlohmann::json::array({ (int)entry.id, (int)entry.params, actor->world.pos.x,
-                                               actor->world.pos.y, actor->world.pos.z, (int)actor->shape.rot.x,
-                                               (int)actor->shape.rot.y, (int)actor->shape.rot.z, actor->velocity.x,
-                                               actor->velocity.y, actor->velocity.z, (int)entry.variant }));
-
-        if (++count >= MAX_NPCS) {
-            break;
-        }
-    }
+    nlohmann::json npcs =
+        BuildActorListJson(gPlayState, ACTORCAT_NPC, local->actor.world.pos, MAX_DIST_SQ, MAX_NPCS);
 
     nlohmann::json payload;
     payload["type"] = NPC_UPDATE;
@@ -310,6 +358,31 @@ void MMOnline::SendPacket_NpcUpdate() {
     payload["npcs"] = npcs;
     payload["time"] = (int)gSaveContext.save.time;
     payload["day"] = (int)gSaveContext.save.day;
+
+    SendJsonToRemote(payload);
+}
+
+void MMOnline::SendPacket_EnemyUpdate() {
+    if (!isConnected || !IsSaveLoaded()) {
+        return;
+    }
+
+    Player* local = GET_PLAYER(gPlayState);
+    if (local == nullptr || !HasOtherPlayerInScene()) {
+        return;
+    }
+
+    constexpr int MAX_ENEMIES = 32;
+    constexpr f32 MAX_DIST_SQ = 2000.0f * 2000.0f;
+
+    nlohmann::json enemies =
+        BuildActorListJson(gPlayState, ACTORCAT_ENEMY, local->actor.world.pos, MAX_DIST_SQ, MAX_ENEMIES);
+
+    nlohmann::json payload;
+    payload["type"] = ENEMY_UPDATE;
+    payload["clientId"] = ownClientId;
+    payload["sceneNum"] = (int)gPlayState->sceneId;
+    payload["enemies"] = enemies;
 
     SendJsonToRemote(payload);
 }
@@ -343,6 +416,11 @@ void MMOnline::HandlePacket_AllClientState(nlohmann::json& payload) {
         client.form = (u8)entry.value("form", (int)PLAYER_FORM_HUMAN);
 
         if (client.self) {
+            if (ownClientId != 0 && ownClientId != clientId) {
+                // A new client id means a new session. The enemy home
+                // positions of the old session must not be used.
+                ResetEnemySyncState();
+            }
             ownClientId = clientId;
         }
 
@@ -480,14 +558,6 @@ void MMOnline::HandlePacket_NpcUpdate(nlohmann::json& payload) {
 
     remoteNpcTimeMs[clientId] = NowMs();
 
-    if (payload.contains("time") && payload["time"].is_number()) {
-        remoteTime[clientId] = (u16)payload["time"].get<int>();
-    }
-
-    if (payload.contains("day") && payload["day"].is_number()) {
-        remoteDay[clientId] = (u8)payload["day"].get<int>();
-    }
-
     std::vector<MMOnlineNpcState>& list = remoteNpcs[clientId];
     list.clear();
 
@@ -602,24 +672,6 @@ void MMOnline::ApplyRemoteNpcs() {
     uint32_t skippedFar = 0;
     uint32_t skippedVariant = 0;
 
-    // Sync the clock with the authority. Small differences are left alone, so
-    // the two clocks do not fight each other. The clock is only taken when
-    // both clients are on the same day, so the sync cannot pull a client
-    // across the day change.
-    auto timeIt = remoteTime.find(authority);
-    auto dayIt = remoteDay.find(authority);
-    if (timeIt != remoteTime.end() && dayIt != remoteDay.end() && dayIt->second == gSaveContext.save.day) {
-        s32 diff = (s32)timeIt->second - (s32)gSaveContext.save.time;
-        if (diff > 0x8000) {
-            diff -= 0x10000;
-        } else if (diff < -0x8000) {
-            diff += 0x10000;
-        }
-        if (diff > 50 || diff < -50) {
-            gSaveContext.save.time = timeIt->second;
-        }
-    }
-
     // The NPC that is furthest from its target this frame, for the log.
     Actor* farActor = nullptr;
     const MMOnlineNpcState* farNpc = nullptr;
@@ -637,7 +689,7 @@ void MMOnline::ApplyRemoteNpcs() {
         // Pick the actor by its variant number, never by distance. With two
         // actors that share id and params, distance can swap between them and
         // move the wrong one.
-        std::vector<NpcGroupEntry> group = CollectNpcGroup(gPlayState, npc.id, npc.params);
+        std::vector<ActorGroupEntry> group = CollectActorGroup(gPlayState, ACTORCAT_NPC, npc.id, npc.params);
         if (npc.variant < 0 || (size_t)npc.variant >= group.size()) {
             skippedVariant++;
             continue;
@@ -681,7 +733,7 @@ void MMOnline::ApplyRemoteNpcs() {
         best->world.pos.y += dy * t;
         best->world.pos.z += dz * t;
 
-        if (t > 0.0f) {
+                if (t > 0.0f) {
             moved++;
         }
 
@@ -720,6 +772,260 @@ void MMOnline::ApplyRemoteNpcs() {
                   authority, matched, moved, skippedFar, skippedVariant, gSaveContext.save.time,
                   (int)gSaveContext.save.day, farNpc->id, farNpc->variant, farActor->world.pos.x,
                   farActor->world.pos.y, farActor->world.pos.z, farNpc->pos.x, farNpc->pos.y, farNpc->pos.z);
+}
+
+void MMOnline::HandlePacket_EnemyUpdate(nlohmann::json& payload) {
+    uint32_t clientId = payload.value("clientId", 0u);
+    if (clientId == 0 || clientId == ownClientId || gPlayState == nullptr) {
+        return;
+    }
+
+    // Drop the list when the sender is not in this scene any more. The saved
+    // home positions belong to the old scene, so they go too.
+    if (payload.value("sceneNum", -1) != (int)gPlayState->sceneId) {
+        remoteEnemies.erase(clientId);
+        ResetEnemySyncState();
+        return;
+    }
+
+    if (!payload.contains("enemies") || !payload["enemies"].is_array()) {
+        return;
+    }
+
+    remoteEnemyTimeMs[clientId] = NowMs();
+
+    std::vector<MMOnlineEnemyState>& list = remoteEnemies[clientId];
+    list.clear();
+
+    // Each entry is: id, params, x, y, z, rotX, rotY, rotZ, vx, vy, vz, variant.
+    for (auto& entry : payload["enemies"]) {
+        if (!entry.is_array() || entry.size() < 12) {
+            continue;
+        }
+
+        MMOnlineEnemyState enemy;
+        enemy.id = (s16)entry[0].get<int>();
+        enemy.params = (s16)entry[1].get<int>();
+        enemy.pos.x = entry[2].get<f32>();
+        enemy.pos.y = entry[3].get<f32>();
+        enemy.pos.z = entry[4].get<f32>();
+        enemy.rotX = (s16)entry[5].get<int>();
+        enemy.rotY = (s16)entry[6].get<int>();
+        enemy.rotZ = (s16)entry[7].get<int>();
+        enemy.velocity.x = entry[8].get<f32>();
+        enemy.velocity.y = entry[9].get<f32>();
+        enemy.velocity.z = entry[10].get<f32>();
+        enemy.variant = (s16)entry[11].get<int>();
+
+        list.push_back(enemy);
+    }
+}
+
+void MMOnline::ApplyRemoteEnemies() {
+    if (gPlayState == nullptr || !IsSaveLoaded()) {
+        return;
+    }
+
+    uint32_t authority = NpcAuthorityClientId();
+    if (authority == 0 || ownClientId == 0 || authority >= ownClientId) {
+        return;
+    }
+
+    auto list = remoteEnemies.find(authority);
+    if (list == remoteEnemies.end()) {
+        return;
+    }
+
+    auto stamp = remoteEnemyTimeMs.find(authority);
+    if (stamp == remoteEnemyTimeMs.end() || (NowMs() - stamp->second) > NPC_DATA_MAX_AGE_MS) {
+        return;
+    }
+
+    // Do not move enemies while a cutscene plays.
+    if (gPlayState->csCtx.state != CS_STATE_IDLE) {
+        return;
+    }
+
+    // Same safety limits as the NPC sync. Bad data must not teleport an enemy.
+    constexpr f32 MAX_SYNC_DIST = 3000.0f;  // skip targets further away than this
+    constexpr f32 MAX_STEP = 40.0f;         // units a frame, so no teleport
+    constexpr f32 MAX_COORD = 20000.0f;     // anything bigger is junk
+
+    uint32_t matched = 0;
+    uint32_t moved = 0;
+    uint32_t skippedFar = 0;
+    uint32_t skippedVariant = 0;
+
+    Actor* farActor = nullptr;
+    const MMOnlineEnemyState* farEnemy = nullptr;
+    f32 farDistSq = 0.0f;
+
+    // The first entry of the packet list, for the log. With the furthest
+    // entry it shows that a moving enemy both aims at its target and reaches it.
+    Actor* firstActor = nullptr;
+    const MMOnlineEnemyState* firstEnemy = nullptr;
+
+    for (const MMOnlineEnemyState& enemy : list->second) {
+        if (!std::isfinite(enemy.pos.x) || !std::isfinite(enemy.pos.y) || !std::isfinite(enemy.pos.z)) {
+            continue;
+        }
+        if ((fabsf(enemy.pos.x) > MAX_COORD) || (fabsf(enemy.pos.y) > MAX_COORD) ||
+            (fabsf(enemy.pos.z) > MAX_COORD)) {
+            continue;
+        }
+
+        // Pick the actor by its variant number, never by distance.
+        std::vector<ActorGroupEntry> group =
+            CollectActorGroup(gPlayState, ACTORCAT_ENEMY, enemy.id, enemy.params, &sEnemyHome);
+        if (enemy.variant < 0 || (size_t)enemy.variant >= group.size()) {
+            skippedVariant++;
+            continue;
+        }
+
+        Actor* best = group[enemy.variant].actor;
+
+        f32 cdx = best->world.pos.x - enemy.pos.x;
+        f32 cdy = best->world.pos.y - enemy.pos.y;
+        f32 cdz = best->world.pos.z - enemy.pos.z;
+        f32 bestDist = (cdx * cdx) + (cdy * cdy) + (cdz * cdz);
+
+        matched++;
+
+        if (bestDist > (MAX_SYNC_DIST * MAX_SYNC_DIST)) {
+            skippedFar++;
+            continue;
+        }
+
+        if (firstActor == nullptr) {
+            firstActor = best;
+            firstEnemy = &enemy;
+        }
+
+        if (bestDist > farDistSq) {
+            farDistSq = bestDist;
+            farActor = best;
+            farEnemy = &enemy;
+        }
+
+        f32 dx = enemy.pos.x - best->world.pos.x;
+        f32 dy = enemy.pos.y - best->world.pos.y;
+        f32 dz = enemy.pos.z - best->world.pos.z;
+        f32 gap = std::sqrt((dx * dx) + (dy * dy) + (dz * dz));
+        f32 step = gap * 0.25f;
+        if (step > MAX_STEP) {
+            step = MAX_STEP;
+        }
+        f32 t = (gap > 0.001f) ? (step / gap) : 0.0f;
+
+        best->world.pos.x += dx * t;
+        best->world.pos.y += dy * t;
+        best->world.pos.z += dz * t;
+
+        // Many enemies rebuild world.pos from home.pos in their own update,
+        // so the home position must move too. The sort above uses the saved
+        // scene-load home, so the variant numbers stay the same.
+        //
+        // Item drops use world.pos, not home.pos, so a kill still drops where
+        // the enemy dies. The step uses the same 0.25 and 40 unit limits as
+        // world.pos, so home.pos cannot jump either.
+        best->home.pos.x += dx * t;
+        best->home.pos.y += dy * t;
+        best->home.pos.z += dz * t;
+
+        if (t > 0.0f) {
+            moved++;
+        }
+
+        best->world.rot.x = enemy.rotX;
+        best->world.rot.y = enemy.rotY;
+        best->world.rot.z = enemy.rotZ;
+        best->shape.rot.x = enemy.rotX;
+        best->shape.rot.y = enemy.rotY;
+        best->shape.rot.z = enemy.rotZ;
+
+        if (std::isfinite(enemy.velocity.x) && std::isfinite(enemy.velocity.y) && std::isfinite(enemy.velocity.z)) {
+            best->velocity = enemy.velocity;
+        }
+
+        best->focus.pos = best->world.pos;
+        best->focus.rot = best->shape.rot;
+    }
+
+    int64_t nowMs = NowMs();
+    if ((nowMs - sEnemySync.lastLogMs) < 1000 || matched == 0) {
+        return;
+    }
+
+    sEnemySync.lastLogMs = nowMs;
+
+    if (farActor == nullptr || farEnemy == nullptr) {
+        MMO_DEBUG_LOG("[MMOnline] Enemy sync: client {} matched {} moved {} skippedFar {} skippedVar {}", authority,
+                      matched, moved, skippedFar, skippedVariant);
+        return;
+    }
+
+    MMO_DEBUG_LOG("[MMOnline] Enemy sync: client {} matched {} moved {} skippedFar {} skippedVar {} furthest id {} v{} at ({:.0f},{:.0f},{:.0f}) target ({:.0f},{:.0f},{:.0f}) first id {} v{} at ({:.0f},{:.0f},{:.0f}) target ({:.0f},{:.0f},{:.0f})",
+                  authority, matched, moved, skippedFar, skippedVariant, farEnemy->id, farEnemy->variant,
+                  farActor->world.pos.x, farActor->world.pos.y, farActor->world.pos.z, farEnemy->pos.x,
+                  farEnemy->pos.y, farEnemy->pos.z, firstEnemy->id, firstEnemy->variant, firstActor->world.pos.x,
+                  firstActor->world.pos.y, firstActor->world.pos.z, firstEnemy->pos.x, firstEnemy->pos.y,
+                  firstEnemy->pos.z);
+}
+
+void MMOnline::ResetEnemySyncState() {
+    sEnemyHome.clear();
+    sEnemySync.lastLogMs = 0;
+}
+
+void MMOnline::HandlePacket_WorldTime(nlohmann::json& payload) {
+    if (!payload.contains("time") || !payload["time"].is_number()) {
+        return;
+    }
+
+    serverTime = (u16)payload["time"].get<int>();
+    serverDay = (u8)payload.value("day", (int)gSaveContext.save.day);
+    serverTimeMs = NowMs();
+
+    if (!hasServerTime) {
+        hasServerTime = true;
+        MMO_DEBUG_LOG("[MMOnline] Server clock 0x{:04X} day {}", serverTime, (int)serverDay);
+    }
+}
+
+void MMOnline::ApplyServerTime() {
+    if (gPlayState == nullptr || !IsSaveLoaded() || !hasServerTime) {
+        return;
+    }
+
+    // Stop trusting a clock that the server no longer sends.
+    constexpr int64_t SERVER_TIME_MAX_AGE_MS = 2000;
+    if ((NowMs() - serverTimeMs) > SERVER_TIME_MAX_AGE_MS) {
+        return;
+    }
+
+    // Never change the day here. A day jump would move the moon and the
+    // schedule of the whole town. A client on another day keeps its clock.
+    if (serverDay != gSaveContext.save.day) {
+        return;
+    }
+
+    // The clock is a 16 bit ring. Compare the short way around.
+    s32 diff = (s32)serverTime - (s32)gSaveContext.save.time;
+    if (diff > 0x8000) {
+        diff -= 0x10000;
+    } else if (diff < -0x8000) {
+        diff += 0x10000;
+    }
+
+    // Small differences are left alone, so the local clock is not written
+    // every packet. 50 units are about 0.8 seconds of game time.
+    if (diff <= 50 && diff >= -50) {
+        return;
+    }
+
+    gSaveContext.save.time = serverTime;
+    MMO_DEBUG_LOG("[MMOnline] Server clock applied: 0x{:04X} day {}", gSaveContext.save.time,
+                  (int)gSaveContext.save.day);
 }
 
 void MMOnline::HandlePacket_ServerMessage(nlohmann::json& payload) {
