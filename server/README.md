@@ -35,6 +35,7 @@ Each JSON object has a `type` field:
 | `NPC_UPDATE` | both | NPC positions and angles, ten times a second. The server forwards it to the rest of the room. |
 | `ENEMY_UPDATE` | both | Enemy positions, angles, velocity, health and the colour filter of the last hit, ten times a second. The server forwards it to the rest of the room. |
 | `ENEMY_DEATH` | both | One enemy died: id, params and variant. The authority sends it, and the followers kill their copy. The server relays it to the rest of the room. |
+| `FLAG_STATE` | both | The scene flags of one client, once a second while **Flag Sync** is on: `flags`, the 11 numbers of `switches[0..3]`, `chest`, `clearedRoom`, `clearedRoomTemp` and `collectible[0..3]`. The server relays it to the rest of the room. |
 | `TIME_STATE` | client → server | The pause state, `day` and `time` of one client, once a second. The server uses it to start the room clock and to stop the clock only when every loaded client is paused. |
 | `WORLD_TIME` | server → client | The clock of the room: `time`, `day` and the client id that reported it. The server owns it and advances it. Sent when a client joins, four times a second, and when the clock starts or stops. |
 | `HEARTBEAT` | client → server | Keeps an idle client connected. |
@@ -62,15 +63,20 @@ python3 server/test/mmo_proxy_test.py --case clock   # one case
   authority's enemies to 1, and the authority kills its enemies with the
   `gMMOnline.DebugKillEnemies` test CVar. The follower must take the health,
   receive the death and kill its own Deku Baba.
+- `flag sync` turns **Flag Sync** on in both clients. The proxy sets one
+  clear switch bit and one clear chest bit in the `FLAG_STATE` packet of the
+  first client. The follower must send both flags in its own packets, which
+  shows that its game took them.
 - `enemy sync` runs in Termina Field and moves every enemy in the packets of
   the first client. The second client must match the enemies and follow them.
   Both clients start next to the Deku Babas near the south of the field. The
   check looks for a Deku Baba that aims at its shifted position and reaches it.
   Use `--entrance` and `--pos x,y,z` to try another spot.
 - `--keep` copies the client logs to the temp folder for a failed run.
-- The script stops only the processes it starts. Each case uses its own ports:
-  21071 and 21072 for the first, 21081 and 21082 for the second, and 21091
-  and 21092 for the third.
+- The script stops only the processes it starts. Each case uses its own ports,
+  from the `--server-port` and `--proxy-port` values: 21071 and 21072 for the
+  stable case, plus 10 for the clock, plus 20 for the enemy sync and plus 30
+  for the enemy death.
 - It needs a built game (`build/mm/2s2h.elf`), a built server, a config in the
   repository root, and a desktop session for the game window.
 - It prints `PASS` or `FAIL` for each check, and exits with an error when a
@@ -91,6 +97,21 @@ Every client sends `TIME_STATE` once a second with its pause state. The clock
 stops only when all loaded clients in the room are paused, for example in the
 pause menu, a message or a cutscene. A clock with no loaded clients is also
 stopped. A client that is not paused keeps the room clock running.
+
+## Flag sync
+
+**Network → MM Online → Flag Sync** shares the scene flags between the
+players. The option is off by default.
+
+A client sends `FLAG_STATE` once a second, and only when another player is in
+its scene. The packet holds `gPlayState->actorCtx.sceneFlags`: the same flags
+that the save editor shows under the current scene flags. That is the four
+switch words, the chest, the cleared rooms and the four collectible words.
+
+The receiver adds the flags to its own scene flags. It never clears a flag, so
+two players cannot undo each other and a late packet cannot remove a flag that
+the player just set. A client applies the flags only when the sender is in the
+same scene, because the bits belong to that scene.
 
 ## Test aid
 

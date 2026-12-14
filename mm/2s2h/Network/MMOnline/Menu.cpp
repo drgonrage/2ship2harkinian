@@ -69,6 +69,16 @@ void BenMenu::AddNetwork() {
                      .Tooltip("Spawn a puppet for each player in your scene.")
                      .DefaultValue(true));
 
+    AddWidget(path, "Flag Sync", WIDGET_CVAR_CHECKBOX)
+        .CVar(MMOnlineCVar::FlagSync)
+        .Options(UIWidgets::CheckboxOptions()
+                     .Tooltip("Share the flags of the current scene with the other players, the same flags "
+                              "that the save editor shows: switches, opened chests, cleared rooms and "
+                              "collectibles.\n"
+                              "A flag that one player sets is set for every player. Flags are added, never "
+                              "cleared.")
+                     .DefaultValue(false));
+
     AddWidget(path, "Debug Logs", WIDGET_CVAR_CHECKBOX)
         .CVar(MMOnlineCVar::Debug)
         .Options(UIWidgets::CheckboxOptions()

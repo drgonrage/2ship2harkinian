@@ -14,6 +14,10 @@ the proxy reports clock 0x2AAA, pauses only client 1, then pauses both clients.
 The clock must run in the first two phases and stop in the last one. The
 follower must take the clock from the server.
 
+Case 5, flag sync: the proxy sets a clear switch bit and a clear chest bit in
+the FLAG_STATE packet of client 1. Client 2 must send both flags back in its
+own packets, so its game took them.
+
 The script uses its own ports and stops only the processes it started. It
 returns exit code 0 when every case passes.
 
@@ -364,14 +368,14 @@ def read_game_log(home):
 
 
 def run_case(args, repo, name, make_rewriter, beta_wait, server_port, proxy_port, entrance, pos=(0.0, 0.0, 0.0),
-             alpha_cvars=None):
+             alpha_cvars=None, beta_cvars=None):
     """Runs one case and returns (beta log text, proxy)."""
     print("\n== %s ==" % name, flush=True)
     home_root = tempfile.mkdtemp(prefix="mmo_test_")
     home_a = os.path.join(home_root, "alpha")
     home_b = os.path.join(home_root, "beta")
     prepare_home(repo, args.template, home_a, "Alpha", proxy_port, entrance, pos, alpha_cvars)
-    prepare_home(repo, args.template, home_b, "Beta", proxy_port, entrance, pos)
+    prepare_home(repo, args.template, home_b, "Beta", proxy_port, entrance, pos, beta_cvars)
 
     env = dict(os.environ)
     env.setdefault("DISPLAY", args.display)
@@ -519,6 +523,110 @@ def run_death(args, repo):
         args.pos or ENEMY_POS,
         {"DebugKillEnemies": 1},
     )
+
+
+class FlagRewriter:
+    """Sets one switch and one chest flag in client 1's FLAG_STATE.
+
+    The bits are picked from the bits that are clear in the packet, so the
+    change cannot come from the save file. Client 2 sends its own scene flags
+    once a second, so its packets show whether its game took the flags.
+
+    The flags array is: switches[0..3], chest, clearedRoom, clearedRoomTemp,
+    collectible[0..3].
+    """
+
+    SWITCH = 0
+    CHEST = 4
+
+    def __init__(self, proxy):
+        self.proxy = proxy
+        self.switch_mask = None
+        self.chest_mask = None
+        self.alpha_sent = 0
+        self.beta_seen = []
+        self.noted = False
+
+    def __call__(self, pkt):
+        if pkt.get("type") != "FLAG_STATE":
+            return pkt
+
+        flags = pkt.get("flags") or []
+        if len(flags) < 11:
+            return pkt
+
+        if pkt.get("clientId") == 1:
+            self.alpha_sent += 1
+
+            if self.switch_mask is None:
+                for bit in range(32):
+                    if not (int(flags[self.SWITCH]) >> bit) & 1:
+                        self.switch_mask = 1 << bit
+                        break
+                for bit in range(32):
+                    if not (int(flags[self.CHEST]) >> bit) & 1:
+                        self.chest_mask = 1 << bit
+                        break
+                if self.switch_mask is None or self.chest_mask is None:
+                    return pkt
+                self.proxy.note(
+                    "flag set switch0&0x%X chest&0x%X" % (self.switch_mask, self.chest_mask)
+                )
+
+            flags[self.SWITCH] = int(flags[self.SWITCH]) | self.switch_mask
+            flags[self.CHEST] = int(flags[self.CHEST]) | self.chest_mask
+            pkt["flags"] = flags
+            return pkt
+
+        # Client 2 sends the flags of its own game.
+        if self.switch_mask is not None:
+            switch_has = bool(int(flags[self.SWITCH]) & self.switch_mask)
+            chest_has = bool(int(flags[self.CHEST]) & self.chest_mask)
+            self.beta_seen.append((switch_has, chest_has))
+            if not self.noted and switch_has and chest_has:
+                self.noted = True
+                self.proxy.note(
+                    "beta flag switch0&0x%X chest&0x%X seen" % (self.switch_mask, self.chest_mask)
+                )
+        return pkt
+
+
+def run_flag(args, repo):
+    return run_case(
+        args,
+        repo,
+        "flag sync",
+        FlagRewriter,
+        args.flag_wait,
+        args.server_port + 40,
+        args.proxy_port + 40,
+        TWO_CLIENTS_ENTRANCE,
+        alpha_cvars={"FlagSync": 1},
+        beta_cvars={"FlagSync": 1},
+    )
+
+
+def check_flag_sync(rewriter, notes):
+    if rewriter is None or rewriter.switch_mask is None:
+        return [(False, "the proxy did not set a flag in a FLAG_STATE packet")]
+
+    results = [
+        (rewriter.alpha_sent >= 3, "Alpha sent %d flag packets" % rewriter.alpha_sent),
+        (bool(rewriter.beta_seen), "Beta sent %d flag packets" % len(rewriter.beta_seen)),
+        (
+            any(not switch for switch, _ in rewriter.beta_seen),
+            "Beta started with the switch flag clear (seen %d packets)" % len(rewriter.beta_seen),
+        ),
+        (
+            any(switch for switch, _ in rewriter.beta_seen),
+            "Beta took the switch flag 0x%X" % rewriter.switch_mask,
+        ),
+        (
+            any(chest for _, chest in rewriter.beta_seen),
+            "Beta took the chest flag 0x%X" % rewriter.chest_mask,
+        ),
+    ]
+    return results
 
 
 def parse_sync_lines(text):
@@ -778,6 +886,7 @@ def main():
     parser.add_argument("--clock-wait", type=int, default=55, help="seconds to watch the server clock (3 phases of 15 s)")
     parser.add_argument("--enemy-wait", type=int, default=75, help="seconds to watch the enemy sync")
     parser.add_argument("--death-wait", type=int, default=55, help="seconds to watch the enemy death")
+    parser.add_argument("--flag-wait", type=int, default=60, help="seconds to watch the flag sync")
     parser.add_argument("--entrance", type=int, default=None, help="entrance id for the enemy case (default: Termina Field)")
     parser.add_argument(
         "--pos",
@@ -788,7 +897,7 @@ def main():
     parser.add_argument("--keep", action="store_true", help="copy the client logs to the temp folder")
     parser.add_argument("--display", default=os.environ.get("DISPLAY", ":0"))
     parser.add_argument("--wayland-display", default=os.environ.get("WAYLAND_DISPLAY", "wayland-0"))
-    parser.add_argument("--case", choices=("all", "stable", "clock", "enemy", "death"), default="all")
+    parser.add_argument("--case", choices=("all", "stable", "clock", "enemy", "death", "flag"), default="all")
     args = parser.parse_args()
 
     args.repo = os.path.abspath(args.repo)
@@ -826,6 +935,12 @@ def main():
     if args.case in ("all", "death"):
         text, proxy = run_death(args, args.repo)
         for ok, message in check_enemy_death(proxy.deaths, parse_death_lines(text), parse_enemy_lines(text), proxy.notes):
+            print("  %s %s" % ("PASS" if ok else "FAIL", message))
+            passed = passed and ok
+
+    if args.case in ("all", "flag"):
+        text, proxy = run_flag(args, args.repo)
+        for ok, message in check_flag_sync(proxy.rewrite, proxy.notes):
             print("  %s %s" % ("PASS" if ok else "FAIL", message))
             passed = passed and ok
 

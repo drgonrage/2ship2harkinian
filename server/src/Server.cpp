@@ -394,8 +394,8 @@ void Server::HandlePacket(Client& client, nlohmann::json& payload) {
         return;
     }
 
-    if (type == "ENEMY_UPDATE" || type == "ENEMY_DEATH") {
-        // Enemy data only matters to the other players in the room.
+    if (type == "ENEMY_UPDATE" || type == "ENEMY_DEATH" || type == "FLAG_STATE") {
+        // Enemy data and flags only matter to the other players in the room.
         nlohmann::json out = payload;
         out["clientId"] = client.id;
         BroadcastToRoom(client.room, out, client.id);

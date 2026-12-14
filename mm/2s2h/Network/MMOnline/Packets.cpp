@@ -426,6 +426,31 @@ void MMOnline::SendPacket_TimeState() {
     SendJsonToRemote(payload);
 }
 
+void MMOnline::SendPacket_FlagState() {
+    if (!isConnected || !IsSaveLoaded() || gPlayState == nullptr) {
+        return;
+    }
+
+    if (CVarGetInteger(MMOnlineCVar::FlagSync, 0) == 0 || !HasOtherPlayerInScene()) {
+        return;
+    }
+
+    // These are the scene flags that the save editor toggles: the switches,
+    // the chest, the cleared rooms and the collectibles of this scene.
+    const ActorContextSceneFlags& flags = gPlayState->actorCtx.sceneFlags;
+
+    nlohmann::json payload;
+    payload["type"] = FLAG_STATE;
+    payload["clientId"] = ownClientId;
+    payload["sceneNum"] = (int)gPlayState->sceneId;
+    payload["flags"] =
+        nlohmann::json::array({ flags.switches[0], flags.switches[1], flags.switches[2], flags.switches[3],
+                                flags.chest, flags.clearedRoom, flags.clearedRoomTemp, flags.collectible[0],
+                                flags.collectible[1], flags.collectible[2], flags.collectible[3] });
+
+    SendJsonToRemote(payload);
+}
+
 void MMOnline::SendPacket_EnemyUpdate() {
     if (!isConnected || !IsSaveLoaded()) {
         return;
@@ -1148,6 +1173,47 @@ void MMOnline::HandlePacket_EnemyDeath(nlohmann::json& payload) {
     MMO_DEBUG_LOG("[MMOnline] Enemy death: client {} killed id {} v{} at ({:.0f},{:.0f},{:.0f})", clientId, id,
                   variant, actor->world.pos.x, actor->world.pos.y, actor->world.pos.z);
     Actor_Kill(actor);
+}
+
+void MMOnline::HandlePacket_FlagState(nlohmann::json& payload) {
+    if (!isConnected || !IsSaveLoaded() || gPlayState == nullptr) {
+        return;
+    }
+
+    if (CVarGetInteger(MMOnlineCVar::FlagSync, 0) == 0) {
+        return;
+    }
+
+    uint32_t clientId = payload.value("clientId", 0u);
+    if (clientId == 0 || clientId == ownClientId) {
+        return;
+    }
+
+    // The flags belong to the scene of the sender. Do not put them on another
+    // scene, because the same bits mean other things there.
+    if (payload.value("sceneNum", -1) != (int)gPlayState->sceneId) {
+        return;
+    }
+
+    if (!payload.contains("flags") || !payload["flags"].is_array() || payload["flags"].size() < 11) {
+        return;
+    }
+
+    // Add the flags, so a flag that one player sets is set for both. No flag is
+    // cleared, so the two players cannot undo each other.
+    const auto& remote = payload["flags"];
+    ActorContextSceneFlags& flags = gPlayState->actorCtx.sceneFlags;
+    flags.switches[0] |= (u32)remote[0].get<uint64_t>();
+    flags.switches[1] |= (u32)remote[1].get<uint64_t>();
+    flags.switches[2] |= (u32)remote[2].get<uint64_t>();
+    flags.switches[3] |= (u32)remote[3].get<uint64_t>();
+    flags.chest |= (u32)remote[4].get<uint64_t>();
+    flags.clearedRoom |= (u32)remote[5].get<uint64_t>();
+    flags.clearedRoomTemp |= (u32)remote[6].get<uint64_t>();
+    flags.collectible[0] |= (u32)remote[7].get<uint64_t>();
+    flags.collectible[1] |= (u32)remote[8].get<uint64_t>();
+    flags.collectible[2] |= (u32)remote[9].get<uint64_t>();
+    flags.collectible[3] |= (u32)remote[10].get<uint64_t>();
 }
 
 void MMOnline::DebugKillNearbyEnemies() {

@@ -36,6 +36,9 @@ inline constexpr const char* Port = "gMMOnline.Port";
 inline constexpr const char* Name = "gMMOnline.Name";
 inline constexpr const char* Room = "gMMOnline.Room";
 inline constexpr const char* ShowOtherPlayers = "gMMOnline.ShowOtherPlayers";
+// Share the current scene flags (switches, chests and rooms) with the other
+// players.
+inline constexpr const char* FlagSync = "gMMOnline.FlagSync";
 inline constexpr const char* Debug = "gMMOnline.Debug";
 // Test aid. When it is 1, the client kills the enemies near the local player
 // once, when another player is in the scene. The test uses it to make an
@@ -125,6 +128,7 @@ class MMOnline : public Network {
     inline static const std::string NPC_UPDATE = "NPC_UPDATE";
     inline static const std::string ENEMY_UPDATE = "ENEMY_UPDATE";
     inline static const std::string ENEMY_DEATH = "ENEMY_DEATH";
+    inline static const std::string FLAG_STATE = "FLAG_STATE";
     inline static const std::string WORLD_TIME = "WORLD_TIME";
     inline static const std::string TIME_STATE = "TIME_STATE";
     inline static const std::string SERVER_MESSAGE = "SERVER_MESSAGE";
@@ -169,8 +173,12 @@ class MMOnline : public Network {
     void SendPacket_PlayerUpdate();
     void SendPacket_NpcUpdate();
     void SendPacket_EnemyUpdate();
-    // Sends the pause state and the day to the server, once a second.
+    // Sends the pause state, the clock and the day to the server, once a
+    // second.
     void SendPacket_TimeState();
+    // Sends the scene flags of the local game, once a second, when flag sync
+    // is on.
+    void SendPacket_FlagState();
     // Sends the death of one enemy to the other clients. Only the authority
     // calls this.
     void SendPacket_EnemyDeath(Actor* actor);
@@ -181,6 +189,9 @@ class MMOnline : public Network {
     void HandlePacket_NpcUpdate(nlohmann::json& payload);
     void HandlePacket_EnemyUpdate(nlohmann::json& payload);
     void HandlePacket_EnemyDeath(nlohmann::json& payload);
+    // Sets the flags that another client reports. Flags are added, never
+    // cleared, so two players cannot undo each other.
+    void HandlePacket_FlagState(nlohmann::json& payload);
     // Test aid for the two-client test. Kills the enemies near the local
     // player. It only runs when gMMOnline.DebugKillEnemies is set.
     void DebugKillNearbyEnemies();
@@ -215,6 +226,7 @@ class MMOnline : public Network {
     time_t m_lastHeartbeat = 0;
     time_t m_lastStateCheck = 0;
     time_t m_lastTimeState = 0;
+    time_t m_lastFlagState = 0;
     std::string m_lastSignature;
 };
 

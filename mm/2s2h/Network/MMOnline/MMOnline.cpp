@@ -179,6 +179,11 @@ void MMOnline::Tick() {
         SendPacket_TimeState();
     }
 
+    if (now - m_lastFlagState >= 1) {
+        m_lastFlagState = now;
+        SendPacket_FlagState();
+    }
+
     SendPacket_PlayerUpdate();
 
     // NPCs move slowly. Ten packets per second are enough.
@@ -236,6 +241,8 @@ void MMOnline::ProcessIncoming() {
                 HandlePacket_EnemyUpdate(payload);
             } else if (type == ENEMY_DEATH) {
                 HandlePacket_EnemyDeath(payload);
+            } else if (type == FLAG_STATE) {
+                HandlePacket_FlagState(payload);
             } else if (type == WORLD_TIME) {
                 HandlePacket_WorldTime(payload);
             } else if (type == SERVER_MESSAGE) {
