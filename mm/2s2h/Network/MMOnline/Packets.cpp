@@ -683,6 +683,23 @@ void MMOnline::ApplySongOfTimeState() {
 
     MessageContext* msgCtx = &gPlayState->msgCtx;
 
+    // The Song of Time new cycle sets ocarinaMode to APPLY_SOT. Run the
+    // transition (cutscene and Clock Tower entrance) here, so it happens on
+    // every client even though no one played the ocarina locally.
+    if (msgCtx->ocarinaMode == OCARINA_MODE_APPLY_SOT &&
+        gPlayState->transitionTrigger == TRANS_TRIGGER_OFF) {
+        if (gSaveContext.save.saveInfo.playerData.threeDayResetCount == 1) {
+            gPlayState->nextEntrance = ENTRANCE(CUTSCENE, 1);
+        } else {
+            gPlayState->nextEntrance = ENTRANCE(CUTSCENE, 0);
+        }
+        gSaveContext.nextCutsceneIndex = 0xFFF7;
+        gPlayState->transitionTrigger = TRANS_TRIGGER_START;
+        msgCtx->ocarinaMode = OCARINA_MODE_END;
+        msgCtx->msgMode = MSGMODE_NONE;
+        msgCtx->msgLength = 0;
+    }
+
     if (sotPromptQueued && msgCtx->msgMode == MSGMODE_NONE && gPlayState->csCtx.state == CS_STATE_IDLE &&
         gPlayState->transitionTrigger == TRANS_TRIGGER_OFF) {
         sotPromptQueued = false;
@@ -691,11 +708,15 @@ void MMOnline::ApplySongOfTimeState() {
         msgCtx->ocarinaMode = OCARINA_MODE_PROCESS_SOT_MMO;
     }
 
-    if (sotResetPending && msgCtx->msgMode == MSGMODE_NONE && gPlayState->csCtx.state == CS_STATE_IDLE &&
+    if (sotResetPending && msgCtx->msgMode == MSGMODE_NONE &&
         gPlayState->transitionTrigger == TRANS_TRIGGER_OFF) {
         sotResetPending = false;
         msgCtx->ocarinaMode = OCARINA_MODE_PROCESS_SOT;
         msgCtx->msgMode = MSGMODE_NEW_CYCLE_0;
+        // Message_Update skips the mode switch when the text length is zero.
+        // The prompt textbox is already closed here, so give it a value to
+        // let the new cycle cases run.
+        msgCtx->msgLength = 1;
     }
 }
 

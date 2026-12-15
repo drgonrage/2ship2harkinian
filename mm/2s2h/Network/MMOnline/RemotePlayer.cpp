@@ -18,19 +18,23 @@ extern "C" {
 extern PlayState* gPlayState;
 extern ActorOverlay gActorOverlayTable[ACTOR_ID_MAX];
 extern PlayerAgeProperties sPlayerAgeProperties[PLAYER_FORM_MAX];
+extern s16 gPlayerFormObjectIds[PLAYER_FORM_MAX];
 void KaleidoScopeCall_LoadPlayer(void);
 void ResourceMgr_UnregisterSkeleton(SkelAnime* skelAnime);
 }
+
 
 // Puppets are real ACTOR_PLAYER actors, but they must never run the normal
 // Player_Init or Player_Destroy code. Those functions write to gSaveContext,
 // spawn Tatl, allocate memory and reset magic. Instead the puppet uses a
 // small init that only sets up the skeleton and colliders, and a destroy that
 // only unregisters the skeleton. See Puppet_Init and Puppet_Destroy below.
-namespace {
 
-// Which client a puppet actor belongs to.
-std::unordered_map<Actor*, uint32_t> sPuppetClientId;
+// Which client a puppet actor belongs to. Kept at file scope so the
+// MMOnline_IsPuppetActor helper can read it from other translation units.
+static std::unordered_map<Actor*, uint32_t> sPuppetClientId;
+
+namespace {
 
 // Do not fill the actor list or the arena with puppets.
 constexpr size_t MAX_PUPPETS = 7;
@@ -127,9 +131,15 @@ void Puppet_Init(Actor* thisx, PlayState* play) {
         return;
     }
 
-    // Use the object slot of the local player, so the draw code finds the
-    // same player model. The puppet does not load or free the object.
-    thisx->objectSlot = local->actor.objectSlot;
+    // Each form's meshes live in its own object. Spawn that object for the
+    // puppet if the scene has not loaded it yet, so transformed players can be
+    // drawn instead of crashing on a missing mesh.
+    s16 formObjectId = gPlayerFormObjectIds[form];
+    s32 formObjectSlot = Object_GetSlot(&play->objectCtx, formObjectId);
+    if (formObjectSlot == OBJECT_SLOT_NONE) {
+        formObjectSlot = Object_SpawnPersistent(&play->objectCtx, formObjectId);
+    }
+    thisx->objectSlot = (s8)formObjectSlot;
 
     // Sets up the skeleton, animation and colliders only. No save writes.
     play->playerInit(player, play, gPlayerSkeletons[player->transformation]);
@@ -369,6 +379,18 @@ void Puppet_Update(Actor* actor, PlayState* play) {
 }
 
 } // namespace
+
+// Tells other modules (such as GameInteractor) whether an actor is a puppet.
+// This replaces the old MMOnline_PuppetUpdateFunc pointer comparison.
+extern "C" bool MMOnline_IsPuppetActor(Actor* actor) {
+    if (actor == nullptr || actor->id != ACTOR_PLAYER) {
+        return false;
+    }
+    if (sPuppetClientId.find(actor) == sPuppetClientId.end()) {
+        return false;
+    }
+    return actor->update == Puppet_Update;
+}
 
 // Called by the Deku Flower actor. The flower only follows the local player,
 // so this lets it react to a remote player in Deku form too. It returns the

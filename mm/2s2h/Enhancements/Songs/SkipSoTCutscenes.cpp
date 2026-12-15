@@ -13,6 +13,7 @@ void EnTest6_DoubleSoTCutscene(EnTest6* thisx, PlayState* play);
 void EnTest6_InvertedSoTCutscene(EnTest6* thisx, PlayState* play);
 void EnTest6_StopDoubleSoTCutscene(EnTest6* thisx, PlayState* play);
 void EnTest6_StopInvertedSoTCutscene(EnTest6* thisx, PlayState* play);
+int MMOnline_IsConnected(void);
 }
 
 #define CVAR_NAME "gEnhancements.Songs.SkipSoTCutscenes"
@@ -22,6 +23,10 @@ void RegisterSkipSoTCutscenes() {
     // Song of Time cutscene plays as part of an entrance, so set the time and
     // hijack the entrance to the destination
     COND_VB_SHOULD(VB_PLAY_TRANSITION_CS, CVAR, {
+        // In multiplayer the Song of Time cutscene must play for every client.
+        if (MMOnline_IsConnected()) {
+            return;
+        }
         if ((gSaveContext.save.entrance == ENTRANCE(CUTSCENE, 0) ||
              gSaveContext.save.entrance == ENTRANCE(CUTSCENE, 1)) &&
             gSaveContext.save.cutsceneIndex == 0xFFF7) {

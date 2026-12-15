@@ -10,6 +10,7 @@ extern "C" {
 #include "z64actor.h"
 #include "variables.h"
 #include "functions.h"
+bool MMOnline_IsPuppetActor(Actor* actor);
 }
 
 void GameInteractor_ExecuteOnGameStateMainStart() {
@@ -137,6 +138,9 @@ void GameInteractor_ExecuteOnActorInit(Actor* actor) {
 }
 
 bool GameInteractor_ShouldActorUpdate(Actor* actor) {
+    if (actor != nullptr && MMOnline_IsPuppetActor(actor)) {
+        return true;
+    }
     bool result = true;
     GameInteractor::Instance->ExecuteHooks<GameInteractor::ShouldActorUpdate>(actor, &result);
     GameInteractor::Instance->ExecuteHooksForID<GameInteractor::ShouldActorUpdate>(actor->id, actor, &result);
@@ -146,6 +150,12 @@ bool GameInteractor_ShouldActorUpdate(Actor* actor) {
 }
 
 void GameInteractor_ExecuteOnActorUpdate(Actor* actor) {
+    // Puppets are ACTOR_PLAYER actors, but they are not the local player. No
+    // enhancement hook should run for them: they have no game logic of their
+    // own and the hooks assume the local player.
+    if (actor != nullptr && MMOnline_IsPuppetActor(actor)) {
+        return;
+    }
     GameInteractor::Instance->ExecuteHooks<GameInteractor::OnActorUpdate>(actor);
     GameInteractor::Instance->ExecuteHooksForID<GameInteractor::OnActorUpdate>(actor->id, actor);
     GameInteractor::Instance->ExecuteHooksForPtr<GameInteractor::OnActorUpdate>((uintptr_t)actor, actor);

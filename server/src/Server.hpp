@@ -46,8 +46,6 @@ struct RoomClock {
     uint64_t lastTickMs = 0;
     uint64_t lastSendMs = 0;
     uint64_t unitRemainder = 0;
-    // Set after a Song of Time reset. Old day reports must not undo the reset.
-    bool waitForDayOne = false;
     // True once a client has visited South Clock Town. The clock stays stopped
     // until that first visit.
     bool visited = false;

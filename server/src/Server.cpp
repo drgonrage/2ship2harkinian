@@ -429,18 +429,16 @@ void Server::HandlePacket(Client& client, nlohmann::json& payload) {
         bool loaded = client.state.contains("isSaveLoaded") ? JsonFlag(client.state["isSaveLoaded"], false) : false;
         RoomClock& clock = m_roomClocks[client.room];
 
-        if (!clock.valid) {
-            // The clock starts only when a client first reaches South Clock
-            // Town. Until then every client keeps its own clock, so the intro
-            // does not use up the first day.
-            int sceneNum = JsonInt(payload, "sceneNum", -1);
-            int time = JsonInt(payload, "time", -1);
-            int day = JsonInt(payload, "day", -1);
+        int sceneNum = JsonInt(payload, "sceneNum", -1);
+        int time = JsonInt(payload, "time", -1);
+        int day = JsonInt(payload, "day", -1);
 
-            if (loaded && sceneNum == SCENE_SOUTH_CLOCK_TOWN && time >= 0 && day > 0) {
-                // Mark that South Clock Town has been visited. The clock only
-                // starts after this first visit.
-                clock.visited = true;
+        // The clock starts only when a client first reaches South Clock
+        // Town. Until then every client keeps its own clock, so the intro
+        // does not use up the first day.
+        if (loaded && sceneNum == SCENE_SOUTH_CLOCK_TOWN && !clock.visited) {
+            clock.visited = true;
+            if (!clock.valid && time >= 0 && day > 0) {
                 clock.valid = true;
                 clock.time = (uint16_t)time;
                 clock.day = (uint8_t)day;
@@ -451,15 +449,17 @@ void Server::HandlePacket(Client& client, nlohmann::json& payload) {
                        clock.time, (unsigned)clock.day, client.id);
                 fflush(stdout);
                 BroadcastWorldTime(client.room);
-                SaveState();
             }
+            SaveState();
+        }
+
+        if (!clock.valid) {
             return;
         }
 
         // The server owns the day. A client that reports a different day is
         // desynced, so send it the server clock to fix it.
-        int reportedDay = JsonInt(payload, "day", -1);
-        if (reportedDay > 0 && reportedDay != (int)clock.day) {
+        if (day > 0 && day != (int)clock.day) {
             SendWorldTime(client);
         }
         return;
@@ -726,7 +726,32 @@ void Server::LoadState() {
 
     std::ifstream file(m_statePath);
     if (!file) {
-        return;
+        // Create the file with default values when it is missing. This keeps
+        // the clients from getting a black screen on a fresh server.
+        nlohmann::json rooms = nlohmann::json::object();
+        nlohmann::json entry = nlohmann::json::object();
+        entry["visited"] = false;
+        entry["time"] = 0x4000;
+        entry["day"] = 1;
+        rooms["default"] = entry;
+        nlohmann::json out{ { "version", 1 }, { "rooms", rooms } };
+
+        std::error_code ec;
+        std::filesystem::create_directories(std::filesystem::path(m_statePath).parent_path(), ec);
+
+        std::string tempPath = m_statePath + ".tmp";
+        {
+            std::ofstream outFile(tempPath, std::ios::trunc);
+            if (outFile) {
+                outFile << out.dump(2) << "\n";
+            }
+        }
+        std::filesystem::rename(tempPath, m_statePath, ec);
+
+        file.open(m_statePath);
+        if (!file) {
+            return;
+        }
     }
 
     nlohmann::json in;
@@ -766,7 +791,6 @@ void Server::LoadState() {
         clock.lastTickMs = now;
         clock.lastSendMs = 0;
         clock.unitRemainder = 0;
-        clock.waitForDayOne = false;
 
         printf("MMOnlineServer: room '%s' clock restored at 0x%04X day %u\n", room.c_str(), clock.time,
                (unsigned)clock.day);
@@ -876,7 +900,6 @@ void Server::ResetRoomClockToDayOne(const std::string& room, uint32_t requesterI
     clock.lastTickMs = SteadyMs();
     clock.lastSendMs = 0;
     clock.unitRemainder = 0;
-    clock.waitForDayOne = true;
 
     printf("MMOnlineServer: room '%s' clock reset to day 1 morning by client %u\n", room.c_str(), requesterId);
     fflush(stdout);

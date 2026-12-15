@@ -24,6 +24,7 @@
 void MMOnline_NotifySongOfTimePlayed(void);
 int MMOnline_IsSongOfTimeRequest(void);
 void MMOnline_NotifySongOfTimeChoice(int agree);
+int MMOnline_IsConnected(void);
 
 const char* gBombersNotebookPhotos[] = {
     gBombersNotebookPhotoAnjuTex,
@@ -6304,7 +6305,9 @@ void Message_Update(PlayState* play) {
         case MSGMODE_NEW_CYCLE_1:
             if (gSaveContext.fileNum != 0xFF) {
                 play->state.unk_A3 = 1;
-                if (play->sramCtx.status == 0) {
+                // In multiplayer the server owns the clock and the save write
+                // does not have to finish before the cutscene plays.
+                if (play->sramCtx.status == 0 || MMOnline_IsConnected()) {
                     play->msgCtx.ocarinaMode = OCARINA_MODE_APPLY_SOT;
                     msgCtx->msgMode = MSGMODE_NEW_CYCLE_2;
                 }

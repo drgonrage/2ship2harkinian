@@ -37,6 +37,13 @@ static void UnregisterMaskSwap() {
 }
 
 static void OnTransform(Actor* actor) {
+    // Puppets are ACTOR_PLAYER actors too. Only the local player may finish
+    // a queued mask swap. Otherwise a puppet can consume the pending mask.
+    Player* localPlayer = GET_PLAYER(gPlayState);
+    if (localPlayer == nullptr || actor != &localPlayer->actor) {
+        return;
+    }
+
     Player* player = (Player*)actor;
 
     if (player->transformation == PLAYER_FORM_HUMAN) {
