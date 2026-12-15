@@ -2,6 +2,8 @@
 
 #include <chrono>
 #include <cstdio>
+#include <filesystem>
+#include <fstream>
 #include <thread>
 #include <vector>
 
@@ -16,6 +18,18 @@ constexpr uint32_t MAX_FRAME = 4 * 1024 * 1024;
 // logic frame, and it runs 20 logic frames a second.
 constexpr uint64_t GAME_TIME_UNITS_PER_SECOND = 60;
 
+// A new enemy goes to the clients within this distance of the client that
+// spawned it.
+constexpr double ENEMY_SPAWN_RADIUS = 4000.0;
+
+// The scene id of South Clock Town. The player first enters Clock Town here,
+// at the gate by the Happy Mask Salesman. The room clock starts at that
+// point, so the intro does not use up the first day.
+constexpr int SCENE_SOUTH_CLOCK_TOWN = 0x6F;
+
+// Morning of day 1 in the game clock: CLOCK_TIME(6, 0).
+constexpr uint16_t DAY1_MORNING_TIME = 0x4000;
+
 // Accepts a bool or a number for a flag. A wrong type must not abort the
 // server.
 bool JsonFlag(const nlohmann::json& value, bool fallback) {
@@ -26,6 +40,44 @@ bool JsonFlag(const nlohmann::json& value, bool fallback) {
         return value.get<int>() != 0;
     }
     return fallback;
+}
+
+// A whole number field. A wrong type counts as the fallback.
+int JsonInt(const nlohmann::json& object, const char* key, int fallback) {
+    if (!object.is_object()) {
+        return fallback;
+    }
+
+    auto it = object.find(key);
+    if (it == object.end() || !it->is_number()) {
+        return fallback;
+    }
+
+    return (int)it->get<double>();
+}
+
+// A position field as [x, y, z].
+bool JsonVector(const nlohmann::json& object, const char* key, double& x, double& y, double& z) {
+    if (!object.is_object()) {
+        return false;
+    }
+
+    auto it = object.find(key);
+    if (it == object.end() || !it->is_array() || it->size() < 3) {
+        return false;
+    }
+
+    for (size_t i = 0; i < 3; i++) {
+        if (!(*it)[i].is_number()) {
+            return false;
+        }
+    }
+
+    x = (*it)[0].get<double>();
+    y = (*it)[1].get<double>();
+    z = (*it)[2].get<double>();
+
+    return true;
 }
 
 uint64_t SteadyMs() {
@@ -48,7 +100,7 @@ uint32_t ReadLength(const unsigned char* data) {
 
 namespace MMOnline {
 
-Server::Server(int port) : m_port(port) {
+Server::Server(int port, std::string statePath) : m_port(port), m_statePath(std::move(statePath)) {
 }
 
 Server::~Server() {
@@ -75,7 +127,10 @@ int Server::Run() {
     }
 
     printf("MMOnlineServer listening on port %d\n", m_port);
+    printf("MMOnlineServer state file: %s\n", m_statePath.c_str());
     fflush(stdout);
+
+    LoadState();
 
     m_running = true;
 
@@ -338,6 +393,10 @@ void Server::HandlePacket(Client& client, nlohmann::json& payload) {
         client.state["roomNum"] = payload.value("roomNum", -1);
         client.state["entranceIndex"] = payload.value("entranceIndex", 0);
         client.state["form"] = payload.value("form", 0);
+        // The position of the player. Enemy spawns go to the clients near it.
+        if (payload.contains("pos")) {
+            client.state["pos"] = payload["pos"];
+        }
 
         uint32_t targetId = payload.value("targetClientId", 0u);
         auto it = m_clients.find(targetId);
@@ -371,25 +430,80 @@ void Server::HandlePacket(Client& client, nlohmann::json& payload) {
         RoomClock& clock = m_roomClocks[client.room];
 
         if (!clock.valid) {
-            // The first loaded client starts the clock at its local time.
-            if (loaded && payload.contains("time") && payload.contains("day")) {
+            // The clock starts only when a client first reaches South Clock
+            // Town. Until then every client keeps its own clock, so the intro
+            // does not use up the first day.
+            int sceneNum = JsonInt(payload, "sceneNum", -1);
+            int time = JsonInt(payload, "time", -1);
+            int day = JsonInt(payload, "day", -1);
+
+            if (loaded && sceneNum == SCENE_SOUTH_CLOCK_TOWN && time >= 0 && day > 0) {
+                // Mark that South Clock Town has been visited. The clock only
+                // starts after this first visit.
+                clock.visited = true;
                 clock.valid = true;
-                clock.time = (uint16_t)payload["time"].get<int>();
-                clock.day = (uint8_t)payload["day"].get<int>();
+                clock.time = (uint16_t)time;
+                clock.day = (uint8_t)day;
                 clock.sourceId = client.id;
                 clock.lastTickMs = SteadyMs();
                 clock.unitRemainder = 0;
+                printf("MMOnlineServer: room '%s' clock started at 0x%04X day %u by client %u\n", client.room.c_str(),
+                       clock.time, (unsigned)clock.day, client.id);
+                fflush(stdout);
                 BroadcastWorldTime(client.room);
+                SaveState();
             }
             return;
         }
 
-        // Only the lowest client id sets the day, so all clients agree.
-        if (client.id == LowestClientIdInRoom(client.room)) {
-            if (payload.contains("day") && payload["day"].is_number()) {
-                clock.day = (uint8_t)payload["day"].get<int>();
-                clock.sourceId = client.id;
+        // The server owns the day. A client that reports a different day is
+        // desynced, so send it the server clock to fix it.
+        int reportedDay = JsonInt(payload, "day", -1);
+        if (reportedDay > 0 && reportedDay != (int)clock.day) {
+            SendWorldTime(client);
+        }
+        return;
+    }
+
+    if (type == "SOT_REQUEST") {
+        // A new request replaces an old vote of the room.
+        auto& vote = m_sotVotes[client.room];
+        bool hadPending = vote.active;
+        vote = SongOfTimeVote{};
+        vote.active = true;
+        vote.requesterId = client.id;
+
+        if (hadPending) {
+            BroadcastToRoom(client.room, nlohmann::json{ { "type", "SOT_CANCEL" } }, 0);
+        }
+
+        nlohmann::json prompt{ { "type", "SOT_PROMPT" }, { "requesterId", client.id } };
+        for (auto& [id, other] : m_clients) {
+            if (id == client.id || !other->Connected() || !other->handshaken || other->room != client.room) {
+                continue;
             }
+            if (!other->state.contains("isSaveLoaded") || !JsonFlag(other->state["isSaveLoaded"], false)) {
+                continue;
+            }
+            Send(*other, prompt);
+            FlushClient(*other);
+        }
+        return;
+    }
+
+    if (type == "SOT_VOTE") {
+        auto it = m_sotVotes.find(client.room);
+        if (it == m_sotVotes.end() || !it->second.active) {
+            return;
+        }
+
+        bool agree = payload.contains("agree") ? JsonFlag(payload["agree"], false) : false;
+        it->second.votes[client.id] = agree;
+
+        if (!agree) {
+            CancelSongOfTimeVote(client.room);
+        } else {
+            CheckSongOfTimeVote(client.room);
         }
         return;
     }
@@ -399,6 +513,54 @@ void Server::HandlePacket(Client& client, nlohmann::json& payload) {
         nlohmann::json out = payload;
         out["clientId"] = client.id;
         BroadcastToRoom(client.room, out, client.id);
+        return;
+    }
+
+    if (type == "ENEMY_SPAWN") {
+        // The server owns the spawn. It keeps the spawn point and gives it to
+        // the clients that are in the same scene and near the spawn.
+        nlohmann::json out = payload;
+        out["clientId"] = client.id;
+
+        int sceneNum = JsonInt(payload, "sceneNum", -1);
+        double spawnX = 0.0;
+        double spawnY = 0.0;
+        double spawnZ = 0.0;
+        bool haveSpawnPos = JsonVector(payload, "pos", spawnX, spawnY, spawnZ) ||
+                            JsonVector(payload, "home", spawnX, spawnY, spawnZ);
+
+        for (auto& [viewerId, viewer] : m_clients) {
+            if (viewer->id == client.id || !viewer->Connected() || !viewer->handshaken) {
+                continue;
+            }
+            if (viewer->room != client.room) {
+                continue;
+            }
+            if (JsonInt(viewer->state, "sceneNum", -1) != sceneNum) {
+                continue;
+            }
+            if (JsonInt(viewer->state, "roomNum", -1) != JsonInt(payload, "roomNum", -2)) {
+                continue;
+            }
+
+            if (haveSpawnPos) {
+                double x = 0.0;
+                double y = 0.0;
+                double z = 0.0;
+                if (!JsonVector(viewer->state, "pos", x, y, z)) {
+                    continue;
+                }
+
+                double dx = x - spawnX;
+                double dy = y - spawnY;
+                double dz = z - spawnZ;
+                if ((dx * dx) + (dy * dy) + (dz * dz) > ENEMY_SPAWN_RADIUS * ENEMY_SPAWN_RADIUS) {
+                    continue;
+                }
+            }
+
+            Send(*viewer, out);
+        }
         return;
     }
 
@@ -528,18 +690,203 @@ void Server::TickClocks() {
         clock.unitRemainder += elapsed * GAME_TIME_UNITS_PER_SECOND;
         uint32_t advance = (uint32_t)(clock.unitRemainder / 1000);
         clock.unitRemainder %= 1000;
+        uint16_t oldTime = clock.time;
         clock.time = (uint16_t)(clock.time + advance);
+
+        // The day changes at dawn (6:00). The server owns the day, so it
+        // advances here instead of taking it from a client.
+        bool crossedDawn = false;
+        if (oldTime < DAY1_MORNING_TIME && clock.time >= DAY1_MORNING_TIME) {
+            crossedDawn = true;
+        } else if (oldTime > clock.time && clock.time >= DAY1_MORNING_TIME) {
+            crossedDawn = true;
+        }
+        if (crossedDawn && clock.day < 9) {
+            clock.day++;
+        }
 
         if (now - clock.lastSendMs >= 250) {
             clock.lastSendMs = now;
             BroadcastWorldTime(room);
         }
     }
+
+    // Keep the file fresh. The clock moves slowly, so every two seconds is
+    // enough.
+    if (now - m_lastSaveMs >= 2000) {
+        m_lastSaveMs = now;
+        SaveState();
+    }
+}
+
+void Server::LoadState() {
+    if (m_statePath.empty()) {
+        return;
+    }
+
+    std::ifstream file(m_statePath);
+    if (!file) {
+        return;
+    }
+
+    nlohmann::json in;
+    try {
+        file >> in;
+    } catch (const std::exception& e) {
+        printf("MMOnlineServer: bad state file %s: %s\n", m_statePath.c_str(), e.what());
+        fflush(stdout);
+        return;
+    }
+
+    if (!in.is_object() || !in.contains("rooms") || !in["rooms"].is_object()) {
+        return;
+    }
+
+    uint64_t now = SteadyMs();
+
+    for (auto& [room, entry] : in["rooms"].items()) {
+        if (!entry.is_object()) {
+            continue;
+        }
+
+        RoomClock& clock = m_roomClocks[room];
+        if (entry.contains("visited") && entry["visited"].is_boolean()) {
+            clock.visited = entry["visited"].get<bool>();
+        }
+        if (!entry.contains("time") || !entry.contains("day") ||
+            !entry["time"].is_number() || !entry["day"].is_number()) {
+            // The clock has not started yet. Keep firstEntry as loaded.
+            continue;
+        }
+
+        clock.valid = true;
+        clock.time = (uint16_t)entry["time"].get<int>();
+        clock.day = (uint8_t)entry["day"].get<int>();
+        clock.paused = true;
+        clock.lastTickMs = now;
+        clock.lastSendMs = 0;
+        clock.unitRemainder = 0;
+        clock.waitForDayOne = false;
+
+        printf("MMOnlineServer: room '%s' clock restored at 0x%04X day %u\n", room.c_str(), clock.time,
+               (unsigned)clock.day);
+        fflush(stdout);
+    }
+}
+
+void Server::SaveState() {
+    if (m_statePath.empty()) {
+        return;
+    }
+
+    nlohmann::json rooms = nlohmann::json::object();
+
+    for (auto& [room, clock] : m_roomClocks) {
+        nlohmann::json entry = nlohmann::json::object();
+        entry["visited"] = clock.visited;
+        if (clock.valid) {
+            entry["time"] = clock.time;
+            entry["day"] = clock.day;
+        }
+        // Save the entry when the clock has started or the town was visited.
+        if (clock.valid || clock.visited) {
+            rooms[room] = entry;
+        }
+    }
+
+    if (rooms.empty()) {
+        // No clock has started yet. Do not write an empty file.
+        return;
+    }
+
+    nlohmann::json out{ { "version", 1 }, { "rooms", rooms } };
+
+    // Write a temporary file first, so a crash cannot leave a half file.
+    std::string tempPath = m_statePath + ".tmp";
+
+    {
+        std::ofstream file(tempPath, std::ios::trunc);
+        if (!file) {
+            printf("MMOnlineServer: could not write %s\n", tempPath.c_str());
+            fflush(stdout);
+            return;
+        }
+        file << out.dump(2) << "\n";
+    }
+
+    std::error_code ec;
+    std::filesystem::rename(tempPath, m_statePath, ec);
+    if (ec) {
+        printf("MMOnlineServer: could not replace %s: %s\n", m_statePath.c_str(), ec.message().c_str());
+        fflush(stdout);
+    }
+}
+
+void Server::CheckSongOfTimeVote(const std::string& room) {
+    auto it = m_sotVotes.find(room);
+    if (it == m_sotVotes.end() || !it->second.active) {
+        return;
+    }
+
+    SongOfTimeVote& vote = it->second;
+
+    auto requesterVote = vote.votes.find(vote.requesterId);
+    if (requesterVote == vote.votes.end() || !requesterVote->second) {
+        return;
+    }
+
+    // Every loaded client in the room must agree. The requester always
+    // counts, even when its server state is old.
+    for (auto& [id, client] : m_clients) {
+        if (!client->Connected() || !client->handshaken || client->room != room) {
+            continue;
+        }
+        bool loaded = client->state.contains("isSaveLoaded") && JsonFlag(client->state["isSaveLoaded"], false);
+        if (id != vote.requesterId && !loaded) {
+            continue;
+        }
+        auto clientVote = vote.votes.find(id);
+        if (clientVote == vote.votes.end() || !clientVote->second) {
+            return;
+        }
+    }
+
+    uint32_t requesterId = vote.requesterId;
+    m_sotVotes.erase(it);
+    ResetRoomClockToDayOne(room, requesterId);
+}
+
+void Server::CancelSongOfTimeVote(const std::string& room) {
+    auto it = m_sotVotes.find(room);
+    if (it == m_sotVotes.end() || !it->second.active) {
+        return;
+    }
+
+    m_sotVotes.erase(it);
+    BroadcastToRoom(room, nlohmann::json{ { "type", "SOT_CANCEL" } }, 0);
+}
+
+void Server::ResetRoomClockToDayOne(const std::string& room, uint32_t requesterId) {
+    RoomClock& clock = m_roomClocks[room];
+    clock.valid = true;
+    clock.time = DAY1_MORNING_TIME;
+    clock.day = 1;
+    clock.sourceId = requesterId;
+    clock.paused = false;
+    clock.lastTickMs = SteadyMs();
+    clock.lastSendMs = 0;
+    clock.unitRemainder = 0;
+    clock.waitForDayOne = true;
+
+    printf("MMOnlineServer: room '%s' clock reset to day 1 morning by client %u\n", room.c_str(), requesterId);
+    fflush(stdout);
+
+    BroadcastWorldTime(room);
+    BroadcastToRoom(room, nlohmann::json{ { "type", "SOT_RESET" }, { "clientId", requesterId } }, 0);
+    SaveState();
 }
 
 bool Server::RoomAllPaused(const std::string& room) const {
-    bool anyLoaded = false;
-
     for (auto& [id, client] : m_clients) {
         if (!client->Connected() || !client->handshaken || client->room != room) {
             continue;
@@ -550,7 +897,6 @@ bool Server::RoomAllPaused(const std::string& room) const {
             continue;
         }
 
-        anyLoaded = true;
         if (!client->paused) {
             return false;
         }
@@ -602,6 +948,16 @@ void Server::Disconnect(Client& client, const std::string& reason) {
 
     std::string room = client.room;
     client.handshaken = false;
+
+    auto voteIt = m_sotVotes.find(room);
+    if (voteIt != m_sotVotes.end() && voteIt->second.active) {
+        if (voteIt->second.requesterId == client.id) {
+            CancelSongOfTimeVote(room);
+        } else {
+            CheckSongOfTimeVote(room);
+        }
+    }
+
     BroadcastState(room);
 }
 

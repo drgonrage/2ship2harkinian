@@ -289,11 +289,42 @@ void Puppet_Update(Actor* actor, PlayState* play) {
 
     actor->velocity = gZeroVec3f;
 
-    actor->shape.rot.x = 0;
-    actor->shape.rot.y = client.posRot.rot.y;
-    actor->shape.rot.z = 0;
+    // Copy the whole shape rotation: the x spin of a Goron roll and the z tilt
+    // on a slope are part of the pose.
+    actor->shape.rot = client.posRot.rot;
     actor->world.rot.y = client.posRot.rot.y;
     actor->focus.rot = actor->shape.rot;
+
+    // Form-specific draw state. The puppet has no game logic of its own, so it
+    // takes the values that Player_Draw reads for the remote player:
+    //  - Deku flower: burrow depth (sink), spin effect position.
+    //  - Goron roll: ball, charge aura, trail afterimages.
+    //  - Zora: fins, barrier, body tilt.
+    const MMOnlinePoseState& pose = client.pose;
+    actor->shape.yOffset = pose.sink;
+    player->unk_ABC = pose.sink;
+    player->unk_B10[0] = pose.glow;
+    player->unk_B86[0] = pose.rollAngle;
+    player->unk_B86[1] = pose.spikes;
+    player->unk_B28 = pose.rollAxis;
+    player->unk_AAA = pose.tilt;
+    player->unk_B62 = pose.barrier;
+    player->unk_B8E = pose.barrierRoll;
+    player->unk_AF0[0] = pose.spinPos;
+    player->av1.actionVar1 = (s8)pose.charge;
+    // The draw records one trail copy only when this kind is set, and then
+    // clears it. Update sets it again each frame, as the remote does.
+    player->unk_3D0.unk_00 = pose.trail;
+    func_80122C20(play, &player->unk_3D0);
+
+    // Held item and state flags before Player_SetModels: that builds the shield
+    // model and the Zora fin blade from them.
+    player->heldItemAction = pose.zoraFin ? PLAYER_IA_ZORA_BOOMERANG : PLAYER_IA_NONE;
+    player->itemAction = player->heldItemAction;
+    player->stateFlags1 = (player->stateFlags1 & ~MMOnline::DrawStateFlags1) |
+                          (pose.flags1 & MMOnline::DrawStateFlags1);
+    player->stateFlags3 = (player->stateFlags3 & ~MMOnline::DrawStateFlags3) |
+                          (pose.flags3 & MMOnline::DrawStateFlags3);
 
     // Copy the remote pose straight into the skeleton. The table belongs to
     // this actor, and limbCount comes from this actor, so the copy stays in
@@ -329,8 +360,6 @@ void Puppet_Update(Actor* actor, PlayState* play) {
     player->prevMask = player->currentMask;
     player->maskId = player->currentMask;
     player->maskObjectLoadState = 0;
-    player->heldItemAction = PLAYER_IA_NONE;
-    player->itemAction = PLAYER_IA_NONE;
 
     // Non-human forms draw a worn mask only after frame 10. The puppet copies
     // the pose from the packet, so the frame number has no other effect.
@@ -340,6 +369,73 @@ void Puppet_Update(Actor* actor, PlayState* play) {
 }
 
 } // namespace
+
+// Called by the Deku Flower actor. The flower only follows the local player,
+// so this lets it react to a remote player in Deku form too. It returns the
+// nearest puppet at the flower, with the same distances the flower checks for
+// the local player: xz distance, height above the flower, and standing on it.
+// Standing on it is the game's own floor check: the floor under the puppet is
+// the collision of the flower, as the floor check of the local player is.
+extern "C" Player* MMOnline_RemoteDekuAtFlower(PlayState* play, Actor* flower, f32* xzDist, f32* heightRel,
+                                               s32* onTop) {
+    constexpr f32 REACH_XZ = 30.0f;
+    constexpr f32 REACH_Y = 60.0f;
+
+    if (play == nullptr || flower == nullptr || MMOnline::Instance == nullptr ||
+        MMOnline::Instance->clients.empty()) {
+        return nullptr;
+    }
+
+    Player* best = nullptr;
+    f32 bestDistSq = REACH_XZ * REACH_XZ;
+    f32 bestDy = 0.0f;
+
+    for (Actor* actor = play->actorCtx.actorLists[ACTORCAT_NPC].first; actor != nullptr; actor = actor->next) {
+        if (actor->id != ACTOR_PLAYER || actor->update != Puppet_Update) {
+            continue;
+        }
+
+        Player* puppet = (Player*)actor;
+        if (puppet->transformation != PLAYER_FORM_DEKU) {
+            continue;
+        }
+
+        f32 dx = actor->world.pos.x - flower->world.pos.x;
+        f32 dy = actor->world.pos.y - flower->world.pos.y;
+        f32 dz = actor->world.pos.z - flower->world.pos.z;
+        f32 distSq = dx * dx + dz * dz;
+        if (distSq > bestDistSq || dy < -REACH_Y || dy > REACH_Y) {
+            continue;
+        }
+
+        best = puppet;
+        bestDistSq = distSq;
+        bestDy = dy;
+    }
+
+    if (best == nullptr) {
+        return nullptr;
+    }
+
+    if (xzDist != nullptr) {
+        *xzDist = sqrtf(bestDistSq);
+    }
+    if (heightRel != nullptr) {
+        *heightRel = bestDy;
+    }
+    if (onTop != nullptr) {
+        // The local player is on top of the flower when the floor under it is
+        // the flower collision. Ask the floor raycast for the puppet position.
+        Vec3f probe = best->actor.world.pos;
+        probe.y += 5.0f;
+        CollisionPoly* floorPoly = nullptr;
+        s32 floorBgId = BGCHECK_SCENE;
+        BgCheck_EntityRaycastFloor5(&play->colCtx, &floorPoly, &floorBgId, &best->actor, &probe);
+        *onTop = (floorBgId == ((DynaPolyActor*)flower)->bgId);
+    }
+
+    return best;
+}
 
 // Draws the hookshot chain of a remote player, from the hand height of the
 // puppet to the tip that the authority sent. The chain display list lives in
@@ -470,7 +566,10 @@ void MMOnline::RefreshPuppets() {
         return;
     }
 
-    bool showOthers = CVarGetInteger(MMOnlineCVar::ShowOtherPlayers, 1) != 0;
+    // The show-players toggle also hides the other players in a cutscene, so
+    // the cutscene camera never shows a puppet.
+    bool showOthers = CVarGetInteger(MMOnlineCVar::ShowOtherPlayers, 1) != 0 &&
+                      gPlayState->csCtx.state == CS_STATE_IDLE;
     s16 localScene = gPlayState->sceneId;
 
     size_t puppetCount = 0;

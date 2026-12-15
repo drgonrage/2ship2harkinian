@@ -46,11 +46,25 @@ struct RoomClock {
     uint64_t lastTickMs = 0;
     uint64_t lastSendMs = 0;
     uint64_t unitRemainder = 0;
+    // Set after a Song of Time reset. Old day reports must not undo the reset.
+    bool waitForDayOne = false;
+    // True once a client has visited South Clock Town. The clock stays stopped
+    // until that first visit.
+    bool visited = false;
+};
+
+// One open Song of Time vote of a room. The client that played the song and
+// every loaded client in the room must agree before the clock resets.
+struct SongOfTimeVote {
+    bool active = false;
+    uint32_t requesterId = 0;
+    std::unordered_map<uint32_t, bool> votes;
 };
 
 class Server {
   public:
-    explicit Server(int port);
+    // statePath is the JSON file that keeps the room clocks across a restart.
+    Server(int port, std::string statePath);
     ~Server();
 
     int Run();
@@ -78,6 +92,15 @@ class Server {
     // loaded clients in that room are paused.
     void TickClocks();
     bool RoomAllPaused(const std::string& room) const;
+    // Song of Time vote. The clock goes to day 1 morning when every loaded
+    // client in the room agrees.
+    void CheckSongOfTimeVote(const std::string& room);
+    void CancelSongOfTimeVote(const std::string& room);
+    void ResetRoomClockToDayOne(const std::string& room, uint32_t requesterId);
+
+    // Reads and writes the room clocks in the state file next to the server.
+    void LoadState();
+    void SaveState();
 
     int m_port;
     SoxHandle m_listenSocket = INVALID_SOCKET;
@@ -87,6 +110,10 @@ class Server {
 
     std::unordered_map<uint32_t, std::unique_ptr<Client>> m_clients;
     std::unordered_map<std::string, RoomClock> m_roomClocks;
+    std::unordered_map<std::string, SongOfTimeVote> m_sotVotes;
+
+    std::string m_statePath;
+    uint64_t m_lastSaveMs = 0;
 };
 
 } // namespace MMOnline

@@ -20,6 +20,11 @@
 #include "2s2h_assets.h"
 #include <libultraship/bridge/consolevariablebridge.h>
 
+// Multiplayer Song of Time vote. See mm/2s2h/Network/MMOnline.
+void MMOnline_NotifySongOfTimePlayed(void);
+int MMOnline_IsSongOfTimeRequest(void);
+void MMOnline_NotifySongOfTimeChoice(int agree);
+
 const char* gBombersNotebookPhotos[] = {
     gBombersNotebookPhotoAnjuTex,
     gBombersNotebookPhotoKafeiTex,
@@ -5891,7 +5896,19 @@ void Message_Update(PlayState* play) {
                 } else if ((msgCtx->textboxEndType == TEXTBOX_ENDTYPE_TWO_CHOICE) &&
                            (play->msgCtx.ocarinaMode == OCARINA_MODE_PROCESS_SOT)) {
                     if (Message_ShouldAdvance(play)) {
-                        if (msgCtx->choiceIndex == 0) {
+                        if (MMOnline_IsSongOfTimeRequest()) {
+                            // Multiplayer: send the vote instead of the local new
+                            // cycle. The server starts the new cycle on every
+                            // client when all agree.
+                            if (msgCtx->choiceIndex == 0) {
+                                Audio_PlaySfx_MessageDecide();
+                            } else {
+                                Audio_PlaySfx_MessageCancel();
+                            }
+                            MMOnline_NotifySongOfTimeChoice(msgCtx->choiceIndex == 0);
+                            play->msgCtx.ocarinaMode = OCARINA_MODE_END;
+                            Message_CloseTextbox(play);
+                        } else if (msgCtx->choiceIndex == 0) {
                             Audio_PlaySfx_MessageDecide();
                             msgCtx->msgMode = MSGMODE_NEW_CYCLE_0;
                             msgCtx->decodedTextLen -= 3;
@@ -5902,6 +5919,19 @@ void Message_Update(PlayState* play) {
                             play->msgCtx.ocarinaMode = OCARINA_MODE_END;
                             Message_CloseTextbox(play);
                         }
+                    }
+                } else if ((msgCtx->textboxEndType == TEXTBOX_ENDTYPE_TWO_CHOICE) &&
+                           (play->msgCtx.ocarinaMode == OCARINA_MODE_PROCESS_SOT_MMO)) {
+                    // The prompt that another client's Song of Time opened.
+                    if (Message_ShouldAdvance(play)) {
+                        if (msgCtx->choiceIndex == 0) {
+                            Audio_PlaySfx_MessageDecide();
+                        } else {
+                            Audio_PlaySfx_MessageCancel();
+                        }
+                        MMOnline_NotifySongOfTimeChoice(msgCtx->choiceIndex == 0);
+                        play->msgCtx.ocarinaMode = OCARINA_MODE_END;
+                        Message_CloseTextbox(play);
                     }
                 } else if ((msgCtx->textboxEndType == TEXTBOX_ENDTYPE_TWO_CHOICE) &&
                            (play->msgCtx.ocarinaMode == OCARINA_MODE_PROCESS_INVERTED_TIME)) {
@@ -6107,6 +6137,7 @@ void Message_Update(PlayState* play) {
                     if (interfaceCtx->restrictions.songOfTime == 0) {
                         Message_StartTextbox(play, 0x1B8A, NULL);
                         play->msgCtx.ocarinaMode = OCARINA_MODE_PROCESS_SOT;
+                        MMOnline_NotifySongOfTimePlayed();
                     } else {
                         sLastPlayedSong = 0xFF;
                         Message_StartTextbox(play, 0x1B95, NULL);

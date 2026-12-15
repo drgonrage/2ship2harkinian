@@ -129,11 +129,51 @@ void ObjEtcetera_StartRustleAnimation(ObjEtcetera* this) {
     this->actionFunc = ObjEtcetera_PlayRustleAnimation;
 }
 
+// MM Online: the flower only follows the local player. This asks the MM Online
+// code for a remote player in Deku form at the flower, and fills the same
+// distances the actor has for the local player.
+Player* MMOnline_RemoteDekuAtFlower(PlayState* play, Actor* flower, f32* xzDist, f32* heightRel, s32* onTop);
+
+/**
+ * Returns the player that uses the flower: the local player when it stands on,
+ * hovers over or launches from the flower, or else a remote MM Online player
+ * in Deku form. It also fills the distances that the flower checks.
+ */
+static Player* ObjEtcetera_FlowerPlayer(ObjEtcetera* this, PlayState* play, f32* xzDist, f32* heightRel, s32* onTop) {
+    Actor* flower = &this->dyna.actor;
+    Player* player = GET_PLAYER(play);
+    f32 remoteXZ;
+    f32 remoteHeight;
+    s32 remoteOnTop;
+
+    *xzDist = flower->xzDistToPlayer;
+    *heightRel = flower->playerHeightRel;
+    *onTop = DynaPolyActor_IsPlayerOnTop(&this->dyna);
+
+    if (*onTop || ((player->stateFlags3 & PLAYER_STATE3_200) && (*xzDist < 20.0f)) ||
+        ((player->stateFlags3 & PLAYER_STATE3_2000) && (*xzDist < 30.0f) && (*heightRel > 0.0f))) {
+        return player;
+    }
+
+    Player* remote = MMOnline_RemoteDekuAtFlower(play, flower, &remoteXZ, &remoteHeight, &remoteOnTop);
+    if (remote != NULL) {
+        *xzDist = remoteXZ;
+        *heightRel = remoteHeight;
+        *onTop = remoteOnTop;
+        return remote;
+    }
+
+    return player;
+}
+
 void ObjEtcetera_Idle(ObjEtcetera* this, PlayState* play) {
     s16 minOscillationTimer;
-    Player* player = GET_PLAYER(play);
+    f32 xzDist;
+    f32 heightRel;
+    s32 onTop;
+    Player* player = ObjEtcetera_FlowerPlayer(this, play, &xzDist, &heightRel, &onTop);
 
-    if ((player->stateFlags3 & PLAYER_STATE3_200) && (this->dyna.actor.xzDistToPlayer < 20.0f)) {
+    if ((player->stateFlags3 & PLAYER_STATE3_200) && (xzDist < 20.0f)) {
         // Player is launching out of the Deku Flower
         Animation_Change(&this->skelAnime, &gDekuFlowerBounceAnim, 1.0f, 0.0f,
                          Animation_GetLastFrame(&gDekuFlowerBounceAnim), ANIMMODE_ONCE, 0.0f);
@@ -144,15 +184,14 @@ void ObjEtcetera_Idle(ObjEtcetera* this, PlayState* play) {
         this->bounceOscillationScale = 0.003f;
         this->oscillationTimer = 30;
         this->burrowFlag &= ~1;
-    } else if ((player->stateFlags3 & PLAYER_STATE3_2000) && (this->dyna.actor.xzDistToPlayer < 30.0f) &&
-               (this->dyna.actor.playerHeightRel > 0.0f)) {
+    } else if ((player->stateFlags3 & PLAYER_STATE3_2000) && (xzDist < 30.0f) && (heightRel > 0.0f)) {
         // Player is hovering above the Deku Flower
-        minOscillationTimer = 10 - (s32)(this->dyna.actor.playerHeightRel * 0.05f);
+        minOscillationTimer = 10 - (s32)(heightRel * 0.05f);
         if (this->oscillationTimer < minOscillationTimer) {
             this->oscillationTimer = minOscillationTimer;
         }
     } else {
-        if (DynaPolyActor_IsPlayerOnTop(&this->dyna)) {
+        if (onTop) {
             if (!(this->burrowFlag & 1)) {
                 // Player is walking onto the Deku Flower, or falling on it from a height
                 this->oscillationTimer = 10;
@@ -185,7 +224,12 @@ void ObjEtcetera_Idle(ObjEtcetera* this, PlayState* play) {
 }
 
 void ObjEtcetera_PlayRustleAnimation(ObjEtcetera* this, PlayState* play) {
-    if (DynaPolyActor_IsPlayerOnTop(&this->dyna)) {
+    f32 xzDist;
+    f32 heightRel;
+    s32 onTop;
+
+    ObjEtcetera_FlowerPlayer(this, play, &xzDist, &heightRel, &onTop);
+    if (onTop) {
         this->burrowFlag |= 1;
     } else {
         this->burrowFlag &= ~1;
@@ -210,8 +254,12 @@ void ObjEtcetera_DoBounceOscillation(ObjEtcetera* this, PlayState* play) {
     // it's more likely they used dyna given that DynaPolyActor_IsPlayerOnTop takes a DynaPolyActor.
     DynaPolyActor* dyna = &this->dyna;
     f32 scaleTemp;
+    f32 xzDist;
+    f32 heightRel;
+    s32 onTop;
 
-    if (DynaPolyActor_IsPlayerOnTop(dyna)) {
+    ObjEtcetera_FlowerPlayer(this, play, &xzDist, &heightRel, &onTop);
+    if (onTop) {
         this->burrowFlag |= 1;
     } else {
         this->burrowFlag &= ~1;

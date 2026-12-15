@@ -18,6 +18,10 @@ Case 5, flag sync: the proxy sets a clear switch bit and a clear chest bit in
 the FLAG_STATE packet of client 1. Client 2 must send both flags back in its
 own packets, so its game took them.
 
+Case 6, enemy spawn: the proxy adds one ENEMY_SPAWN packet from client 1. The
+server must pass it to client 2, because client 2 is near client 1. Client 2
+must make the enemy and report it back, so both clients have it.
+
 The script uses its own ports and stops only the processes it started. It
 returns exit code 0 when every case passes.
 
@@ -49,21 +53,24 @@ SYNC_RE = re.compile(
 
 ENEMY_RE = re.compile(
     r"^\[(\d+):(\d+):(\d+)\.(\d+)\].*Enemy sync: client (\d+) matched (\d+) moved (\d+) "
-    r"skippedFar (\d+) skippedVar (\d+)"
-    r"(?: furthest id (-?\d+) v(-?\d+) at \((-?[\d.]+),(-?[\d.]+),(-?[\d.]+)\) "
+    r"skippedFar (\d+) skippedHome (\d+)"
+    r"(?: furthest id (-?\d+) home (-?[\d.]+) at \((-?[\d.]+),(-?[\d.]+),(-?[\d.]+)\) "
     r"target \((-?[\d.]+),(-?[\d.]+),(-?[\d.]+)\))?"
-    r"(?: first id (-?\d+) v(-?\d+) hp (-?\d+) at \((-?[\d.]+),(-?[\d.]+),(-?[\d.]+)\) "
+    r"(?: first id (-?\d+) home (-?[\d.]+) hp (-?\d+) at \((-?[\d.]+),(-?[\d.]+),(-?[\d.]+)\) "
     r"target \((-?[\d.]+),(-?[\d.]+),(-?[\d.]+)\))?"
 )
 
 DEATH_RE = re.compile(
-    r"Enemy death: client (\d+) killed id (-?\d+) v(-?\d+) at \((-?[\d.]+),(-?[\d.]+),(-?[\d.]+)\)"
+    r"Enemy death: client (\d+) killed id (-?\d+) home (-?[\d.]+) at \((-?[\d.]+),(-?[\d.]+),(-?[\d.]+)\)"
 )
 
 CLOCK = 0x2AAA
 CLOCK_TOLERANCE = 0x200
 CLOCK_PHASE_SECONDS = 15
 TWO_CLIENTS_ENTRANCE = 53760  # East Clock Town
+# South Clock Town, at the gate by the Happy Mask Salesman. The server clock
+# starts only here.
+SOUTH_CLOCK_TOWN_ENTRANCE = 55296
 ENEMY_ENTRANCE = 21504  # Termina Field, spawn 0
 
 # Termina Field has four Deku Babas on open ground. The test puts both
@@ -98,14 +105,25 @@ class Proxy:
         self.observe = self._observe
         self.world_times = []
         self.deaths = []
+        self.death_senders = []
+        self.spawns = []
+        self.alpha_text = ""
+        self.beta_text = ""
         self.notes = []
         self.socket = None
 
     def _observe(self, pkt):
-        """Records the clock and death packets that the server sends."""
+        """Records the clock, death and spawn packets that the server sends."""
+        if pkt.get("type") == "ENEMY_SPAWN":
+            self.spawns.append(pkt)
+            if len(self.spawns) == 1:
+                self.note("server relayed a spawn id=%s to client %s" % (pkt.get("id"), pkt.get("clientId")))
+            return
+
         if pkt.get("type") == "ENEMY_DEATH":
-            entry = (int(pkt.get("id", -1)), int(pkt.get("variant", -1)))
+            entry = (int(pkt.get("id", -1)), round(float(pkt.get("homeX", 0.0))))
             self.deaths.append(entry)
+            self.death_senders.append(int(pkt.get("clientId", -1)))
             if len(self.deaths) == 1:
                 self.note("death id=%d v=%d" % entry)
             return
@@ -184,7 +202,14 @@ class Proxy:
                     break
                 if rewrite and self.rewrite is not None:
                     try:
-                        body = json.dumps(self.rewrite(json.loads(body))).encode()
+                        result = self.rewrite(json.loads(body))
+                        if isinstance(result, list):
+                            # The rewriter added packets of its own.
+                            for item in result:
+                                data = json.dumps(item).encode()
+                                dst.sendall(struct.pack("<I", len(data)) + data)
+                            continue
+                        body = json.dumps(result).encode()
                     except Exception as exc:  # a broken test must not kill the proxy
                         print("  proxy: rewrite failed: %s" % exc, flush=True)
                 elif not rewrite and self.observe is not None:
@@ -368,14 +393,23 @@ def read_game_log(home):
 
 
 def run_case(args, repo, name, make_rewriter, beta_wait, server_port, proxy_port, entrance, pos=(0.0, 0.0, 0.0),
-             alpha_cvars=None, beta_cvars=None):
+             alpha_cvars=None, beta_cvars=None, beta_pos=None):
     """Runs one case and returns (beta log text, proxy)."""
     print("\n== %s ==" % name, flush=True)
     home_root = tempfile.mkdtemp(prefix="mmo_test_")
     home_a = os.path.join(home_root, "alpha")
     home_b = os.path.join(home_root, "beta")
     prepare_home(repo, args.template, home_a, "Alpha", proxy_port, entrance, pos, alpha_cvars)
-    prepare_home(repo, args.template, home_b, "Beta", proxy_port, entrance, pos, beta_cvars)
+    prepare_home(
+        repo,
+        args.template,
+        home_b,
+        "Beta",
+        proxy_port,
+        entrance,
+        beta_pos if beta_pos is not None else pos,
+        beta_cvars,
+    )
 
     env = dict(os.environ)
     env.setdefault("DISPLAY", args.display)
@@ -389,8 +423,15 @@ def run_case(args, repo, name, make_rewriter, beta_wait, server_port, proxy_port
     try:
         server_log = open(os.path.join(home_root, "server.log"), "w", encoding="utf-8")
         logs.append(server_log)
+        # A fresh state file per case, so a clock from an earlier case cannot
+        # change the result.
+        state_path = os.path.join(home_root, "server_state.json")
         processes.append(
-            subprocess.Popen([args.server, "--port", str(server_port)], stdout=server_log, stderr=subprocess.STDOUT)
+            subprocess.Popen(
+                [args.server, "--port", str(server_port), "--state", state_path],
+                stdout=server_log,
+                stderr=subprocess.STDOUT,
+            )
         )
 
         proxy.start()
@@ -421,6 +462,8 @@ def run_case(args, repo, name, make_rewriter, beta_wait, server_port, proxy_port
                 )
 
         text = read_game_log(home_b)
+        proxy.beta_text = text
+        proxy.alpha_text = read_game_log(home_a)
         if args.keep:
             for name in ("beta.log", "alpha.log", "server.log"):
                 source = os.path.join(home_root, name)
@@ -428,6 +471,8 @@ def run_case(args, repo, name, make_rewriter, beta_wait, server_port, proxy_port
                     shutil.copyfile(source, os.path.join(tempfile.gettempdir(), "mmo_" + name))
             with open(os.path.join(tempfile.gettempdir(), "mmo_beta_game.log"), "w", encoding="utf-8") as handle:
                 handle.write(text)
+            with open(os.path.join(tempfile.gettempdir(), "mmo_alpha_game.log"), "w", encoding="utf-8") as handle:
+                handle.write(proxy.alpha_text)
     finally:
         for process in processes:
             if process.poll() is None:
@@ -459,6 +504,7 @@ def run_stable(args, repo):
 
 def run_clock(args, repo):
     # Its own ports, so a port that a previous case still holds cannot stop it.
+    # South Clock Town, because the server clock starts only there.
     return run_case(
         args,
         repo,
@@ -467,7 +513,7 @@ def run_clock(args, repo):
         args.clock_wait,
         args.server_port + 10,
         args.proxy_port + 10,
-        TWO_CLIENTS_ENTRANCE,
+        SOUTH_CLOCK_TOWN_ENTRANCE,
     )
 
 
@@ -539,12 +585,17 @@ class FlagRewriter:
     SWITCH = 0
     CHEST = 4
 
+    # Client 2 must report a few clear packets before the flags change, so the
+    # check can see that client 2 started without the flags.
+    CLEAR_PACKETS = 3
+
     def __init__(self, proxy):
         self.proxy = proxy
         self.switch_mask = None
         self.chest_mask = None
         self.alpha_sent = 0
         self.beta_seen = []
+        self.beta_clear = 0
         self.noted = False
 
     def __call__(self, pkt):
@@ -569,6 +620,12 @@ class FlagRewriter:
                         break
                 if self.switch_mask is None or self.chest_mask is None:
                     return pkt
+
+            if self.beta_clear < self.CLEAR_PACKETS:
+                return pkt
+
+            if not self.noted:
+                self.noted = True
                 self.proxy.note(
                     "flag set switch0&0x%X chest&0x%X" % (self.switch_mask, self.chest_mask)
                 )
@@ -583,11 +640,13 @@ class FlagRewriter:
             switch_has = bool(int(flags[self.SWITCH]) & self.switch_mask)
             chest_has = bool(int(flags[self.CHEST]) & self.chest_mask)
             self.beta_seen.append((switch_has, chest_has))
-            if not self.noted and switch_has and chest_has:
-                self.noted = True
-                self.proxy.note(
-                    "beta flag switch0&0x%X chest&0x%X seen" % (self.switch_mask, self.chest_mask)
-                )
+            if not switch_has and not chest_has:
+                self.beta_clear += 1
+            if switch_has and chest_has and len(self.beta_seen) > self.CLEAR_PACKETS:
+                if not any(note.startswith("beta flag") for note in self.proxy.notes):
+                    self.proxy.note(
+                        "beta flag switch0&0x%X chest&0x%X seen" % (self.switch_mask, self.chest_mask)
+                    )
         return pkt
 
 
@@ -604,6 +663,142 @@ def run_flag(args, repo):
         alpha_cvars={"FlagSync": 1},
         beta_cvars={"FlagSync": 1},
     )
+
+
+SPAWN_DELAY = 12.0
+SPAWN_OFFSET_X = 900.0
+SPAWN_RE = re.compile(
+    r"Enemy spawn: client (\d+) id (-?\d+) at \((-?[\d.]+),(-?[\d.]+),(-?[\d.]+)\)"
+)
+
+
+class SpawnRewriter:
+    """Adds one ENEMY_SPAWN packet from client 1 and watches client 2.
+
+    The spawn point is beside the player of client 1, so the server must pass
+    the packet to client 2. Client 2 then makes the enemy, which shows up in
+    the log of its own game, and reports the new enemy back.
+    """
+
+    def __init__(self, proxy):
+        self.proxy = proxy
+        self.start = None
+        self.player_pos = None
+        self.sent = False
+        self.spawn_pos = None
+        self.beta_spawns = 0
+
+    def __call__(self, pkt):
+        kind = pkt.get("type")
+
+        if kind == "PLAYER_UPDATE" and pkt.get("clientId") == 1:
+            self.player_pos = pkt.get("pos")
+            if self.start is None:
+                self.start = time.time()
+            return pkt
+
+        if kind == "ENEMY_SPAWN" and pkt.get("clientId") == 2:
+            self.beta_spawns += 1
+            if self.beta_spawns == 1:
+                self.proxy.note("beta reported a spawn id=%s" % pkt.get("id"))
+            return pkt
+
+        if kind != "ENEMY_UPDATE" or pkt.get("clientId") != 1:
+            return pkt
+
+        if self.sent or self.player_pos is None or self.start is None:
+            return pkt
+        if (time.time() - self.start) < SPAWN_DELAY or len(self.player_pos) < 3:
+            return pkt
+
+        # Away from the Deku Babas that the scene already has.
+        self.spawn_pos = [
+            float(self.player_pos[0]) + SPAWN_OFFSET_X,
+            float(self.player_pos[1]),
+            float(self.player_pos[2]),
+        ]
+        spawn = {
+            "type": "ENEMY_SPAWN",
+            "clientId": 1,
+            "sceneNum": pkt.get("sceneNum"),
+            "roomNum": pkt.get("roomNum"),
+            "id": DEKUBABA_ID,
+            "params": 0,
+            "home": self.spawn_pos,
+            "pos": self.spawn_pos,
+            "rot": [0, 0, 0],
+            "health": 2,
+        }
+        self.sent = True
+        self.proxy.note(
+            "spawn added id=%d at (%.0f,%.0f,%.0f)" % ((DEKUBABA_ID,) + tuple(self.spawn_pos))
+        )
+        return [spawn, pkt]
+
+
+def run_spawn(args, repo):
+    return run_case(
+        args,
+        repo,
+        "enemy spawn",
+        SpawnRewriter,
+        args.spawn_wait,
+        args.server_port + 50,
+        args.proxy_port + 50,
+        args.entrance or ENEMY_ENTRANCE,
+        args.pos or ENEMY_POS,
+    )
+
+
+def parse_spawn_lines(text):
+    """Returns one dict per enemy spawn line of the follower log."""
+    lines = []
+    for line in text.splitlines():
+        match = SPAWN_RE.search(line)
+        if match is None:
+            continue
+        lines.append(
+            {
+                "client": int(match.group(1)),
+                "id": int(match.group(2)),
+                "x": float(match.group(3)),
+                "y": float(match.group(4)),
+                "z": float(match.group(5)),
+            }
+        )
+    return lines
+
+
+def check_enemy_spawn(rewriter, lines, relays, notes):
+    results = []
+    if rewriter is None or not rewriter.sent:
+        return [(False, "the proxy did not add an enemy spawn")]
+
+    results.append((bool(relays), "the server relayed %d spawn packets" % len(relays)))
+    results.append(
+        (
+            bool(lines),
+            "the follower made %d enemies from a spawn" % len(lines),
+        )
+    )
+    near = [
+        entry
+        for entry in lines
+        if entry["id"] == DEKUBABA_ID and abs(entry["x"] - rewriter.spawn_pos[0]) <= 100.0
+    ]
+    results.append(
+        (
+            bool(near),
+            "the follower made the Deku Baba at x=%.0f" % rewriter.spawn_pos[0],
+        )
+    )
+    results.append(
+        (
+            rewriter.beta_spawns >= 1,
+            "the follower reported the new enemy back (%d packets)" % rewriter.beta_spawns,
+        )
+    )
+    return results
 
 
 def check_flag_sync(rewriter, notes):
@@ -673,9 +868,9 @@ def check_stable_match(lines, notes):
     results.append((bool(lines), "follower logged %d NPC sync lines" % len(lines)))
     results.append(
         (
-            any(entry["skipped_variant"] >= 1 for entry in lines),
-            "variant 1 counted as skipped (%d lines)"
-            % sum(1 for entry in lines if entry["skipped_variant"] >= 1),
+            any(entry["skipped_home"] >= 1 for entry in lines),
+            "an enemy without a spawn point was skipped (%d lines)"
+            % sum(1 for entry in lines if entry["skipped_home"] >= 1),
         )
     )
 
@@ -702,13 +897,13 @@ def parse_enemy_lines(text):
             "matched": int(match.group(6)),
             "moved": int(match.group(7)),
             "skipped_far": int(match.group(8)),
-            "skipped_variant": int(match.group(9)),
+            "skipped_home": int(match.group(9)),
         }
         if match.group(10) is not None:
             entry.update(
                 {
                     "id": int(match.group(10)),
-                    "variant": int(match.group(11)),
+                    "home": float(match.group(11)),
                     "at_x": float(match.group(12)),
                     "target_x": float(match.group(15)),
                 }
@@ -716,7 +911,7 @@ def parse_enemy_lines(text):
         if match.group(18) is not None:
             entry["first"] = {
                 "id": int(match.group(18)),
-                "variant": int(match.group(19)),
+                "home": float(match.group(19)),
                 "hp": int(match.group(20)),
                 "at_x": float(match.group(21)),
                 "target_x": float(match.group(24)),
@@ -736,7 +931,7 @@ def parse_death_lines(text):
             {
                 "client": int(match.group(1)),
                 "id": int(match.group(2)),
-                "variant": int(match.group(3)),
+                "home": float(match.group(3)),
                 "at_x": float(match.group(4)),
             }
         )
@@ -753,7 +948,9 @@ def check_enemy_death(deaths, lines, enemy_lines, notes):
     results.append((bool(lines), "the follower killed %d enemies" % len(lines)))
     results.append((any(item["id"] == DEKUBABA_ID for item in lines), "the follower's Deku Baba died"))
 
-    health = [entry["first"].get("hp") for entry in enemy_lines if entry.get("first", {}).get("id") == DEKUBABA_ID]
+    health = [
+        entry["first"].get("hp") for entry in enemy_lines if entry.get("first", {}).get("id") == DEKUBABA_ID
+    ]
     results.append(
         (
             any(value == 1 for value in health),
@@ -774,36 +971,34 @@ def check_enemy_sync(lines, notes):
     results.append((any(entry["matched"] >= 1 for entry in lines), "the follower matched enemies"))
     results.append((any(entry["moved"] >= 1 for entry in lines), "the follower moved an enemy"))
 
-    with_target = [entry for entry in lines if "target_x" in entry]
+    with_target = [entry for entry in lines if "first" in entry]
     results.append((bool(with_target), "the follower reported an enemy position"))
 
-    # The proxy moved the authority's Deku Babas by +150 on x. Collect every
-    # Deku Baba observation from the furthest and the first entry of a line.
-    # A line must aim at the shifted home position and the actor must reach it.
+    # The proxy moved the authority's Deku Babas by +150 on x. The follower now
+    # matches an enemy by its spawn point, so the target of a line must be one
+    # of the shifted spawn points, and the actor must reach it.
+    wants = [x + ENEMY_SHIFT_X for x in DEKUBABA_HOME_X]
     observed = []
     for entry in lines:
         for item in (entry, entry.get("first")):
             if item is None or item.get("id") != DEKUBABA_ID:
                 continue
-            variant = item.get("variant", -1)
-            if 0 <= variant < len(DEKUBABA_HOME_X):
-                want = DEKUBABA_HOME_X[variant] + ENEMY_SHIFT_X
-                observed.append((variant, item["target_x"], want, item["at_x"]))
+            observed.append((item["target_x"], item["at_x"], item["home"]))
 
-    close = [item for item in observed if abs(item[1] - item[2]) <= 60.0]
+    close = [(target, at, home) for target, at, home in observed for want in wants if abs(target - want) <= 60.0]
     results.append(
         (
             bool(close),
-            "the follower aimed at the shifted Deku Baba x (%s)"
-            % ("; ".join("v%d %.0f near %.0f" % item[:3] for item in close[:3]) or "no Deku Baba line"),
+            "the follower aimed at a shifted Deku Baba x (%s)"
+            % ("; ".join("%.0f from home %.0f" % (item[0], item[2]) for item in close[:3]) or "no Deku Baba line"),
         )
     )
-    reached = [item for item in close if abs(item[3] - item[1]) <= 60.0]
+    reached = [item for item in close if abs(item[1] - item[0]) <= 60.0]
     results.append(
         (
             bool(reached),
             "a Deku Baba moved to its shifted target (%s)"
-            % ("; ".join("v%d at %.0f to %.0f" % (item[0], item[3], item[1]) for item in reached[:2]) or "none"),
+            % ("; ".join("home %.0f at %.0f to %.0f" % (item[2], item[1], item[0]) for item in reached[:2]) or "none"),
         )
     )
     return results
@@ -864,6 +1059,63 @@ def check_server_clock(lines, notes, world_times):
     return results
 
 
+def run_kill(args, repo):
+    # A follower kills its enemies through the debug CVar. The master must get
+    # the death through the server and kill its own copy.
+    return run_case(
+        args,
+        repo,
+        "follower kill",
+        None,
+        args.death_wait,
+        args.server_port + 60,
+        args.proxy_port + 60,
+        args.entrance or ENEMY_ENTRANCE,
+        args.pos or ENEMY_POS,
+        beta_cvars={"DebugKillEnemies": 1},
+    )
+
+
+def check_follower_kill(senders, alpha_text):
+    results = []
+    results.append((2 in senders, "the server relayed deaths from client 2 (%s)" % senders[:6]))
+    lines = [line for line in alpha_text.splitlines() if "Enemy death:" in line]
+    results.append((bool(lines), "the master applied %d deaths from the follower" % len(lines)))
+    results.append((any("client 2 killed" in line for line in lines), "the master log names client 2 as the killer"))
+    return results
+
+
+def run_owner(args, repo):
+    # Beta stands 1200 units east of Alpha, so Beta owns the enemies near it.
+    # Alpha must then take the enemy state from Beta, not from itself.
+    pos = args.pos or ENEMY_POS
+    return run_case(
+        args,
+        repo,
+        "nearest owner",
+        None,
+        args.death_wait,
+        args.server_port + 70,
+        args.proxy_port + 70,
+        args.entrance or ENEMY_ENTRANCE,
+        pos,
+        beta_pos=(pos[0] + 1200.0, pos[1], pos[2]),
+    )
+
+
+def check_nearest_owner(alpha_text):
+    lines = [line for line in alpha_text.splitlines() if "Enemy sync: client 2" in line]
+    matched = 0
+    for line in lines:
+        match = re.search(r"Enemy sync: client 2 matched (\d+) moved (\d+)", line)
+        if match is not None:
+            matched = max(matched, int(match.group(1)))
+    return [
+        (bool(lines), "the master took %d enemy sync lines from the follower" % len(lines)),
+        (matched >= 1, "the master matched %d enemies from the follower" % matched),
+    ]
+
+
 def parse_pos(text):
     parts = text.split(",")
     if len(parts) != 3:
@@ -887,6 +1139,7 @@ def main():
     parser.add_argument("--enemy-wait", type=int, default=75, help="seconds to watch the enemy sync")
     parser.add_argument("--death-wait", type=int, default=55, help="seconds to watch the enemy death")
     parser.add_argument("--flag-wait", type=int, default=60, help="seconds to watch the flag sync")
+    parser.add_argument("--spawn-wait", type=int, default=45, help="seconds to watch the enemy spawn")
     parser.add_argument("--entrance", type=int, default=None, help="entrance id for the enemy case (default: Termina Field)")
     parser.add_argument(
         "--pos",
@@ -897,7 +1150,11 @@ def main():
     parser.add_argument("--keep", action="store_true", help="copy the client logs to the temp folder")
     parser.add_argument("--display", default=os.environ.get("DISPLAY", ":0"))
     parser.add_argument("--wayland-display", default=os.environ.get("WAYLAND_DISPLAY", "wayland-0"))
-    parser.add_argument("--case", choices=("all", "stable", "clock", "enemy", "death", "flag"), default="all")
+    parser.add_argument(
+        "--case",
+        choices=("all", "stable", "clock", "enemy", "death", "flag", "spawn", "kill", "owner"),
+        default="all",
+    )
     args = parser.parse_args()
 
     args.repo = os.path.abspath(args.repo)
@@ -941,6 +1198,24 @@ def main():
     if args.case in ("all", "flag"):
         text, proxy = run_flag(args, args.repo)
         for ok, message in check_flag_sync(proxy.rewrite, proxy.notes):
+            print("  %s %s" % ("PASS" if ok else "FAIL", message))
+            passed = passed and ok
+
+    if args.case in ("all", "spawn"):
+        text, proxy = run_spawn(args, args.repo)
+        for ok, message in check_enemy_spawn(proxy.rewrite, parse_spawn_lines(text), proxy.spawns, proxy.notes):
+            print("  %s %s" % ("PASS" if ok else "FAIL", message))
+            passed = passed and ok
+
+    if args.case in ("all", "kill"):
+        text, proxy = run_kill(args, args.repo)
+        for ok, message in check_follower_kill(proxy.death_senders, proxy.alpha_text):
+            print("  %s %s" % ("PASS" if ok else "FAIL", message))
+            passed = passed and ok
+
+    if args.case in ("all", "owner"):
+        text, proxy = run_owner(args, args.repo)
+        for ok, message in check_nearest_owner(proxy.alpha_text):
             print("  %s %s" % ("PASS" if ok else "FAIL", message))
             passed = passed and ok
 

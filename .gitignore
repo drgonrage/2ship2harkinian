@@ -74,7 +74,8 @@ _packages/
 
 build/
 .cache
-# MM Online server build output
+# MM Online server build output and clock file
 server/build/
+server/mmo_server_state.json*
 *.z64
 __pycache__/

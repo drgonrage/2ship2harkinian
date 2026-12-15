@@ -12,6 +12,9 @@
 #include "overlays/actors/ovl_En_Horse/z_en_horse.h"
 #include "2s2h/GameInteractor/GameInteractor.h"
 
+extern int MMOnline_IsConnected(void);
+extern int MMOnline_GetServerDay(void);
+
 #define FLAGS (ACTOR_FLAG_UPDATE_CULLING_DISABLED | ACTOR_FLAG_DRAW_CULLING_DISABLED | ACTOR_FLAG_FREEZE_EXCEPTION)
 
 void EnTest4_Init(Actor* thisx, PlayState* play);
@@ -69,7 +72,14 @@ void EnTest4_HandleDayNightSwapFromInit(EnTest4* this, PlayState* play) {
     } else if ((sCsIdList[this->daytimeIndex] <= CS_ID_NONE) || (play->actorCtx.flags & ACTORCTX_FLAG_TELESCOPE_ON)) {
         // Previously night, turning day, without a cutscene
         if (play->actorCtx.flags & ACTORCTX_FLAG_TELESCOPE_ON) {
-            Sram_IncrementDay();
+            if (!MMOnline_IsConnected()) {
+                Sram_IncrementDay();
+            } else {
+                int serverDay = MMOnline_GetServerDay();
+                if (serverDay > 0) {
+                    gSaveContext.save.day = serverDay;
+                }
+            }
             gSaveContext.save.time = CLOCK_TIME(6, 0);
             // @bug On 0th/4th day, this will read OOB, on console this results in an empty message
             // 2S2H [Port] Opting to fix this, displaying the first day message on invalid days
@@ -143,7 +153,14 @@ void EnTest4_HandleDayNightSwap(EnTest4* this, PlayState* play) {
         }
     } else if ((sCsIdList[this->daytimeIndex] <= CS_ID_NONE) || (play->actorCtx.flags & ACTORCTX_FLAG_TELESCOPE_ON)) {
         // Previously night, turning day, without a cutscene
-        Sram_IncrementDay();
+        if (!MMOnline_IsConnected()) {
+            Sram_IncrementDay();
+        } else {
+            int serverDay = MMOnline_GetServerDay();
+            if (serverDay > 0) {
+                gSaveContext.save.day = serverDay;
+            }
+        }
         gSaveContext.save.time = CLOCK_TIME(6, 0);
         Interface_NewDay(play, CURRENT_DAY);
         // @bug On 0th/4th day, this will read OOB, on console this results in an empty message

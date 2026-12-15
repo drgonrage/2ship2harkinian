@@ -19,6 +19,10 @@ add_executable(MMOnlineServer ${SERVER_SOURCES} "${SHARED_NETWORK_DIR}/sox.cpp")
 
 target_include_directories(MMOnlineServer PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src" "${SHARED_NETWORK_DIR}")
 
+# The default clock file lives in the server folder, not in the build folder,
+# so a clean rebuild does not reset the clock.
+target_compile_definitions(MMOnlineServer PRIVATE MMONLINE_SERVER_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+
 if(MSVC)
     target_compile_options(MMOnlineServer PRIVATE /W4 /utf-8)
     target_compile_definitions(MMOnlineServer PRIVATE _WINSOCKAPI_ WIN32_LEAN_AND_MEAN NOMINMAX _CRT_SECURE_NO_WARNINGS)

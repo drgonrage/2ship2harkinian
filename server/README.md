@@ -16,6 +16,11 @@ cmake --build server/build -j
 The build also compiles `mm/2s2h/Network/sox.cpp`, the socket wrapper that the
 game client uses. Keep the `server` folder inside the repository.
 
+The server keeps the clock of each room in `server/mmo_server_state.json`. The
+file stays in the server folder, so a clean rebuild does not reset the clock.
+Use `--state <file>` to put the file somewhere else. Delete the file to start
+every room clock from scratch.
+
 Start the game, open the menu, then **Network → MM Online**. Set the host and
 port, then tick **Enable MM Online**.
 
@@ -33,10 +38,11 @@ Each JSON object has a `type` field:
 | `UPDATE_CLIENT_STATE` | both | One client's slow state changed (scene, room, entrance, form, name). The server stores it and relays it to the room. |
 | `PLAYER_UPDATE` | both | Realtime player position, rotation, pose, form and the tip of the hookshot while it is out. Sent per frame, only when another client is in the same scene. The server forwards it to `targetClientId` only. |
 | `NPC_UPDATE` | both | NPC positions and angles, ten times a second. The server forwards it to the rest of the room. |
-| `ENEMY_UPDATE` | both | Enemy positions, angles, velocity, health and the colour filter of the last hit, ten times a second. The server forwards it to the rest of the room. |
-| `ENEMY_DEATH` | both | One enemy died: id, params and variant. The authority sends it, and the followers kill their copy. The server relays it to the rest of the room. |
+| `ENEMY_UPDATE` | both | Enemy positions, angles, velocity, health and the colour filter of the last hit, ten times a second. Each enemy also carries the spawn point that names it. The server forwards it to the rest of the room. |
+| `ENEMY_DEATH` | both | One enemy died: id, params and the spawn point that names it. Any client sends it for an enemy that it killed, and the other clients kill their copy. The server relays it to the rest of the room. |
+| `ENEMY_SPAWN` | both | One client made an enemy that the other clients may not have: id, params, home position, world position, rotation and health. The server sends it only to the clients that are in the same scene and within 4000 units of the spawn point. |
 | `FLAG_STATE` | both | The scene flags of one client, once a second while **Flag Sync** is on: `flags`, the 11 numbers of `switches[0..3]`, `chest`, `clearedRoom`, `clearedRoomTemp` and `collectible[0..3]`. The server relays it to the rest of the room. |
-| `TIME_STATE` | client → server | The pause state, `day` and `time` of one client, once a second. The server uses it to start the room clock and to stop the clock only when every loaded client is paused. |
+| `TIME_STATE` | client → server | The pause state, `sceneNum`, `day` and `time` of one client, once a second. The server uses it to start the room clock when the client is in Clock Town, and to stop the clock only when every loaded client is paused. |
 | `WORLD_TIME` | server → client | The clock of the room: `time`, `day` and the client id that reported it. The server owns it and advances it. Sent when a client joins, four times a second, and when the clock starts or stops. |
 | `HEARTBEAT` | client → server | Keeps an idle client connected. |
 | `SERVER_MESSAGE` | server → client | Info or error, for example a version mismatch. |
@@ -67,6 +73,9 @@ python3 server/test/mmo_proxy_test.py --case clock   # one case
   clear switch bit and one clear chest bit in the `FLAG_STATE` packet of the
   first client. The follower must send both flags in its own packets, which
   shows that its game took them.
+- `spawn` runs in the same spot. The proxy adds one `ENEMY_SPAWN` packet from
+  the first client. The server must pass it to the second client, and the
+  second client must make the enemy, log it and report it back.
 - `enemy sync` runs in Termina Field and moves every enemy in the packets of
   the first client. The second client must match the enemies and follow them.
   Both clients start next to the Deku Babas near the south of the field. The
@@ -75,8 +84,8 @@ python3 server/test/mmo_proxy_test.py --case clock   # one case
 - `--keep` copies the client logs to the temp folder for a failed run.
 - The script stops only the processes it starts. Each case uses its own ports,
   from the `--server-port` and `--proxy-port` values: 21071 and 21072 for the
-  stable case, plus 10 for the clock, plus 20 for the enemy sync and plus 30
-  for the enemy death.
+  stable case, plus 10 for the clock, plus 20 for the enemy sync, plus 30 for
+  the enemy death, plus 40 for the flag sync and plus 50 for the enemy spawn.
 - It needs a built game (`build/mm/2s2h.elf`), a built server, a config in the
   repository root, and a desktop session for the game window.
 - It prints `PASS` or `FAIL` for each check, and exits with an error when a
@@ -84,14 +93,31 @@ python3 server/test/mmo_proxy_test.py --case clock   # one case
 
 ## The clock
 
-The server owns the in-game clock of each room. The first loaded client starts
-the clock at its local time. After that the server advances the clock itself at
-the game rate: 60 units per real second (3 units per logic frame at 20 frames a
-second). The server sends the clock to every client, including the source
-client. A client takes the value when its own clock is more than 50 units away
-(about 0.8 seconds of game time). The client never changes the day from the
-server value. This keeps a client that is on another day from jumping across
-the day change.
+The server owns the in-game clock of each room. The clock starts only when a
+client first stands in South Clock Town, at the gate by the Happy Mask
+Salesman. That is the one place where the player enters Clock Town at the
+start. The clock takes the local time of that client. Before that moment every
+client keeps its own clock, so the intro does not use up the first day.
+
+After the start the server advances the clock itself at the game rate: 60 units
+per real second (3 units per logic frame at 20 frames a second). The server
+sends the clock to every client, including the source client. A client takes
+the value when its own clock is more than 50 units away (about 0.8 seconds of
+game time). The client never changes the day from the server value. This keeps
+a client that is on another day from jumping across the day change.
+
+The server writes the clock of each room to `mmo_server_state.json` every two
+seconds and reads it at startup. A restart therefore keeps the day and the
+time. The file holds one entry per room:
+
+```json
+{
+  "version": 1,
+  "rooms": {
+    "default": { "time": 10922, "day": 1 }
+  }
+}
+```
 
 Every client sends `TIME_STATE` once a second with its pause state. The clock
 stops only when all loaded clients in the room are paused, for example in the
@@ -112,6 +138,53 @@ The receiver adds the flags to its own scene flags. It never clears a flag, so
 two players cannot undo each other and a late packet cannot remove a flag that
 the player just set. A client applies the flags only when the sender is in the
 same scene, because the bits belong to that scene.
+
+## Enemy sync
+
+Every client sends `ENEMY_UPDATE` ten times a second for the enemies within
+2000 units of its player. Each enemy has one owner: the player nearest to its
+spawn point, and the lowest client id wins a tie. Every client computes the
+owner from the same data, so no packet decides it and no server state is
+needed. The owner drives the position, the angle and the velocity of the enemy,
+with a limit of 25 percent of the gap per frame and 40 units per frame. A
+client that does not own the enemy cannot move it.
+
+Health is shared: any client can hit an enemy, and the lowest health wins. A
+hit from a client that does not own the enemy still counts, so two players can
+fight the same enemy. A kill is reported by the client that killed its copy,
+and the other clients kill theirs. This follows the enemy sync of
+ShipwrightOnline, where the nearest player claims each enemy and the server
+says who leads it.
+
+An enemy is named by its spawn point, not by a number in a list: the client
+sends the home position that the enemy had when the scene loaded, and the other
+clients pick the enemy with the same id, params and spawn point. This stays
+right when the two players have a different number of enemies, for example
+after one of them killed an enemy that the other one still has.
+
+Enemy packets only count inside the room that both players are in. Two players
+in the same scene but in different rooms do not share enemies, because each
+room has its own actors.
+
+The scene load puts the same enemies on every client. An enemy that only one
+client has, for example because that client started it, is new: that client
+sends `ENEMY_SPAWN` for it. The server gives the packet to the clients that are
+in the same scene, in the same room and within 4000 units of the spawn. Such a
+client makes the enemy with the game's own spawn function. A spawn for an enemy
+that a client already has at that spawn point is dropped, so the packets cannot
+loop.
+
+The spawn goes to the player that is nearest to the enemy, not only to the
+player of the sender: the other player can stand next to an enemy while the
+sender is far away. The same spawn is sent again every three seconds, because
+the server drops it for a client that has no scene yet and the sender gets no
+answer. The receiving client drops the copies, so a repeat is harmless.
+
+A client reports an enemy that it owns, or one that the owner does not have.
+The owner then makes that enemy too, so the room shows the same enemies. A spawn packet names the enemy by the spawn
+point from scene load. The live home position of an enemy moves, so it must not
+be used for that: the receiver would save a moved point as the name of the
+enemy and report it back as a new one.
 
 ## Test aid
 

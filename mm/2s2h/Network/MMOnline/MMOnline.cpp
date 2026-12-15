@@ -58,6 +58,7 @@ void MMOnline::Disable() {
     serverTimeMs = 0;
     ownClientId = 0;
     m_lastSignature.clear();
+    ResetSongOfTimeState();
 }
 
 void MMOnline::OnConnected() {
@@ -73,6 +74,7 @@ void MMOnline::OnDisconnected() {
     ResetEnemySyncState();
     hasServerTime = false;
     serverTimeMs = 0;
+    ResetSongOfTimeState();
 }
 
 void MMOnline::OnIncomingJson(nlohmann::json payload) {
@@ -127,6 +129,11 @@ std::string MMOnline::CurrentRoomSceneSignature() const {
 
 // MARK: - Game thread tick
 
+void MMOnline::CaptureLocalDrawState(Player* player) {
+    capturedTrail = (u8)player->unk_3D0.unk_00;
+    capturedSpinPos = player->unk_AF0[0];
+}
+
 void MMOnline::Tick() {
     bool wantEnabled = CVarGetInteger(MMOnlineCVar::Enabled, 0) != 0;
 
@@ -167,10 +174,12 @@ void MMOnline::Tick() {
             ResetEnemySyncState();
             SendPacket_UpdateClientState();
         }
-        // Also brings back puppets after an expected kill, for example when a
-        // remote player changes form and the puppet must respawn.
-        RefreshPuppets();
     }
+
+    // Runs every frame, so a cutscene hides the other players on its first
+    // frame. It also brings back puppets after an expected kill, for example
+    // when a remote player changes form and the puppet must respawn.
+    RefreshPuppets();
 
     // The server advances the clock. This report lets it stop the clock only
     // when every client in the room is paused.
@@ -194,6 +203,7 @@ void MMOnline::Tick() {
         m_lastNpcUpdateMs = nowMs;
         SendPacket_NpcUpdate();
         SendPacket_EnemyUpdate();
+        SendEnemySpawns();
     }
 
     // Test aid only. The CVar is set to 0 in the config of a normal client.
@@ -202,6 +212,7 @@ void MMOnline::Tick() {
     }
 
     ApplyServerTime();
+    ApplySongOfTimeState();
     ApplyRemoteNpcs();
     ApplyRemoteEnemies();
 
@@ -241,10 +252,18 @@ void MMOnline::ProcessIncoming() {
                 HandlePacket_EnemyUpdate(payload);
             } else if (type == ENEMY_DEATH) {
                 HandlePacket_EnemyDeath(payload);
+            } else if (type == ENEMY_SPAWN) {
+                HandlePacket_EnemySpawn(payload);
             } else if (type == FLAG_STATE) {
                 HandlePacket_FlagState(payload);
             } else if (type == WORLD_TIME) {
                 HandlePacket_WorldTime(payload);
+            } else if (type == SOT_PROMPT) {
+                HandlePacket_SongOfTimePrompt(payload);
+            } else if (type == SOT_CANCEL) {
+                HandlePacket_SongOfTimeCancel(payload);
+            } else if (type == SOT_RESET) {
+                HandlePacket_SongOfTimeReset(payload);
             } else if (type == SERVER_MESSAGE) {
                 HandlePacket_ServerMessage(payload);
             }
@@ -260,6 +279,20 @@ void MMOnline_RegisterHooks() {
     COND_HOOK(OnGameStateMainFinish, true, []() {
         if (MMOnline::Instance != nullptr) {
             MMOnline::Instance->Tick();
+        }
+    });
+
+    // Runs before the local player is drawn. The draw clears the Goron roll
+    // trail kind and writes the spike and fin scale, and PlayerUpdate is sent
+    // after the draw, so save those values first.
+    COND_ID_HOOK(ShouldActorDraw, ACTOR_PLAYER, true, [](Actor* actor, bool* should) {
+        if (MMOnline::Instance == nullptr || gPlayState == nullptr || actor == nullptr) {
+            return;
+        }
+
+        Player* local = GET_PLAYER(gPlayState);
+        if (local != nullptr && actor == &local->actor) {
+            MMOnline::Instance->CaptureLocalDrawState(local);
         }
     });
 

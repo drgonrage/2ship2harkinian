@@ -9,6 +9,8 @@
 
 #include "GameInteractor/GameInteractor.h"
 
+extern int MMOnline_IsConnected(void);
+
 #define FLAGS                                                                                  \
     (ACTOR_FLAG_ATTENTION_ENABLED | ACTOR_FLAG_FRIENDLY | ACTOR_FLAG_UPDATE_CULLING_DISABLED | \
      ACTOR_FLAG_DRAW_CULLING_DISABLED)
@@ -499,7 +501,7 @@ s32 func_80BC01DC(Actor* thisx, PlayState* play) {
         case ENNB_BEHAVIOUR_5:
             if (!CHECK_EVENTINF(EVENTINF_42)) {
                 gSaveContext.save.time = CLOCK_TIME(8, 0);
-                if (GameInteractor_Should(VB_GRANNY_STORY_INCREMENT_DAY, true)) {
+                if (GameInteractor_Should(VB_GRANNY_STORY_INCREMENT_DAY, true) && !MMOnline_IsConnected()) {
                     Sram_IncrementDay();
                 }
             } else {

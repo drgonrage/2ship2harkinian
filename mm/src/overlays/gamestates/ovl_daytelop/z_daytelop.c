@@ -14,6 +14,9 @@
 #include "BenPort.h"
 #include "assets/2s2h_assets.h"
 
+extern int MMOnline_IsConnected(void);
+extern int MMOnline_GetServerDay(void);
+
 // unused
 UNK_TYPE D_808158E0[] = {
     0x00000C00, 0x00000000, 0x00000000, 0x40000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000,
@@ -253,7 +256,14 @@ void DayTelop_Init(GameState* thisx) {
         if (gSaveContext.save.day == 0) {
             Sram_ClearFlagsAtDawnOfTheFirstDay();
         }
-        Sram_IncrementDay();
+        if (!MMOnline_IsConnected()) {
+            Sram_IncrementDay();
+        } else {
+            int serverDay = MMOnline_GetServerDay();
+            if (serverDay > 0) {
+                gSaveContext.save.day = serverDay;
+            }
+        }
     }
 
     DayTelop_Noop(this);
