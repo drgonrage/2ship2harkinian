@@ -676,6 +676,40 @@ void BenMenu::AddSettings() {
         .WindowName("2S2H Input Editor")
         .Options(ButtonOptions().Tooltip("Enables the separate Bindings Window.").Size(Sizes::Inline));
 
+    AddWidget(path, "Mouse Look", WIDGET_CVAR_CHECKBOX)
+        .CVar("gSettings.MouseLook")
+        .Callback([](WidgetInfo& info) {
+            bool enabled = CVarGetInteger("gSettings.MouseLook", 0) &&
+                           CVarGetInteger("gSettings.EnableMouse", 0) &&
+                           CVarGetInteger("gSettings.AutoCaptureMouse", 1);
+            auto wnd = std::dynamic_pointer_cast<Fast::Fast3dWindow>(Ship::Context::GetRawInstance()->GetWindow());
+            wnd->SetAutoCaptureMouse(enabled);
+        })
+        .Options(CheckboxOptions().Tooltip("Enables mouse look for the camera.\nRequires 'Enable Mouse Controls', mouse capture, and the 'Free Look' enhancement to be enabled.\nScene reload may be necessary."));
+
+    AddWidget(path, "Enable Mouse Controls", WIDGET_CVAR_CHECKBOX)
+        .CVar("gSettings.EnableMouse")
+        .Callback([](WidgetInfo& info) {
+            bool enabled = CVarGetInteger("gSettings.EnableMouse", 0) &&
+                           CVarGetInteger("gSettings.AutoCaptureMouse", 1);
+            auto wnd = std::dynamic_pointer_cast<Fast::Fast3dWindow>(Ship::Context::GetRawInstance()->GetWindow());
+            wnd->SetAutoCaptureMouse(enabled);
+        })
+        .Options(CheckboxOptions().Tooltip("Allows using the mouse to control the camera (must enable Free Look), "
+                                          "aim in first person, and perform quickspin attacks.\n"
+                                          "Press F2 to toggle mouse capture manually."));
+
+    AddWidget(path, "Auto Capture Mouse Input", WIDGET_CVAR_CHECKBOX)
+        .CVar("gSettings.AutoCaptureMouse")
+        .Callback([](WidgetInfo& info) {
+            bool enabled = CVarGetInteger("gSettings.EnableMouse", 0) &&
+                           CVarGetInteger("gSettings.AutoCaptureMouse", 1);
+            auto wnd = std::dynamic_pointer_cast<Fast::Fast3dWindow>(Ship::Context::GetRawInstance()->GetWindow());
+            wnd->SetAutoCaptureMouse(enabled);
+        })
+        .Options(CheckboxOptions().Tooltip("When Mouse Controls are enabled, this toggles whether the program will "
+                                          "automatically hide the cursor and capture mouse input when closing the menu."));
+
     path.sidebarName = "Overlay";
     path.column = SECTION_COLUMN_1;
     AddSidebarEntry("Settings", "Overlay", 2);

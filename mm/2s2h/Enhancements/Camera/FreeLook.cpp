@@ -2,6 +2,7 @@
 #include "2s2h/GameInteractor/GameInteractor.h"
 #include "2s2h/ShipInit.hpp"
 #include "CameraUtils.h"
+#include "../controls/Mouse.h"
 
 extern "C" {
 #include "macros.h"
@@ -96,10 +97,13 @@ bool Camera_FreeLook(Camera* camera) {
 
     Camera_ResetActionFuncState(camera, camera->mode);
 
-    f32 yawDiff = -sCamPlayState->state.input[0].cur.right_stick_x * 10.0f *
-                  (CVarGetFloat("gEnhancements.Camera.RightStick.CameraSensitivity.X", 1.0f));
-    f32 pitchDiff = sCamPlayState->state.input[0].cur.right_stick_y * 10.0f *
-                    (CVarGetFloat("gEnhancements.Camera.RightStick.CameraSensitivity.Y", 1.0f));
+    f32 yawDiff = -sCamPlayState->state.input[0].cur.right_stick_x * 10.0f;
+    f32 pitchDiff = sCamPlayState->state.input[0].cur.right_stick_y * 10.0f;
+
+    Mouse_HandleThirdPerson(&yawDiff, &pitchDiff);
+
+    yawDiff *= (CVarGetFloat("gEnhancements.Camera.RightStick.CameraSensitivity.X", 1.0f));
+    pitchDiff *= (CVarGetFloat("gEnhancements.Camera.RightStick.CameraSensitivity.Y", 1.0f));
 
     yaw += yawDiff * GameInteractor_InvertControl(GI_INVERT_CAMERA_RIGHT_STICK_X);
     pitch += pitchDiff * -GameInteractor_InvertControl(GI_INVERT_CAMERA_RIGHT_STICK_Y);
@@ -155,6 +159,10 @@ bool Camera_CanFreeLook(Camera* camera) {
     f32 camX = sCamPlayState->state.input[0].cur.right_stick_x * 10.0f;
     f32 camY = sCamPlayState->state.input[0].cur.right_stick_y * 10.0f;
     if (!sCanFreeLook && (fabsf(camX) >= 15.0f || fabsf(camY) >= 15.0f)) {
+        sCanFreeLook = true;
+    }
+    // Engage free look from mouse movement when mouse look is enabled
+    if (!sCanFreeLook && Mouse_IsLookEnabled() && Mouse_HasMovement()) {
         sCanFreeLook = true;
     }
     // Pressing Z will "Reset" Camera

@@ -616,6 +616,10 @@ void PadMgr_HandleRetrace(void) {
     // osRecvMesg(serialEventQueue, NULL, OS_MESG_BLOCK);
     osContGetReadData(sPadMgrInstance->pads);
 
+    // Update mouse position
+    extern void Mouse_UpdateAll();
+    Mouse_UpdateAll();
+
     // Clear all but controller 1
     memset(&sPadMgrInstance->pads[1], 0, sizeof(*sPadMgrInstance->pads) * (MAXCONTROLLERS - 1));
 

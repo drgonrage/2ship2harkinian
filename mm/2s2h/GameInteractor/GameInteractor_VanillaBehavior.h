@@ -2288,6 +2288,16 @@ typedef enum {
 
     // #### `result`
     // ```c
+    // true
+    // ```
+    // #### `args`
+    // - `*s8` iter2
+    // - `*s8` sp3C
+    VB_SHOULD_QUICKSPIN,
+
+
+    // #### `result`
+    // ```c
     // gSaveContext.showTitleCard
     // ```
     // #### `args`

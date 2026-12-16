@@ -2045,6 +2045,8 @@ void Player_ProcessControlStick(PlayState* play, Player* this) {
         direction = ((u16)(BINANG_SUB(sControlStickWorldYaw, this->actor.shape.rot.y) + 0x2000)) >> 14;
     }
 
+    GameInteractor_ExecuteOnPlayerProcessStick();
+
     this->controlStickSpinAngles[this->controlStickDataIndex] = spinAngle;
     this->controlStickDirections[this->controlStickDataIndex] = direction;
 }
@@ -5633,6 +5635,10 @@ s32 Player_CanSpinAttack(Player* this) {
     iter = &this->controlStickSpinAngles[0];
     iter2 = &sp3C[0];
 
+    if (GameInteractor_Should(VB_SHOULD_QUICKSPIN, false, iter2, sp3C)) {
+        return true;
+    }
+
     for (i = 0; i < ARRAY_COUNT(this->controlStickSpinAngles); i++, iter++, iter2++) {
         if ((*iter2 = *iter) < 0) {
             return false;
@@ -8535,6 +8541,8 @@ s32 Player_ActionHandler_11(Player* this, PlayState* play) {
             func_8082DC38(this);
             Player_DetachHeldActor(play, this);
             if (Player_SetAction(play, this, Player_Action_18, 0)) {
+                GameInteractor_ExecuteOnPlayerHoldUpShield();
+
                 this->stateFlags1 |= PLAYER_STATE1_400000;
                 if (this->transformation != PLAYER_FORM_GORON) {
                     PlayerAnimationHeader* anim;
@@ -13521,6 +13529,8 @@ s32 Ship_HandleFirstPersonAiming(PlayState* play, Player* this, s32 arg2) {
     s32 stickY = 0;
     float gyroX = 0.0f;
     float gyroY = 0.0f;
+
+    GameInteractor_ExecuteOnPlayerFirstPersonControl(this);
 
     if (!(CVarGetInteger("gEnhancements.Camera.FirstPerson.MoveInFirstPerson", 0) &&
           CVarGetInteger("gEnhancements.Camera.FirstPerson.RightStickEnabled", 0))) {
