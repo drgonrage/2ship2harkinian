@@ -7107,8 +7107,15 @@ void func_80836D8C(Player* this) {
     this->yaw = this->actor.focus.rot.y;
 }
 
+// 2S2H [MM Online] Only one player fits in a Deku Flower. This tells whether a
+// remote player is in the flower under this player. With `onlyFirst` it counts
+// only the players that keep the flower when two enter at the same moment.
+s32 MMOnline_IsDekuFlowerTaken(PlayState* play, Player* player, s32 onlyFirst);
+
 s32 func_80836DC0(PlayState* play, Player* this) {
-    if ((MREG(48) != 0) || SurfaceType_IsFloorDekuFlower(&play->colCtx, this->actor.floorPoly, this->actor.floorBgId)) {
+    if (((MREG(48) != 0) ||
+         SurfaceType_IsFloorDekuFlower(&play->colCtx, this->actor.floorPoly, this->actor.floorBgId)) &&
+        !MMOnline_IsDekuFlowerTaken(play, this, false)) {
         Player_SetAction(play, this, Player_Action_93, 0);
         this->stateFlags1 &= ~(PLAYER_STATE1_PARALLEL | PLAYER_STATE1_LOCK_ON_FORCED_TO_RELEASE);
         Player_Anim_PlayOnceMorph(play, this, &gPlayerAnim_pn_attack);
@@ -11729,7 +11736,8 @@ void Player_UpdateInterface(PlayState* play, Player* this) {
                     (sp38 || ((this->stateFlags1 & PLAYER_STATE1_8000000) &&
                               !(this->actor.bgCheckFlags & BGCHECKFLAG_GROUND)))) ||
                    ((this->transformation == PLAYER_FORM_DEKU) && (this->actor.bgCheckFlags & BGCHECKFLAG_GROUND) &&
-                    SurfaceType_IsFloorDekuFlower(&play->colCtx, this->actor.floorPoly, this->actor.floorBgId))) {
+                    SurfaceType_IsFloorDekuFlower(&play->colCtx, this->actor.floorPoly, this->actor.floorBgId) &&
+                    !MMOnline_IsDekuFlowerTaken(play, this, false))) {
             doActionA = (this->transformation == PLAYER_FORM_ZORA) ? DO_ACTION_SWIM
                         : ((this->stateFlags1 & PLAYER_STATE1_8000000) && (interactRangeActor != NULL) &&
                            (interactRangeActor->id == ACTOR_EN_ZOG))
@@ -19441,7 +19449,8 @@ void Player_Action_93(Player* this, PlayState* play) {
 
         func_80856074(play, this);
     } else if (this->av1.actionVar1 == 2) {
-        if (!CHECK_BTN_ALL(sPlayerControlInput->cur.button, BTN_A)) {
+        // 2S2H [MM Online] Jump out when another player entered at the same moment
+        if (!CHECK_BTN_ALL(sPlayerControlInput->cur.button, BTN_A) || MMOnline_IsDekuFlowerTaken(play, this, true)) {
             if (func_80856000(play, this)) {
                 this->av2.actionVar2 = 0;
             } else {

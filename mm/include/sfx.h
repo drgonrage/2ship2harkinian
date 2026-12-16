@@ -2485,6 +2485,17 @@ typedef struct {
     /* 0x2 */ u16 params;
 } SfxParams; // size = 0x4
 
+typedef struct {
+    /* 0x0 */ f32 volume;
+    /* 0x4 */ f32 freqScale;
+    /* 0x8 */ s8 reverb;
+    /* 0x9 */ s8 panSigned;
+    /* 0xA */ s8 stereoBits;
+    /* 0xB */ u8 filter;
+    /* 0xC */ u8 combFilterGain;
+    /* 0xD */ u8 zVolume;
+} SfxChannelState; // size = 0x10
+
 // functions in sfx.c
 
 void AudioSfx_MuteBanks(u16 muteMask);

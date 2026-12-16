@@ -4,6 +4,7 @@
  * Top-level file that coordinates all audio code on the audio thread.
  */
 #include "global.h"
+#include "audio/remote_ocarina.h"
 #include "audio/effects.h"
 #include "audio/load.h"
 
@@ -359,6 +360,15 @@ void AudioThread_ProcessCmd(AudioCmd* cmd) {
 
     if ((cmd->op & 0xF0) >= 0xE0) {
         AudioThread_ProcessGlobalCmd(cmd);
+        return;
+    }
+
+    // 2S2H [MM Online] The instruments of the remote players
+    if (cmd->arg0 == SEQ_PLAYER_REMOTE_OCARINA) {
+        seqPlayer = RemoteOcarina_GetSeqPlayer();
+        if ((seqPlayer != NULL) && ((cmd->op & 0xC0) == 0) && (cmd->arg1 < SEQ_NUM_CHANNELS)) {
+            AudioThread_ProcessChannelCmd(seqPlayer->channels[cmd->arg1], cmd);
+        }
         return;
     }
 

@@ -1059,6 +1059,7 @@ void MMOnline::SendPacket_PlayerUpdate() {
     }
 
     AddPlayerEffects(payload, player);
+    RemoteAudio::AddToPayload(payload);
 
     // The hookshot tip draws the chain on the puppets of the other clients.
     if (player->heldActor != nullptr && player->heldActor->id == ACTOR_ARMS_HOOK) {
@@ -1866,6 +1867,7 @@ void MMOnline::HandlePacket_PlayerUpdate(nlohmann::json& payload) {
     }
 
     ReadPlayerEffects(payload, client);
+    RemoteAudio::ReadFromPayload(payload, client);
 
     client.textActive = false;
     if (payload.contains("text") && payload["text"].is_object()) {

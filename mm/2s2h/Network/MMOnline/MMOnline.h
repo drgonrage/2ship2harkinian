@@ -15,6 +15,7 @@
 
 #include "2s2h/Network/Network.h"
 #include "ActorSync.h"
+#include "RemoteAudio.h"
 #include "RemoteText.h"
 
 extern "C" {
@@ -161,6 +162,9 @@ struct MMOnlineClientState {
     // Tip of the remote hookshot while it is out. Not used when inactive.
     Vec3f hookTip{};
     bool hookActive = false;
+
+    // The sounds of the player that did not play yet, one entry for each packet.
+    std::deque<MMOnlineAudioFrame> audioFrames;
 
     // Local puppet actor (null when the player is not in this scene).
     Actor* puppet = nullptr;

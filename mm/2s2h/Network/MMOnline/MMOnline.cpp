@@ -49,6 +49,8 @@ void MMOnline::Disable() {
     Network::Disable();
     RemovePuppets();
     clients.clear();
+    RemoteAudio::EndFrame(false);
+    RemoteAudio::StopAll();
     remoteNpcs.clear();
     remoteNpcTimeMs.clear();
     remoteEnemies.clear();
@@ -165,6 +167,8 @@ void MMOnline::Tick() {
         if (!clients.empty()) {
             RemovePuppets();
             clients.clear();
+            RemoteAudio::EndFrame(false);
+            RemoteAudio::StopAll();
         }
         return;
     }
@@ -189,6 +193,7 @@ void MMOnline::Tick() {
     // frame. It also brings back puppets after an expected kill, for example
     // when a remote player changes form and the puppet must respawn.
     RefreshPuppets();
+    RemoteAudio::Update();
 
     // The server advances the clock. This report lets it stop the clock only
     // when every client in the room is paused.
@@ -205,6 +210,7 @@ void MMOnline::Tick() {
     // Before the player update, which carries the result.
     UpdateActorAuthority();
     SendPacket_PlayerUpdate();
+    RemoteAudio::EndFrame(IsSaveLoaded() && HasOtherPlayerInScene());
 
     // The game runs at 20 frames per second. The limit is a little below one
     // frame, so a short frame does not skip a packet.

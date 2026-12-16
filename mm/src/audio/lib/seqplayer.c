@@ -17,6 +17,7 @@
 #include <ship/utils/binarytools/endianness.h>
 #include "global.h"
 #include "BenPort.h"
+#include "audio/remote_ocarina.h"
 #include "2s2h/Enhancements/Audio/AudioEditor.h"
 
 #define PROCESS_SCRIPT_END -1
@@ -2217,6 +2218,8 @@ void AudioScript_ProcessSequences(s32 arg0) {
         }
     }
 
+    RemoteOcarina_Process(); // 2S2H [MM Online]
+
     AudioPlayback_ProcessNotes();
 }
 
@@ -2319,4 +2322,6 @@ void AudioScript_InitSequencePlayers(void) {
     for (i = 0; i < ARRAY_COUNT(gAudioCtx.seqPlayers); i++) {
         AudioScript_InitSequencePlayer(&gAudioCtx.seqPlayers[i]);
     }
+
+    RemoteOcarina_Reset(); // 2S2H [MM Online]
 }

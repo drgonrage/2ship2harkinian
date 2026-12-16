@@ -35,6 +35,13 @@ SfxParams sVoiceBankParams[] = {
 
 #undef DEFINE_SFX
 
+// 2S2H [MM Online] Number of sounds in each bank
+u16 gSfxParamCounts[7] = {
+    ARRAY_COUNT(sPlayerBankParams), ARRAY_COUNT(sItemBankParams),    ARRAY_COUNT(sEnvBankParams),
+    ARRAY_COUNT(sEnemyBankParams),  ARRAY_COUNT(sSystemBankParams),  ARRAY_COUNT(sOcarinaBankParams),
+    ARRAY_COUNT(sVoiceBankParams),
+};
+
 SfxParams* gSfxParams[7] = {
     sPlayerBankParams, sItemBankParams,    sEnvBankParams,   sEnemyBankParams,
     sSystemBankParams, sOcarinaBankParams, sVoiceBankParams,

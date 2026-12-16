@@ -1,4 +1,5 @@
 #include "global.h"
+#include "audio/remote_ocarina.h"
 #include "z64voice.h"
 
 #include "GameInteractor/GameInteractor.h"
@@ -16,17 +17,6 @@ typedef struct {
     /* 0x4 */ f32 freqScale;
     /* 0x8 */ s8 reverbAdd;
 } SfxSettings; // size = 0xC
-
-typedef struct {
-    /* 0x0 */ f32 volume;
-    /* 0x4 */ f32 freqScale;
-    /* 0x8 */ s8 reverb;
-    /* 0x9 */ s8 panSigned;
-    /* 0xA */ s8 stereoBits;
-    /* 0xB */ u8 filter;
-    /* 0xC */ u8 combFilterGain;
-    /* 0xD */ u8 zVolume;
-} SfxChannelState; // size = 0x10
 
 typedef enum {
     /* 0x0 */ SFX_CHANNEL_PLAYER0, // SfxPlayerBank
@@ -91,6 +81,8 @@ void Audio_UpdateSceneSequenceResumePoint(void);
 void Audio_UpdateFanfare(void);
 void Audio_UpdatePauseState(void);
 void Audio_ResetRequestedSceneSeqId(void);
+
+extern u8 gSfxBankMuted[7]; // 2S2H [MM Online]
 
 // Sfx bss
 SfxSettings sSfxSettings[8];
@@ -2952,6 +2944,29 @@ void AudioOcarina_PlaybackSong(void) {
     }
 }
 
+/**
+ * 2S2H [MM Online] The note that the instrument of the player plays now, by hand or in a playback.
+ *
+ * @return false while no note plays
+ */
+s32 AudioOcarina_GetCurrentNote(u8* instrumentId, u8* pitch, f32* bendFreq, f32* volume, u8* vibrato) {
+    s32 isPlayback = sPlaybackState != 0;
+    u8 curPitch = isPlayback ? sPlaybackPitch : sCurOcarinaPitch;
+
+    // The game mutes the notes while the full song plays
+    if ((sOcarinaInstrumentId == OCARINA_INSTRUMENT_OFF) || (curPitch == OCARINA_PITCH_NONE) ||
+        gSfxBankMuted[BANK_OCARINA]) {
+        return false;
+    }
+
+    *instrumentId = sOcarinaInstrumentId;
+    *pitch = curPitch & OCARINA_BUTTON_MASK_PITCH;
+    *bendFreq = isPlayback ? sRelativeNotePlaybackBend : sCurOcarinaBendFreq;
+    *volume = isPlayback ? sRelativeNotePlaybackVolume : sDefaultOcarinaVolume;
+    *vibrato = isPlayback ? sNotePlaybackVibrato : sCurOcarinaVibrato;
+    return true;
+}
+
 void AudioOcarina_SetRecordingSong(u8 isRecordingComplete) {
     u16 i;
     u16 i2;
@@ -4116,8 +4131,14 @@ void AudioSfx_SetProperties(u8 bankId, u8 entryIndex, u8 channelIndex) {
 }
 
 u32 AudioSfx_SetFreqAndStereoBits(u8 seqScriptValIn, SequenceChannel* channel) {
-    channel->stereoData.asByte = sSfxChannelState[seqScriptValIn].stereoBits;
-    channel->freqScale = sSfxChannelState[seqScriptValIn].freqScale;
+    SfxChannelState* state = &sSfxChannelState[seqScriptValIn];
+
+    // 2S2H [MM Online] The channels of the remote players have a state of their own
+    if (channel->seqPlayer == RemoteOcarina_GetSeqPlayer()) {
+        state = (SfxChannelState*)channel->sfxState;
+    }
+    channel->stereoData.asByte = state->stereoBits;
+    channel->freqScale = state->freqScale;
     channel->changes.s.freqScale = true;
 
     return seqScriptValIn;
@@ -5699,6 +5720,70 @@ void Audio_PlayFanfareWithPlayerIOPort7(u16 seqId, u8 ioData) {
     SEQCMD_SET_SEQPLAYER_IO(SEQ_PLAYER_FANFARE, 7, ioData);
 }
 
+// #region 2S2H [MM Online] The song of a remote player
+typedef enum {
+    REMOTE_FANFARE_NONE,
+    REMOTE_FANFARE_STARTING,
+    REMOTE_FANFARE_PLAYING,
+} RemoteFanfareState;
+
+static u8 sRemoteFanfareState = REMOTE_FANFARE_NONE;
+static u8 sRemoteFanfareTimer = 0;
+static u8 sRemoteFanfareVolume = 0x7F;
+static u16 sRemoteFanfareActiveSeqId = NA_BGM_DISABLED;
+
+// The fanfares of the game itself always play at full volume.
+static void Audio_EndRemoteFanfare(void) {
+    if (sRemoteFanfareState != REMOTE_FANFARE_NONE) {
+        sRemoteFanfareState = REMOTE_FANFARE_NONE;
+        sRemoteFanfareVolume = 0x7F;
+        AudioSeq_SetVolumeScale(SEQ_PLAYER_FANFARE, VOL_SCALE_INDEX_FANFARE, 0x7F, 1);
+    }
+}
+
+void Audio_SetRemoteFanfareVolume(f32 volume) {
+    u8 scale = CLAMP(volume, 0.0f, 1.0f) * 127.0f;
+
+    if ((sRemoteFanfareState != REMOTE_FANFARE_NONE) && (scale != sRemoteFanfareVolume)) {
+        sRemoteFanfareVolume = scale;
+        AudioSeq_SetVolumeScale(SEQ_PLAYER_FANFARE, VOL_SCALE_INDEX_FANFARE, scale, 2);
+    }
+}
+
+/**
+ * Plays the song of a remote player, unless the game plays a fanfare of its own.
+ */
+void Audio_PlayRemoteFanfare(u16 seqId, u8 ioData, f32 volume) {
+    if ((sRemoteFanfareState == REMOTE_FANFARE_NONE) &&
+        ((sFanfareState != 0) || (AudioSeq_GetActiveSeqId(SEQ_PLAYER_FANFARE) != NA_BGM_DISABLED))) {
+        return;
+    }
+
+    Audio_PlayFanfareWithPlayerIOPort7(seqId, ioData);
+    sRemoteFanfareState = REMOTE_FANFARE_STARTING;
+    sRemoteFanfareTimer = 20;
+    Audio_SetRemoteFanfareVolume(volume);
+}
+
+static void Audio_UpdateRemoteFanfare(void) {
+    u16 activeSeqId = AudioSeq_GetActiveSeqId(SEQ_PLAYER_FANFARE);
+
+    if (sRemoteFanfareState == REMOTE_FANFARE_STARTING) {
+        if (sFanfareState != 0) {
+            return;
+        }
+        if (activeSeqId != NA_BGM_DISABLED) {
+            sRemoteFanfareActiveSeqId = activeSeqId;
+            sRemoteFanfareState = REMOTE_FANFARE_PLAYING;
+        } else if (--sRemoteFanfareTimer == 0) {
+            Audio_EndRemoteFanfare();
+        }
+    } else if ((sRemoteFanfareState == REMOTE_FANFARE_PLAYING) && (activeSeqId != sRemoteFanfareActiveSeqId)) {
+        Audio_EndRemoteFanfare();
+    }
+}
+// #endregion
+
 void Audio_MuteBgmPlayersForFanfare(void) {
     AudioSeq_SetVolumeScale(SEQ_PLAYER_BGM_MAIN, VOL_SCALE_INDEX_FANFARE, 0, 5);
     AudioSeq_SetVolumeScale(SEQ_PLAYER_BGM_SUB, VOL_SCALE_INDEX_FANFARE, 0, 5);
@@ -5711,6 +5796,8 @@ void Audio_MuteBgmPlayersForFanfare(void) {
  * Sets up seqId to play on seqPlayerIndex 1
  */
 void Audio_PlayFanfare(u16 seqId) {
+    Audio_EndRemoteFanfare(); // 2S2H [MM Online]
+
     u16 prevFontBuff[16];
     u16 fontBuff[16];
     u16 prevSeqId = AudioSeq_GetActiveSeqId(SEQ_PLAYER_FANFARE);
@@ -5753,6 +5840,8 @@ void Audio_UpdateFanfare(void) {
             }
         }
     }
+
+    Audio_UpdateRemoteFanfare(); // 2S2H [MM Online]
 }
 
 void Audio_PlayFanfareWithPlayerIOCustomPort(u16 seqId, s8 ioPort, u8 ioData) {

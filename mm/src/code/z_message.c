@@ -34,6 +34,7 @@ int MMOnline_IsInvertedSongOfTimeRequest(void);
 void MMOnline_NotifyInvertedSongOfTimeChoice(int agree);
 int MMOnline_IsConnected(void);
 void MMOnline_NotifyTextbox(Actor* actor);
+void MMOnline_OnSongFanfare(u8 song, u8 form);
 void MMOnline_DrawRemoteText(PlayState* play, Gfx** gfxP);
 
 extern const char* gMessageBoxEndIcons[3];
@@ -4877,6 +4878,7 @@ void Message_DrawMain(PlayState* play, Gfx** gfxP) {
                     if (msgCtx->songPlayed != OCARINA_SONG_SCARECROW_SPAWN) {
                         Audio_PlayFanfareWithPlayerIOPort7((u16)sOcarinaSongFanfares[msgCtx->songPlayed],
                                                            (u8)sOcarinaSongFanfareIoData[CUR_FORM]);
+                        MMOnline_OnSongFanfare(msgCtx->songPlayed, CUR_FORM); // 2S2H [MMOnline]
                         AudioSfx_MuteBanks(0x20);
                     }
                 }

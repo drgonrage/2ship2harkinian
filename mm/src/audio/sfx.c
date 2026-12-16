@@ -1,6 +1,8 @@
 #include "global.h"
 #include "2s2h/Enhancements/Audio/AudioEditor.h"
 
+void MMOnline_OnSfxRequest(u16 sfxId, Vec3f* pos, f32 freqScale, f32 volume, s8 reverbAdd);
+
 typedef struct {
     /* 0x00 */ u16 sfxId;
     /* 0x02 */ u8 token;
@@ -145,6 +147,9 @@ void AudioSfx_PlaySfx(u16 sfxId, Vec3f* pos, u8 token, f32* freqScale, f32* volu
         reqWrite->volume = volume;
         reqWrite->reverbAdd = reverbAdd;
         sSfxRequestWriteIndex++;
+
+        // 2S2H [MM Online] The other players hear the sounds of this player
+        MMOnline_OnSfxRequest(sfxId, pos, *freqScale, *volume, *reverbAdd);
     }
 }
 

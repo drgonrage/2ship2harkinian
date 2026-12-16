@@ -369,6 +369,8 @@ void Audio_PlaySubBgm(u16 seqId);
 void Audio_PlaySequenceInCutscene(u16 seqId);
 void Audio_PlayBgm_StorePrevBgm(u16 seqId);
 void Audio_PlayFanfareWithPlayerIOPort7(u16 seqId, u8 ioData);
+void Audio_PlayRemoteFanfare(u16 seqId, u8 ioData, f32 volume);
+void Audio_SetRemoteFanfareVolume(f32 volume);
 void Audio_PlayFanfare(u16 seqId);
 void Audio_PlayFanfareWithPlayerIOCustomPort(u16 seqId, s8 ioPort, u8 ioData);
 void Audio_PlaySequenceWithSeqPlayerIO(s8 seqPlayerIndex, u16 seqId, u8 fadeInDuration, s8 ioPort, u8 ioData);

@@ -661,6 +661,45 @@ extern "C" Player* MMOnline_RemoteDekuAtFlower(PlayState* play, Actor* flower, f
     return best;
 }
 
+// Called by the player code before the local player dives into a Deku Flower.
+// It reads the packets and not the puppets, so it has no lag of their movement
+// and also works when the other players are not shown.
+extern "C" s32 MMOnline_IsDekuFlowerTaken(PlayState* play, Player* player, s32 onlyFirst) {
+    constexpr f32 REACH_XZ = 40.0f;
+    constexpr f32 REACH_Y = 60.0f;
+
+    MMOnline* online = MMOnline::Instance;
+    if (online == nullptr || !online->isConnected || play == nullptr || player == nullptr ||
+        player->transformation != PLAYER_FORM_DEKU) {
+        return false;
+    }
+
+    // The player can stand at the edge, so measure from the middle of the flower.
+    Vec3f center = player->actor.world.pos;
+    if (player->actor.floorBgId != BGCHECK_SCENE) {
+        DynaPolyActor* flower = DynaPoly_GetActor(&play->colCtx, player->actor.floorBgId);
+        if (flower != nullptr) {
+            center = flower->actor.world.pos;
+        }
+    }
+
+    for (const auto& [clientId, client] : online->clients) {
+        if (client.self || clientId == online->ownClientId || !client.online || !client.isSaveLoaded ||
+            client.sceneNum != play->sceneId || client.form != PLAYER_FORM_DEKU ||
+            (onlyFirst && clientId > online->ownClientId)) {
+            continue;
+        }
+        // From the start of the dive until the launch, the player is drawn below
+        // its position.
+        const Vec3f& pos = client.posRot.pos;
+        if (client.pose.sink < 0.0f && std::hypot(pos.x - center.x, pos.z - center.z) < REACH_XZ &&
+            std::abs(pos.y - center.y) < REACH_Y) {
+            return true;
+        }
+    }
+    return false;
+}
+
 u8 MMOnline::DrawAnimIndex(const void* animation) {
     if (animation != nullptr) {
         for (size_t i = 0; i < std::size(sDrawAnims); i++) {

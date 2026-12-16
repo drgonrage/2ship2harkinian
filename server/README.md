@@ -36,7 +36,7 @@ Each JSON object has a `type` field:
 | `HANDSHAKE` | client → server | First packet. Carries `room`, `clientId` (0 for a new one) and the full client state. The server answers with `ALL_CLIENT_STATE` and fixes the client id. |
 | `ALL_CLIENT_STATE` | server → client | Full list of clients in the room. Each entry has `self` set for the receiving client. Sent on join, leave and disconnect. |
 | `UPDATE_CLIENT_STATE` | both | One client's slow state changed (scene, room, entrance, form, name). The server stores it and relays it to the room. |
-| `PLAYER_UPDATE` | both | Realtime player position, rotation, pose, form, Tatl, weapon effects, the tip of the hookshot while it is out and the textbox of the NPC that the player talks to. Sent per frame, only when another client is in the same scene. The server forwards it to `targetClientId` only. |
+| `PLAYER_UPDATE` | both | Realtime player position, rotation, pose, form, Tatl, weapon effects, sounds, the note of the instrument, the tip of the hookshot while it is out and the textbox of the NPC that the player talks to. Sent per frame, only when another client is in the same scene. The server forwards it to `targetClientId` only. |
 | `NPC_UPDATE` | both | NPC positions, angles, poses and AI state, twenty times a second. The server forwards it to the rest of the room. |
 | `ENEMY_UPDATE` | both | Enemy positions, angles, velocity, health and the colour filter of the last hit, ten times a second. Each enemy also carries the spawn point that names it. The server forwards it to the rest of the room. |
 | `ENEMY_DEATH` | both | One enemy died: id, params and the spawn point that names it. Any client sends it for an enemy that it killed, and the other clients kill their copy. The server relays it to the rest of the room. |
@@ -249,8 +249,8 @@ The puppet draws the hookshot chain from its hand height to the remote tip.
 The chain is visual only: it has no collision and does no damage on the
 follower.
 
-`PLAYER_UPDATE` also has the state of these effects. None of them does damage,
-makes a sound or takes part in the targeting on the follower:
+`PLAYER_UPDATE` also has the state of these effects. None of them does damage or
+takes part in the targeting on the follower:
 
 - The trail of a sword, punch, fin or Deku spin. The puppet draws it itself while
   `pose.swing` or the matching state flag is set, and holds effect slots only in
@@ -261,6 +261,40 @@ makes a sound or takes part in the targeting on the follower:
   so `pose.anim` names it for the animations in `sDrawAnims` (`RemotePlayer.cpp`).
 - Tatl (`fairy`): position, size, colours and glow. She belongs to the puppet and
   is not an actor.
+
+## Player sounds
+
+`AudioSfx_PlaySfx` is the one entry of all sounds. While another player is in the
+scene, `RemoteAudio.cpp` records each sound at the position of the local player,
+of Tatl, or of an arrow, hookshot or Zora fin, and `PLAYER_UPDATE` carries the
+list in `sfx`: id, pitch, volume, reverb, and the position when it is not that of
+the player. The other clients play them at the puppet. Menu and system sounds
+stay local.
+
+`note` is the note that the instrument plays: a serial that changes with each new
+note, instrument, pitch, vibrato, bend and volume. The game has one ocarina
+channel, for the local player. `remote_ocarina.c` runs the same script on a
+sequence player of its own with a channel for each remote player, so all of them
+can play together. It reads the script address from sequence 0, and stays silent
+when a mod replaced that sequence with another layout. An instrument is silent
+from 2000 units.
+
+The receiver queues two frames before it plays, about 0.1 seconds, so an uneven
+connection does not change the rhythm. The sound of an
+arrow or bomb at the place it hits is not sent.
+
+After the last note of a song the game plays the full song. `song` carries its
+number and the form of the player, once, and the other clients play the same
+sequence with the instrument of that form. It replaces their scene music until it
+ends, so a client ignores it when the player is far away, in a cutscene, or while
+its own game plays a fanfare. A local fanfare always takes over.
+
+## Deku flowers
+
+One player fits in a Deku flower. `MMOnline_IsDekuFlowerTaken` stops the dive of
+the local player while a remote Deku player is in the same flower, from the start
+of its dive until it launches. When two players dive at the same moment, the one
+with the lower client id stays and the other jumps out.
 
 ## Limits
 

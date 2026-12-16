@@ -281,6 +281,7 @@ void AudioOcarina_SetOcarinaDisableTimer(u8 unused, u8 timer);
 void AudioOcarina_SetInstrument(u8 ocarinaInstrumentId);
 void AudioOcarina_SetPlaybackSong(s8 songIndexPlusOne, u8 playbackState);
 void AudioOcarina_SetRecordingState(u8 recordingState);
+s32 AudioOcarina_GetCurrentNote(u8* instrumentId, u8* pitch, f32* bendFreq, f32* volume, u8* vibrato);
 OcarinaStaff* AudioOcarina_GetRecordingStaff(void);
 OcarinaStaff* AudioOcarina_GetPlayingStaff(void);
 OcarinaStaff* AudioOcarina_GetPlaybackStaff(void);
