@@ -72,6 +72,9 @@ struct Actor* gCameraDriftActor;
 void Actor_KillAllOnHalfDayChange(PlayState* play, ActorContext* actorCtx);
 Actor* Actor_SpawnEntry(ActorContext* actorCtx, ActorEntry* actorEntry, PlayState* play);
 Actor* Actor_Delete(ActorContext* actorCtx, Actor* actor, PlayState* play);
+// 2S2H [MMOnline]
+void MMOnline_BeginActorTarget(PlayState* play);
+void MMOnline_EndActorTarget(PlayState* play);
 void Attention_FindActor(PlayState* play, ActorContext* actorCtx, Actor** attentionActorP, Actor** cameraDriftActorP,
                          Player* player);
 s32 Actor_CullingVolumeTest(PlayState* play, Actor* actor, Vec3f* projPos, f32 projW);
@@ -2775,7 +2778,11 @@ Actor* Actor_UpdateActor(UpdateActor_Params* params) {
                 }
 
                 if (GameInteractor_ShouldActorUpdate(actor)) {
+                    // #region 2S2H [MMOnline] An enemy can be after a remote player
+                    MMOnline_BeginActorTarget(play);
                     actor->update(actor, play);
+                    MMOnline_EndActorTarget(play);
+                    // #endregion
                     GameInteractor_ExecuteOnActorUpdate(actor);
                 }
                 DynaPoly_UnsetAllInteractFlags(play, &play->colCtx.dyna, actor);

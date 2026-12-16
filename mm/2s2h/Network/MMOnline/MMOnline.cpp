@@ -135,6 +135,8 @@ void MMOnline::CaptureLocalDrawState(Player* player) {
 }
 
 void MMOnline::Tick() {
+    BeginActorSyncFrame();
+
     bool wantEnabled = CVarGetInteger(MMOnlineCVar::Enabled, 0) != 0;
 
     if (wantEnabled && !isEnabled) {
@@ -193,20 +195,24 @@ void MMOnline::Tick() {
         SendPacket_FlagState();
     }
 
+    // Before the player update, which carries the result.
+    UpdateActorAuthority();
     SendPacket_PlayerUpdate();
 
-    // NPCs move slowly. Ten packets per second are enough.
+    // The game runs at 20 frames per second. The limit is a little below one
+    // frame, so a short frame does not skip a packet.
+    constexpr int64_t ACTOR_UPDATE_MS = 40;
     int64_t nowMs = std::chrono::duration_cast<std::chrono::milliseconds>(
                         std::chrono::steady_clock::now().time_since_epoch())
                         .count();
-    if (nowMs - m_lastNpcUpdateMs >= 100) {
+    if (nowMs - m_lastNpcUpdateMs >= ACTOR_UPDATE_MS) {
         m_lastNpcUpdateMs = nowMs;
         SendPacket_NpcUpdate();
     }
 
     // The room master sends enemy state twenty times per second, so the
     // animation pose and the effects on the followers look smooth.
-    if (nowMs - m_lastEnemyUpdateMs >= 50) {
+    if (nowMs - m_lastEnemyUpdateMs >= ACTOR_UPDATE_MS) {
         m_lastEnemyUpdateMs = nowMs;
         SendPacket_EnemyUpdate();
         SendEnemySpawns();
@@ -223,6 +229,7 @@ void MMOnline::Tick() {
     ApplyInvertedSongOfTimeState();
     ApplyRemoteNpcs();
     ApplyRemoteEnemies();
+    WakeActorsNearRemotePlayers();
 
     if (now - m_lastHeartbeat >= 5) {
         m_lastHeartbeat = now;
@@ -301,6 +308,20 @@ void MMOnline_RegisterHooks() {
     COND_HOOK(OnGameStateMainFinish, true, []() {
         if (MMOnline::Instance != nullptr) {
             MMOnline::Instance->Tick();
+        }
+    });
+
+    ActorSync::RegisterHooks();
+
+    COND_HOOK(ShouldActorUpdate, true, [](Actor* actor, bool* should) {
+        if (MMOnline::Instance != nullptr) {
+            MMOnline::Instance->BeforeActorUpdate(actor);
+        }
+    });
+
+    COND_HOOK(OnActorUpdate, true, [](Actor* actor) {
+        if (MMOnline::Instance != nullptr) {
+            MMOnline::Instance->AfterActorUpdate(actor);
         }
     });
 

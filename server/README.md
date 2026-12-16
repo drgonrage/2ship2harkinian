@@ -141,20 +141,42 @@ same scene, because the bits belong to that scene.
 
 ## Enemy sync
 
-Every client sends `ENEMY_UPDATE` ten times a second for the enemies within
-2000 units of its player. Each enemy has one owner: the player nearest to its
-spawn point, and the lowest client id wins a tie. Every client computes the
-owner from the same data, so no packet decides it and no server state is
-needed. The owner drives the position, the angle and the velocity of the enemy,
-with a limit of 25 percent of the gap per frame and 40 units per frame. A
-client that does not own the enemy cannot move it.
+The room master is the lowest client id in the same scene and room. It runs the
+enemy AI and sends `ENEMY_UPDATE` every frame. The other clients follow it.
 
-Health is shared: any client can hit an enemy, and the lowest health wins. A
-hit from a client that does not own the enemy still counts, so two players can
-fight the same enemy. A kill is reported by the client that killed its copy,
-and the other clients kill theirs. This follows the enemy sync of
-ShipwrightOnline, where the nearest player claims each enemy and the server
-says who leads it.
+The game only updates actors that its own camera can see. So the room master also
+wakes the enemies within 4000 units of every other player in the room, and the
+NPCs within 2000 units. An enemy goes after the nearest player. While it updates,
+the puppet of that player takes the place of the local player. Enemies that are
+not in `EnemyStateTable.c` still only notice the room master.
+
+In the pause menu, a cutscene or a conversation the game does not update its
+enemies. A client reports that in the `frozen` field of `PLAYER_UPDATE`, and the
+lowest id that is not frozen becomes the room master. The NPCs have their own
+bit, because a conversation does not stop them. After a pause the client follows
+for 0.4 seconds more, so it has the current state before it takes over again.
+When every client is frozen, the lowest id stays the master. Enemies do not go
+after a frozen player.
+
+A follower applies the packet after its own actor update and before the draw.
+Before the update, or after the draw, the local AI would overwrite it. Each
+enemy gets its transform, health, hit flash and the pose of all its skeletons.
+The skeletons are found at run time (`ActorSync.cpp`), so no offsets are written
+down by hand.
+
+Enemies in `EnemyStateTable.c` also get their AI state: the current action, its
+timers, the damage effect and the collider switches. The state holds code
+addresses, so it is used only when both clients run the same build. Enemies that
+grab the player, need another actor or drive a camera are left out on purpose.
+
+Health is shared, and the lowest health wins. A follower that hits an enemy
+sends `ENEMY_HIT` with the reaction of its copy, and the room master takes that
+reaction over. For half a second after the hit the follower keeps its own copy,
+so the reaction is not cancelled by a packet that does not know about the hit.
+
+NPCs work the same way through `NPC_UPDATE`, with transform and pose but without
+AI state. The lowest client id in the scene sends them. An NPC that the local
+player talks to is not moved.
 
 An enemy is named by its spawn point, not by a number in a list: the client
 sends the home position that the enemy had when the scene loaded, and the other

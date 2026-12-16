@@ -14,6 +14,7 @@
 #include <spdlog/spdlog.h>
 
 #include "2s2h/Network/Network.h"
+#include "ActorSync.h"
 
 extern "C" {
 #include "z64.h"
@@ -68,6 +69,13 @@ struct MMOnlinePoseState {
 };
 
 // One connected client, as this machine knows it.
+// The actors that a machine does not update at the moment, for example in the
+// pause menu or a cutscene. Another client runs them in that time.
+enum MMOnlineFrozenActors : u8 {
+    MMONLINE_FROZEN_ENEMIES = 1 << 0,
+    MMONLINE_FROZEN_NPCS = 1 << 1,
+};
+
 struct MMOnlineClientState {
     uint32_t clientId = 0;
     std::string name;
@@ -94,6 +102,9 @@ struct MMOnlineClientState {
 
     // Draw state of the form-specific player poses, from the remote player.
     MMOnlinePoseState pose;
+
+    // Which actors stand still on that machine (MMOnlineFrozenActors).
+    u8 frozenActors = 0;
 
     // Tip of the remote hookshot while it is out. Not used when inactive.
     Vec3f hookTip{};
@@ -132,18 +143,19 @@ struct MMOnlineEnemyState {
     f32 shapeYOffset = 0.0f;
     f32 shadowScale = 0.0f;
     u8 shadowAlpha = 0;
-    // Animation pose of the master's copy. The follower copies the joint
-    // table, so it draws the same pose without needing the animation asset.
-    bool hasAnimation = false;
-    s16 limbCount = 0;
-    f32 curFrame = 0.0f;
-    f32 playSpeed = 0.0f;
-    f32 animLength = 0.0f;
-    u8 animMode = 0;
-    f32 startFrame = 0.0f;
-    f32 endFrame = 0.0f;
-    f32 morphWeight = 0.0f;
-    std::vector<Vec3s> joints;
+    // Pose and AI state of the master's copy.
+    std::vector<ActorSync::Skeleton> skeletons;
+    ActorSync::Behavior behavior;
+    // Where the master's player is, as the enemy sees it. The follower's AI
+    // uses it too, so it makes the same decisions.
+    bool hasTarget = false;
+    f32 xzDistToPlayer = 0.0f;
+    f32 playerHeightRel = 0.0f;
+    s16 yawTowardsPlayer = 0;
+    // The player that the enemy is after. 0 when the sender did not say.
+    uint32_t targetClientId = 0;
+    // True until the state was applied once.
+    bool fresh = true;
 };
 
 // One NPC actor of another client, as this machine sees it.
@@ -159,6 +171,7 @@ struct MMOnlineNpcState {
     s16 rotY = 0;
     s16 rotZ = 0;
     Vec3f velocity{};
+    std::vector<ActorSync::Skeleton> skeletons;
 };
 
 // State of one time vote on this client (Song of Time or Song of Double Time).
@@ -315,8 +328,10 @@ class MMOnline : public Network {
     // calls this.
     void SendPacket_EnemyDeath(Actor* actor);
     // A follower reports a hit on its copy of an enemy. The room master lowers
-    // the health and sends the death when the enemy dies.
-    void SendPacket_EnemyHit(Actor* actor, u8 health);
+    // the health and sends the death when the enemy dies. The packet carries the
+    // reaction of the enemy, so the room master shows it too. Set `force` for a
+    // hit without damage, such as a stun.
+    void SendPacket_EnemyHit(Actor* actor, u8 health, bool force = false);
 
     void HandlePacket_AllClientState(nlohmann::json& payload);
     void HandlePacket_UpdateClientState(nlohmann::json& payload);
@@ -337,10 +352,21 @@ class MMOnline : public Network {
     void HandlePacket_WorldTime(nlohmann::json& payload);
     // Sets the local clock to the clock of the server.
     void ApplyServerTime();
-    // Moves the local NPCs to the positions of the authority client.
+    // Match the local NPCs and enemies with the latest state of the authority
+    // client. The state itself is applied in AfterActorUpdate.
     void ApplyRemoteNpcs();
-    // Moves the local enemies to the positions of the authority client.
     void ApplyRemoteEnemies();
+    // Run around the update of every actor. The remote state must go in after
+    // the local update and before the draw, or the local AI overwrites it.
+    void BeginActorSyncFrame();
+    // The game only updates actors that its own camera can see. The authority
+    // also has to run the actors that are near the other players.
+    void WakeActorsNearRemotePlayers();
+    // Finds out which actors this machine does not update, and gives the
+    // control over them away or takes it back.
+    void UpdateActorAuthority();
+    void BeforeActorUpdate(Actor* actor);
+    void AfterActorUpdate(Actor* actor);
     // Drops the saved enemy home positions. Call this when the scene or the
     // connection changes, because the saved positions then belong to another
     // set of actors.
@@ -359,6 +385,7 @@ class MMOnline : public Network {
     // Lowest client id in this scene and room. That client is the room master
     // for enemies.
     uint32_t RoomAuthorityClientId() const;
+    uint32_t LowestActiveClientId(bool sameRoom, u8 frozenMask) const;
 
     std::mutex m_incomingMutex;
     std::queue<nlohmann::json> m_incoming;

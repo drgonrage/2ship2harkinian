@@ -1,0 +1,82 @@
+#ifndef MM_ONLINE_ACTOR_SYNC_H
+#define MM_ONLINE_ACTOR_SYNC_H
+#ifdef __cplusplus
+
+#include <cstdint>
+#include <string>
+#include <vector>
+
+#include <nlohmann/json.hpp>
+
+extern "C" {
+#include "z64.h"
+}
+
+// Reads and writes the skeletons and the AI state of an actor. Used for the
+// enemies and the NPCs of the authority client.
+namespace ActorSync {
+
+// The animation of one SkelAnime of an actor.
+struct Skeleton {
+    s16 limbCount = 0;
+    std::vector<Vec3s> joints;
+
+    // The rest is only sent for actors whose AI state is synced. It lets the
+    // local animation go on from the same frame.
+    bool hasPlayback = false;
+    s64 animation = 0; // code offsets, see CodeOffset in ActorSync.cpp
+    s64 update = 0;
+    u8 mode = 0;
+    f32 startFrame = 0.0f;
+    f32 endFrame = 0.0f;
+    f32 animLength = 0.0f;
+    f32 curFrame = 0.0f;
+    f32 playSpeed = 0.0f;
+    f32 morphWeight = 0.0f;
+    f32 morphRate = 0.0f;
+    std::vector<Vec3s> morph;
+};
+
+// The AI state of an enemy: its current action and the data of that action.
+struct Behavior {
+    bool valid = false;
+    s64 actionFunc = 0;
+    s64 draw = 0;
+    u32 flags = 0;
+    bool hasChild = false;
+    std::vector<u8> data;
+    std::vector<u32> colliderFlags;
+};
+
+// A number that is the same for two clients only when they run the same build.
+// The AI state holds code addresses, so it is used only between equal builds.
+uint32_t BuildId();
+
+nlohmann::json SkeletonsToJson(Actor* actor, bool withPlayback);
+std::vector<Skeleton> SkeletonsFromJson(const nlohmann::json& list);
+// Copies the pose, and the playback state when `playback` is set. Returns true
+// when every skeleton of the actor was set.
+bool ApplySkeletons(Actor* actor, const std::vector<Skeleton>& skeletons, bool playback);
+// True when the actor shows this pose now. Only for the debug log.
+bool HasPose(Actor* actor, const std::vector<Skeleton>& skeletons);
+
+// Null when the state of this enemy is not synced.
+nlohmann::json BehaviorToJson(Actor* actor);
+Behavior BehaviorFromJson(const nlohmann::json& value);
+bool ApplyBehavior(Actor* actor, const Behavior& behavior);
+
+// True when something hit the enemy and its update has not handled it yet. Only
+// known for enemies whose AI state is synced.
+bool HasPendingHit(Actor* actor);
+// True when the enemy touched or hit the player of this machine.
+bool HasPlayerContact(Actor* actor);
+// True when the AI may look at a remote player in place of the local one. The
+// enemies with synced AI state qualify, because none of them grabs the player.
+bool CanTargetPuppet(Actor* actor);
+
+void RegisterHooks();
+
+} // namespace ActorSync
+
+#endif // __cplusplus
+#endif // MM_ONLINE_ACTOR_SYNC_H

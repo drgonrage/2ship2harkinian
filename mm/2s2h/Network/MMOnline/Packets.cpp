@@ -17,6 +17,7 @@ extern PlayState* gPlayState;
 void MMOnline_StartSongOfDoubleTimePrompt(PlayState* play);
 void MMOnline_StartInvertedSongOfTimePrompt(PlayState* play);
 s32 Player_TryCsAction(PlayState* play, Player* player, PlayerCsAction csAction);
+bool MMOnline_IsPuppetActor(Actor* actor);
 }
 
 namespace {
@@ -149,9 +150,15 @@ NpcSyncState sNpcSync;
 
 // Bookkeeping for the enemy sync log.
 struct EnemySyncState {
+    uint32_t lastMaster = 0;
     int64_t lastLogMs = 0;
 };
 EnemySyncState sEnemySync;
+
+// The actors that this machine does not update (MMOnlineFrozenActors), and until
+// when that holds, for the enemies and for the NPCs.
+u8 sOwnFrozenActors = 0;
+int64_t sFrozenUntilMs[2] = {};
 
 // One actor in a sorted group of actors that share id and params.
 struct ActorGroupEntry {
@@ -188,6 +195,178 @@ std::map<Actor*, u8> sEnemySyncedHealth;
 // get the same address.
 std::map<Actor*, int64_t> sSpawnSentMs;
 
+// A local actor that follows the authority client. The state is a copy, so it
+// stays valid when the next packet replaces the list.
+struct FollowedEnemy {
+    s16 id = 0;
+    MMOnlineEnemyState state;
+    bool updated = false;
+    bool posed = false; // the pose was set in this frame
+    bool wasHit = false;
+};
+struct FollowedNpc {
+    s16 id = 0;
+    MMOnlineNpcState state;
+    bool updated = false;
+    bool posed = false;
+};
+std::map<Actor*, FollowedEnemy> sFollowedEnemies;
+std::map<Actor*, FollowedNpc> sFollowedNpcs;
+// Actors of the last frame whose update did not run, for example because they
+// are out of view. They still have to move.
+std::set<Actor*> sUpdatedActors;
+
+// Enemies that this machine has just hit, with the time when the local reaction
+// ends. Until then the local copy wins. The state of the room master does not
+// know about the hit yet, and it would cancel the reaction.
+std::map<Actor*, int64_t> sLocalHitUntilMs;
+constexpr int64_t LOCAL_HIT_MS = 500;
+// Enemies that this machine killed. They finish their own death, with the
+// animation and the item, when the death packet comes back.
+std::set<Actor*> sLocalKills;
+
+// The other players that the actors of this machine can notice. Made again every
+// frame. The puppet is null when it is not shown.
+struct RemoteTarget {
+    uint32_t clientId = 0;
+    Vec3f pos{};
+    bool sameRoom = false;
+    // In a menu, a cutscene or a conversation. Enemies leave the player alone.
+    bool frozen = false;
+    Actor* puppet = nullptr;
+};
+std::vector<RemoteTarget> sRemoteTargets;
+// True when this machine runs the enemy AI and other players are in the room.
+bool sRunsEnemiesForOthers = false;
+// The remote player that each enemy is after. Enemies after the local player are
+// not in the map.
+std::map<Actor*, uint32_t> sEnemyTargets;
+// The puppet that the next actor update sees as the player, or null.
+Actor* sUpdateTarget = nullptr;
+Actor* sSavedPlayer = nullptr;
+
+constexpr f32 ENEMY_SYNC_DIST_SQ = 4000.0f * 4000.0f;
+constexpr f32 NPC_SYNC_DIST_SQ = 2000.0f * 2000.0f;
+
+f32 DistSqXZ(const Vec3f& a, const Vec3f& b) {
+    return SQ(a.x - b.x) + SQ(a.z - b.z);
+}
+
+// Counts for the debug log: how many drawn poses were the authority's pose.
+uint32_t sPoseChecked = 0;
+uint32_t sPoseMatched = 0;
+uint32_t sNpcPoseChecked = 0;
+uint32_t sNpcPoseMatched = 0;
+uint32_t sBehaviorApplied = 0;
+
+// True while this player talks to the actor. Player.talkActor alone is not
+// enough: it is also set when the player only stands next to an NPC.
+bool IsTalkingTo(Actor* actor) {
+    Player* player = GET_PLAYER(gPlayState);
+    return actor == gPlayState->msgCtx.talkActor ||
+           ((player->stateFlags1 & PLAYER_STATE1_TALKING) && actor == player->talkActor);
+}
+
+// Moves an actor toward its remote position. `from` is where it was drawn last.
+// A short gap is closed over a few frames. A long one is a jump or a late
+// packet, so the actor goes there at once.
+void MoveActorToward(Actor* actor, const Vec3f& from, const Vec3f& target) {
+    constexpr f32 SNAP_DIST = 300.0f;
+
+    f32 dx = target.x - from.x;
+    f32 dy = target.y - from.y;
+    f32 dz = target.z - from.z;
+    f32 t = ((dx * dx) + (dy * dy) + (dz * dz) > (SNAP_DIST * SNAP_DIST)) ? 1.0f : 0.6f;
+    Vec3f pos = { from.x + (dx * t), from.y + (dy * t), from.z + (dz * t) };
+
+    // The focus point is above the feet, so it moves by the same distance.
+    actor->focus.pos.x += pos.x - actor->world.pos.x;
+    actor->focus.pos.y += pos.y - actor->world.pos.y;
+    actor->focus.pos.z += pos.z - actor->world.pos.z;
+    actor->world.pos = pos;
+}
+
+void ApplyNpcState(Actor* actor, const MMOnlineNpcState& npc, const Vec3f& from) {
+    MoveActorToward(actor, from, npc.pos);
+
+    actor->world.rot.x = actor->shape.rot.x = npc.rotX;
+    actor->world.rot.y = actor->shape.rot.y = npc.rotY;
+    actor->world.rot.z = actor->shape.rot.z = npc.rotZ;
+
+    if (std::isfinite(npc.velocity.x) && std::isfinite(npc.velocity.y) && std::isfinite(npc.velocity.z)) {
+        actor->velocity = npc.velocity;
+    }
+    ActorSync::ApplySkeletons(actor, npc.skeletons, false);
+}
+
+// The part of an enemy that does not depend on where it stands: pose, AI state,
+// speed and hit flash. Returns true when the AI state was set too.
+bool ApplyEnemyAction(Actor* actor, const MMOnlineEnemyState& enemy) {
+    bool behavior = enemy.fresh && ActorSync::ApplyBehavior(actor, enemy.behavior);
+    // Between two packets, an enemy with synced AI goes on by itself. All other
+    // enemies keep the last pose, because their own AI does something else.
+    if (enemy.fresh || !enemy.behavior.valid) {
+        ActorSync::ApplySkeletons(actor, enemy.skeletons, behavior);
+    }
+
+    if (std::isfinite(enemy.velocity.x) && std::isfinite(enemy.velocity.y) && std::isfinite(enemy.velocity.z)) {
+        actor->velocity = enemy.velocity;
+    }
+    if (std::isfinite(enemy.speed)) {
+        actor->speed = enemy.speed;
+    }
+    if (std::isfinite(enemy.gravity)) {
+        actor->gravity = enemy.gravity;
+    }
+    if (enemy.fresh) {
+        actor->freezeTimer = enemy.freezeTimer;
+        actor->colorFilterParams = enemy.colorFilterParams;
+        actor->colorFilterTimer = enemy.colorFilterTimer;
+    }
+    return behavior;
+}
+
+void ApplyEnemyState(Actor* actor, MMOnlineEnemyState& enemy, const Vec3f& from) {
+    MoveActorToward(actor, from, enemy.pos);
+
+    actor->world.rot.x = enemy.worldRotX;
+    actor->world.rot.y = enemy.worldRotY;
+    actor->world.rot.z = enemy.worldRotZ;
+    actor->shape.rot.x = enemy.shapeRotX;
+    actor->shape.rot.y = enemy.shapeRotY;
+    actor->shape.rot.z = enemy.shapeRotZ;
+
+    if (std::isfinite(enemy.scale.x) && std::isfinite(enemy.scale.y) && std::isfinite(enemy.scale.z)) {
+        actor->scale = enemy.scale;
+    }
+    actor->bgCheckFlags = enemy.bgCheckFlags;
+    if (std::isfinite(enemy.shapeYOffset)) {
+        actor->shape.yOffset = enemy.shapeYOffset;
+    }
+    if (std::isfinite(enemy.shadowScale)) {
+        actor->shape.shadowScale = enemy.shadowScale;
+    }
+    actor->shape.shadowAlpha = enemy.shadowAlpha;
+
+    if (ApplyEnemyAction(actor, enemy)) {
+        sBehaviorApplied++;
+    }
+    enemy.fresh = false;
+}
+
+// Health only goes down, and the lower value of the two machines wins.
+void SyncEnemyHealth(Actor* actor, const MMOnlineEnemyState& enemy) {
+    auto it = sEnemySyncedHealth.find(actor);
+    u8 lowest = (it != sEnemySyncedHealth.end()) ? it->second : actor->colChkInfo.health;
+
+    lowest = std::min(lowest, actor->colChkInfo.health);
+    if (enemy.hasHealth) {
+        lowest = std::min(lowest, enemy.health);
+    }
+    actor->colChkInfo.health = lowest;
+    sEnemySyncedHealth[actor] = lowest;
+}
+
 // Two enemies with the same id and params are the same enemy when their spawn
 // points are this close. The spawn point comes from scene load, so it is the
 // same on every client.
@@ -197,94 +376,6 @@ bool SameHome(const Vec3f& a, const Vec3f& b) {
     f32 dx = a.x - b.x;
     f32 dz = a.z - b.z;
     return ((dx * dx) + (dz * dz)) <= (SAME_HOME_DIST * SAME_HOME_DIST);
-}
-
-// The enemy actors that keep a SkelAnime at a known offset. The table is
-// explicit, so this code never reads an offset that is not a SkelAnime. An
-// actor that is not in the table gets no animation sync.
-struct EnemyAnimEntry {
-    s16 actorId;
-    u16 offset;
-};
-
-constexpr EnemyAnimEntry sEnemyAnimTable[] = {
-    { ACTOR_EN_AM, 0x144 },
-    { ACTOR_EN_ATTACK_NIW, 0x144 },
-    { ACTOR_EN_BAGUO, 0x144 },
-    { ACTOR_EN_BB, 0x144 },
-    { ACTOR_EN_BBFALL, 0x144 },
-    { ACTOR_EN_BEE, 0x144 },
-    { ACTOR_EN_BIGPO, 0x144 },
-    { ACTOR_EN_CROW, 0x144 },
-    { ACTOR_EN_DEATH, 0x144 },
-    { ACTOR_EN_DEKUBABA, 0x144 },
-    { ACTOR_EN_DEKUNUTS, 0x144 },
-    { ACTOR_EN_DG, 0x14C },
-    { ACTOR_EN_DINOFOS, 0x144 },
-    { ACTOR_EN_DODONGO, 0x144 },
-    { ACTOR_EN_DRAGON, 0x144 },
-    { ACTOR_EN_EGOL, 0x144 },
-    { ACTOR_EN_FAMOS, 0x144 },
-    { ACTOR_EN_FIREFLY, 0x144 },
-    { ACTOR_EN_FLOORMAS, 0x144 },
-    { ACTOR_EN_GRASSHOPPER, 0x144 },
-    { ACTOR_EN_IK, 0x144 },
-    { ACTOR_EN_JSO, 0x144 },
-    { ACTOR_EN_JSO2, 0x144 },
-    { ACTOR_EN_KAIZOKU, 0x148 },
-    { ACTOR_EN_KAREBABA, 0x144 },
-    { ACTOR_EN_NEO_REEBA, 0x144 },
-    { ACTOR_EN_OKUTA, 0x144 },
-    { ACTOR_EN_PEEHAT, 0x144 },
-    { ACTOR_EN_POH, 0x144 },
-    { ACTOR_EN_PO_SISTERS, 0x144 },
-    { ACTOR_EN_PP, 0x144 },
-    { ACTOR_EN_PR, 0x144 },
-    { ACTOR_EN_PR2, 0x144 },
-    { ACTOR_EN_PRZ, 0x144 },
-    { ACTOR_EN_RAILGIBUD, 0x190 },
-    { ACTOR_EN_RAIL_SKB, 0x1E4 },
-    { ACTOR_EN_RAT, 0x144 },
-    { ACTOR_EN_RD, 0x144 },
-    { ACTOR_EN_RUPPECROW, 0x194 },
-    { ACTOR_EN_SB, 0x144 },
-    { ACTOR_EN_SKB, 0x144 },
-    { ACTOR_EN_SNOWMAN, 0x144 },
-    { ACTOR_EN_ST, 0x144 },
-    { ACTOR_EN_SYATEKI_CROW, 0x174 },
-    { ACTOR_EN_SYATEKI_DEKUNUTS, 0x144 },
-    { ACTOR_EN_SYATEKI_OKUTA, 0x144 },
-    { ACTOR_EN_SYATEKI_WF, 0x144 },
-    { ACTOR_EN_TALK_GIBUD, 0x190 },
-    { ACTOR_EN_THIEFBIRD, 0x144 },
-    { ACTOR_EN_TITE, 0x144 },
-    { ACTOR_EN_VM, 0x144 },
-    { ACTOR_EN_WALLMAS, 0x144 },
-    { ACTOR_EN_WDHAND, 0x144 },
-    { ACTOR_EN_WIZ, 0x144 },
-};
-
-// Returns the SkelAnime of an enemy actor. Only actors in the table have one.
-SkelAnime* FindEnemySkelAnime(Actor* actor) {
-    if (actor == nullptr || actor->overlayEntry == nullptr || actor->overlayEntry->profile == nullptr) {
-        return nullptr;
-    }
-
-    for (const EnemyAnimEntry& entry : sEnemyAnimTable) {
-        if (entry.actorId != actor->id) {
-            continue;
-        }
-        if (actor->overlayEntry->profile->instanceSize < (u32)entry.offset + sizeof(SkelAnime)) {
-            return nullptr;
-        }
-        SkelAnime* skelAnime = (SkelAnime*)((u8*)actor + entry.offset);
-        if (skelAnime->jointTable == nullptr || skelAnime->limbCount <= 0 || skelAnime->limbCount > 64) {
-            return nullptr;
-        }
-        return skelAnime;
-    }
-
-    return nullptr;
 }
 
 // The spawn point from scene load names an enemy. It does not change when the
@@ -420,7 +511,8 @@ void PruneEnemyHome(const std::vector<ActorGroupEntry>& all) {
 
 // Builds the packet list of one actor category: id, params, position,
 // rotation, velocity and the variant number.
-nlohmann::json BuildActorListJson(PlayState* play, u8 category, const Vec3f& origin, f32 maxDistSq, int maxCount) {
+nlohmann::json BuildActorListJson(PlayState* play, u8 category, const std::vector<Vec3f>& origins, f32 maxDistSq,
+                                  int maxCount) {
     std::vector<ActorGroupEntry> all;
 
     for (Actor* actor = play->actorCtx.actorLists[category].first; actor != nullptr; actor = actor->next) {
@@ -477,9 +569,9 @@ nlohmann::json BuildActorListJson(PlayState* play, u8 category, const Vec3f& ori
     for (const ActorGroupEntry& entry : all) {
         Actor* actor = entry.actor;
 
-        f32 dx = actor->world.pos.x - origin.x;
-        f32 dz = actor->world.pos.z - origin.z;
-        if ((dx * dx) + (dz * dz) > maxDistSq) {
+        if (std::none_of(origins.begin(), origins.end(), [actor, maxDistSq](const Vec3f& origin) {
+                return DistSqXZ(actor->world.pos, origin) <= maxDistSq;
+            })) {
             continue;
         }
 
@@ -495,6 +587,8 @@ nlohmann::json BuildActorListJson(PlayState* play, u8 category, const Vec3f& ori
             const Vec3f& homePos = sEnemyHome[actor].pos;
             item.push_back(homePos.x);
             item.push_back(homePos.z);
+        } else {
+            item.push_back(ActorSync::SkeletonsToJson(actor, false));
         }
 
         list.push_back(item);
@@ -505,6 +599,84 @@ nlohmann::json BuildActorListJson(PlayState* play, u8 category, const Vec3f& ori
     }
 
     return list;
+}
+
+// One enemy with every detail that the other clients need.
+nlohmann::json EnemyToJson(Actor* actor, const Vec3f& homePos) {
+    nlohmann::json item = nlohmann::json::array(
+        { (int)actor->id, (int)actor->params, homePos.x, homePos.y, homePos.z, actor->world.pos.x, actor->world.pos.y,
+          actor->world.pos.z, (int)actor->world.rot.x, (int)actor->world.rot.y, (int)actor->world.rot.z,
+          (int)actor->shape.rot.x, (int)actor->shape.rot.y, (int)actor->shape.rot.z, actor->velocity.x,
+          actor->velocity.y, actor->velocity.z, actor->speed, actor->gravity, actor->scale.x, actor->scale.y,
+          actor->scale.z, (int)actor->colChkInfo.health, (int)actor->colorFilterParams, (int)actor->colorFilterTimer,
+          (int)actor->freezeTimer, (int)actor->bgCheckFlags, actor->shape.yOffset, actor->shape.shadowScale,
+          (int)actor->shape.shadowAlpha });
+
+    nlohmann::json behavior = ActorSync::BehaviorToJson(actor);
+    item.push_back(ActorSync::SkeletonsToJson(actor, !behavior.is_null()));
+    auto target = sEnemyTargets.find(actor);
+    uint32_t targetId = (target != sEnemyTargets.end()) ? target->second : MMOnline::Instance->ownClientId;
+    item.push_back(nlohmann::json::array(
+        { actor->xzDistToPlayer, actor->playerHeightRel, (int)actor->yawTowardsPlayer, targetId }));
+    item.push_back(std::move(behavior));
+    return item;
+}
+
+// Reads what EnemyToJson wrote. The AI state is only used when the sender runs
+// the same build.
+bool EnemyFromJson(const nlohmann::json& entry, bool sameBuild, MMOnlineEnemyState& enemy) {
+    if (!entry.is_array() || entry.size() < 30) {
+        return false;
+    }
+
+    enemy.id = (s16)entry[0].get<int>();
+    enemy.params = (s16)entry[1].get<int>();
+    enemy.home.x = entry[2].get<f32>();
+    enemy.home.y = entry[3].get<f32>();
+    enemy.home.z = entry[4].get<f32>();
+    enemy.pos.x = entry[5].get<f32>();
+    enemy.pos.y = entry[6].get<f32>();
+    enemy.pos.z = entry[7].get<f32>();
+    enemy.worldRotX = (s16)entry[8].get<int>();
+    enemy.worldRotY = (s16)entry[9].get<int>();
+    enemy.worldRotZ = (s16)entry[10].get<int>();
+    enemy.shapeRotX = (s16)entry[11].get<int>();
+    enemy.shapeRotY = (s16)entry[12].get<int>();
+    enemy.shapeRotZ = (s16)entry[13].get<int>();
+    enemy.velocity.x = entry[14].get<f32>();
+    enemy.velocity.y = entry[15].get<f32>();
+    enemy.velocity.z = entry[16].get<f32>();
+    enemy.speed = entry[17].get<f32>();
+    enemy.gravity = entry[18].get<f32>();
+    enemy.scale.x = entry[19].get<f32>();
+    enemy.scale.y = entry[20].get<f32>();
+    enemy.scale.z = entry[21].get<f32>();
+    enemy.health = (u8)entry[22].get<int>();
+    enemy.colorFilterParams = (u16)entry[23].get<int>();
+    enemy.colorFilterTimer = (u8)entry[24].get<int>();
+    enemy.hasHealth = true;
+    enemy.freezeTimer = (u16)entry[25].get<int>();
+    enemy.bgCheckFlags = (u16)entry[26].get<int>();
+    enemy.shapeYOffset = entry[27].get<f32>();
+    enemy.shadowScale = entry[28].get<f32>();
+    enemy.shadowAlpha = (u8)entry[29].get<int>();
+
+    if (entry.size() >= 33) {
+        enemy.skeletons = ActorSync::SkeletonsFromJson(entry[30]);
+        if (entry[31].is_array() && entry[31].size() >= 3) {
+            enemy.hasTarget = true;
+            enemy.xzDistToPlayer = entry[31][0].get<f32>();
+            enemy.playerHeightRel = entry[31][1].get<f32>();
+            enemy.yawTowardsPlayer = (s16)entry[31][2].get<int>();
+            if (entry[31].size() >= 4) {
+                enemy.targetClientId = entry[31][3].get<uint32_t>();
+            }
+        }
+        if (sameBuild) {
+            enemy.behavior = ActorSync::BehaviorFromJson(entry[32]);
+        }
+    }
+    return true;
 }
 
 // Builds the enemy list of the room master. The list holds every detail that
@@ -549,39 +721,7 @@ nlohmann::json BuildEnemyListJson(PlayState* play, const std::vector<Vec3f>& ori
             continue;
         }
 
-        const Vec3f& homePos = sEnemyHome[actor].pos;
-        nlohmann::json item = nlohmann::json::array(
-            { (int)entry.id, (int)entry.params, homePos.x, homePos.y, homePos.z, actor->world.pos.x,
-              actor->world.pos.y, actor->world.pos.z, (int)actor->world.rot.x, (int)actor->world.rot.y,
-              (int)actor->world.rot.z, (int)actor->shape.rot.x, (int)actor->shape.rot.y, (int)actor->shape.rot.z,
-              actor->velocity.x, actor->velocity.y, actor->velocity.z, actor->speed, actor->gravity, actor->scale.x,
-              actor->scale.y, actor->scale.z, (int)actor->colChkInfo.health, (int)actor->colorFilterParams,
-              (int)actor->colorFilterTimer, (int)actor->freezeTimer, (int)actor->bgCheckFlags,
-              actor->shape.yOffset, actor->shape.shadowScale, (int)actor->shape.shadowAlpha });
-
-        SkelAnime* skelAnime = FindEnemySkelAnime(actor);
-        bool hasAnimation = skelAnime != nullptr && skelAnime->jointTable != nullptr && skelAnime->limbCount > 0 &&
-                            skelAnime->limbCount <= 64;
-
-        if (hasAnimation) {
-            item.push_back(1);
-            item.push_back((int)skelAnime->limbCount);
-            item.push_back(skelAnime->curFrame);
-            item.push_back(skelAnime->playSpeed);
-            item.push_back(skelAnime->animLength);
-            item.push_back((int)skelAnime->mode);
-            item.push_back(skelAnime->startFrame);
-            item.push_back(skelAnime->endFrame);
-            item.push_back(skelAnime->morphWeight);
-            for (s16 i = 0; i < skelAnime->limbCount; i++) {
-                item.push_back((int)skelAnime->jointTable[i].x);
-                item.push_back((int)skelAnime->jointTable[i].y);
-                item.push_back((int)skelAnime->jointTable[i].z);
-            }
-        } else {
-            item.push_back(0);
-        }
-
+        nlohmann::json item = EnemyToJson(actor, sEnemyHome[actor].pos);
         list.push_back(item);
 
         if (++count >= maxCount) {
@@ -679,6 +819,7 @@ void MMOnline::SendPacket_PlayerUpdate() {
     payload["sword"] = (int)GET_CUR_EQUIP_VALUE(EQUIP_TYPE_SWORD);
     payload["shield"] = (int)player->currentShield;
     payload["prevTransl"] = Vec3sToJson(player->skelAnime.prevTransl);
+    payload["frozen"] = (int)sOwnFrozenActors;
 
     // The pose that Player_Draw reads for the form-specific visuals: the Deku
     // flower, the Goron roll (ball, charge aura, trail) and the Zora fins.
@@ -733,16 +874,20 @@ void MMOnline::SendPacket_NpcUpdate() {
         return;
     }
 
-    // Only send when another player is in the same scene.
-    if (!HasOtherPlayerInScene()) {
+    // Only send when another player is in the same scene, and only as the
+    // authority. Nobody uses the list of another client.
+    if (!HasOtherPlayerInScene() || AuthorityClientId() != ownClientId) {
         return;
     }
 
     constexpr int MAX_NPCS = 48;
-    constexpr f32 MAX_DIST_SQ = 2000.0f * 2000.0f;
 
-    nlohmann::json npcs =
-        BuildActorListJson(gPlayState, ACTORCAT_NPC, local->actor.world.pos, MAX_DIST_SQ, MAX_NPCS);
+    // The NPCs near every player in the scene, not only near this one.
+    std::vector<Vec3f> points = { local->actor.world.pos };
+    for (const RemoteTarget& target : sRemoteTargets) {
+        points.push_back(target.pos);
+    }
+    nlohmann::json npcs = BuildActorListJson(gPlayState, ACTORCAT_NPC, points, NPC_SYNC_DIST_SQ, MAX_NPCS);
 
     nlohmann::json payload;
     payload["type"] = NPC_UPDATE;
@@ -1108,15 +1253,15 @@ void MMOnline::SendPacket_EnemyUpdate() {
     }
 
     constexpr int MAX_ENEMIES = 64;
-    constexpr f32 MAX_DIST_SQ = 4000.0f * 4000.0f;
 
-    nlohmann::json enemies = BuildEnemyListJson(gPlayState, points, MAX_DIST_SQ, MAX_ENEMIES);
+    nlohmann::json enemies = BuildEnemyListJson(gPlayState, points, ENEMY_SYNC_DIST_SQ, MAX_ENEMIES);
 
     nlohmann::json payload;
     payload["type"] = ENEMY_UPDATE;
     payload["clientId"] = ownClientId;
     payload["sceneNum"] = (int)gPlayState->sceneId;
     payload["roomNum"] = (int)gPlayState->roomCtx.curRoom.num;
+    payload["build"] = ActorSync::BuildId();
     payload["enemies"] = enemies;
 
     SendJsonToRemote(payload);
@@ -1301,7 +1446,7 @@ void MMOnline::HandlePacket_AllClientState(nlohmann::json& payload) {
             client.puppet = existing->second.puppet;
             client.hookTip = existing->second.hookTip;
             client.hookActive = existing->second.hookActive;
-
+            client.frozenActors = existing->second.frozenActors;
         }
     }
 
@@ -1381,6 +1526,7 @@ void MMOnline::HandlePacket_PlayerUpdate(nlohmann::json& payload) {
     client.form = (u8)payload.value("form", (int)client.form);
     client.modelGroup = (u8)payload.value("modelGroup", 0);
     client.currentMask = (u8)payload.value("mask", 0);
+    client.frozenActors = (u8)payload.value("frozen", 0);
     client.sword = (u8)payload.value("sword", (int)client.sword);
     client.shield = (u8)payload.value("shield", (int)client.shield);
     if (payload.contains("hook") && payload["hook"].is_array()) {
@@ -1456,7 +1602,8 @@ void MMOnline::HandlePacket_NpcUpdate(nlohmann::json& payload) {
     std::vector<MMOnlineNpcState>& list = remoteNpcs[clientId];
     list.clear();
 
-    // Each entry is: id, params, x, y, z, rotX, rotY, rotZ, vx, vy, vz, variant.
+    // Each entry is: id, params, x, y, z, rotX, rotY, rotZ, vx, vy, vz, variant,
+    // health, colorFilterParams, colorFilterTimer, skeletons.
     for (auto& entry : payload["npcs"]) {
         if (!entry.is_array() || entry.size() < 12) {
             continue;
@@ -1475,12 +1622,19 @@ void MMOnline::HandlePacket_NpcUpdate(nlohmann::json& payload) {
         npc.velocity.y = entry[9].get<f32>();
         npc.velocity.z = entry[10].get<f32>();
         npc.variant = (s16)entry[11].get<int>();
+        if (entry.size() >= 16) {
+            npc.skeletons = ActorSync::SkeletonsFromJson(entry[15]);
+        }
 
         list.push_back(npc);
     }
 }
 
-uint32_t MMOnline::AuthorityClientId() const {
+// The lowest client id in this scene, or in this scene and room, that updates
+// the actors. The lowest id wins, so all clients agree on one copy of each actor
+// and do not fight over it. A client whose actors stand still is passed over,
+// unless that is true for every client.
+uint32_t MMOnline::LowestActiveClientId(bool sameRoom, u8 frozenMask) const {
     if (gPlayState == nullptr || ownClientId == 0) {
         // Without our own id we cannot tell if we are the authority, so never
         // follow anybody.
@@ -1488,70 +1642,117 @@ uint32_t MMOnline::AuthorityClientId() const {
     }
 
     // The server must list us. When our own entry is missing, another client
-    // would look like the lowest id by mistake, and we would follow NPC
-    // positions that are not ours to follow.
+    // would look like the lowest id by mistake, and we would follow positions
+    // that are not ours to follow.
     if (clients.find(ownClientId) == clients.end()) {
         return 0;
     }
 
-    // The lowest id in this scene wins, so all clients agree on one copy of
-    // each NPC and do not fight over the position. Our own entry is judged by
-    // the local game state, not by the state the server remembers for us,
-    // because that copy can be old.
-    uint32_t authority = 0;
-    for (auto& [clientId, client] : clients) {
+    // The map is sorted by id, so the first match is the lowest. Our own entry
+    // is judged by the local game state, not by the state the server remembers
+    // for us, because that copy can be old.
+    uint32_t lowest = 0;
+    for (const auto& [clientId, client] : clients) {
         bool usable;
+        u8 frozen;
         if (clientId == ownClientId) {
             usable = IsSaveLoaded();
+            frozen = sOwnFrozenActors;
         } else {
-            usable = client.online && client.isSaveLoaded && client.sceneNum == gPlayState->sceneId;
+            usable = client.online && client.isSaveLoaded && client.sceneNum == gPlayState->sceneId &&
+                     (!sameRoom || client.roomNum == gPlayState->roomCtx.curRoom.num);
+            frozen = client.frozenActors;
         }
 
         if (!usable) {
             continue;
         }
-
-        if (authority == 0 || clientId < authority) {
-            authority = clientId;
+        if (!(frozen & frozenMask)) {
+            return clientId;
+        }
+        if (lowest == 0) {
+            lowest = clientId;
         }
     }
 
-    return authority;
+    return lowest;
 }
 
-// The lowest client id in this scene and room. That client is the room master
-// for the enemies: it runs the enemy AI, sends their state, spawns and deaths.
-// All other clients in the room only show what it sends.
+// The client that drives the NPCs of this scene.
+uint32_t MMOnline::AuthorityClientId() const {
+    return LowestActiveClientId(false, MMONLINE_FROZEN_NPCS);
+}
+
+// The room master for the enemies: it runs the enemy AI, sends their state,
+// spawns and deaths. All other clients in the room only show what it sends.
 uint32_t MMOnline::RoomAuthorityClientId() const {
-    if (gPlayState == nullptr || ownClientId == 0) {
-        return 0;
-    }
+    return LowestActiveClientId(true, MMONLINE_FROZEN_ENEMIES);
+}
 
-    if (clients.find(ownClientId) == clients.end()) {
-        return 0;
-    }
+void MMOnline::UpdateActorAuthority() {
+    // The same conditions that stop Actor_UpdateAll, and the player states that
+    // freeze each category there (sCategoryFreezeMasks).
+    constexpr u32 NPC_FREEZE = PLAYER_STATE1_2 | PLAYER_STATE1_DEAD | PLAYER_STATE1_200;
+    constexpr u32 ENEMY_FREEZE =
+        NPC_FREEZE | PLAYER_STATE1_TALKING | PLAYER_STATE1_10000000 | PLAYER_STATE1_20000000;
+    // After a pause this machine follows for a little longer. Its actors are
+    // then up to date before it runs them again.
+    constexpr int64_t TAKE_BACK_MS = 400;
 
-    uint32_t authority = 0;
-    for (auto& [clientId, client] : clients) {
-        bool usable;
-        if (clientId == ownClientId) {
-            usable = IsSaveLoaded();
-        } else {
-            usable = client.online && client.isSaveLoaded &&
-                     client.sceneNum == gPlayState->sceneId &&
-                     client.roomNum == gPlayState->roomCtx.curRoom.num;
+    u8 frozen = 0;
+    if (IsSaveLoaded()) {
+        u32 playerState = GET_PLAYER(gPlayState)->stateFlags1;
+        bool all = gPlayState->pauseCtx.state != PAUSE_STATE_OFF || gPlayState->csCtx.state != CS_STATE_IDLE ||
+                   gPlayState->haltAllActors || gPlayState->soaringCsOrSoTCsPlaying;
+        if (all || (playerState & ENEMY_FREEZE)) {
+            frozen |= MMONLINE_FROZEN_ENEMIES;
         }
-
-        if (!usable) {
-            continue;
-        }
-
-        if (authority == 0 || clientId < authority) {
-            authority = clientId;
+        if (all || (playerState & NPC_FREEZE)) {
+            frozen |= MMONLINE_FROZEN_NPCS;
         }
     }
 
-    return authority;
+    int64_t now = NowMs();
+    sOwnFrozenActors = 0;
+    for (u8 bit : { MMONLINE_FROZEN_ENEMIES, MMONLINE_FROZEN_NPCS }) {
+        int64_t& until = sFrozenUntilMs[bit == MMONLINE_FROZEN_NPCS];
+        if (frozen & bit) {
+            until = now + TAKE_BACK_MS;
+        }
+        if (now < until) {
+            sOwnFrozenActors |= bit;
+        }
+    }
+
+    // A list that the new authority sent before its own pause is old. Applying
+    // it would move the actors back.
+    constexpr int64_t FRESH_MS = 200;
+    uint32_t npcAuthority = AuthorityClientId();
+    if (npcAuthority != sNpcSync.lastAuthority) {
+        sNpcSync.lastAuthority = npcAuthority;
+        MMO_DEBUG_LOG("[MMOnline] NPC authority is client {}", npcAuthority);
+        auto stamp = remoteNpcTimeMs.find(npcAuthority);
+        if (stamp != remoteNpcTimeMs.end() && (now - stamp->second) > FRESH_MS) {
+            remoteNpcs.erase(npcAuthority);
+        }
+    }
+
+    uint32_t master = RoomAuthorityClientId();
+    if (master != sEnemySync.lastMaster) {
+        sEnemySync.lastMaster = master;
+        MMO_DEBUG_LOG("[MMOnline] Enemy master is client {}", master);
+        auto stamp = remoteEnemyTimeMs.find(master);
+        if (stamp != remoteEnemyTimeMs.end() && (now - stamp->second) > FRESH_MS) {
+            remoteEnemies.erase(master);
+        }
+        if (master == ownClientId) {
+            // These belong to a follower. Left over, they would report old
+            // damage as a new hit the next time this machine follows.
+            sEnemySyncedHealth.clear();
+            sLocalHitUntilMs.clear();
+            sLocalKills.clear();
+        }
+    }
 }
 
 void MMOnline::ApplyRemoteNpcs() {
@@ -1559,16 +1760,10 @@ void MMOnline::ApplyRemoteNpcs() {
         return;
     }
 
+    // The authority can have a higher id than this client while this client is
+    // paused.
     uint32_t authority = AuthorityClientId();
-
-    if (authority != sNpcSync.lastAuthority) {
-        sNpcSync.lastAuthority = authority;
-        MMO_DEBUG_LOG("[MMOnline] NPC authority is client {}", authority);
-    }
-
-    // Follow only a strictly lower id. This also rejects our own id and the
-    // case where our own entry is not known yet.
-    if (authority == 0 || ownClientId == 0 || authority >= ownClientId) {
+    if (authority == 0 || ownClientId == 0 || authority == ownClientId) {
         return;
     }
 
@@ -1582,18 +1777,13 @@ void MMOnline::ApplyRemoteNpcs() {
         return;
     }
 
-    // Do not move NPCs while a message is open or a cutscene plays. The NPC
-    // that talks must stay where the local game puts it.
+    // Do not move NPCs while a cutscene plays.
     if (gPlayState->csCtx.state != CS_STATE_IDLE) {
-        return;
-    }
-    if (gPlayState->msgCtx.talkActor != nullptr) {
         return;
     }
 
     // Safety limits. Bad or old data must not throw an NPC across the map.
     constexpr f32 MAX_SYNC_DIST = 3000.0f;  // skip targets further away than this
-    constexpr f32 MAX_STEP = 40.0f;         // units a frame, so no teleport
     constexpr f32 MAX_COORD = 20000.0f;     // anything bigger is junk
 
     // Counters for the one debug log line of this second.
@@ -1647,39 +1837,19 @@ void MMOnline::ApplyRemoteNpcs() {
             farNpc = &npc;
         }
 
-        // Move a part of the way each frame, and never more than MAX_STEP, so
-        // the NPC walks to the target instead of jumping.
-        f32 dx = npc.pos.x - best->world.pos.x;
-        f32 dy = npc.pos.y - best->world.pos.y;
-        f32 dz = npc.pos.z - best->world.pos.z;
-        f32 gap = std::sqrt((dx * dx) + (dy * dy) + (dz * dz));
-        f32 step = gap * 0.25f;
-        if (step > MAX_STEP) {
-            step = MAX_STEP;
+        // The NPC that talks must stay where the local game puts it.
+        if (IsTalkingTo(best)) {
+            continue;
         }
-        f32 t = (gap > 0.001f) ? (step / gap) : 0.0f;
 
-        best->world.pos.x += dx * t;
-        best->world.pos.y += dy * t;
-        best->world.pos.z += dz * t;
-
-        if (t > 0.0f) {
+        if (bestDist > 0.0f) {
             moved++;
         }
 
-        best->world.rot.x = npc.rotX;
-        best->world.rot.y = npc.rotY;
-        best->world.rot.z = npc.rotZ;
-        best->shape.rot.x = npc.rotX;
-        best->shape.rot.y = npc.rotY;
-        best->shape.rot.z = npc.rotZ;
-
-        if (std::isfinite(npc.velocity.x) && std::isfinite(npc.velocity.y) && std::isfinite(npc.velocity.z)) {
-            best->velocity = npc.velocity;
+        if (sUpdatedActors.find(best) == sUpdatedActors.end()) {
+            ApplyNpcState(best, npc, best->world.pos);
         }
-
-        best->focus.pos = best->world.pos;
-        best->focus.rot = best->shape.rot;
+        sFollowedNpcs[best] = FollowedNpc{ best->id, npc };
     }
 
     // One log line per second, with the counts and the NPC that is still
@@ -1690,6 +1860,9 @@ void MMOnline::ApplyRemoteNpcs() {
     }
 
     sNpcSync.lastLogMs = nowMs;
+
+    MMO_DEBUG_LOG("[MMOnline] NPC poses {}/{}", sNpcPoseMatched, sNpcPoseChecked);
+    sNpcPoseMatched = sNpcPoseChecked = 0;
 
     if (farActor == nullptr || farNpc == nullptr) {
         MMO_DEBUG_LOG("[MMOnline] NPC sync: client {} matched {} moved {} skippedFar {} skippedVar {} clock 0x{:04X} day {}",
@@ -1733,78 +1906,17 @@ void MMOnline::HandlePacket_EnemyUpdate(nlohmann::json& payload) {
     std::vector<MMOnlineEnemyState>& list = remoteEnemies[clientId];
     list.clear();
 
-    // Each entry is: id, params, homeX, homeY, homeZ, x, y, z,
-    // worldRotX, worldRotY, worldRotZ, shapeRotX, shapeRotY, shapeRotZ,
-    // vx, vy, vz, speed, gravity, scaleX, scaleY, scaleZ,
-    // health, colorFilterParams, colorFilterTimer, freezeTimer, bgCheckFlags,
-    // shapeYOffset, shadowScale, shadowAlpha, hasAnimation,
-    // limbCount, curFrame, playSpeed, animLength, animMode, startFrame,
-    // endFrame, morphWeight, joints...
+    bool sameBuild = payload.value("build", 0u) == ActorSync::BuildId();
     for (auto& entry : payload["enemies"]) {
-        if (!entry.is_array() || entry.size() < 31) {
-            continue;
-        }
-
         MMOnlineEnemyState enemy;
-        enemy.id = (s16)entry[0].get<int>();
-        enemy.params = (s16)entry[1].get<int>();
-        enemy.home.x = entry[2].get<f32>();
-        enemy.home.y = entry[3].get<f32>();
-        enemy.home.z = entry[4].get<f32>();
-        enemy.pos.x = entry[5].get<f32>();
-        enemy.pos.y = entry[6].get<f32>();
-        enemy.pos.z = entry[7].get<f32>();
-        enemy.worldRotX = (s16)entry[8].get<int>();
-        enemy.worldRotY = (s16)entry[9].get<int>();
-        enemy.worldRotZ = (s16)entry[10].get<int>();
-        enemy.shapeRotX = (s16)entry[11].get<int>();
-        enemy.shapeRotY = (s16)entry[12].get<int>();
-        enemy.shapeRotZ = (s16)entry[13].get<int>();
-        enemy.velocity.x = entry[14].get<f32>();
-        enemy.velocity.y = entry[15].get<f32>();
-        enemy.velocity.z = entry[16].get<f32>();
-        enemy.speed = entry[17].get<f32>();
-        enemy.gravity = entry[18].get<f32>();
-        enemy.scale.x = entry[19].get<f32>();
-        enemy.scale.y = entry[20].get<f32>();
-        enemy.scale.z = entry[21].get<f32>();
-        enemy.health = (u8)entry[22].get<int>();
-        enemy.colorFilterParams = (u16)entry[23].get<int>();
-        enemy.colorFilterTimer = (u8)entry[24].get<int>();
-        enemy.hasHealth = true;
-        enemy.freezeTimer = (u16)entry[25].get<int>();
-        enemy.bgCheckFlags = (u16)entry[26].get<int>();
-        enemy.shapeYOffset = entry[27].get<f32>();
-        enemy.shadowScale = entry[28].get<f32>();
-        enemy.shadowAlpha = (u8)entry[29].get<int>();
-
-        enemy.hasAnimation = entry[30].get<int>() != 0;
-        if (enemy.hasAnimation) {
-            if (entry.size() < 39) {
-                enemy.hasAnimation = false;
-            } else {
-                enemy.limbCount = (s16)entry[31].get<int>();
-                enemy.curFrame = entry[32].get<f32>();
-                enemy.playSpeed = entry[33].get<f32>();
-                enemy.animLength = entry[34].get<f32>();
-                enemy.animMode = (u8)entry[35].get<int>();
-                enemy.startFrame = entry[36].get<f32>();
-                enemy.endFrame = entry[37].get<f32>();
-                enemy.morphWeight = entry[38].get<f32>();
-
-                if (enemy.limbCount > 0 && enemy.limbCount <= 64 &&
-                    entry.size() >= (size_t)(39 + (enemy.limbCount * 3))) {
-                    enemy.joints.resize((size_t)enemy.limbCount);
-                    for (int i = 0; i < enemy.limbCount; i++) {
-                        size_t base = (size_t)(39 + (i * 3));
-                        enemy.joints[i].x = (s16)entry[base].get<int>();
-                        enemy.joints[i].y = (s16)entry[base + 1].get<int>();
-                        enemy.joints[i].z = (s16)entry[base + 2].get<int>();
-                    }
-                } else {
-                    enemy.hasAnimation = false;
-                }
+        try {
+            if (!EnemyFromJson(entry, sameBuild, enemy)) {
+                continue;
             }
+        } catch (const nlohmann::json::exception&) {
+            // For example a NaN, which arrives as null. The other enemies are
+            // still good.
+            continue;
         }
 
         list.push_back(enemy);
@@ -1845,8 +1957,16 @@ void MMOnline::ApplyRemoteEnemies() {
             allEnemies.push_back(entry);
         }
         PruneEnemyHome(allEnemies);
+        for (auto it = sLocalKills.begin(); it != sLocalKills.end();) {
+            it = (sEnemyHome.find(*it) == sEnemyHome.end()) ? sLocalKills.erase(it) : std::next(it);
+        }
+        int64_t now = NowMs();
+        for (auto it = sLocalHitUntilMs.begin(); it != sLocalHitUntilMs.end();) {
+            it = (now >= it->second || sEnemyHome.find(it->first) == sEnemyHome.end()) ? sLocalHitUntilMs.erase(it)
+                                                                                      : std::next(it);
+        }
         // Keep the spawn point of every local enemy, so matching stays stable
-        // after the master position moves home.pos below.
+        // when the enemy changes its own home position.
         for (const ActorGroupEntry& entry : allEnemies) {
             if (sEnemyHome.find(entry.actor) == sEnemyHome.end()) {
                 sEnemyHome[entry.actor] = EnemyHome{ entry.id, entry.params, entry.actor->home.pos };
@@ -1863,7 +1983,6 @@ void MMOnline::ApplyRemoteEnemies() {
 
     // Same safety limits as the NPC sync. Bad data must not teleport an enemy.
     constexpr f32 MAX_SYNC_DIST = 3000.0f;  // skip targets further away than this
-    constexpr f32 MAX_STEP = 40.0f;         // units a frame, so no teleport
     constexpr f32 MAX_COORD = 20000.0f;     // anything bigger is junk
 
     uint32_t matched = 0;
@@ -1875,7 +1994,7 @@ void MMOnline::ApplyRemoteEnemies() {
     Actor* firstActor = nullptr;
     const MMOnlineEnemyState* firstEnemy = nullptr;
 
-    for (const MMOnlineEnemyState& enemy : list->second) {
+    for (MMOnlineEnemyState& enemy : list->second) {
         if (!std::isfinite(enemy.pos.x) || !std::isfinite(enemy.pos.y) || !std::isfinite(enemy.pos.z)) {
             continue;
         }
@@ -1914,104 +2033,19 @@ void MMOnline::ApplyRemoteEnemies() {
             firstEnemy = &enemy;
         }
 
-        // Move a part of the way each frame, so the enemy walks to the target
-        // instead of jumping.
-        f32 dx = enemy.pos.x - best->world.pos.x;
-        f32 dy = enemy.pos.y - best->world.pos.y;
-        f32 dz = enemy.pos.z - best->world.pos.z;
-        f32 gap = std::sqrt((dx * dx) + (dy * dy) + (dz * dz));
-        f32 step = gap * 0.25f;
-        if (step > MAX_STEP) {
-            step = MAX_STEP;
-        }
-        f32 t = (gap > 0.001f) ? (step / gap) : 0.0f;
-
-        best->world.pos.x += dx * t;
-        best->world.pos.y += dy * t;
-        best->world.pos.z += dz * t;
-
-        // Many enemies rebuild world.pos from home.pos in their own update,
-        // so the home position must move too. The saved scene-load home names
-        // the enemy, so it does not change.
-        best->home.pos.x += dx * t;
-        best->home.pos.y += dy * t;
-        best->home.pos.z += dz * t;
-
-        if (t > 0.0f) {
+        if (bestDist > 0.0f) {
             moved++;
         }
 
-        best->world.rot.x = enemy.worldRotX;
-        best->world.rot.y = enemy.worldRotY;
-        best->world.rot.z = enemy.worldRotZ;
-        best->shape.rot.x = enemy.shapeRotX;
-        best->shape.rot.y = enemy.shapeRotY;
-        best->shape.rot.z = enemy.shapeRotZ;
-
-        if (std::isfinite(enemy.velocity.x) && std::isfinite(enemy.velocity.y) &&
-            std::isfinite(enemy.velocity.z)) {
-            best->velocity = enemy.velocity;
-        }
-        if (std::isfinite(enemy.speed)) {
-            best->speed = enemy.speed;
-        }
-        if (std::isfinite(enemy.gravity)) {
-            best->gravity = enemy.gravity;
-        }
-        if (std::isfinite(enemy.scale.x) && std::isfinite(enemy.scale.y) && std::isfinite(enemy.scale.z) &&
-            enemy.scale.x > 0.0f && enemy.scale.y > 0.0f && enemy.scale.z > 0.0f) {
-            best->scale = enemy.scale;
+        // The update did not run in the last frame, so do its part here.
+        bool localHit = sLocalHitUntilMs.find(best) != sLocalHitUntilMs.end();
+        if (!localHit && best->update != nullptr && sUpdatedActors.find(best) == sUpdatedActors.end()) {
+            SyncEnemyHealth(best, enemy);
+            ApplyEnemyState(best, enemy, best->world.pos);
         }
 
-        best->freezeTimer = enemy.freezeTimer;
-        best->bgCheckFlags = enemy.bgCheckFlags;
-        if (std::isfinite(enemy.shapeYOffset)) {
-            best->shape.yOffset = enemy.shapeYOffset;
-        }
-        if (std::isfinite(enemy.shadowScale)) {
-            best->shape.shadowScale = enemy.shadowScale;
-        }
-        best->shape.shadowAlpha = enemy.shadowAlpha;
-
-        best->focus.pos = best->world.pos;
-        best->focus.rot = best->shape.rot;
-
-        // Health and hit flash. Health only goes down. A local hit lowers the
-        // health on this copy first, so report that hit to the room master.
-        // The master's lower value always wins, and health is never raised.
-        if (enemy.hasHealth) {
-            auto healthIt = sEnemySyncedHealth.find(best);
-            u8 lowest = (healthIt != sEnemySyncedHealth.end()) ? healthIt->second : best->colChkInfo.health;
-
-            if (best->colChkInfo.health < lowest) {
-                lowest = best->colChkInfo.health;
-                SendPacket_EnemyHit(best, lowest);
-            }
-            if (enemy.health < lowest) {
-                lowest = enemy.health;
-            }
-
-            best->colChkInfo.health = lowest;
-            sEnemySyncedHealth[best] = lowest;
-        }
-
-        best->colorFilterParams = enemy.colorFilterParams;
-        best->colorFilterTimer = enemy.colorFilterTimer;
-
-        // Copy the animation pose. The local game keeps its own animation
-        // state, but the drawn pose comes from the room master.
-        if (enemy.hasAnimation) {
-            SkelAnime* skelAnime = FindEnemySkelAnime(best);
-            if (skelAnime != nullptr && skelAnime->jointTable != nullptr && enemy.limbCount > 0 &&
-                skelAnime->limbCount == enemy.limbCount && enemy.joints.size() >= (size_t)enemy.limbCount) {
-                for (s16 i = 0; i < enemy.limbCount; i++) {
-                    skelAnime->jointTable[i] = enemy.joints[i];
-                }
-                if (std::isfinite(enemy.morphWeight)) {
-                    skelAnime->morphWeight = enemy.morphWeight;
-                }
-            }
-        }
+        sFollowedEnemies[best] = FollowedEnemy{ best->id, enemy };
+        enemy.fresh = false;
     }
 
     int64_t nowMs = NowMs();
@@ -2027,11 +2061,221 @@ void MMOnline::ApplyRemoteEnemies() {
         return;
     }
 
-    MMO_DEBUG_LOG("[MMOnline] Enemy sync: master {} matched {} moved {} skippedFar {} skippedHome {} first id {} home {:.0f} hp {} anim {} at ({:.0f},{:.0f},{:.0f}) target ({:.0f},{:.0f},{:.0f})",
+    MMO_DEBUG_LOG("[MMOnline] Enemy sync: master {} matched {} moved {} skippedFar {} skippedHome {} first id {} home {:.0f} hp {} poses {}/{} ai {} at ({:.0f},{:.0f},{:.0f}) target ({:.0f},{:.0f},{:.0f})",
                   master, matched, moved, skippedFar, skippedMatch, firstEnemy->id, firstEnemy->home.x,
-                  (int)firstActor->colChkInfo.health, firstEnemy->hasAnimation ? 1 : 0, firstActor->world.pos.x,
+                  (int)firstActor->colChkInfo.health, sPoseMatched, sPoseChecked, sBehaviorApplied, firstActor->world.pos.x,
                   firstActor->world.pos.y, firstActor->world.pos.z, firstEnemy->pos.x, firstEnemy->pos.y,
                   firstEnemy->pos.z);
+    sPoseMatched = sPoseChecked = sBehaviorApplied = 0;
+}
+
+void MMOnline::BeginActorSyncFrame() {
+    // The draw of this frame is done, so the pose of an actor is now the one
+    // that was on the screen.
+    bool debug = DebugLogsEnabled() && gPlayState != nullptr;
+
+    sUpdatedActors.clear();
+    for (auto& [actor, followed] : sFollowedEnemies) {
+        if (!followed.updated) {
+            continue;
+        }
+        sUpdatedActors.insert(actor);
+        if (debug && followed.posed && actor->update != nullptr && !followed.state.skeletons.empty()) {
+            sPoseChecked++;
+            sPoseMatched += ActorSync::HasPose(actor, followed.state.skeletons) ? 1 : 0;
+        }
+    }
+    for (auto& [actor, followed] : sFollowedNpcs) {
+        if (!followed.updated) {
+            continue;
+        }
+        sUpdatedActors.insert(actor);
+        if (debug && followed.posed && actor->update != nullptr && !followed.state.skeletons.empty()) {
+            sNpcPoseChecked++;
+            sNpcPoseMatched += ActorSync::HasPose(actor, followed.state.skeletons) ? 1 : 0;
+        }
+    }
+    // The matches are made again every frame, so no actor stays in the list
+    // after it is gone or after the connection is lost.
+    sFollowedEnemies.clear();
+    sFollowedNpcs.clear();
+    sRunsEnemiesForOthers = false;
+}
+
+void MMOnline::WakeActorsNearRemotePlayers() {
+    sRemoteTargets.clear();
+    sRunsEnemiesForOthers = false;
+    if (gPlayState == nullptr || !IsSaveLoaded()) {
+        return;
+    }
+
+    for (const auto& [clientId, client] : clients) {
+        if (client.self || clientId == ownClientId || !client.online || !client.isSaveLoaded ||
+            client.sceneNum != gPlayState->sceneId) {
+            continue;
+        }
+        const Vec3f& pos = client.posRot.pos;
+        if (!std::isfinite(pos.x) || !std::isfinite(pos.y) || !std::isfinite(pos.z)) {
+            continue;
+        }
+        bool sameRoom = client.roomNum == gPlayState->roomCtx.curRoom.num;
+        sRemoteTargets.push_back(
+            RemoteTarget{ clientId, pos, sameRoom, (client.frozenActors & MMONLINE_FROZEN_ENEMIES) != 0, client.puppet });
+        sRunsEnemiesForOthers = sRunsEnemiesForOthers || sameRoom;
+    }
+    sRunsEnemiesForOthers = sRunsEnemiesForOthers && IsEnemyRoomMaster();
+
+    // The draw of this frame has set the flag for this camera. The next update
+    // reads it, and the next draw sets it again.
+    auto wake = [](u8 category, bool onlySameRoom, f32 maxDistSq) {
+        for (Actor* actor = gPlayState->actorCtx.actorLists[category].first; actor != nullptr; actor = actor->next) {
+            for (const RemoteTarget& target : sRemoteTargets) {
+                if ((target.sameRoom || !onlySameRoom) && DistSqXZ(actor->world.pos, target.pos) <= maxDistSq) {
+                    actor->flags |= ACTOR_FLAG_INSIDE_CULLING_VOLUME;
+                    break;
+                }
+            }
+        }
+    };
+    if (sRunsEnemiesForOthers) {
+        wake(ACTORCAT_ENEMY, true, ENEMY_SYNC_DIST_SQ);
+    }
+    if (!sRemoteTargets.empty() && AuthorityClientId() == ownClientId) {
+        wake(ACTORCAT_NPC, false, NPC_SYNC_DIST_SQ);
+    }
+}
+
+// While an enemy updates, the player it is after takes the place of the local
+// player, so GET_PLAYER in its AI gives the right one.
+extern "C" void MMOnline_BeginActorTarget(PlayState* play) {
+    if (sUpdateTarget != nullptr) {
+        sSavedPlayer = play->actorCtx.actorLists[ACTORCAT_PLAYER].first;
+        play->actorCtx.actorLists[ACTORCAT_PLAYER].first = sUpdateTarget;
+    }
+}
+
+extern "C" void MMOnline_EndActorTarget(PlayState* play) {
+    if (sSavedPlayer != nullptr) {
+        play->actorCtx.actorLists[ACTORCAT_PLAYER].first = sSavedPlayer;
+        sSavedPlayer = nullptr;
+    }
+    sUpdateTarget = nullptr;
+}
+
+void MMOnline::BeforeActorUpdate(Actor* actor) {
+    sUpdateTarget = nullptr;
+    if (actor->category != ACTORCAT_ENEMY) {
+        return;
+    }
+
+    // A touch is always about the local player, because a puppet takes no
+    // damage. The damage and the knockback must not go to a puppet.
+    bool canTarget = ActorSync::CanTargetPuppet(actor) && !ActorSync::HasPlayerContact(actor);
+
+    if (sRunsEnemiesForOthers) {
+        // The enemy goes after the nearest player.
+        const RemoteTarget* nearest = nullptr;
+        f32 nearestSq = actor->xyzDistToPlayerSq;
+        for (const RemoteTarget& target : sRemoteTargets) {
+            f32 distSq = DistSqXZ(actor->world.pos, target.pos) + SQ(target.pos.y - actor->world.pos.y);
+            if (target.sameRoom && !target.frozen && distSq < nearestSq) {
+                nearest = &target;
+                nearestSq = distSq;
+            }
+        }
+
+        if (!canTarget || nearest == nullptr) {
+            sEnemyTargets.erase(actor);
+            return;
+        }
+
+        sEnemyTargets[actor] = nearest->clientId;
+        actor->xzDistToPlayer = std::sqrt(DistSqXZ(actor->world.pos, nearest->pos));
+        actor->playerHeightRel = nearest->pos.y - actor->world.pos.y;
+        actor->xyzDistToPlayerSq = nearestSq;
+        actor->yawTowardsPlayer = Math_Vec3f_Yaw(&actor->world.pos, (Vec3f*)&nearest->pos);
+        sUpdateTarget = MMOnline_IsPuppetActor(nearest->puppet) ? nearest->puppet : nullptr;
+        return;
+    }
+
+    auto it = sFollowedEnemies.find(actor);
+    if (it == sFollowedEnemies.end() || it->second.id != actor->id) {
+        return;
+    }
+
+    FollowedEnemy& followed = it->second;
+    followed.wasHit = ActorSync::HasPendingHit(actor);
+
+    // The AI of this copy must react to the same player as the room master's
+    // copy. With its own distance it would start other actions, with their
+    // sounds and projectiles, that the next packet then cancels.
+    // When the enemy is after this player, the local distance is the right one.
+    if (followed.state.hasTarget && followed.state.targetClientId != ownClientId &&
+        sLocalHitUntilMs.find(actor) == sLocalHitUntilMs.end()) {
+        if (canTarget) {
+            for (const RemoteTarget& target : sRemoteTargets) {
+                if (target.clientId == followed.state.targetClientId && MMOnline_IsPuppetActor(target.puppet)) {
+                    sUpdateTarget = target.puppet;
+                }
+            }
+        }
+        actor->xzDistToPlayer = followed.state.xzDistToPlayer;
+        actor->playerHeightRel = followed.state.playerHeightRel;
+        actor->yawTowardsPlayer = followed.state.yawTowardsPlayer;
+        actor->xyzDistToPlayerSq = SQ(actor->xzDistToPlayer) + SQ(actor->playerHeightRel);
+    }
+}
+
+void MMOnline::AfterActorUpdate(Actor* actor) {
+    // The actor may have killed itself in its update.
+    if (actor->update == nullptr) {
+        return;
+    }
+
+    if (actor->category == ACTORCAT_NPC) {
+        auto it = sFollowedNpcs.find(actor);
+        if (it != sFollowedNpcs.end() && it->second.id == actor->id) {
+            // A conversation can start in the update.
+            if (!IsTalkingTo(actor)) {
+                ApplyNpcState(actor, it->second.state, actor->prevPos);
+                it->second.posed = true;
+            }
+            it->second.updated = true;
+        }
+        return;
+    }
+
+    if (actor->category != ACTORCAT_ENEMY) {
+        return;
+    }
+
+    auto it = sFollowedEnemies.find(actor);
+    if (it == sFollowedEnemies.end() || it->second.id != actor->id) {
+        return;
+    }
+
+    FollowedEnemy& followed = it->second;
+    followed.updated = true;
+
+    // The local player hit this copy. Show the reaction, and tell the room
+    // master about it.
+    auto synced = sEnemySyncedHealth.find(actor);
+    bool damaged = synced != sEnemySyncedHealth.end() && actor->colChkInfo.health < synced->second;
+    if (damaged || followed.wasHit) {
+        sLocalHitUntilMs[actor] = NowMs() + LOCAL_HIT_MS;
+        if (damaged && actor->colChkInfo.health == 0) {
+            sLocalKills.insert(actor);
+        }
+        SendPacket_EnemyHit(actor, actor->colChkInfo.health, followed.wasHit);
+    }
+
+    SyncEnemyHealth(actor, followed.state);
+    if (sLocalHitUntilMs.find(actor) != sLocalHitUntilMs.end()) {
+        return;
+    }
+
+    followed.posed = followed.state.fresh || !followed.state.behavior.valid;
+    ApplyEnemyState(actor, followed.state, actor->prevPos);
 }
 
 void MMOnline::SendPacket_EnemyDeath(Actor* actor) {
@@ -2070,7 +2314,7 @@ void MMOnline::SendPacket_EnemyDeath(Actor* actor) {
     SendJsonToRemote(payload);
 }
 
-void MMOnline::SendPacket_EnemyHit(Actor* actor, u8 health) {
+void MMOnline::SendPacket_EnemyHit(Actor* actor, u8 health, bool force) {
     if (!isConnected || !IsSaveLoaded() || gPlayState == nullptr || actor == nullptr) {
         return;
     }
@@ -2088,10 +2332,10 @@ void MMOnline::SendPacket_EnemyHit(Actor* actor, u8 health) {
     // Report only a lower health. A despawn kills the local actor without a
     // hit, so its health is not lower and no packet goes out.
     auto healthIt = sEnemySyncedHealth.find(actor);
-    if (healthIt == sEnemySyncedHealth.end() || healthIt->second <= health) {
+    if (healthIt == sEnemySyncedHealth.end() || (healthIt->second <= health && !force)) {
         return;
     }
-    healthIt->second = health;
+    healthIt->second = std::min(healthIt->second, health);
 
     auto home = sEnemyHome.find(actor);
     if (home == sEnemyHome.end()) {
@@ -2109,6 +2353,11 @@ void MMOnline::SendPacket_EnemyHit(Actor* actor, u8 health) {
     payload["homeY"] = home->second.pos.y;
     payload["homeZ"] = home->second.pos.z;
     payload["health"] = (int)health;
+    // The reaction of this copy. An actor that is already gone has none.
+    if (actor->update != nullptr) {
+        payload["build"] = ActorSync::BuildId();
+        payload["state"] = EnemyToJson(actor, home->second.pos);
+    }
 
     MMO_DEBUG_LOG("[MMOnline] Enemy hit sent: id {} home {:.0f} health {}", actor->id, home->second.pos.x, (int)health);
     SendJsonToRemote(payload);
@@ -2161,9 +2410,19 @@ void MMOnline::HandlePacket_EnemyHit(nlohmann::json& payload) {
         actor->colChkInfo.health = (u8)health;
     }
 
-    if (actor->colChkInfo.health == 0) {
+    // Take over the reaction, so the enemy flinches, is stunned or plays its
+    // death here too. After that the local AI goes on with it and drops the
+    // item.
+    MMOnlineEnemyState state;
+    bool sameBuild = payload.value("build", 0u) == ActorSync::BuildId();
+    bool reacts = sameBuild && payload.contains("state") && EnemyFromJson(payload["state"], true, state) &&
+                  state.id == id && state.behavior.valid && ApplyEnemyAction(actor, state);
+
+    if (actor->colChkInfo.health == 0 && !reacts) {
         MMO_DEBUG_LOG("[MMOnline] Enemy hit: client {} killed id {} home {:.0f}", clientId, id, home.x);
         Actor_Kill(actor);
+    } else if (!reacts) {
+        Actor_SetColorFilter(actor, COLORFILTER_COLORFLAG_RED, 255, COLORFILTER_BUFFLAG_OPA, 8);
     }
 }
 
@@ -2200,6 +2459,9 @@ void MMOnline::HandlePacket_EnemyDeath(nlohmann::json& payload) {
 
     MMO_DEBUG_LOG("[MMOnline] Enemy death: client {} killed id {} home {:.0f} at ({:.0f},{:.0f},{:.0f})", clientId,
                   id, home.x, actor->world.pos.x, actor->world.pos.y, actor->world.pos.z);
+    if (sLocalKills.find(actor) != sLocalKills.end()) {
+        return;
+    }
     sApplyingRemoteDeath = true;
     Actor_Kill(actor);
     sApplyingRemoteDeath = false;
@@ -2375,6 +2637,9 @@ void MMOnline::ResetEnemySyncState() {
     sEnemyHome.clear();
     sEnemySyncedHealth.clear();
     sSpawnSentMs.clear();
+    sLocalHitUntilMs.clear();
+    sLocalKills.clear();
+    sEnemyTargets.clear();
     sEnemySync.lastLogMs = 0;
 }
 

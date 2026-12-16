@@ -1625,6 +1625,9 @@ s32 PlayerAnimation_OnFrame(SkelAnime* skelAnime, f32 frame) {
     return Animation_OnFrameImpl(skelAnime, frame, updateRate);
 }
 
+// 2S2H [MMOnline] Remembers where an actor keeps its skeletons, for the pose sync.
+void MMOnline_RegisterSkelAnime(SkelAnime* skelAnime);
+
 /**
  * Initializes a normal skeleton to a looping animation, dynamically allocating the frame tables if not provided.
  */
@@ -1645,6 +1648,8 @@ void SkelAnime_Init(PlayState* play, SkelAnime* skelAnime, SkeletonHeader* skele
         skelAnime->jointTable = jointTable;
         skelAnime->morphTable = morphTable;
     }
+
+    MMOnline_RegisterSkelAnime(skelAnime); // 2S2H [MMOnline]
 
     if (animation != NULL) {
         Animation_PlayLoop(skelAnime, animation);
@@ -1675,6 +1680,8 @@ void SkelAnime_InitFlex(PlayState* play, SkelAnime* skelAnime, FlexSkeletonHeade
         skelAnime->morphTable = morphTable;
     }
 
+    MMOnline_RegisterSkelAnime(skelAnime); // 2S2H [MMOnline]
+
     if (animation != NULL) {
         Animation_PlayLoop(skelAnime, animation);
     }
@@ -1699,6 +1706,8 @@ void SkelAnime_InitSkin(GameState* gameState, SkelAnime* skelAnime, SkeletonHead
 
     // Debug prints here, required to match.
     if (1) {}
+
+    MMOnline_RegisterSkelAnime(skelAnime); // 2S2H [MMOnline]
 
     if (animation != NULL) {
         Animation_PlayLoop(skelAnime, animation);
