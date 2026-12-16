@@ -36,7 +36,7 @@ Each JSON object has a `type` field:
 | `HANDSHAKE` | client → server | First packet. Carries `room`, `clientId` (0 for a new one) and the full client state. The server answers with `ALL_CLIENT_STATE` and fixes the client id. |
 | `ALL_CLIENT_STATE` | server → client | Full list of clients in the room. Each entry has `self` set for the receiving client. Sent on join, leave and disconnect. |
 | `UPDATE_CLIENT_STATE` | both | One client's slow state changed (scene, room, entrance, form, name). The server stores it and relays it to the room. |
-| `PLAYER_UPDATE` | both | Realtime player position, rotation, pose, form, the tip of the hookshot while it is out and the textbox of the NPC that the player talks to. Sent per frame, only when another client is in the same scene. The server forwards it to `targetClientId` only. |
+| `PLAYER_UPDATE` | both | Realtime player position, rotation, pose, form, Tatl, weapon effects, the tip of the hookshot while it is out and the textbox of the NPC that the player talks to. Sent per frame, only when another client is in the same scene. The server forwards it to `targetClientId` only. |
 | `NPC_UPDATE` | both | NPC positions, angles, poses and AI state, twenty times a second. The server forwards it to the rest of the room. |
 | `ENEMY_UPDATE` | both | Enemy positions, angles, velocity, health and the colour filter of the last hit, ten times a second. Each enemy also carries the spawn point that names it. The server forwards it to the rest of the room. |
 | `ENEMY_DEATH` | both | One enemy died: id, params and the spawn point that names it. Any client sends it for an enemy that it killed, and the other clients kill their copy. The server relays it to the rest of the room. |
@@ -243,9 +243,20 @@ death goes to the server. The client resets the value to 0 after the kill.
 
 The puppet draws the hookshot chain from its hand height to the remote tip.
 The chain is visual only: it has no collision and does no damage on the
-follower. A spin charge is not drawn as an extra effect. The spin motion
-itself is still visible, because the puppet copies the pose of the remote
-player.
+follower.
+
+`PLAYER_UPDATE` also has the state of these effects. None of them does damage,
+makes a sound or takes part in the targeting on the follower:
+
+- The trail of a sword, punch, fin or Deku spin. The puppet draws it itself while
+  `pose.swing` or the matching state flag is set, and holds effect slots only in
+  that time.
+- The charge, the ring of a spin attack and the sword beams (`thunder`). The
+  sparks of the charge and the light on the ground are not drawn.
+- The drums, the guitar and the pipes. `Player_Draw` picks them from the animation,
+  so `pose.anim` names it for the animations in `sDrawAnims` (`RemotePlayer.cpp`).
+- Tatl (`fairy`): position, size, colours and glow. She belongs to the puppet and
+  is not an actor.
 
 ## Limits
 

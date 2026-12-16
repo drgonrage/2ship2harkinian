@@ -133,7 +133,8 @@ std::string MMOnline::CurrentRoomSceneSignature() const {
 
 void MMOnline::CaptureLocalDrawState(Player* player) {
     capturedTrail = (u8)player->unk_3D0.unk_00;
-    capturedSpinPos = player->unk_AF0[0];
+    capturedCombo = player->unk_ADD;
+    std::copy(std::begin(player->arr_AF0), std::end(player->arr_AF0), capturedScales);
 }
 
 void MMOnline::Tick() {

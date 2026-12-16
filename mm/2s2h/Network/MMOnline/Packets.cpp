@@ -19,9 +19,14 @@ void MMOnline_StartSongOfDoubleTimePrompt(PlayState* play);
 void MMOnline_StartInvertedSongOfTimePrompt(PlayState* play);
 s32 Player_TryCsAction(PlayState* play, Player* player, PlayerCsAction csAction);
 bool MMOnline_IsPuppetActor(Actor* actor);
+#include "overlays/actors/ovl_En_Elf/z_en_elf.h"
+#include "overlays/actors/ovl_En_M_Thunder/z_en_m_thunder.h"
 }
 
 namespace {
+// A player has one spin attack, or a few sword beams in the air.
+constexpr size_t MAX_THUNDER = 4;
+
 // The scene flags that the save editor shows, in one fixed order. Both sides
 // of the flag sync use this order.
 constexpr int SCENE_FLAG_WORDS = 11;
@@ -867,6 +872,107 @@ void MMOnline::SendPacket_UpdateClientState() {
     SendJsonToRemote(payload);
 }
 
+// Tatl, and the spin attack light and sword beams of the local player.
+static void AddPlayerEffects(nlohmann::json& payload, Player* player) {
+    EnElf* tatl = (EnElf*)player->tatlActor;
+    // 8: the fairy is hidden.
+    if (tatl != nullptr && tatl->actor.id == ACTOR_EN_ELF && tatl->actor.update != nullptr &&
+        !(tatl->fairyFlags & 8)) {
+        // She leaves sparkles when she is fast, returns to the player (2) or
+        // flies in or out of the hat (modes 5 and 9).
+        bool sparkles = tatl->actor.speed >= 5.0f || (tatl->fairyFlags & 2) || tatl->unk_244 == 5 ||
+                        tatl->unk_244 == 9;
+        payload["fairy"] = nlohmann::json{
+            { "pos", Vec3fToJson(tatl->actor.world.pos) },
+            { "yaw", (int)tatl->actor.shape.rot.y },
+            { "scale", tatl->actor.scale.x },
+            { "glow", (int)tatl->lightInfoGlow.params.point.radius },
+            { "sparkles", sparkles },
+            { "inner", { (int)tatl->innerColor.r, (int)tatl->innerColor.g, (int)tatl->innerColor.b } },
+            { "outer", { (int)tatl->outerColor.r, (int)tatl->outerColor.g, (int)tatl->outerColor.b } },
+        };
+    }
+
+    nlohmann::json thunder = nlohmann::json::array();
+    for (Actor* actor = gPlayState->actorCtx.actorLists[ACTORCAT_ITEMACTION].first; actor != nullptr;
+         actor = actor->next) {
+        if (actor->id != ACTOR_EN_M_THUNDER || actor->update == nullptr || actor->draw == nullptr ||
+            thunder.size() >= MAX_THUNDER) {
+            continue;
+        }
+        EnMThunder* effect = (EnMThunder*)actor;
+        // Other enemies make their own light with this type.
+        if (effect->type == ENMTHUNDER_TYPE_UNK) {
+            continue;
+        }
+        thunder.push_back(nlohmann::json{
+            { "pos", Vec3fToJson(actor->world.pos) },
+            { "rot", Vec3sToJson(actor->shape.rot) },
+            { "scale", actor->scale.x },
+            { "scroll", effect->scroll },
+            { "alpha", effect->alphaFrac },
+            { "charge", effect->unk1B0 },
+            { "chargeAlpha", (int)effect->chargingAlpha },
+            { "subtype", (int)effect->subtype },
+            { "type", (int)effect->type },
+        });
+    }
+    if (!thunder.empty()) {
+        payload["thunder"] = thunder;
+    }
+}
+
+static Color_RGB8 JsonToColor(const nlohmann::json& j) {
+    Vec3s color = JsonToVec3s(j, Vec3s{ 255, 255, 255 });
+    return Color_RGB8{ (u8)color.x, (u8)color.y, (u8)color.z };
+}
+
+static void ReadFloats(const nlohmann::json& object, const char* key, f32 (&out)[6]) {
+    auto it = object.find(key);
+    if (it == object.end() || !it->is_array() || it->size() != std::size(out)) {
+        return;
+    }
+    for (size_t i = 0; i < std::size(out); i++) {
+        out[i] = (*it)[i].get<f32>();
+    }
+}
+
+static void ReadPlayerEffects(const nlohmann::json& payload, MMOnlineClientState& client) {
+    client.fairy.visible = false;
+    client.thunder.clear();
+
+    if (payload.contains("fairy") && payload["fairy"].is_object()) {
+        const auto& fairy = payload["fairy"];
+        client.fairy.pos = JsonToVec3f(fairy.at("pos"), client.posRot.pos);
+        client.fairy.yaw = (s16)fairy.value("yaw", 0);
+        client.fairy.scale = std::clamp(fairy.value("scale", 0.0f), 0.0f, 0.05f);
+        client.fairy.glowRadius = (s16)std::clamp(fairy.value("glow", 0), 0, 200);
+        client.fairy.sparkles = fairy.value("sparkles", false);
+        client.fairy.inner = JsonToColor(fairy.at("inner"));
+        client.fairy.outer = JsonToColor(fairy.at("outer"));
+        client.fairy.visible = true;
+    }
+
+    if (payload.contains("thunder") && payload["thunder"].is_array()) {
+        for (const auto& entry : payload["thunder"]) {
+            if (client.thunder.size() >= MAX_THUNDER) {
+                break;
+            }
+            MMOnlineThunderState state;
+            state.pos = JsonToVec3f(entry.at("pos"), client.posRot.pos);
+            state.rot = JsonToVec3s(entry.at("rot"), Vec3s{});
+            state.scale = std::clamp(entry.value("scale", 0.0f), 0.0f, 20.0f);
+            state.scroll = std::clamp(entry.value("scroll", 0.0f), 0.0f, 1000.0f);
+            state.alpha = std::clamp(entry.value("alpha", 0.0f), 0.0f, 1.0f);
+            state.charge = entry.value("charge", 0.0f);
+            state.chargeAlpha = (u8)entry.value("chargeAlpha", 0);
+            state.subtype = (u8)entry.value("subtype", 0);
+            state.type = (u8)entry.value("type", 0);
+            client.thunder.push_back(state);
+        }
+    }
+}
+
 void MMOnline::SendPacket_PlayerUpdate() {
     if (!isConnected || !IsSaveLoaded()) {
         return;
@@ -917,18 +1023,39 @@ void MMOnline::SendPacket_PlayerUpdate() {
         { "flags1", (u32)(player->stateFlags1 & MMOnline::DrawStateFlags1) },
         { "flags3", (u32)(player->stateFlags3 & MMOnline::DrawStateFlags3) },
         { "trail", (int)capturedTrail },
-        { "zoraFin", player->heldItemAction == PLAYER_IA_ZORA_BOOMERANG ? 1 : 0 },
         { "sink", player->unk_ABC },
-        { "glow", player->unk_B10[0] },
         { "barrier", (int)player->unk_B62 },
-        { "spinPos", Vec3fToJson(capturedSpinPos) },
         { "angle", (int)player->unk_B86[0] },
         { "spikes", (int)player->unk_B86[1] },
         { "axis", (int)player->unk_B28 },
         { "tilt", (int)player->unk_AAA },
         { "barrierRoll", (int)player->unk_B8E },
         { "charge", (int)player->av1.actionVar1 },
+        { "anim", (int)DrawAnimIndex(player->skelAnime.animation) },
+        { "frame", player->skelAnime.curFrame },
+        { "scales", capturedScales },
+        { "values", player->unk_B10 },
+        { "twist", (int)player->unk_B8A },
+        { "velY", player->actor.velocity.y },
+        { "head", Vec3sToJson(player->headLimbRot) },
+        { "upper", Vec3sToJson(player->upperLimbRot) },
+        { "held", (int)player->heldItemAction },
+        { "item", (int)player->itemAction },
+        { "stretch", player->unk_B08 },
+        { "length", player->unk_B0C },
     };
+
+    // The sword trail. The trail of a fast Zora swim has another colour and stays
+    // longer, see Player_OverrideBlureColors.
+    EffectBlure* blure = (EffectBlure*)Effect_GetByIndex(player->meleeWeaponEffectIndex[0]);
+    if (blure != nullptr) {
+        payload["pose"]["swing"] = player->meleeWeaponState != PLAYER_MELEE_WEAPON_STATE_0 ? 1 : 0;
+        payload["pose"]["swingAnim"] = (int)player->meleeWeaponAnimation;
+        payload["pose"]["combo"] = (int)capturedCombo;
+        payload["pose"]["trailDuration"] = (int)blure->elemDuration;
+    }
+
+    AddPlayerEffects(payload, player);
 
     // The hookshot tip draws the chain on the puppets of the other clients.
     if (player->heldActor != nullptr && player->heldActor->id == ACTOR_ARMS_HOOK) {
@@ -1673,20 +1800,33 @@ void MMOnline::HandlePacket_PlayerUpdate(nlohmann::json& payload) {
         client.pose.flags1 = pose.value("flags1", 0u) & MMOnline::DrawStateFlags1;
         client.pose.flags3 = pose.value("flags3", 0u) & MMOnline::DrawStateFlags3;
         client.pose.trail = (u8)pose.value("trail", 0);
-        client.pose.zoraFin = (u8)pose.value("zoraFin", 0);
         client.pose.sink = pose.value("sink", 0.0f);
-        client.pose.glow = pose.value("glow", 0.0f);
         client.pose.barrier = (s16)pose.value("barrier", 0);
-        if (pose.contains("spinPos")) {
-            client.pose.spinPos = JsonToVec3f(pose["spinPos"], client.pose.spinPos);
-        }
         client.pose.rollAngle = (s16)pose.value("angle", 0);
         client.pose.spikes = (s16)pose.value("spikes", 0);
         client.pose.rollAxis = (s16)pose.value("axis", 0);
         client.pose.tilt = (s16)pose.value("tilt", 0);
         client.pose.barrierRoll = (s16)pose.value("barrierRoll", 0);
         client.pose.charge = (s16)pose.value("charge", 0);
+        client.pose.anim = (u8)pose.value("anim", 0);
+        client.pose.animFrame = pose.value("frame", 0.0f);
+        ReadFloats(pose, "scales", client.pose.scales);
+        ReadFloats(pose, "values", client.pose.values);
+        client.pose.twist = (s16)pose.value("twist", 0);
+        client.pose.velocityY = pose.value("velY", 0.0f);
+        client.pose.headRot = JsonToVec3s(pose.value("head", nlohmann::json()), Vec3s{});
+        client.pose.upperRot = JsonToVec3s(pose.value("upper", nlohmann::json()), Vec3s{});
+        client.pose.heldItem = (s8)pose.value("held", 0);
+        client.pose.item = (s8)pose.value("item", 0);
+        client.pose.stretch = std::clamp(pose.value("stretch", 0.0f), -2.0f, 2.0f);
+        client.pose.length = std::clamp(pose.value("length", 0.0f), -2.0f, 2.0f);
+        client.pose.swing = (u8)pose.value("swing", 0);
+        client.pose.swingAnim = (s8)pose.value("swingAnim", 0);
+        client.pose.combo = (s8)pose.value("combo", 0);
+        client.pose.trailDuration = (u8)pose.value("trailDuration", 0);
     }
+
+    ReadPlayerEffects(payload, client);
 
     client.textActive = false;
     if (payload.contains("text") && payload["text"].is_object()) {

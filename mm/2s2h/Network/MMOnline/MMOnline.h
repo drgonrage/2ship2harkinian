@@ -56,9 +56,7 @@ struct MMOnlinePoseState {
     u32 flags1 = 0;       // stateFlags1 bits in MMOnline::DrawStateFlags1
     u32 flags3 = 0;       // stateFlags3 bits in MMOnline::DrawStateFlags3
     u8 trail = 0;         // player->unk_3D0.unk_00: Goron roll trail kind (1, 2, 3)
-    u8 zoraFin = 0;       // heldItemAction == PLAYER_IA_ZORA_BOOMERANG: Zora fins open
     f32 sink = 0.0f;      // player->unk_ABC: Deku flower burrow depth, Goron roll height
-    f32 glow = 0.0f;      // player->unk_B10[0]: Goron roll colour blend
     s16 barrier = 0;      // player->unk_B62: Zora barrier strength
     s16 rollAngle = 0;    // player->unk_B86[0]: Goron roll angle, Deku bud counter
     s16 spikes = 0;       // player->unk_B86[1]: Goron roll spike level
@@ -66,7 +64,52 @@ struct MMOnlinePoseState {
     s16 tilt = 0;         // player->unk_AAA: Zora body tilt
     s16 barrierRoll = 0;  // player->unk_B8E: Zora barrier roll direction
     s16 charge = 0;       // player->av1.actionVar1: Goron roll charge timer
-    Vec3f spinPos{};      // player->unk_AF0[0]: position of the Deku spin effect
+
+    // Player_Draw picks the instruments, the Deku petals, the Zora fins and the
+    // Goron punch from the animation that plays, and their size from its frame.
+    u8 anim = 0;          // 1 + index in sDrawAnims (RemotePlayer.cpp), 0 for any other animation
+    f32 animFrame = 0.0f; // player->skelAnime.curFrame
+    f32 scales[6]{};      // player->arr_AF0: position of the Deku spin effect, size of the pipes and fins
+    f32 values[6]{};      // player->unk_B10: Goron roll colour blend, frame of each drum
+    s16 twist = 0;        // player->unk_B8A: Deku petal spin, Zora fin size
+    f32 velocityY = 0.0f; // opens and closes the Deku petals
+    Vec3s headRot{};
+    Vec3s upperRot{};     // the guitar hand follows this
+    s8 heldItem = 0;
+    s8 item = 0;
+    f32 stretch = 0.0f;   // player->unk_B08: bow string
+    f32 length = 0.0f;    // player->unk_B0C: Deku Stick length
+
+    // The trail of a sword, punch, fin or spin.
+    u8 swing = 0;         // meleeWeaponState is not 0
+    s8 swingAnim = 0;     // player->meleeWeaponAnimation
+    s8 combo = 0;         // player->unk_ADD: makes the trail longer
+    u8 trailDuration = 0; // frames that the trail stays, 0 without a trail
+};
+
+// Tatl, as the owner sees her.
+struct MMOnlineFairyState {
+    bool visible = false;
+    bool sparkles = false;
+    Vec3f pos{};
+    s16 yaw = 0;
+    f32 scale = 0.0f;
+    s16 glowRadius = 0;
+    Color_RGB8 inner{};
+    Color_RGB8 outer{};
+};
+
+// The light of a spin attack or the beam of a sword (ACTOR_EN_M_THUNDER).
+struct MMOnlineThunderState {
+    Vec3f pos{};
+    Vec3s rot{};
+    f32 scale = 0.0f;
+    f32 scroll = 0.0f;
+    f32 alpha = 0.0f;
+    f32 charge = 0.0f;
+    u8 chargeAlpha = 0;
+    u8 subtype = 0;
+    u8 type = 0;
 };
 
 // One connected client, as this machine knows it.
@@ -103,6 +146,8 @@ struct MMOnlineClientState {
 
     // Draw state of the form-specific player poses, from the remote player.
     MMOnlinePoseState pose;
+    MMOnlineFairyState fairy;
+    std::vector<MMOnlineThunderState> thunder;
 
     // Which actors stand still on that machine (MMOnlineFrozenActors).
     u8 frozenActors = 0;
@@ -201,12 +246,14 @@ class MMOnline : public Network {
     // The state bits that change the player draw code. A puppet copies only
     // these:
     //  stateFlags1: shield held (shield model, Zora fin blade), Zora fins
-    //               thrown.
-    //  stateFlags3: Deku flower dive, launch, hover and spin; Goron roll ball
-    //               and charge aura; Zora swim.
-    static constexpr u32 DrawStateFlags1 = PLAYER_STATE1_400000 | PLAYER_STATE1_ZORA_BOOMERANG_THROWN;
+    //               thrown, swimming (closed hands, trail of the Zora fins).
+    //  stateFlags3: Deku flower dive, launch, hover and spin; trail of the Deku
+    //               spin attack; Goron roll ball and charge aura; Zora swim.
+    static constexpr u32 DrawStateFlags1 =
+        PLAYER_STATE1_400000 | PLAYER_STATE1_ZORA_BOOMERANG_THROWN | PLAYER_STATE1_8000000;
     static constexpr u32 DrawStateFlags3 = PLAYER_STATE3_100 | PLAYER_STATE3_200 | PLAYER_STATE3_1000 |
-                                           PLAYER_STATE3_2000 | PLAYER_STATE3_40000 | PLAYER_STATE3_8000;
+                                           PLAYER_STATE3_2000 | PLAYER_STATE3_40000 | PLAYER_STATE3_8000 |
+                                           PLAYER_STATE3_100000;
 
     // Set by the gMMOnline.Debug CVar. Guards the verbose puppet logs.
     static bool DebugLogsEnabled();
@@ -272,10 +319,12 @@ class MMOnline : public Network {
 
     // The local player draw reads and then changes some values: it clears the
     // Goron roll trail kind (unk_3D0.unk_00) and writes the spike and fin
-    // scale into unk_AF0[0]. Tick runs after the draw, so a hook saves them
-    // just before the draw, and PlayerUpdate sends the saved values.
+    // scale into unk_AF0, and it counts the sword combo. Tick runs after the
+    // draw, so a hook saves them just before the draw, and PlayerUpdate sends the
+    // saved values.
     u8 capturedTrail = 0;
-    Vec3f capturedSpinPos{};
+    s8 capturedCombo = 0;
+    f32 capturedScales[6]{};
     void CaptureLocalDrawState(Player* player);
 
     // Draws the conversation of a player nearby, when this player has none.
@@ -285,6 +334,8 @@ class MMOnline : public Network {
     void RefreshPuppets();
     void RemovePuppets();
     void OnPuppetActorKilled(Actor* actor);
+    // Number of the animation for MMOnlinePoseState::anim.
+    static u8 DrawAnimIndex(const void* animation);
     // Removes the puppet of one client, for example when the server drops it.
     void KillPuppetForClient(uint32_t clientId);
 

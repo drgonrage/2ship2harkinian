@@ -2,6 +2,7 @@
 
 #include <cmath>
 #include <cstring>
+#include <memory>
 #include <unordered_map>
 
 #include <libultraship/bridge/consolevariablebridge.h>
@@ -21,8 +22,14 @@ extern PlayerAgeProperties sPlayerAgeProperties[PLAYER_FORM_MAX];
 extern s16 gPlayerFormObjectIds[PLAYER_FORM_MAX];
 void KaleidoScopeCall_LoadPlayer(void);
 void ResourceMgr_UnregisterSkeleton(SkelAnime* skelAnime);
+#include "overlays/actors/ovl_En_Elf/z_en_elf.h"
+#include "overlays/actors/ovl_En_M_Thunder/z_en_m_thunder.h"
+extern EffectBlureInit2 D_8085D30C; // the sword trail of Player_Init
+void Player_OverrideBlureColors(PlayState* play, Player* player, s32 colorType, s32 elemDuration);
+void EnElf_Draw(Actor* thisx, PlayState* play);
+void func_8088F5F4(EnElf* fairy, PlayState* play, s32 sparkleLife);
+void EnMThunder_Draw(Actor* thisx, PlayState* play);
 }
-
 
 // Puppets are real ACTOR_PLAYER actors, but they must never run the normal
 // Player_Init or Player_Destroy code. Those functions write to gSaveContext,
@@ -43,6 +50,35 @@ constexpr s32 MAX_LOADED_ACTORS = 240;
 // Set while Actor_Spawn runs, so Puppet_Init can report success and use the
 // form and mask of the remote player instead of the local player.
 bool sPuppetInitOk = false;
+
+// The animations that the player draw code compares with. A puppet gets its
+// joints from the packet, so it needs the name only for those.
+const char* const sDrawAnims[] = {
+    // Goron: drums, idle and punches
+    gPlayerAnim_pg_gakkistart, gPlayerAnim_pg_gakkiwait, gPlayerAnim_pg_gakkiplay, gPlayerAnim_pg_wait,
+    gPlayerAnim_pg_punchA, gPlayerAnim_pg_punchB, gPlayerAnim_pg_punchC,
+    // Zora: guitar, idle, fins
+    gPlayerAnim_pz_gakkistart, gPlayerAnim_pz_gakkiplay, gPlayerAnim_pz_wait, gPlayerAnim_pz_bladeon,
+    gPlayerAnim_pz_fishswim, gPlayerAnim_pz_jumpAT, gPlayerAnim_pz_jumpATend, gPlayerAnim_pz_swimtowait,
+    gPlayerAnim_pz_waterroll,
+    // Deku: pipes, shield, petals
+    gPlayerAnim_pn_gakkistart, gPlayerAnim_pn_gakkiplay, gPlayerAnim_dl_kokeru, gPlayerAnim_pn_gurd,
+    gPlayerAnim_pn_batabata, gPlayerAnim_pn_kakku, gPlayerAnim_pn_kakkufinish, gPlayerAnim_pn_rakkafinish,
+    gPlayerAnim_pn_drinkend,
+};
+
+// Not a slot of the effect system, so Effect_GetByIndex returns null.
+constexpr s32 NO_EFFECT = 0x7FFF;
+
+// What a puppet owns next to its Player actor.
+struct PuppetExtras {
+    // Tatl. She is not an actor of this game: an EN_ELF actor would take part in
+    // the targeting and the hints of the local player.
+    EnElf fairy{};
+    bool fairyShown = false;
+};
+std::unordered_map<Actor*, std::unique_ptr<PuppetExtras>> sPuppetExtras;
+
 u8 sSpawnForm = PLAYER_FORM_HUMAN;
 u8 sSpawnMask = PLAYER_MASK_NONE;
 
@@ -160,14 +196,46 @@ void Puppet_Init(Actor* thisx, PlayState* play) {
 
     player->prevMask = player->currentMask;
     player->maskId = player->currentMask;
+
+    for (s32& index : player->meleeWeaponEffectIndex) {
+        index = NO_EFFECT;
+    }
+
+    auto extras = std::make_unique<PuppetExtras>();
+    EnElf* fairy = &extras->fairy;
+    SkelAnime_Init(play, &fairy->skelAnime, (SkeletonHeader*)&gameplay_keep_Skel_02AF58,
+                   (AnimationHeader*)&gameplay_keep_Anim_029140, fairy->jointTable, fairy->morphTable,
+                   FAIRY_LIMB_MAX);
+    Lights_PointGlowSetInfo(&fairy->lightInfoGlow, 0, 0, 0, 255, 255, 255, 0);
+    fairy->lightNodeGlow = LightContext_InsertLight(play, &play->lightCtx, &fairy->lightInfoGlow);
+    fairy->disappearTimer = 600;
+    sPuppetExtras[thisx] = std::move(extras);
+
     sPuppetInitOk = true;
 }
 
-// Runs in place of Player_Destroy. It only unregisters the skeletons that
-// Puppet_Init registered. Effect, light and arena cleanup belongs to the real
-// player only, and Magic_Reset would change the local game state.
+void FreeTrails(Player* player, PlayState* play) {
+    for (s32& index : player->meleeWeaponEffectIndex) {
+        if (index != NO_EFFECT) {
+            Effect_Destroy(play, index);
+            index = NO_EFFECT;
+        }
+    }
+}
+
+// Runs in place of Player_Destroy. It only frees what the puppet owns.
+// Magic_Reset would change the local game state.
 void Puppet_Destroy(Actor* thisx, PlayState* play) {
     Player* player = (Player*)thisx;
+
+    auto extras = sPuppetExtras.find(thisx);
+    if (extras != sPuppetExtras.end()) {
+        EnElf* fairy = &extras->second->fairy;
+        LightContext_RemoveLight(play, &play->lightCtx, fairy->lightNodeGlow);
+        ResourceMgr_UnregisterSkeleton(&fairy->skelAnime);
+        sPuppetExtras.erase(extras);
+    }
+    FreeTrails(player, play);
 
     ResourceMgr_UnregisterSkeleton(&player->skelAnime);
     ResourceMgr_UnregisterSkeleton(&player->skelAnimeUpper);
@@ -252,6 +320,118 @@ Actor* SpawnPuppet(uint32_t clientId, MMOnlineClientState& client) {
     return actor;
 }
 
+// The item in the hand, when the draw code looks at it: the length of a weapon
+// trail, the Deku Stick, the Zora fins and the content of a bottle.
+s8 DrawnItem(s8 item) {
+    bool weapon = item >= PLAYER_IA_SWORD_MIN && item <= PLAYER_IA_ZORA_BOOMERANG;
+    bool bottle = item >= PLAYER_IA_BOTTLE_MIN && item <= PLAYER_IA_BOTTLE_FAIRY;
+    return weapon || bottle ? item : (s8)PLAYER_IA_NONE;
+}
+
+void UpdateAnimation(Player* player, const MMOnlinePoseState& pose) {
+    SkelAnime* skelAnime = &player->skelAnime;
+
+    if (pose.anim == 0 || pose.anim > std::size(sDrawAnims)) {
+        skelAnime->animation = (void*)gPlayerAnim_link_normal_wait_free;
+        // Non-human forms draw a worn mask only after frame 10.
+        skelAnime->curFrame = 10.0f;
+        return;
+    }
+
+    skelAnime->animation = (void*)sDrawAnims[pose.anim - 1];
+    // The draw code looks the frame up in tables that end at the last frame.
+    skelAnime->curFrame = std::clamp(pose.animFrame, 0.0f, (f32)Animation_GetLastFrame(skelAnime->animation));
+    if (skelAnime->animation == (void*)gPlayerAnim_pg_gakkiwait) {
+        // Here they are the frame of each drum, up to 8.
+        for (f32& value : player->unk_B10) {
+            value = std::clamp(value, 0.0f, 8.0f);
+        }
+    }
+}
+
+// The draw of the puppet adds the points of the trail. The effect system has few
+// slots, so the puppet only holds them while a trail is visible.
+void UpdateTrails(Player* player, PlayState* play, const MMOnlinePoseState& pose) {
+    bool swing = pose.swing != 0;
+    bool fins = player->transformation == PLAYER_FORM_ZORA && (pose.flags1 & PLAYER_STATE1_8000000);
+    bool spin = (pose.flags3 & PLAYER_STATE3_100000) != 0;
+
+    // Never STATE_1: in that state the draw also puts the sword in the attack
+    // list, and the hit would count for this machine too.
+    player->meleeWeaponState = swing ? PLAYER_MELEE_WEAPON_STATE_MINUS_1 : PLAYER_MELEE_WEAPON_STATE_0;
+    player->meleeWeaponAnimation = pose.swingAnim;
+    player->unk_ADD = pose.combo;
+
+    if (!swing && !fins && !spin) {
+        for (WeaponInfo& info : player->meleeWeaponInfo) {
+            info.active = false;
+        }
+        EffectBlure* blure = (EffectBlure*)Effect_GetByIndex(player->meleeWeaponEffectIndex[0]);
+        EffectBlure* blure2 = (EffectBlure*)Effect_GetByIndex(player->meleeWeaponEffectIndex[1]);
+        if ((blure == nullptr || blure->numElements == 0) && (blure2 == nullptr || blure2->numElements == 0)) {
+            FreeTrails(player, play);
+        }
+        return;
+    }
+
+    bool isNew = false;
+    for (s32 i = 0; i < 2; i++) {
+        s32& index = player->meleeWeaponEffectIndex[i];
+        if (index == NO_EFFECT) {
+            Effect_Add(play, &index, EFFECT_BLURE2, 0, 0, &D_8085D30C);
+            if (Effect_GetByIndex(index) == nullptr) {
+                index = NO_EFFECT;
+            }
+            isNew = true;
+        }
+    }
+
+    if (Effect_GetByIndex(player->meleeWeaponEffectIndex[0]) == nullptr ||
+        Effect_GetByIndex(player->meleeWeaponEffectIndex[1]) == nullptr) {
+        // No free slot. The draw skips the trail.
+        return;
+    }
+
+    // The long trail of the Zora swim is blue.
+    bool swimTrail = pose.trailDuration >= 8 && player->transformation != PLAYER_FORM_DEKU;
+    EffectBlure* blure = (EffectBlure*)Effect_GetByIndex(player->meleeWeaponEffectIndex[0]);
+    if (isNew || blure->elemDuration != pose.trailDuration) {
+        Player_OverrideBlureColors(play, player, swimTrail ? 1 : 0, swimTrail ? 8 : 4);
+    }
+}
+
+void UpdateFairy(PuppetExtras& extras, PlayState* play, const MMOnlineFairyState& state) {
+    EnElf* fairy = &extras.fairy;
+
+    if (!state.visible || !IsFinite(state.pos)) {
+        extras.fairyShown = false;
+        Lights_PointGlowSetInfo(&fairy->lightInfoGlow, 0, 0, 0, 255, 255, 255, 0);
+        return;
+    }
+
+    // Follow with the same delay as the puppet, so she keeps her place beside it.
+    Vec3f& pos = fairy->actor.world.pos;
+    if (!extras.fairyShown || Math_Vec3f_DistXYZ(&pos, (Vec3f*)&state.pos) > 500.0f) {
+        pos = state.pos;
+    } else {
+        pos.x += (state.pos.x - pos.x) * 0.5f;
+        pos.y += (state.pos.y - pos.y) * 0.5f;
+        pos.z += (state.pos.z - pos.z) * 0.5f;
+    }
+    extras.fairyShown = true;
+
+    fairy->actor.shape.rot.y = state.yaw;
+    Actor_SetScale(&fairy->actor, state.scale);
+    fairy->innerColor = { (f32)state.inner.r, (f32)state.inner.g, (f32)state.inner.b, 255.0f };
+    fairy->outerColor = { (f32)state.outer.r, (f32)state.outer.g, (f32)state.outer.b, 0.0f };
+    fairy->timer++;
+    SkelAnime_Update(&fairy->skelAnime);
+    Lights_PointGlowSetInfo(&fairy->lightInfoGlow, pos.x, pos.y, pos.z, 255, 255, 255, state.glowRadius);
+    if (state.sparkles && state.scale > 0.0f) {
+        func_8088F5F4(fairy, play, 16);
+    }
+}
+
 void Puppet_Update(Actor* actor, PlayState* play) {
     if (actor == nullptr || play == nullptr || MMOnline::Instance == nullptr) {
         return;
@@ -325,14 +505,22 @@ void Puppet_Update(Actor* actor, PlayState* play) {
     const MMOnlinePoseState& pose = client.pose;
     actor->shape.yOffset = pose.sink;
     player->unk_ABC = pose.sink;
-    player->unk_B10[0] = pose.glow;
+    std::copy(std::begin(pose.values), std::end(pose.values), player->unk_B10);
+    std::copy(std::begin(pose.scales), std::end(pose.scales), player->arr_AF0);
+    player->unk_B8A = pose.twist;
+    player->unk_B08 = pose.stretch;
+    player->unk_B0C = pose.length;
+    player->headLimbRot = pose.headRot;
+    player->upperLimbRot = pose.upperRot;
+    // Nothing moves the puppet by its velocity. The draw opens and closes the
+    // Deku petals with it.
+    actor->velocity.y = pose.velocityY;
     player->unk_B86[0] = pose.rollAngle;
     player->unk_B86[1] = pose.spikes;
     player->unk_B28 = pose.rollAxis;
     player->unk_AAA = pose.tilt;
     player->unk_B62 = pose.barrier;
     player->unk_B8E = pose.barrierRoll;
-    player->unk_AF0[0] = pose.spinPos;
     player->av1.actionVar1 = (s8)pose.charge;
     // The draw records one trail copy only when this kind is set, and then
     // clears it. Update sets it again each frame, as the remote does.
@@ -341,8 +529,8 @@ void Puppet_Update(Actor* actor, PlayState* play) {
 
     // Held item and state flags before Player_SetModels: that builds the shield
     // model and the Zora fin blade from them.
-    player->heldItemAction = pose.zoraFin ? PLAYER_IA_ZORA_BOOMERANG : PLAYER_IA_NONE;
-    player->itemAction = player->heldItemAction;
+    player->heldItemAction = DrawnItem(pose.heldItem);
+    player->itemAction = DrawnItem(pose.item);
     player->stateFlags1 = (player->stateFlags1 & ~MMOnline::DrawStateFlags1) |
                           (pose.flags1 & MMOnline::DrawStateFlags1);
     player->stateFlags3 = (player->stateFlags3 & ~MMOnline::DrawStateFlags3) |
@@ -383,10 +571,12 @@ void Puppet_Update(Actor* actor, PlayState* play) {
     player->maskId = player->currentMask;
     player->maskObjectLoadState = 0;
 
-    // Non-human forms draw a worn mask only after frame 10. The puppet copies
-    // the pose from the packet, so the frame number has no other effect.
-    if (player->transformation != PLAYER_FORM_HUMAN && player->skelAnime.curFrame < 10.0f) {
-        player->skelAnime.curFrame = 10.0f;
+    UpdateAnimation(player, pose);
+    UpdateTrails(player, play, pose);
+
+    auto extras = sPuppetExtras.find(actor);
+    if (extras != sPuppetExtras.end()) {
+        UpdateFairy(*extras->second, play, client.fairy);
     }
 }
 
@@ -469,6 +659,68 @@ extern "C" Player* MMOnline_RemoteDekuAtFlower(PlayState* play, Actor* flower, f
     }
 
     return best;
+}
+
+u8 MMOnline::DrawAnimIndex(const void* animation) {
+    if (animation != nullptr) {
+        for (size_t i = 0; i < std::size(sDrawAnims); i++) {
+            if (strcmp((const char*)animation, sDrawAnims[i]) == 0) {
+                return (u8)(i + 1);
+            }
+        }
+    }
+    return 0;
+}
+
+// Sets the matrix as Actor_Draw does, then draws. The frame interpolation finds
+// the effect again by the puppet and the id.
+static void DrawEffectActor(Player* puppet, int id, Actor* actor, PlayState* play, ActorFunc draw) {
+    FrameInterpolation_RecordOpenChild(puppet, id);
+    Matrix_SetTranslateRotateYXZ(actor->world.pos.x, actor->world.pos.y, actor->world.pos.z, &actor->shape.rot);
+    Matrix_Scale(actor->scale.x, actor->scale.y, actor->scale.z, MTXMODE_APPLY);
+    draw(actor, play);
+    FrameInterpolation_RecordCloseChild();
+}
+
+static void DrawPuppetFairy(Player* puppet, PlayState* play) {
+    auto extras = sPuppetExtras.find(&puppet->actor);
+    if (extras == sPuppetExtras.end() || !extras->second->fairyShown) {
+        return;
+    }
+    Actor* fairy = &extras->second->fairy.actor;
+    // The draw hides a fairy that is very close to a first-person camera.
+    SkinMatrix_Vec3fMtxFMultXYZ(&play->viewProjectionMtxF, &fairy->world.pos, &fairy->projectedPos);
+    DrawEffectActor(puppet, 100, fairy, play, EnElf_Draw);
+}
+
+static void DrawPuppetThunder(Player* puppet, PlayState* play, const std::vector<MMOnlineThunderState>& list) {
+    Player* local = GET_PLAYER(play);
+    if (local == nullptr) {
+        return;
+    }
+
+    // The draw puts the charge light on the sword of the local player.
+    MtxF savedHand = local->leftHandMf;
+    local->leftHandMf = puppet->leftHandMf;
+    for (size_t i = 0; i < list.size(); i++) {
+        const MMOnlineThunderState& state = list[i];
+        if (!IsFinite(state.pos)) {
+            continue;
+        }
+        EnMThunder effect{};
+        effect.actor.world.pos = state.pos;
+        effect.actor.shape.rot = state.rot;
+        Actor_SetScale(&effect.actor, state.scale);
+        effect.scroll = state.scroll;
+        effect.alphaFrac = state.alpha;
+        effect.unk1B0 = state.charge;
+        effect.chargingAlpha = state.chargeAlpha;
+        effect.subtype = state.subtype;
+        effect.type = state.type;
+
+        DrawEffectActor(puppet, 101 + (int)i, &effect.actor, play, EnMThunder_Draw);
+    }
+    local->leftHandMf = savedHand;
 }
 
 // Draws the hookshot chain of a remote player, from the hand height of the
@@ -571,6 +823,9 @@ void Puppet_Draw(Actor* actor, PlayState* play) {
         SaveSwordSwap swap(sword);
         PlayerCall_Draw(actor, play);
     }
+
+    DrawPuppetFairy((Player*)actor, play);
+    DrawPuppetThunder((Player*)actor, play, it->second.thunder);
 
     // Draw the hookshot chain after the body, when the remote has a hookshot
     // out. The chain is at the actor position, because the draw of a puppet

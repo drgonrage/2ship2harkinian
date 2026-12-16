@@ -541,6 +541,12 @@ bool HasPose(Actor* actor, const std::vector<Skeleton>& skeletons) {
 }
 
 nlohmann::json BehaviorToJson(Actor* actor) {
+    // Just after a scene load the init of an actor waits for its object. Until then
+    // the action is null, and the other clients would call it.
+    if (actor->init != nullptr) {
+        return nullptr;
+    }
+
     if (actor->category == ACTORCAT_NPC) {
         const NpcStateLayout* npcLayout = NpcLayoutOf(actor);
         return npcLayout != nullptr ? NpcBehaviorToJson(actor, npcLayout) : nlohmann::json(nullptr);
@@ -595,7 +601,8 @@ Behavior BehaviorFromJson(const nlohmann::json& value) {
 }
 
 bool ApplyBehavior(Actor* actor, const Behavior& behavior) {
-    if (!behavior.valid) {
+    // The init would run later and start the actor again from this state.
+    if (!behavior.valid || actor->init != nullptr) {
         return false;
     }
 
