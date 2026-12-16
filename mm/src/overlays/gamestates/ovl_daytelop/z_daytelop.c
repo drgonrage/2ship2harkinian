@@ -262,6 +262,8 @@ void DayTelop_Init(GameState* thisx) {
             int serverDay = MMOnline_GetServerDay();
             if (serverDay > 0) {
                 gSaveContext.save.day = serverDay;
+            } else {
+                Sram_IncrementDay();
             }
         }
     }

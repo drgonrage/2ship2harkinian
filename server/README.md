@@ -103,8 +103,12 @@ After the start the server advances the clock itself at the game rate: 60 units
 per real second (3 units per logic frame at 20 frames a second). The server
 sends the clock to every client, including the source client. A client takes
 the value when its own clock is more than 50 units away (about 0.8 seconds of
-game time). The client never changes the day from the server value. This keeps
-a client that is on another day from jumping across the day change.
+game time) or when its day differs.
+
+The server changes the day at dawn. When the third night is over it goes to
+day 4 and waits there, and every client shows the moon crash. The first client
+that is back in the new cycle (it reports day 1) starts the clock again at the
+morning of day 1.
 
 The server writes the clock of each room to `mmo_server_state.json` every two
 seconds and reads it at startup. A restart therefore keeps the day and the

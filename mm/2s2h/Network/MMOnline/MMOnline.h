@@ -300,6 +300,10 @@ class MMOnline : public Network {
     u8 serverDay = 0;
     s8 serverTimeSpeedOffset = 0;
     int64_t serverTimeMs = 0;
+    // The end of the third day. The local game keeps its own clock from Pending
+    // until the new cycle starts.
+    enum class MoonCrash { None, Pending, Falling };
+    MoonCrash moonCrash = MoonCrash::None;
     // Latest enemy list per client.
     std::map<uint32_t, std::vector<MMOnlineEnemyState>> remoteEnemies;
     // The actors that other clients control (MMOnlineCarryState).
@@ -412,6 +416,8 @@ class MMOnline : public Network {
     void HandlePacket_WorldTime(nlohmann::json& payload);
     // Sets the local clock to the clock of the server.
     void ApplyServerTime();
+    void OnMoonCrashStart();
+    void UpdateMoonCrash();
     // Match the local NPCs and enemies with the latest state of the authority
     // client. The state itself is applied in AfterActorUpdate.
     void ApplyRemoteNpcs();

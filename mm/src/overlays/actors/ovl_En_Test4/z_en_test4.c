@@ -14,6 +14,8 @@
 
 extern int MMOnline_IsConnected(void);
 extern int MMOnline_GetServerDay(void);
+extern int MMOnline_GetDawnState(void);
+extern int MMOnline_IsMoonCrashPending(void);
 
 #define FLAGS (ACTOR_FLAG_UPDATE_CULLING_DISABLED | ACTOR_FLAG_DRAW_CULLING_DISABLED | ACTOR_FLAG_FREEZE_EXCEPTION)
 
@@ -78,6 +80,8 @@ void EnTest4_HandleDayNightSwapFromInit(EnTest4* this, PlayState* play) {
                 int serverDay = MMOnline_GetServerDay();
                 if (serverDay > 0) {
                     gSaveContext.save.day = serverDay;
+                } else {
+                    Sram_IncrementDay();
                 }
             }
             gSaveContext.save.time = CLOCK_TIME(6, 0);
@@ -159,6 +163,8 @@ void EnTest4_HandleDayNightSwap(EnTest4* this, PlayState* play) {
             int serverDay = MMOnline_GetServerDay();
             if (serverDay > 0) {
                 gSaveContext.save.day = serverDay;
+            } else {
+                Sram_IncrementDay();
             }
         }
         gSaveContext.save.time = CLOCK_TIME(6, 0);
@@ -469,6 +475,19 @@ void EnTest4_HandleEvents(EnTest4* this, PlayState* play) {
         s16 prevTimeUntilBell;
         s16 curTimeUntilBell;
 
+        s32 dawnState;
+        s32 isLastNight;
+
+        // 2S2H [MMOnline] The server says when the third night is over
+        if (MMOnline_IsMoonCrashPending()) {
+            play->actorCtx.flags &= ~ACTORCTX_FLAG_PICTO_BOX_ON;
+            Interface_StartMoonCrash(play);
+            Actor_Kill(&this->actor);
+            SET_EVENTINF(EVENTINF_17);
+            player->stateFlags1 |= PLAYER_STATE1_200;
+            return;
+        }
+
         curTimeUntilTransition = CURRENT_TIME - transitionTime;
         prevTimeUntilTransition = this->prevTime - transitionTime;
 
@@ -480,6 +499,15 @@ void EnTest4_HandleEvents(EnTest4* this, PlayState* play) {
         // `prevTimeUntilTransition` will be slightly negative (behind transition time)
         // Only when the signs are different will this condition pass
         if ((curTimeUntilTransition * prevTimeUntilTransition) <= 0) {
+            // 2S2H [MMOnline] The server changes the day at dawn, so here the day can already be the new one. A day of 3
+            // then means that the third day starts, not that it is over.
+            dawnState = MMOnline_GetDawnState();
+            if ((transitionTime == CLOCK_TIME(6, 0)) && (dawnState == 0)) {
+                // The clock of the server is a moment behind. Wait for the new day.
+                return;
+            }
+            isLastNight = (CURRENT_DAY == 3) && (dawnState < 0);
+
             // day-night transition is occurring
             gSaveContext.unk_3CA7 = 1;
             if (play->actorCtx.flags & ACTORCTX_FLAG_PICTO_BOX_ON) {
@@ -491,14 +519,14 @@ void EnTest4_HandleEvents(EnTest4* this, PlayState* play) {
                 EnTest4_HandleDayNightSwap(this, play);
             } else if (transitionTime == CLOCK_TIME(6, 0)) {
                 // previously night, turning day
-                if (CURRENT_DAY == 3) {
+                if (isLastNight) {
                     // Turn day with mooncrash
                     Interface_StartMoonCrash(play);
                     Actor_Kill(&this->actor);
                     SET_EVENTINF(EVENTINF_17);
                 } else if (((sCsIdList[this->daytimeIndex] <= CS_ID_NONE) ||
                             (play->actorCtx.flags & ACTORCTX_FLAG_TELESCOPE_ON)) &&
-                           (CURRENT_DAY != 3)) {
+                           !isLastNight) {
                     // Turn day without cutscene
                     EnTest4_HandleDayNightSwap(this, play);
                 } else {
@@ -511,7 +539,7 @@ void EnTest4_HandleEvents(EnTest4* this, PlayState* play) {
                         EnHorse* rideActor = (EnHorse*)player->rideActor;
 
                         if ((rideActor->type == HORSE_TYPE_EPONA) || (rideActor->type == HORSE_TYPE_2)) {
-                            if (CURRENT_DAY < 3) {
+                            if ((CURRENT_DAY < 3) || (dawnState > 0)) {
                                 gHorseIsMounted = true;
                             } else {
                                 gHorseIsMounted = false;

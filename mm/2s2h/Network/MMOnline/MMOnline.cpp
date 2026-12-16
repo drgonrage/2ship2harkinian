@@ -149,6 +149,10 @@ void MMOnline::Tick() {
         return;
     }
 
+    // Runs without a connection too, so a lost connection during the cutscene
+    // does not leave an old state.
+    UpdateMoonCrash();
+
     if (!isEnabled) {
         return;
     }
@@ -285,6 +289,9 @@ void MMOnline::ProcessIncoming() {
             } else if (type == SOT_CANCEL) {
                 HandleSongVoteCancel(sotVote, OCARINA_MODE_PROCESS_SOT, OCARINA_MODE_PROCESS_SOT_MMO);
             } else if (type == SOT_RESET) {
+                if (moonCrash == MoonCrash::Pending) {
+                    moonCrash = MoonCrash::None;
+                }
                 HandleSongVoteApply(sotVote, OCARINA_MODE_PROCESS_SOT, OCARINA_MODE_PROCESS_SOT_MMO);
             } else if (type == SDT_PROMPT) {
                 HandleSongVotePrompt(sdtVote, SDT_VOTE);
@@ -313,6 +320,12 @@ void MMOnline_RegisterHooks() {
     COND_HOOK(OnGameStateMainFinish, true, []() {
         if (MMOnline::Instance != nullptr) {
             MMOnline::Instance->Tick();
+        }
+    });
+
+    COND_HOOK(BeforeMoonCrash, true, []() {
+        if (MMOnline::Instance != nullptr) {
+            MMOnline::Instance->OnMoonCrashStart();
         }
     });
 

@@ -142,6 +142,9 @@ int64_t NowMs() {
         .count();
 }
 
+// A server clock older than this is not trusted.
+constexpr int64_t SERVER_TIME_MAX_AGE_MS = 2000;
+
 // An NPC list older than this is not used. A stopped client must not hold the
 // NPCs in place.
 constexpr int64_t NPC_DATA_MAX_AGE_MS = 1000;
@@ -1407,7 +1410,43 @@ extern "C" int MMOnline_GetServerDay(void) {
     if (MMOnline::Instance == nullptr || !MMOnline::Instance->isConnected) {
         return -1;
     }
-    return (int)MMOnline::Instance->serverDay;
+    // Day 4 only means that the moon falls. It is not a day to play.
+    int day = (int)MMOnline::Instance->serverDay;
+    return day > 3 ? 0 : day;
+}
+
+// -1: no server clock, so the local clock decides. 0: it is still night on the
+// server. 1: the server has started the new day.
+extern "C" int MMOnline_GetDawnState(void) {
+    MMOnline* mmo = MMOnline::Instance;
+    if (mmo == nullptr || !mmo->isConnected || !mmo->hasServerTime || mmo->serverDay > 3) {
+        return -1;
+    }
+    if (mmo->serverTime >= CLOCK_TIME(6, 0) && mmo->serverTime < CLOCK_TIME(18, 0)) {
+        return 1;
+    }
+    // Do not wait for a server that no longer sends the clock.
+    return (NowMs() - mmo->serverTimeMs) > SERVER_TIME_MAX_AGE_MS ? -1 : 0;
+}
+
+extern "C" int MMOnline_IsMoonCrashPending(void) {
+    MMOnline* mmo = MMOnline::Instance;
+    return (mmo != nullptr && mmo->isConnected && mmo->moonCrash == MMOnline::MoonCrash::Pending) ? 1 : 0;
+}
+
+void MMOnline::OnMoonCrashStart() {
+    moonCrash = MoonCrash::Falling;
+}
+
+// The cutscenes after the moon crash use the day for their own state: 4 while
+// the moon falls, then 0 or 9 from the old save. The new cycle starts on day 1.
+void MMOnline::UpdateMoonCrash() {
+    s32 day = gSaveContext.save.day;
+    bool inMenu = gSaveContext.gameMode == GAMEMODE_TITLE_SCREEN || gSaveContext.gameMode == GAMEMODE_FILE_SELECT;
+
+    if (inMenu || (moonCrash == MoonCrash::Falling && day >= 1 && day <= 3)) {
+        moonCrash = MoonCrash::None;
+    }
 }
 
 void MMOnline::SendPacket_FlagState() {
@@ -3207,6 +3246,18 @@ void MMOnline::ApplyServerTime() {
         return;
     }
 
+    // The server goes to day 4 when the third night is over, and waits there.
+    // EnTest4 starts the cutscene as soon as the player is free. A client that
+    // is on another day, for example after the cutscene, keeps its own clock
+    // until the server starts the new cycle.
+    if (serverDay > 3 && gSaveContext.save.day == 3 && moonCrash == MoonCrash::None) {
+        moonCrash = MoonCrash::Pending;
+        MMO_DEBUG_LOG("[MMOnline] The third day is over");
+    }
+    if (serverDay > 3 || moonCrash != MoonCrash::None) {
+        return;
+    }
+
     // The server owns the clock speed too. This keeps the local clock in step
     // with the server after an Inverted Song of Time vote.
     if (gSaveContext.save.timeSpeedOffset != serverTimeSpeedOffset) {
@@ -3224,7 +3275,6 @@ void MMOnline::ApplyServerTime() {
     }
 
     // Stop trusting a clock that the server no longer sends.
-    constexpr int64_t SERVER_TIME_MAX_AGE_MS = 2000;
     if ((NowMs() - serverTimeMs) > SERVER_TIME_MAX_AGE_MS) {
         return;
     }

@@ -32,6 +32,8 @@ constexpr int SCENE_SOUTH_CLOCK_TOWN = 0x6F;
 constexpr uint16_t DAY1_MORNING_TIME = 0x4000;
 // Evening of the same day in the game clock: CLOCK_TIME(18, 0).
 constexpr uint16_t NIGHT_TIME = 0xC000;
+// The day after the last one only means that the moon falls.
+constexpr uint8_t LAST_DAY = 3;
 
 const char* TimeVoteCancelType(MMOnline::TimeVoteKind kind) {
     switch (kind) {
@@ -109,6 +111,17 @@ uint64_t SteadyMs() {
     return (uint64_t)std::chrono::duration_cast<std::chrono::milliseconds>(
                std::chrono::steady_clock::now().time_since_epoch())
         .count();
+}
+
+void StartNewCycle(MMOnline::RoomClock& clock) {
+    clock.valid = true;
+    clock.time = DAY1_MORNING_TIME;
+    clock.day = 1;
+    clock.timeSpeedOffset = 0;
+    clock.paused = false;
+    clock.lastTickMs = SteadyMs();
+    clock.lastSendMs = 0;
+    clock.unitRemainder = 0;
 }
 
 void AppendLength(std::string& out, uint32_t length) {
@@ -482,6 +495,18 @@ void Server::HandlePacket(Client& client, nlohmann::json& payload) {
             return;
         }
 
+        // The moon has fallen and this client is in the new cycle. A client
+        // that still has to see the moon fall reports day 3 or later.
+        if (clock.day > LAST_DAY && loaded && (day == 1 || day == 2)) {
+            StartNewCycle(clock);
+            printf("MMOnlineServer: room '%s' new cycle after the moon crash, client %u\n", client.room.c_str(),
+                   client.id);
+            fflush(stdout);
+            BroadcastWorldTime(client.room);
+            SaveState();
+            return;
+        }
+
         // The server owns the day. A client that reports a different day is
         // desynced, so send it the server clock to fix it.
         if (day > 0 && day != (int)clock.day) {
@@ -676,6 +701,16 @@ void Server::TickClocks() {
         uint64_t elapsed = now - clock.lastTickMs;
         clock.lastTickMs = now;
 
+        // The third day is over. The clock waits until the first client is
+        // back from the moon crash cutscene.
+        if (clock.day > LAST_DAY) {
+            if (now - clock.lastSendMs >= 250) {
+                clock.lastSendMs = now;
+                BroadcastWorldTime(room);
+            }
+            continue;
+        }
+
         if (RoomAllPaused(room)) {
             if (!clock.paused) {
                 clock.paused = true;
@@ -702,7 +737,7 @@ void Server::TickClocks() {
         } else if (oldTime > clock.time && clock.time >= DAY1_MORNING_TIME) {
             crossedDawn = true;
         }
-        if (crossedDawn && clock.day < 9) {
+        if (crossedDawn && clock.day <= LAST_DAY) {
             clock.day++;
         }
 
@@ -791,6 +826,10 @@ void Server::LoadState() {
         clock.day = (uint8_t)entry["day"].get<int>();
         if (entry.contains("timeSpeedOffset") && entry["timeSpeedOffset"].is_number()) {
             clock.timeSpeedOffset = (int8_t)entry["timeSpeedOffset"].get<int>();
+        }
+        if (clock.day > LAST_DAY) {
+            // The server stopped during the moon crash.
+            StartNewCycle(clock);
         }
         clock.paused = true;
         clock.lastTickMs = now;
@@ -961,15 +1000,8 @@ void Server::CancelTimeVote(const std::string& room) {
 
 void Server::ResetRoomClockToDayOne(const std::string& room, uint32_t requesterId) {
     RoomClock& clock = m_roomClocks[room];
-    clock.valid = true;
-    clock.time = DAY1_MORNING_TIME;
-    clock.day = 1;
-    clock.timeSpeedOffset = 0;
+    StartNewCycle(clock);
     clock.sourceId = requesterId;
-    clock.paused = false;
-    clock.lastTickMs = SteadyMs();
-    clock.lastSendMs = 0;
-    clock.unitRemainder = 0;
 
     printf("MMOnlineServer: room '%s' clock reset to day 1 morning by client %u\n", room.c_str(), requesterId);
     fflush(stdout);
@@ -1002,7 +1034,7 @@ void Server::ApplySongOfDoubleTime(const std::string& room, uint32_t requesterId
     // day.
     bool night = (clock.time >= NIGHT_TIME) || (clock.time < DAY1_MORNING_TIME);
     if (night) {
-        if (clock.day < 9) {
+        if (clock.day <= LAST_DAY) {
             clock.day++;
         }
         clock.time = DAY1_MORNING_TIME;
