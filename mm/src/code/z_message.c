@@ -18,6 +18,8 @@
 #include <string.h>
 
 #include "2s2h_assets.h"
+#include "message_data_fmt_nes.h"
+#include "2s2h/Network/MMOnline/RemoteText.h"
 #include <libultraship/bridge/consolevariablebridge.h>
 
 // Multiplayer Song of Time vote. See mm/2s2h/Network/MMOnline.
@@ -31,7 +33,10 @@ void MMOnline_NotifyInvertedSongOfTimePlayed(void);
 int MMOnline_IsInvertedSongOfTimeRequest(void);
 void MMOnline_NotifyInvertedSongOfTimeChoice(int agree);
 int MMOnline_IsConnected(void);
-void MMOnline_NotifyNpcBusy(void);
+void MMOnline_NotifyTextbox(Actor* actor);
+void MMOnline_DrawRemoteText(PlayState* play, Gfx** gfxP);
+
+extern const char* gMessageBoxEndIcons[3];
 
 const char* gBombersNotebookPhotos[] = {
     gBombersNotebookPhotoAnjuTex,
@@ -3592,7 +3597,7 @@ void Message_PauseMenu_ShowDescription(PlayState* play, u16 textId, u8 textBoxPo
 void Message_StartTextbox(PlayState* play, u16 textId, Actor* actor) {
     MessageContext* msgCtx = &play->msgCtx;
 
-    MMOnline_NotifyNpcBusy(); // 2S2H [MMOnline]
+    MMOnline_NotifyTextbox(actor); // 2S2H [MMOnline]
 
     msgCtx->ocarinaAction = 0xFFFF;
     Message_OpenText(play, textId);
@@ -5430,6 +5435,297 @@ void Message_DrawMain(PlayState* play, Gfx** gfxP) {
     *gfxP = gfx;
 }
 
+// #region 2S2H [MMOnline] Show the conversation of another player
+s32 Message_CaptureText(PlayState* play, MMOnlineTextState* text) {
+    MessageContext* msgCtx = &play->msgCtx;
+    u8 mode = msgCtx->msgMode;
+    u8 type = msgCtx->textBoxType;
+    s32 i;
+
+    if ((msgCtx->msgLength == 0) || msgCtx->textIsCredits || play->pauseCtx.bombersNotebookOpen ||
+        (type >= TEXTBOX_TYPE_MAX) || (type == TEXTBOX_TYPE_OCARINA) || (type == TEXTBOX_TYPE_TITLE_CARD) ||
+        (type == TEXTBOX_TYPE_NOTEBOOK_NOTIFICATION) || (type == TEXTBOX_TYPE_OCARINA_FREE_PLAY)) {
+        return false;
+    }
+    if (!((mode >= MSGMODE_TEXT_BOX_GROWING) && (mode <= MSGMODE_9)) && (mode != MSGMODE_TEXT_AWAIT_NEXT) &&
+        (mode != MSGMODE_TEXT_DONE)) {
+        return false;
+    }
+
+    memset(text, 0, sizeof(*text));
+    text->hasText = mode >= MSGMODE_TEXT_DISPLAYING;
+    memcpy(text->text, msgCtx->decodedBuffer.schar, sizeof(text->text));
+    text->charScale = msgCtx->textCharScale;
+    text->drawPos = msgCtx->textDrawPos;
+    text->length = msgCtx->decodedTextLen;
+    text->itemId = msgCtx->itemId;
+    text->textX = msgCtx->textPosXTarget;
+    text->textY = msgCtx->textPosYTarget;
+    for (i = 0; i < 3; i++) {
+        text->lineIndent[i] = msgCtx->lineIndent[i];
+        text->choiceY[i] = msgCtx->choicePosY[i];
+    }
+    text->lineHeight = msgCtx->lineHeight;
+    text->lineCount = msgCtx->lineCount;
+    text->boxX = msgCtx->textboxXTarget;
+    text->boxY = msgCtx->textboxYTarget;
+    text->wideBoxWidth = msgCtx->unk12008;
+    text->wideBoxScale = msgCtx->unk1200C;
+    text->iconX = msgCtx->unk12010;
+    text->iconY = msgCtx->unk12012;
+    text->iconSize = msgCtx->unk12014;
+    text->color[0] = msgCtx->unk120C8;
+    text->color[1] = msgCtx->unk120CA;
+    text->color[2] = msgCtx->unk120CC;
+    text->alpha = msgCtx->textColorAlpha;
+    text->codeBufOffset = msgCtx->codeBufOffset;
+    text->boxType = type;
+    text->endType = msgCtx->textboxEndType;
+    text->choiceIndex = msgCtx->choiceIndex;
+    text->choiceNum = msgCtx->choiceNum;
+    for (i = 0; i < ARRAY_COUNT(gMessageBoxEndIcons); i++) {
+        if (strcmp((const char*)msgCtx->font.iconBuf, gMessageBoxEndIcons[i]) == 0) {
+            text->endIcon = i;
+        }
+    }
+
+    // The same end types that Message_DrawMain gives an icon.
+    if ((mode == MSGMODE_TEXT_AWAIT_INPUT) || (mode == MSGMODE_TEXT_AWAIT_NEXT)) {
+        text->showIcon = true;
+    } else if (mode == MSGMODE_TEXT_DONE) {
+        switch (msgCtx->textboxEndType) {
+            case TEXTBOX_ENDTYPE_12:
+            case TEXTBOX_ENDTYPE_PERSISTENT:
+            case TEXTBOX_ENDTYPE_PAUSE_MENU:
+            case TEXTBOX_ENDTYPE_FADE_NORMAL:
+            case TEXTBOX_ENDTYPE_FADE_SKIPPABLE:
+            case TEXTBOX_ENDTYPE_FADE_STAGES_1:
+            case TEXTBOX_ENDTYPE_FADE_STAGES_2:
+            case TEXTBOX_ENDTYPE_FADE_STAGES_3:
+            case TEXTBOX_ENDTYPE_INPUT_BOMBER_CODE:
+                break;
+
+            default:
+                text->showIcon = true;
+                break;
+        }
+    }
+    return true;
+}
+
+// True when Message_LoadItemIcon knows the item. The number comes from another
+// machine.
+static s32 Message_IsIconItem(u16 itemId) {
+    if (itemId >= ITEM_B8) {
+        return (itemId == ITEM_CC) || ((itemId - ITEM_B8) < ARRAY_COUNT(gBombersNotebookPhotos));
+    }
+    if (itemId >= ITEM_SKULL_TOKEN) {
+        return (itemId == ITEM_RECOVERY_HEART) || (itemId == ITEM_STRAY_FAIRIES) ||
+               ((itemId >= ITEM_RUPEE_GREEN) && (itemId <= ITEM_RUPEE_HUGE)) ||
+               ((itemId - ITEM_SKULL_TOKEN) < ARRAY_COUNT(gQuestIcons));
+    }
+    return true;
+}
+
+// Loads the letters that Message_DrawTextNES draws, in its order. Returns how much
+// of the text has letters.
+static u16 Message_LoadCapturedChars(PlayState* play, const MMOnlineTextState* text) {
+    Font* font = &play->msgCtx.font;
+    u16 length = MIN(text->length, MMONLINE_TEXT_SIZE);
+    s32 offset = 0;
+    u16 i;
+
+    for (i = 0; i < length; i++) {
+        u8 character = text->text[i];
+
+        switch (character) {
+            case MESSAGE_COLOR_DEFAULT:
+            case MESSAGE_COLOR_RED:
+            case MESSAGE_COLOR_GREEN:
+            case MESSAGE_COLOR_BLUE:
+            case MESSAGE_COLOR_YELLOW:
+            case MESSAGE_COLOR_LIGHTBLUE:
+            case MESSAGE_COLOR_PINK:
+            case MESSAGE_COLOR_SILVER:
+            case MESSAGE_COLOR_ORANGE:
+            case ' ':
+            case MESSAGE_NEWLINE:
+            case MESSAGE_CARRIAGE_RETURN:
+            case MESSAGE_QUICKTEXT_ENABLE:
+            case MESSAGE_QUICKTEXT_DISABLE:
+            case MESSAGE_BACKGROUND:
+            case MESSAGE_TWO_CHOICE:
+            case MESSAGE_THREE_CHOICE:
+            case MESSAGE_INPUT_BANK:
+            case MESSAGE_INPUT_DOGGY_RACETRACK_BET:
+            case MESSAGE_INPUT_BOMBER_CODE:
+            case MESSAGE_INPUT_LOTTERY_CODE:
+            case MESSAGE_PAUSE_MENU:
+                break;
+
+            case MESSAGE_SFX:
+            case MESSAGE_DELAY:
+                i += 2;
+                break;
+
+            case MESSAGE_TEXT_SPEED:
+                i++;
+                break;
+
+            // The drawing stops here.
+            case MESSAGE_BOX_BREAK:
+            case MESSAGE_BOX_BREAK2:
+            case MESSAGE_BOX_BREAK_DELAYED:
+            case MESSAGE_FADE:
+            case MESSAGE_FADE_SKIPPABLE:
+            case MESSAGE_CONTINUE:
+            case MESSAGE_END:
+            case MESSAGE_PERSISTENT:
+            case MESSAGE_EVENT:
+            case MESSAGE_EVENT2:
+                return length;
+
+            default:
+                if (offset >= (s32)sizeof(font->charBuf[0])) {
+                    return i;
+                }
+                Font_LoadCharNES(play, character, offset);
+                offset += FONT_CHAR_TEX_SIZE;
+                break;
+        }
+    }
+    return length;
+}
+
+void Message_DrawCapturedText(PlayState* play, Gfx** gfxP, const MMOnlineTextState* text, s32 frame) {
+    // Everything but the font, which nothing uses while no textbox is open. The
+    // display list reads the font after this function, so it has to stay.
+    static u8 sSavedMsgCtx[sizeof(MessageContext) - sizeof(Font)];
+    MessageContext* msgCtx = &play->msgCtx;
+    const size_t fontStart = offsetof(MessageContext, font);
+    const size_t fontEnd = fontStart + sizeof(Font);
+    char* savedSegment[TEXTBOX_SEG_MAX];
+    s16 savedWidth = sTextboxWidth;
+    s16 savedHeight = sTextboxHeight;
+    s16 savedTexWidth = sTextboxTexWidth;
+    s16 savedTexHeight = sTextboxTexHeight;
+    s32 savedCharTexSize = sCharTexSize;
+    s32 savedCharTexScale = sCharTexScale;
+    s32 savedIconTexScale = sItemIconTexScale;
+    Gfx* gfx = *gfxP;
+    s32 growing = frame < (s32)ARRAY_COUNT(sTextboxGrowingWidthScale) - 1;
+    s32 i;
+
+    if ((text->boxType >= TEXTBOX_TYPE_MAX) || !((text->charScale >= 0.5f) && (text->charScale <= 1.5f))) {
+        return;
+    }
+
+    memcpy(sSavedMsgCtx, msgCtx, fontStart);
+    memcpy(sSavedMsgCtx + fontStart, (u8*)msgCtx + fontEnd, sizeof(MessageContext) - fontEnd);
+    for (i = 0; i < TEXTBOX_SEG_MAX; i++) {
+        savedSegment[i] = msgCtx->textboxSegment[i];
+    }
+
+    msgCtx->textBoxType = text->boxType;
+    Message_SetTextboxColor(play);
+    msgCtx->textboxSegment[TEXTBOX_SEG_BG_1] = gMessageXLeftTex;
+    msgCtx->textboxSegment[TEXTBOX_SEG_BG_2] = gMessageXRightTex;
+    msgCtx->itemId = 0xFE;
+    if ((text->itemId != 0xFE) && Message_IsIconItem(text->itemId)) {
+        Message_LoadItemIcon(play, text->itemId, 0);
+        msgCtx->itemId = text->itemId;
+    }
+
+    // The text is done in this mode, so drawing it changes nothing.
+    msgCtx->msgMode = MSGMODE_TEXT_DONE;
+    msgCtx->textIsCredits = false;
+    msgCtx->textDelayTimer = 1;
+    msgCtx->textCharScale = text->charScale;
+    sCharTexSize = msgCtx->textCharScale * 16.0f;
+    sCharTexScale = 1024.0f / msgCtx->textCharScale;
+    sItemIconTexScale = 1024;
+    memcpy(msgCtx->decodedBuffer.schar, text->text, sizeof(text->text));
+    msgCtx->textPosXTarget = text->textX;
+    msgCtx->textPosYTarget = text->textY;
+    for (i = 0; i < 3; i++) {
+        msgCtx->lineIndent[i] = text->lineIndent[i];
+        msgCtx->choicePosY[i] = text->choiceY[i];
+    }
+    msgCtx->lineHeight = text->lineHeight;
+    msgCtx->lineCount = text->lineCount;
+    msgCtx->textboxXTarget = text->boxX;
+    msgCtx->textboxYTarget = text->boxY;
+    msgCtx->unk12008 = text->wideBoxWidth;
+    msgCtx->unk1200C = text->wideBoxScale;
+    msgCtx->unk12010 = text->iconX;
+    msgCtx->unk12012 = text->iconY;
+    msgCtx->unk12014 = text->iconSize;
+    msgCtx->unk120C8 = text->color[0];
+    msgCtx->unk120CA = text->color[1];
+    msgCtx->unk120CC = text->color[2];
+    msgCtx->textColorAlpha = text->alpha;
+    msgCtx->codeBufOffset = text->codeBufOffset;
+    msgCtx->textboxEndType = text->endType;
+    msgCtx->choiceIndex = MIN(text->choiceIndex, 2);
+    msgCtx->choiceNum = text->choiceNum;
+    msgCtx->decodedTextLen = Message_LoadCapturedChars(play, text);
+    msgCtx->textDrawPos = MIN(text->drawPos, msgCtx->decodedTextLen);
+    Font_LoadMessageBoxEndIcon(&msgCtx->font, MIN(text->endIcon, ARRAY_COUNT(gMessageBoxEndIcons) - 1));
+
+    // The same steps as Message_GrowTextbox.
+    i = growing ? frame : (s32)ARRAY_COUNT(sTextboxGrowingWidthScale) - 1;
+    sTextboxWidth = sTextboxGrowingWidthScale[i] * 256.0f;
+    sTextboxTexWidth = 1024.0f / sTextboxGrowingWidthScale[i];
+    sTextboxHeight = sTextboxGrowingHeightScale[i] * 64.0f;
+    sTextboxTexHeight = 1024.0f / sTextboxGrowingHeightScale[i];
+    msgCtx->textboxX = msgCtx->textboxXTarget + ((256 - sTextboxWidth) / 2);
+    msgCtx->textboxY = msgCtx->textboxYTarget + ((64 - sTextboxHeight) / 2);
+    msgCtx->textboxColorAlphaCurrent =
+        growing ? (msgCtx->textboxColorAlphaTarget * (frame + 1)) / 8 : msgCtx->textboxColorAlphaTarget;
+
+    gSPSegment(gfx++, 0x02, play->interfaceCtx.parameterSegment);
+    gSPSegment(gfx++, 0x07, msgCtx->textboxSegment[TEXTBOX_SEG_TYPE]);
+    Message_SetView(&msgCtx->view);
+    Gfx_SetupDL39_Ptr(&gfx);
+    if (gTextBoxBackgroundTypes[msgCtx->textBoxType] != TEXTBOX_BG_NONE) {
+        Message_DrawTextBox(play, &gfx);
+    }
+    Gfx_SetupDL39_Ptr(&gfx);
+    gDPSetAlphaCompare(gfx++, G_AC_NONE);
+    gDPSetCombineLERP(gfx++, 0, 0, 0, PRIMITIVE, TEXEL0, 0, PRIMITIVE, 0, 0, 0, 0, PRIMITIVE, TEXEL0, 0, PRIMITIVE, 0);
+    gDPSetEnvColor(gfx++, 0, 0, 0, 255);
+
+    if (text->hasText && !growing) {
+        Message_DrawTextNES(play, &gfx, 0);
+        if (text->showIcon) {
+            if (text->endType == TEXTBOX_ENDTYPE_TWO_CHOICE) {
+                Message_DrawChoiceIcon(play, &gfx, 1);
+            } else if (text->endType == TEXTBOX_ENDTYPE_THREE_CHOICE) {
+                Message_DrawChoiceIcon(play, &gfx, 2);
+            } else {
+                Message_DrawTextboxIcon(
+                    play, &gfx, 158, (s16)(gTextBoxNextIconYOffsets[msgCtx->textBoxType] + msgCtx->textboxYTarget));
+            }
+        }
+    }
+
+    for (i = 0; i < TEXTBOX_SEG_MAX; i++) {
+        msgCtx->textboxSegment[i] = savedSegment[i];
+    }
+    memcpy(msgCtx, sSavedMsgCtx, fontStart);
+    memcpy((u8*)msgCtx + fontEnd, sSavedMsgCtx + fontStart, sizeof(MessageContext) - fontEnd);
+    sTextboxWidth = savedWidth;
+    sTextboxHeight = savedHeight;
+    sTextboxTexWidth = savedTexWidth;
+    sTextboxTexHeight = savedTexHeight;
+    sCharTexSize = savedCharTexSize;
+    sCharTexScale = savedCharTexScale;
+    sItemIconTexScale = savedIconTexScale;
+
+    *gfxP = gfx;
+}
+// #endregion
+
 void Message_Draw(PlayState* play) {
     Gfx* nextDisplayList;
     Gfx* polyOpa;
@@ -5444,6 +5740,7 @@ void Message_Draw(PlayState* play) {
     if ((play->msgCtx.currentTextId != 0x5E6) || !Play_InCsMode(play)) {
         Message_DrawMain(play, &nextDisplayList);
     }
+    MMOnline_DrawRemoteText(play, &nextDisplayList); // 2S2H [MMOnline]
 
     gSPEndDisplayList(nextDisplayList++);
     Graph_BranchDlist(polyOpa, nextDisplayList);

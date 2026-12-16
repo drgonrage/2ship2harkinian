@@ -189,8 +189,7 @@ size_t DataSize(const EnemyStateLayout* layout) {
 // MARK: - NPC state
 
 const NpcStateLayout* NpcLayoutOf(Actor* actor) {
-    const NpcStateLayout* layout = NpcStateTable_Find(actor->id);
-    return (layout != nullptr && layout->instanceSize == InstanceSize(actor)) ? layout : nullptr;
+    return NpcStateTable_Find(actor->id, InstanceSize(actor));
 }
 
 constexpr s32 MAX_PATHS = 128;
@@ -384,6 +383,19 @@ extern "C" void MMOnline_RegisterSkelAnime(SkelAnime* skelAnime) {
 }
 
 namespace ActorSync {
+
+std::string EncodeBytes(const void* data, size_t size) {
+    return Encode(data, size);
+}
+
+bool DecodeBytes(const nlohmann::json& value, void* data, size_t size) {
+    std::vector<u8> bytes = Decode(value);
+    if (bytes.size() != size) {
+        return false;
+    }
+    memcpy(data, bytes.data(), size);
+    return true;
+}
 
 uint32_t BuildId() {
     static const uint32_t sBuildId = []() {

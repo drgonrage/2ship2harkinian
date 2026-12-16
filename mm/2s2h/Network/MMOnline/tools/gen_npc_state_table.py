@@ -16,14 +16,14 @@ EXCLUDED = {"ACTOR_EN_TEST3"}
 
 DATA_TYPES = {
     "s8", "u8", "s16", "u16", "s32", "u32", "f32", "char", "Vec3f", "Vec3s", "Vec2s", "Color_RGB8", "Color_RGBAu32",
-    "NpcInteractInfo", "StickDirectionPrompt", "EnNbAnimation", "TextState", "ObjUmAnimation",
+    "NpcInteractInfo", "EnNbAnimation", "TextState", "ObjUmAnimation",
 }
 CODE_TYPE = re.compile(r"\w*(Func\d*|MsgScriptCallback)$")
 # Constant tables of the game, so the address is the same in every process.
 CODE_POINTERS = {"MsgScript", "EnTotoText", "EnTest3SpeakData"}
-# Handles that only mean something on one machine, and the pose, which is synced
-# on its own.
-LOCAL_NAME = re.compile(r"slot|obj\w*ind|bankid|camid|cameraid|effect\w*ind|light|joint|morph|sfxid", re.I)
+# Handles that only mean something on one machine, the pose, which is synced on its
+# own, and the shop cursor, which only the customer sees.
+LOCAL_NAME = re.compile(r"slot|obj\w*ind|bankid|camid|cameraid|effect\w*ind|light|joint|morph|sfxid|drawcursor", re.I)
 LOCAL_CALL = re.compile(
     r"(?:GetSlot|GetObjectSlot|Object_Spawn\w*|Object_LoadPersistent|GetCurrentSubCamId|CreateSubCamera|"
     r"LightContext_InsertLight|Effect_Add)\b")
@@ -140,9 +140,9 @@ static const NpcStateLayout sLayouts[] = {
 %s
 };
 
-const NpcStateLayout* NpcStateTable_Find(s16 actorId) {
+const NpcStateLayout* NpcStateTable_Find(s16 actorId, u32 instanceSize) {
     for (u32 i = 0; i < ARRAY_COUNT(sLayouts); i++) {
-        if (sLayouts[i].actorId == actorId) {
+        if ((sLayouts[i].actorId == actorId) && (sLayouts[i].instanceSize == instanceSize)) {
             return &sLayouts[i];
         }
     }

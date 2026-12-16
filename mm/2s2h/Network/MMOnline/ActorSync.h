@@ -16,6 +16,10 @@ extern "C" {
 // enemies and the NPCs of the authority client.
 namespace ActorSync {
 
+// Plain data as text for a packet. DecodeBytes fails when the size is different.
+std::string EncodeBytes(const void* data, size_t size);
+bool DecodeBytes(const nlohmann::json& value, void* data, size_t size);
+
 // The animation of one SkelAnime of an actor.
 struct Skeleton {
     s16 limbCount = 0;

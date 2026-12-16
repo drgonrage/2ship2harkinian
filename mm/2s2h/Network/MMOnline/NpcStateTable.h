@@ -36,8 +36,10 @@ typedef struct {
     const NpcStateField* fields;
 } NpcStateLayout;
 
-// Returns NULL for an NPC whose AI state is not synced.
-const NpcStateLayout* NpcStateTable_Find(s16 actorId);
+// Some actors use the id of another one: the bomb shop and Goron shopkeepers have the
+// id of the trading post shopkeeper. The size tells them apart. Returns NULL for an
+// NPC whose AI state is not synced.
+const NpcStateLayout* NpcStateTable_Find(s16 actorId, u32 instanceSize);
 
 #ifdef __cplusplus
 }

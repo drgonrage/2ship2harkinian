@@ -36,8 +36,8 @@ Each JSON object has a `type` field:
 | `HANDSHAKE` | client → server | First packet. Carries `room`, `clientId` (0 for a new one) and the full client state. The server answers with `ALL_CLIENT_STATE` and fixes the client id. |
 | `ALL_CLIENT_STATE` | server → client | Full list of clients in the room. Each entry has `self` set for the receiving client. Sent on join, leave and disconnect. |
 | `UPDATE_CLIENT_STATE` | both | One client's slow state changed (scene, room, entrance, form, name). The server stores it and relays it to the room. |
-| `PLAYER_UPDATE` | both | Realtime player position, rotation, pose, form and the tip of the hookshot while it is out. Sent per frame, only when another client is in the same scene. The server forwards it to `targetClientId` only. |
-| `NPC_UPDATE` | both | NPC positions, angles and poses, twenty times a second. The server forwards it to the rest of the room. |
+| `PLAYER_UPDATE` | both | Realtime player position, rotation, pose, form, the tip of the hookshot while it is out and the textbox of the NPC that the player talks to. Sent per frame, only when another client is in the same scene. The server forwards it to `targetClientId` only. |
+| `NPC_UPDATE` | both | NPC positions, angles, poses and AI state, twenty times a second. The server forwards it to the rest of the room. |
 | `ENEMY_UPDATE` | both | Enemy positions, angles, velocity, health and the colour filter of the last hit, ten times a second. Each enemy also carries the spawn point that names it. The server forwards it to the rest of the room. |
 | `ENEMY_DEATH` | both | One enemy died: id, params and the spawn point that names it. Any client sends it for an enemy that it killed, and the other clients kill their copy. The server relays it to the rest of the room. |
 | `ENEMY_SPAWN` | both | One client made an enemy that the other clients may not have: id, params, home position, world position, rotation and health. The server sends it only to the clients that are in the same scene and within 4000 units of the spawn point. |
@@ -176,8 +176,17 @@ so the reaction is not cancelled by a packet that does not know about the hit.
 
 NPCs use the same packet format through `NPC_UPDATE` and are named by their
 spawn point too. The lowest client id in the scene that is not frozen drives
-them. They sync position, angles, speed and pose. Their AI state, scale and
-flags stay local, because they can depend on the quests of each player.
+them. They sync position, angles, speed, pose and AI state. The AI state comes
+from `NpcStateTable.c`, which `tools/gen_npc_state_table.py` makes from the actor
+headers. While an NPC talks to a player, plays a cutscene or hands over an item,
+the other clients only show it, so its text, cutscene and item stay with that
+player.
+
+A conversation is visible to players nearby. While a player talks to an NPC, its
+`PLAYER_UPDATE` has a `text` field with the state of the textbox. A client in the
+same scene draws that textbox when its player is within 500 units of both the NPC
+and the player who talks, and has no text, menu or cutscene of its own. It is only
+a picture: it takes no input and starts no event. Both clients need the same build.
 
 A client can control a single actor in place of the authority. It then sends the
 actor in an `ENEMY_UPDATE` with `carried` set, and everybody follows that, the

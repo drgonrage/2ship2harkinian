@@ -15,6 +15,7 @@
 
 #include "2s2h/Network/Network.h"
 #include "ActorSync.h"
+#include "RemoteText.h"
 
 extern "C" {
 #include "z64.h"
@@ -105,6 +106,12 @@ struct MMOnlineClientState {
 
     // Which actors stand still on that machine (MMOnlineFrozenActors).
     u8 frozenActors = 0;
+
+    // The textbox of the NPC that the player talks to, and where that NPC stands.
+    MMOnlineTextState text{};
+    Vec3f textNpcPos{};
+    bool textActive = false;
+    int64_t textTimeMs = 0;
 
     // Tip of the remote hookshot while it is out. Not used when inactive.
     Vec3f hookTip{};
@@ -270,6 +277,9 @@ class MMOnline : public Network {
     u8 capturedTrail = 0;
     Vec3f capturedSpinPos{};
     void CaptureLocalDrawState(Player* player);
+
+    // Draws the conversation of a player nearby, when this player has none.
+    void DrawRemoteText(PlayState* play, Gfx** gfxP);
 
     // Puppet handling lives in RemotePlayer.cpp.
     void RefreshPuppets();

@@ -268,6 +268,32 @@ constexpr int64_t NPC_BUSY_MS = 500;
 // The NPC whose update runs now, or null.
 Actor* sUpdatingNpc = nullptr;
 
+// The NPC that the open textbox belongs to, or null.
+Actor* sTextNpc = nullptr;
+// The player whose textbox this machine showed last, in which frame, and for how
+// many frames already.
+struct ShownText {
+    uint32_t clientId = 0;
+    u32 lastFrame = 0;
+    s32 frames = 0;
+};
+ShownText sShownText;
+
+// The NPC that talks to this player now. A textbox without an NPC, for example for
+// a found item, is private.
+Actor* TalkingNpc() {
+    if (sTextNpc == nullptr || gPlayState->msgCtx.msgMode == MSGMODE_NONE) {
+        return nullptr;
+    }
+    // The NPC can be gone before its text is.
+    for (Actor* actor = gPlayState->actorCtx.actorLists[ACTORCAT_NPC].first; actor != nullptr; actor = actor->next) {
+        if (actor == sTextNpc) {
+            return actor->update != nullptr ? actor : nullptr;
+        }
+    }
+    return nullptr;
+}
+
 // True while the game shows something to this player that an NPC can wait for.
 bool IsLocalPlayerOccupied() {
     Player* player = GET_PLAYER(gPlayState);
@@ -907,6 +933,16 @@ void MMOnline::SendPacket_PlayerUpdate() {
     // The hookshot tip draws the chain on the puppets of the other clients.
     if (player->heldActor != nullptr && player->heldActor->id == ACTOR_ARMS_HOOK) {
         payload["hook"] = Vec3fToJson(player->heldActor->world.pos);
+    }
+
+    MMOnlineTextState text;
+    Actor* talkingNpc = TalkingNpc();
+    if (talkingNpc != nullptr && Message_CaptureText(gPlayState, &text)) {
+        payload["text"] = nlohmann::json{
+            { "build", ActorSync::BuildId() },
+            { "npc", Vec3fToJson(talkingNpc->world.pos) },
+            { "state", ActorSync::EncodeBytes(&text, sizeof(text)) },
+        };
     }
 
     nlohmann::json joints = nlohmann::json::array();
@@ -1652,6 +1688,17 @@ void MMOnline::HandlePacket_PlayerUpdate(nlohmann::json& payload) {
         client.pose.charge = (s16)pose.value("charge", 0);
     }
 
+    client.textActive = false;
+    if (payload.contains("text") && payload["text"].is_object()) {
+        const auto& text = payload["text"];
+        if (text.value("build", 0u) == ActorSync::BuildId() && text.contains("npc") && text.contains("state") &&
+            ActorSync::DecodeBytes(text["state"], &client.text, sizeof(client.text))) {
+            client.textNpcPos = JsonToVec3f(text["npc"], client.posRot.pos);
+            client.textTimeMs = NowMs();
+            client.textActive = true;
+        }
+    }
+
     if (payload.contains("joints") && payload["joints"].is_array()) {
         const auto& joints = payload["joints"];
         int count = std::min((int)joints.size() / 3, (int)PLAYER_LIMB_MAX);
@@ -2348,6 +2395,59 @@ extern "C" void MMOnline_NotifyNpcBusy(void) {
     if (sUpdatingNpc != nullptr) {
         sBusyNpcs[sUpdatingNpc] = NowMs() + NPC_BUSY_MS;
     }
+}
+
+// A textbox opens. It belongs to the actor that talks, or to the NPC that opened
+// it in its own update.
+extern "C" void MMOnline_NotifyTextbox(Actor* actor) {
+    MMOnline_NotifyNpcBusy();
+    sTextNpc = (actor != nullptr && actor->category == ACTORCAT_NPC) ? actor : sUpdatingNpc;
+}
+
+extern "C" void MMOnline_DrawRemoteText(PlayState* play, Gfx** gfxP) {
+    if (MMOnline::Instance != nullptr) {
+        MMOnline::Instance->DrawRemoteText(play, gfxP);
+    }
+}
+
+void MMOnline::DrawRemoteText(PlayState* play, Gfx** gfxP) {
+    // This player must be this close to the NPC and to the player who talks to it.
+    constexpr f32 TEXT_DIST_SQ = 500.0f * 500.0f;
+
+    if (!isConnected || play != gPlayState || !IsSaveLoaded() || play->msgCtx.msgMode != MSGMODE_NONE ||
+        play->pauseCtx.state != PAUSE_STATE_OFF || play->pauseCtx.bombersNotebookOpen ||
+        play->csCtx.state != CS_STATE_IDLE) {
+        return;
+    }
+
+    auto distSq = [](const Vec3f& a, const Vec3f& b) { return SQ(a.x - b.x) + SQ(a.y - b.y) + SQ(a.z - b.z); };
+    const Vec3f& own = GET_PLAYER(play)->actor.world.pos;
+    const MMOnlineClientState* nearest = nullptr;
+    f32 nearestSq = TEXT_DIST_SQ;
+    for (const auto& [clientId, client] : clients) {
+        if (client.self || clientId == ownClientId || !client.online || !client.isSaveLoaded || !client.textActive ||
+            client.sceneNum != play->sceneId || (NowMs() - client.textTimeMs) > NPC_DATA_MAX_AGE_MS ||
+            !(distSq(own, client.posRot.pos) <= TEXT_DIST_SQ)) {
+            continue;
+        }
+        f32 npcSq = distSq(own, client.textNpcPos);
+        if (npcSq <= nearestSq) {
+            nearest = &client;
+            nearestSq = npcSq;
+        }
+    }
+    if (nearest == nullptr) {
+        return;
+    }
+
+    u32 frame = play->state.frames;
+    if (sShownText.clientId != nearest->clientId || frame - sShownText.lastFrame > 1) {
+        sShownText.clientId = nearest->clientId;
+        sShownText.frames = 0;
+        MMO_DEBUG_LOG("[MMOnline] Showing the conversation of client {}", nearest->clientId);
+    }
+    sShownText.lastFrame = frame;
+    Message_DrawCapturedText(play, gfxP, &nearest->text, sShownText.frames++);
 }
 
 bool MMOnline::BeforeActorUpdate(Actor* actor) {

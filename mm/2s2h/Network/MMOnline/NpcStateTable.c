@@ -1210,9 +1210,6 @@ static const NpcStateField sEnFsnFields[] = {
     DATA(EnFsn, cursorColor),
     DATA(EnFsn, cursorAnimTween),
     DATA(EnFsn, cursorAnimState),
-    DATA(EnFsn, drawCursor),
-    DATA(EnFsn, stickLeftPrompt),
-    DATA(EnFsn, stickRightPrompt),
     DATA(EnFsn, arrowAnimTween),
     DATA(EnFsn, stickAnimTween),
     DATA(EnFsn, arrowAnimState),
@@ -2133,10 +2130,7 @@ static const NpcStateField sEnOssanFields[] = {
     DATA(EnOssan, cursorColor),
     DATA(EnOssan, cursorAnimTween),
     DATA(EnOssan, cursorAnimState),
-    DATA(EnOssan, drawCursor),
     DATA(EnOssan, cursorIndex),
-    DATA(EnOssan, stickLeftPrompt),
-    DATA(EnOssan, stickRightPrompt),
     DATA(EnOssan, arrowAnimTween),
     DATA(EnOssan, stickAnimTween),
     DATA(EnOssan, arrowAnimState),
@@ -2539,10 +2533,7 @@ static const NpcStateField sEnSob1Fields[] = {
     DATA(EnSob1, cursorColor),
     DATA(EnSob1, cursorAnimTween),
     DATA(EnSob1, cursorAnimState),
-    DATA(EnSob1, drawCursor),
     DATA(EnSob1, cursorIndex),
-    DATA(EnSob1, stickLeftPrompt),
-    DATA(EnSob1, stickRightPrompt),
     DATA(EnSob1, arrowAnimTween),
     DATA(EnSob1, stickAnimTween),
     DATA(EnSob1, arrowAnimState),
@@ -2854,8 +2845,6 @@ static const NpcStateField sEnTrtFields[] = {
     DATA(EnTrt, stickAccumY),
     POINTER(EnTrt, items),
     DATA(EnTrt, cursorIndex),
-    DATA(EnTrt, stickLeftPrompt),
-    DATA(EnTrt, stickRightPrompt),
     DATA(EnTrt, shopItemSelectedTween),
     DATA(EnTrt, cursorAnimTween),
     DATA(EnTrt, cursorAnimState),
@@ -2870,7 +2859,6 @@ static const NpcStateField sEnTrtFields[] = {
     DATA(EnTrt, tmpGetMushroomCsId),
     DATA(EnTrt, cursorPos),
     DATA(EnTrt, cursorColor),
-    DATA(EnTrt, drawCursor),
     DATA(EnTrt, timer),
     DATA(EnTrt, animIndex),
     DATA(EnTrt, textId),
@@ -3347,9 +3335,9 @@ static const NpcStateLayout sLayouts[] = {
     { ACTOR_OBJ_UM, sizeof(ObjUm), ARRAY_COUNT(sObjUmFields), sObjUmFields },
 };
 
-const NpcStateLayout* NpcStateTable_Find(s16 actorId) {
+const NpcStateLayout* NpcStateTable_Find(s16 actorId, u32 instanceSize) {
     for (u32 i = 0; i < ARRAY_COUNT(sLayouts); i++) {
-        if (sLayouts[i].actorId == actorId) {
+        if ((sLayouts[i].actorId == actorId) && (sLayouts[i].instanceSize == instanceSize)) {
             return &sLayouts[i];
         }
     }
