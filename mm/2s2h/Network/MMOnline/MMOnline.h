@@ -308,6 +308,15 @@ class MMOnline : public Network {
     // until the new cycle starts.
     enum class MoonCrash { None, Pending, Falling };
     MoonCrash moonCrash = MoonCrash::None;
+    // A time song that everybody agreed to. The server changes its clock at
+    // once, but here the cutscene of the song comes first and the dawn or the
+    // night follows. Until then the local game keeps its own clock.
+    //  Reset:      Song of Time, until day 1 starts.
+    //  DoubleTime: the cutscene of the song has not started yet.
+    //  Settling:   the clock stands at dawn or at nightfall. EnTest4 moves it
+    //              on when its transition is done.
+    enum class TimeSong { None, Reset, DoubleTime, Settling };
+    TimeSong timeSong = TimeSong::None;
     // Latest enemy list per client.
     std::map<uint32_t, std::vector<MMOnlineEnemyState>> remoteEnemies;
     // The actors that other clients control (MMOnlineCarryState).
@@ -386,6 +395,13 @@ class MMOnline : public Network {
     // starts here on every client.
     void StartSongOfTimeEffect(u8 ocarinaMode);
     void ResetSongVoteStates();
+    void StartTimeSong(TimeSong song);
+    void UpdateTimeSong();
+    int64_t m_timeSongStartMs = 0;
+    bool m_sawNewCycle = false;
+    // Where the Song of Double Time goes: 6:00 or 18:00. -1 when the server did
+    // not say.
+    int m_timeSongTarget = -1;
     MMOnlineTimeVoteState sotVote;
     MMOnlineTimeVoteState sdtVote;
     MMOnlineTimeVoteState istVote;

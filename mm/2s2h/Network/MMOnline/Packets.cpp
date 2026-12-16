@@ -1231,6 +1231,10 @@ void MMOnline::HandleSongVoteCancel(MMOnlineTimeVoteState& state, u8 promptMode,
 
 void MMOnline::HandleSongVoteApply(MMOnlineTimeVoteState& state, u8 promptMode, u8 remotePromptMode) {
     state.Reset();
+    if (gSaveContext.gameMode != GAMEMODE_NORMAL) {
+        // No game runs here. The next save that loads must not get the song.
+        return;
+    }
     state.applyPending = true;
     CloseSongVoteTextbox(promptMode, remotePromptMode);
 }
@@ -1239,6 +1243,46 @@ void MMOnline::ResetSongVoteStates() {
     sotVote.Reset();
     sdtVote.Reset();
     istVote.Reset();
+    timeSong = TimeSong::None;
+}
+
+void MMOnline::StartTimeSong(TimeSong song) {
+    if (gSaveContext.gameMode != GAMEMODE_NORMAL) {
+        return;
+    }
+    timeSong = song;
+    m_timeSongStartMs = NowMs();
+    m_sawNewCycle = false;
+}
+
+void MMOnline::UpdateTimeSong() {
+    // Longer than any cutscene. Only a lost transition takes this long.
+    constexpr int64_t MAX_MS = 5 * 60 * 1000;
+
+    if (timeSong == TimeSong::None) {
+        return;
+    }
+    if (gSaveContext.gameMode != GAMEMODE_NORMAL || (NowMs() - m_timeSongStartMs) > MAX_MS) {
+        timeSong = TimeSong::None;
+        return;
+    }
+
+    s32 day = gSaveContext.save.day;
+    if (timeSong == TimeSong::Reset) {
+        // The cutscene sets day 0, and "Dawn of the First Day" makes it day 1.
+        m_sawNewCycle = m_sawNewCycle || day == 0;
+        if (m_sawNewCycle && day >= 1 && day <= 3 && IsSaveLoaded()) {
+            timeSong = TimeSong::None;
+        }
+    } else if (timeSong == TimeSong::Settling && IsSaveLoaded() && !Play_InCsMode(gPlayState)) {
+        if ((u16)(gSaveContext.save.time - m_timeSongTarget) >= CLOCK_TIME_MINUTE) {
+            timeSong = TimeSong::None;
+        }
+    }
+
+    if (timeSong == TimeSong::None) {
+        MMO_DEBUG_LOG("[MMOnline] Time song done at 0x{:04X} day {}", gSaveContext.save.time, day);
+    }
 }
 
 void MMOnline::ApplySongOfTimeState() {
@@ -1302,6 +1346,15 @@ void MMOnline::ApplySongOfDoubleTimeState() {
     if (sdtVote.applyPending && msgCtx->msgMode == MSGMODE_NONE &&
         gPlayState->transitionTrigger == TRANS_TRIGGER_OFF) {
         sdtVote.applyPending = false;
+        // As the base game does it: the clock stands at the new time during the
+        // cutscene, and after it EnTest4 sees the dawn or the night.
+        if (m_timeSongTarget != CLOCK_TIME(6, 0) && m_timeSongTarget != CLOCK_TIME(18, 0)) {
+            u16 time = gSaveContext.save.time;
+            bool isNight = time >= CLOCK_TIME(18, 0) || time < CLOCK_TIME(6, 0);
+            m_timeSongTarget = isNight ? CLOCK_TIME(6, 0) : CLOCK_TIME(18, 0);
+        }
+        gSaveContext.save.time = (u16)m_timeSongTarget;
+        timeSong = TimeSong::Settling;
         StartSongOfTimeEffect(OCARINA_MODE_APPLY_DOUBLE_SOT);
         msgCtx->ocarinaMode = OCARINA_MODE_END;
     }
@@ -1338,6 +1391,11 @@ void MMOnline::StartSongOfTimeEffect(u8 ocarinaMode) {
     }
 
     gSaveContext.timerStates[TIMER_ID_MOON_CRASH] = TIMER_STATE_OFF;
+    if (gPlayState->playerCsIds[PLAYER_CS_ID_SONG_WARP] == CS_ID_NONE) {
+        // This scene has no camera for the effect. The effect actor removes
+        // itself here, so nothing would release the player.
+        return;
+    }
     gPlayState->interfaceCtx.bButtonInterfaceDoActionActive = false;
     CutsceneManager_Stop(gPlayState->playerCsIds[PLAYER_CS_ID_ITEM_OCARINA]);
     player->actor.flags &= ~ACTOR_FLAG_OCARINA_INTERACTION;
@@ -1428,6 +1486,15 @@ extern "C" int MMOnline_GetDawnState(void) {
     }
     // Do not wait for a server that no longer sends the clock.
     return (NowMs() - mmo->serverTimeMs) > SERVER_TIME_MAX_AGE_MS ? -1 : 0;
+}
+
+// The cutscene of a time song is next, so the dawn and the night have to wait.
+extern "C" int MMOnline_IsTimeSongStarting(void) {
+    MMOnline* mmo = MMOnline::Instance;
+    return (mmo != nullptr && (mmo->timeSong == MMOnline::TimeSong::Reset ||
+                               mmo->timeSong == MMOnline::TimeSong::DoubleTime))
+               ? 1
+               : 0;
 }
 
 extern "C" int MMOnline_IsMoonCrashPending(void) {
@@ -3245,6 +3312,11 @@ void MMOnline::HandlePacket_WorldTime(nlohmann::json& payload) {
 
 void MMOnline::ApplyServerTime() {
     if (gPlayState == nullptr || !IsSaveLoaded() || !hasServerTime) {
+        return;
+    }
+
+    // The clock of the server is already behind the song. See TimeSong.
+    if (timeSong != TimeSong::None) {
         return;
     }
 

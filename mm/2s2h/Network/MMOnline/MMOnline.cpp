@@ -154,6 +154,7 @@ void MMOnline::Tick() {
     // Runs without a connection too, so a lost connection during the cutscene
     // does not leave an old state.
     UpdateMoonCrash();
+    UpdateTimeSong();
 
     if (!isEnabled) {
         return;
@@ -298,12 +299,15 @@ void MMOnline::ProcessIncoming() {
                 if (moonCrash == MoonCrash::Pending) {
                     moonCrash = MoonCrash::None;
                 }
+                StartTimeSong(TimeSong::Reset);
                 HandleSongVoteApply(sotVote, OCARINA_MODE_PROCESS_SOT, OCARINA_MODE_PROCESS_SOT_MMO);
             } else if (type == SDT_PROMPT) {
                 HandleSongVotePrompt(sdtVote, SDT_VOTE);
             } else if (type == SDT_CANCEL) {
                 HandleSongVoteCancel(sdtVote, OCARINA_MODE_PROCESS_DOUBLE_TIME, OCARINA_MODE_PROCESS_SDT_MMO);
             } else if (type == SDT_APPLY) {
+                m_timeSongTarget = payload.value("time", -1);
+                StartTimeSong(TimeSong::DoubleTime);
                 HandleSongVoteApply(sdtVote, OCARINA_MODE_PROCESS_DOUBLE_TIME, OCARINA_MODE_PROCESS_SDT_MMO);
             } else if (type == IST_PROMPT) {
                 HandleSongVotePrompt(istVote, IST_VOTE);

@@ -110,6 +110,12 @@ day 4 and waits there, and every client shows the moon crash. The first client
 that is back in the new cycle (it reports day 1) starts the clock again at the
 morning of day 1.
 
+When a vote for the Song of Time or the Song of Double Time passes, the server
+sends `SOT_RESET` or `SDT_APPLY` and then the new clock. Each client plays the
+cutscene of the song first and the dawn or night transition after it, as the base
+game does. From the packet until that transition is done a client does not follow
+the clock of the server.
+
 The server writes the clock of each room to `mmo_server_state.json` every two
 seconds and reads it at startup. A restart therefore keeps the day and the
 time. The file holds one entry per room:

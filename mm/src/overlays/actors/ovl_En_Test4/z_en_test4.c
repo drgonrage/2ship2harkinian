@@ -16,6 +16,7 @@ extern int MMOnline_IsConnected(void);
 extern int MMOnline_GetServerDay(void);
 extern int MMOnline_GetDawnState(void);
 extern int MMOnline_IsMoonCrashPending(void);
+extern int MMOnline_IsTimeSongStarting(void);
 
 #define FLAGS (ACTOR_FLAG_UPDATE_CULLING_DISABLED | ACTOR_FLAG_DRAW_CULLING_DISABLED | ACTOR_FLAG_FREEZE_EXCEPTION)
 
@@ -477,6 +478,12 @@ void EnTest4_HandleEvents(EnTest4* this, PlayState* play) {
 
         s32 dawnState;
         s32 isLastNight;
+
+        // 2S2H [MMOnline] The cutscene of the song comes before the dawn or the night. A dawn transition here would
+        // also take the place of the Song of Time cutscene and load its scene layer in the wrong scene.
+        if (MMOnline_IsTimeSongStarting()) {
+            return;
+        }
 
         // 2S2H [MMOnline] The server says when the third night is over
         if (MMOnline_IsMoonCrashPending()) {

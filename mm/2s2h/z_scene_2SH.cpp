@@ -360,6 +360,12 @@ static bool shouldEndSceneCommands = false;
 void Scene_CommandAltHeaderList(PlayState* play, SOH::ISceneCommand* cmd) {
     SOH::SetAlternateHeaders* headers = (SOH::SetAlternateHeaders*)cmd;
 
+    // 2S2H [Port] A layer that the scene does not have would read past the end of the list. Use the default layer.
+    if ((gSaveContext.sceneLayer < 0) || ((size_t)gSaveContext.sceneLayer > headers->headers.size())) {
+        SPDLOG_ERROR("Scene {} has no layer {}", play->sceneId, gSaveContext.sceneLayer);
+        return;
+    }
+
     if (gSaveContext.sceneLayer != 0) {
         SOH::Scene* desiredHeader =
             std::static_pointer_cast<SOH::Scene>(headers->headers[gSaveContext.sceneLayer - 1]).get();

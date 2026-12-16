@@ -1006,8 +1006,10 @@ void Server::ResetRoomClockToDayOne(const std::string& room, uint32_t requesterI
     printf("MMOnlineServer: room '%s' clock reset to day 1 morning by client %u\n", room.c_str(), requesterId);
     fflush(stdout);
 
-    BroadcastWorldTime(room);
+    // The song first. The clients then play its cutscene before they follow the
+    // new clock.
     BroadcastToRoom(room, nlohmann::json{ { "type", "SOT_RESET" }, { "clientId", requesterId } }, 0);
+    BroadcastWorldTime(room);
     SaveState();
 }
 
@@ -1052,8 +1054,9 @@ void Server::ApplySongOfDoubleTime(const std::string& room, uint32_t requesterId
            (unsigned)clock.day, requesterId);
     fflush(stdout);
 
+    BroadcastToRoom(
+        room, nlohmann::json{ { "type", "SDT_APPLY" }, { "clientId", requesterId }, { "time", (int)clock.time } }, 0);
     BroadcastWorldTime(room);
-    BroadcastToRoom(room, nlohmann::json{ { "type", "SDT_APPLY" }, { "clientId", requesterId } }, 0);
     SaveState();
 }
 
