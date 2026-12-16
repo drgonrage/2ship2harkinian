@@ -60,10 +60,13 @@ bool ApplySkeletons(Actor* actor, const std::vector<Skeleton>& skeletons, bool p
 // True when the actor shows this pose now. Only for the debug log.
 bool HasPose(Actor* actor, const std::vector<Skeleton>& skeletons);
 
-// Null when the state of this enemy is not synced.
+// Null when the state of this enemy or NPC is not synced.
 nlohmann::json BehaviorToJson(Actor* actor);
 Behavior BehaviorFromJson(const nlohmann::json& value);
+// Changes nothing and returns false when the state does not fit this copy.
 bool ApplyBehavior(Actor* actor, const Behavior& behavior);
+// Keeps an NPC solid in a frame in which its update does not run.
+void SetNpcCollision(Actor* actor);
 
 // True when something hit the enemy and its update has not handled it yet. Only
 // known for enemies whose AI state is synced.

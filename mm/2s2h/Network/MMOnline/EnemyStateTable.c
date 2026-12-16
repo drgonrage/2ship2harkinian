@@ -27,6 +27,14 @@
 #include "overlays/actors/ovl_En_Tite/z_en_tite.h"
 #include "overlays/actors/ovl_En_Vm/z_en_vm.h"
 #include "overlays/actors/ovl_En_Wf/z_en_wf.h"
+#include "overlays/actors/ovl_En_Ishi/z_en_ishi.h"
+#include "overlays/actors/ovl_En_Kusa/z_en_kusa.h"
+#include "overlays/actors/ovl_En_Niw/z_en_niw.h"
+#include "overlays/actors/ovl_Obj_Flowerpot/z_obj_flowerpot.h"
+#include "overlays/actors/ovl_Obj_Hamishi/z_obj_hamishi.h"
+#include "overlays/actors/ovl_Obj_Kibako/z_obj_kibako.h"
+#include "overlays/actors/ovl_Obj_Snowball2/z_obj_snowball2.h"
+#include "overlays/actors/ovl_Obj_Tsubo/z_obj_tsubo.h"
 
 // All bytes from member `first` up to and including member `last`.
 #define RANGE(type, first, last) \
@@ -106,6 +114,29 @@ const EnemyStateLayout* EnemyStateTable_Find(s16 actorId) {
     for (u32 i = 0; i < ARRAY_COUNT(sLayouts); i++) {
         if (sLayouts[i].actorId == actorId) {
             return &sLayouts[i];
+        }
+    }
+
+    return NULL;
+}
+
+// Every client has its own copy of a prop. A hit or a throw is repeated on the
+// copies, and each copy then breaks by its own code.
+static const PropLayout sProps[] = {
+    { ACTOR_EN_ISHI, offsetof(EnIshi, collider), false, true },
+    { ACTOR_EN_KUSA, offsetof(EnKusa, collider), false, true },
+    { ACTOR_OBJ_FLOWERPOT, offsetof(ObjFlowerpot, collider), true, true },
+    { ACTOR_OBJ_KIBAKO, offsetof(ObjKibako, collider), false, true },
+    { ACTOR_OBJ_SNOWBALL2, offsetof(ObjSnowball2, collider), true, true },
+    { ACTOR_OBJ_TSUBO, offsetof(ObjTsubo, cylinderCollider), false, true },
+    { ACTOR_OBJ_HAMISHI, offsetof(ObjHamishi, collider), false, false },
+    { ACTOR_EN_NIW, offsetof(EnNiw, collider), false, true },
+};
+
+const PropLayout* PropTable_Find(s16 actorId) {
+    for (u32 i = 0; i < ARRAY_COUNT(sProps); i++) {
+        if (sProps[i].actorId == actorId) {
+            return &sProps[i];
         }
     }
 

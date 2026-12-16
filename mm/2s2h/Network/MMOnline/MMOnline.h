@@ -115,6 +115,16 @@ struct MMOnlineClientState {
 };
 
 // One enemy actor of the room master, as this machine sees it.
+// An actor that one player has to itself: it is in the player's hands, talks to
+// the player or looks at it. The client of that player controls the actor in that
+// time, not the authority. HELD is exclusive. RELEASED gives way to a HELD of
+// another player.
+enum MMOnlineCarryState : u8 {
+    MMONLINE_CARRY_NONE,
+    MMONLINE_CARRY_HELD,
+    MMONLINE_CARRY_RELEASED,
+};
+
 struct MMOnlineEnemyState {
     s16 id = 0;
     s16 params = 0;
@@ -154,24 +164,10 @@ struct MMOnlineEnemyState {
     s16 yawTowardsPlayer = 0;
     // The player that the enemy is after. 0 when the sender did not say.
     uint32_t targetClientId = 0;
+    // MMOnlineCarryState: whether the player of the sender carries it.
+    u8 carry = 0;
     // True until the state was applied once.
     bool fresh = true;
-};
-
-// One NPC actor of another client, as this machine sees it.
-struct MMOnlineNpcState {
-    s16 id = 0;
-    s16 params = 0;
-    // Number of this actor among the actors with the same id and params. Both
-    // machines sort that group by home position, so the number is the same on
-    // both sides and the match never swaps to another actor.
-    s16 variant = 0;
-    Vec3f pos{};
-    s16 rotX = 0;
-    s16 rotY = 0;
-    s16 rotZ = 0;
-    Vec3f velocity{};
-    std::vector<ActorSync::Skeleton> skeletons;
 };
 
 // State of one time vote on this client (Song of Time or Song of Double Time).
@@ -241,7 +237,7 @@ class MMOnline : public Network {
     uint32_t ownClientId = 0;
     std::map<uint32_t, MMOnlineClientState> clients;
     // Latest NPC list per client. Only the authority client is applied.
-    std::map<uint32_t, std::vector<MMOnlineNpcState>> remoteNpcs;
+    std::map<uint32_t, std::vector<MMOnlineEnemyState>> remoteNpcs;
     // Time when each NPC list arrived, in milliseconds.
     std::map<uint32_t, int64_t> remoteNpcTimeMs;
     // The clock that the server owns. Every client follows it.
@@ -252,6 +248,9 @@ class MMOnline : public Network {
     int64_t serverTimeMs = 0;
     // Latest enemy list per client.
     std::map<uint32_t, std::vector<MMOnlineEnemyState>> remoteEnemies;
+    // The actors that other clients control (MMOnlineCarryState).
+    std::map<uint32_t, std::vector<MMOnlineEnemyState>> remoteCarried;
+    std::map<uint32_t, int64_t> remoteCarriedTimeMs;
     std::map<uint32_t, int64_t> remoteEnemyTimeMs;
 
     void Enable();
@@ -365,7 +364,11 @@ class MMOnline : public Network {
     // Finds out which actors this machine does not update, and gives the
     // control over them away or takes it back.
     void UpdateActorAuthority();
-    void BeforeActorUpdate(Actor* actor);
+    void ApplyRemoteCarried();
+    void SendPacket_Carried();
+    void SendPacket_PropHit(Actor* actor, u32 dmgFlags);
+    void HandlePacket_PropHit(nlohmann::json& payload);
+    bool BeforeActorUpdate(Actor* actor);
     void AfterActorUpdate(Actor* actor);
     // Drops the saved enemy home positions. Call this when the scene or the
     // connection changes, because the saved positions then belong to another

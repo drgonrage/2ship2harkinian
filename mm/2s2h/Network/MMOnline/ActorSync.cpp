@@ -14,6 +14,7 @@
 
 #include "2s2h/GameInteractor/GameInteractor.h"
 #include "EnemyStateTable.h"
+#include "NpcStateTable.h"
 
 extern "C" {
 #include "variables.h"
@@ -185,6 +186,196 @@ size_t DataSize(const EnemyStateLayout* layout) {
     return size;
 }
 
+// MARK: - NPC state
+
+const NpcStateLayout* NpcLayoutOf(Actor* actor) {
+    const NpcStateLayout* layout = NpcStateTable_Find(actor->id);
+    return (layout != nullptr && layout->instanceSize == InstanceSize(actor)) ? layout : nullptr;
+}
+
+constexpr s32 MAX_PATHS = 128;
+
+// The number of a path in the list of this scene, -1 for no path, or -2 when the
+// pointer is not in the list.
+s32 PathIndex(const Path* path) {
+    if (path == nullptr) {
+        return -1;
+    }
+    uintptr_t start = (uintptr_t)gPlayState->setupPathList;
+    uintptr_t address = (uintptr_t)path;
+    if (start == 0 || address < start || (address - start) % sizeof(Path) != 0 ||
+        (address - start) / sizeof(Path) >= MAX_PATHS) {
+        return -2;
+    }
+    return (s32)((address - start) / sizeof(Path));
+}
+
+template <typename T> void Append(std::vector<u8>& data, const T& value) {
+    const u8* from = (const u8*)&value;
+    data.insert(data.end(), from, from + sizeof(T));
+}
+
+u32 CylinderFlags(const Collider& base) {
+    return (base.atFlags & AT_ON) | ((base.acFlags & (AC_ON | AC_HARD)) << 8) | ((base.ocFlags1 & OC1_ON) << 16);
+}
+
+// Returns false when a pointer has no meaning on another machine.
+bool ReadNpcState(Actor* actor, const NpcStateLayout* layout, std::vector<u8>& data) {
+    for (u32 i = 0; i < layout->fieldCount; i++) {
+        const NpcStateField& field = layout->fields[i];
+        const u8* from = (const u8*)actor + field.offset;
+
+        switch (field.kind) {
+            case NPC_FIELD_DATA:
+            case NPC_FIELD_SAME:
+                data.insert(data.end(), from, from + field.size);
+                break;
+            case NPC_FIELD_CODE:
+                for (u32 at = 0; at < field.size; at += sizeof(void*)) {
+                    const void* pointer = *(void* const*)(from + at);
+                    s64 offset = CodeOffset(pointer);
+                    if (pointer != nullptr && offset == 0) {
+                        return false;
+                    }
+                    Append(data, offset);
+                }
+                break;
+            case NPC_FIELD_PATH:
+                for (u32 at = 0; at < field.size; at += sizeof(void*)) {
+                    s32 index = PathIndex(*(Path* const*)(from + at));
+                    if (index == -2) {
+                        return false;
+                    }
+                    Append(data, index);
+                }
+                break;
+            case NPC_FIELD_POINTER:
+                for (u32 at = 0; at < field.size; at += sizeof(void*)) {
+                    Append(data, (u8)(*(void* const*)(from + at) != nullptr));
+                }
+                break;
+            case NPC_FIELD_CYLINDER:
+                for (u32 at = 0; at < field.size; at += sizeof(ColliderCylinder)) {
+                    Append(data, CylinderFlags(((const ColliderCylinder*)(from + at))->base));
+                }
+                break;
+        }
+    }
+    return true;
+}
+
+// Goes through the data twice: the first time it only checks, so that a state
+// that does not fit leaves the NPC as it is.
+bool WriteNpcState(Actor* actor, const NpcStateLayout* layout, const std::vector<u8>& data, bool write,
+                   u32* failedField = nullptr) {
+    size_t pos = 0;
+    auto take = [&data, &pos](void* to, size_t size) {
+        if (size > data.size() - pos) {
+            return false;
+        }
+        memcpy(to, data.data() + pos, size);
+        pos += size;
+        return true;
+    };
+
+    for (u32 i = 0; i < layout->fieldCount; i++) {
+        const NpcStateField& field = layout->fields[i];
+        u8* to = (u8*)actor + field.offset;
+        if (failedField != nullptr) {
+            *failedField = i;
+        }
+
+        switch (field.kind) {
+            case NPC_FIELD_DATA:
+            case NPC_FIELD_SAME:
+                if (field.size > data.size() - pos) {
+                    return false;
+                }
+                if (field.kind == NPC_FIELD_SAME) {
+                    if (memcmp(to, data.data() + pos, field.size) != 0) {
+                        return false;
+                    }
+                } else if (write) {
+                    memcpy(to, data.data() + pos, field.size);
+                }
+                pos += field.size;
+                break;
+            case NPC_FIELD_CODE:
+                for (u32 at = 0; at < field.size; at += sizeof(void*)) {
+                    s64 offset;
+                    if (!take(&offset, sizeof(offset))) {
+                        return false;
+                    }
+                    if (write) {
+                        *(void**)(to + at) = CodePointer<void*>(offset);
+                    }
+                }
+                break;
+            case NPC_FIELD_PATH:
+                for (u32 at = 0; at < field.size; at += sizeof(void*)) {
+                    s32 index;
+                    if (!take(&index, sizeof(index)) || index < -1 || index >= MAX_PATHS ||
+                        (index >= 0 && gPlayState->setupPathList == nullptr)) {
+                        return false;
+                    }
+                    if (write) {
+                        *(Path**)(to + at) = (index < 0) ? nullptr : &gPlayState->setupPathList[index];
+                    }
+                }
+                break;
+            case NPC_FIELD_POINTER:
+                for (u32 at = 0; at < field.size; at += sizeof(void*)) {
+                    u8 isSet;
+                    if (!take(&isSet, sizeof(isSet)) || (isSet != 0) != (*(void**)(to + at) != nullptr)) {
+                        return false;
+                    }
+                }
+                break;
+            case NPC_FIELD_CYLINDER:
+                for (u32 at = 0; at < field.size; at += sizeof(ColliderCylinder)) {
+                    u32 flags;
+                    if (!take(&flags, sizeof(flags))) {
+                        return false;
+                    }
+                    if (write) {
+                        Collider& base = ((ColliderCylinder*)(to + at))->base;
+                        base.atFlags = (base.atFlags & ~AT_ON) | (flags & AT_ON);
+                        base.acFlags = (base.acFlags & ~(AC_ON | AC_HARD)) | ((flags >> 8) & (AC_ON | AC_HARD));
+                        base.ocFlags1 = (base.ocFlags1 & ~OC1_ON) | ((flags >> 16) & OC1_ON);
+                    }
+                }
+                break;
+        }
+    }
+    return pos == data.size();
+}
+
+// The update function takes the place of the action, because some NPCs have no
+// action and some replace their update. The scene layer names the path list.
+nlohmann::json NpcBehaviorToJson(Actor* actor, const NpcStateLayout* layout) {
+    s64 update = CodeOffset((const void*)actor->update);
+    s64 draw = CodeOffset((const void*)actor->draw);
+    std::vector<u8> data;
+    if (update == 0 || (actor->draw != nullptr && draw == 0) || !ReadNpcState(actor, layout, data)) {
+        return nullptr;
+    }
+    return nlohmann::json::array({ update, draw, (u32)(actor->flags & SYNCED_ACTOR_FLAGS), 0,
+                                   Encode(data.data(), data.size()),
+                                   nlohmann::json::array({ (u32)gSaveContext.sceneLayer }) });
+}
+
+bool ApplyNpcBehavior(Actor* actor, const NpcStateLayout* layout, const ActorSync::Behavior& behavior) {
+    if (behavior.actionFunc != CodeOffset((const void*)actor->update) || behavior.colliderFlags.size() != 1 ||
+        behavior.colliderFlags[0] != (u32)gSaveContext.sceneLayer ||
+        !WriteNpcState(actor, layout, behavior.data, false)) {
+        return false;
+    }
+    WriteNpcState(actor, layout, behavior.data, true);
+    actor->draw = CodePointer<ActorFunc>(behavior.draw);
+    actor->flags = (actor->flags & ~SYNCED_ACTOR_FLAGS) | (behavior.flags & SYNCED_ACTOR_FLAGS);
+    return true;
+}
+
 } // namespace
 
 // Called by the SkelAnime init functions.
@@ -300,7 +491,8 @@ bool ApplySkeletons(Actor* actor, const std::vector<Skeleton>& skeletons, bool p
         }
 
         memcpy(skelAnime->jointTable, skeleton.joints.data(), skeleton.joints.size() * sizeof(Vec3s));
-        if (!playback || !skeleton.hasPlayback) {
+        // Without an animation, the next local update would read a null pointer.
+        if (!playback || !skeleton.hasPlayback || skeleton.animation == 0) {
             continue;
         }
 
@@ -337,6 +529,11 @@ bool HasPose(Actor* actor, const std::vector<Skeleton>& skeletons) {
 }
 
 nlohmann::json BehaviorToJson(Actor* actor) {
+    if (actor->category == ACTORCAT_NPC) {
+        const NpcStateLayout* npcLayout = NpcLayoutOf(actor);
+        return npcLayout != nullptr ? NpcBehaviorToJson(actor, npcLayout) : nlohmann::json(nullptr);
+    }
+
     const EnemyStateLayout* layout = LayoutOf(actor);
     if (layout == nullptr) {
         return nullptr;
@@ -390,6 +587,11 @@ bool ApplyBehavior(Actor* actor, const Behavior& behavior) {
         return false;
     }
 
+    if (actor->category == ACTORCAT_NPC) {
+        const NpcStateLayout* npcLayout = NpcLayoutOf(actor);
+        return npcLayout != nullptr && ApplyNpcBehavior(actor, npcLayout, behavior);
+    }
+
     const EnemyStateLayout* layout = LayoutOf(actor);
     if (layout == nullptr || behavior.data.size() != DataSize(layout) ||
         behavior.colliderFlags.size() != layout->colliderCount) {
@@ -427,6 +629,27 @@ bool ApplyBehavior(Actor* actor, const Behavior& behavior) {
     actor->draw = CodePointer<ActorFunc>(behavior.draw);
     actor->flags = (actor->flags & ~SYNCED_ACTOR_FLAGS) | (behavior.flags & SYNCED_ACTOR_FLAGS);
     return true;
+}
+
+void SetNpcCollision(Actor* actor) {
+    const NpcStateLayout* layout = NpcLayoutOf(actor);
+    if (layout == nullptr) {
+        return;
+    }
+    for (u32 i = 0; i < layout->fieldCount; i++) {
+        const NpcStateField& field = layout->fields[i];
+        if (field.kind != NPC_FIELD_CYLINDER) {
+            continue;
+        }
+        for (u32 at = 0; at < field.size; at += sizeof(ColliderCylinder)) {
+            ColliderCylinder* cylinder = (ColliderCylinder*)((u8*)actor + field.offset + at);
+            // A collider without an owner was never set up.
+            if (cylinder->base.actor == actor && (cylinder->base.ocFlags1 & OC1_ON)) {
+                Collider_UpdateCylinder(actor, cylinder);
+                CollisionCheck_SetOC(gPlayState, &gPlayState->colChkCtx, &cylinder->base);
+            }
+        }
+    }
 }
 
 bool HasPendingHit(Actor* actor) {

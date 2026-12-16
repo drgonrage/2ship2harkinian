@@ -9,6 +9,8 @@
 #include "libc/string.h"
 #include "2s2h/GameInteractor/GameInteractor.h"
 
+void MMOnline_NotifyNpcBusy(void);
+
 ActorCutscene sGlobalCutsceneList[] = {
     // CS_ID_GLOBAL_78
     { -100, -1, CS_CAM_ID_NONE, CS_SCRIPT_ID_NONE, CS_ID_NONE, CS_END_SFX_NONE_ALT, 255, CS_HUD_VISIBILITY_ALL_ALT, 255,
@@ -323,6 +325,7 @@ void CutsceneManager_Queue(s16 csId) {
         return;
     }
     if (csId > CS_ID_NONE) {
+        MMOnline_NotifyNpcBusy(); // 2S2H [MMOnline]
         sWaitingCutsceneList[csId >> 3] |= 1 << (csId & 7);
     }
 }

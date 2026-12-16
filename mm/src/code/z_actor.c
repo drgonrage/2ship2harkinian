@@ -75,6 +75,7 @@ Actor* Actor_Delete(ActorContext* actorCtx, Actor* actor, PlayState* play);
 // 2S2H [MMOnline]
 void MMOnline_BeginActorTarget(PlayState* play);
 void MMOnline_EndActorTarget(PlayState* play);
+void MMOnline_NotifyNpcBusy(void);
 void Attention_FindActor(PlayState* play, ActorContext* actorCtx, Actor** attentionActorP, Actor** cameraDriftActorP,
                          Player* player);
 s32 Actor_CullingVolumeTest(PlayState* play, Actor* actor, Vec3f* projPos, f32 projW);
@@ -1594,6 +1595,7 @@ s32 Player_SetCsAction(PlayState* play, Actor* csActor, u8 csAction) {
     if (!GameInteractor_Should(VB_PLAYER_CUTSCENE_ACTION, true, csActor)) {
         return false;
     }
+    MMOnline_NotifyNpcBusy(); // 2S2H [MMOnline]
 
     Player* player = GET_PLAYER(play);
 
@@ -2350,6 +2352,12 @@ s32 Actor_HasParent(Actor* actor, PlayState* play) {
  */
 s32 Actor_OfferGetItem(Actor* actor, PlayState* play, GetItemId getItemId, f32 xzRange, f32 yRange) {
     Player* player = GET_PLAYER(play);
+
+    // #region 2S2H [MMOnline] A player who walks away from the item does not keep the NPC
+    if ((getItemId != GI_NONE) && (actor->xzDistToPlayer < 400.0f || actor->xzDistToPlayer < xzRange)) {
+        MMOnline_NotifyNpcBusy();
+    }
+    // #endregion
 
     if (!(player->stateFlags1 &
           (PLAYER_STATE1_DEAD | PLAYER_STATE1_CHARGING_SPIN_ATTACK | PLAYER_STATE1_2000 | PLAYER_STATE1_4000 |

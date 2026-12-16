@@ -37,7 +37,7 @@ Each JSON object has a `type` field:
 | `ALL_CLIENT_STATE` | server → client | Full list of clients in the room. Each entry has `self` set for the receiving client. Sent on join, leave and disconnect. |
 | `UPDATE_CLIENT_STATE` | both | One client's slow state changed (scene, room, entrance, form, name). The server stores it and relays it to the room. |
 | `PLAYER_UPDATE` | both | Realtime player position, rotation, pose, form and the tip of the hookshot while it is out. Sent per frame, only when another client is in the same scene. The server forwards it to `targetClientId` only. |
-| `NPC_UPDATE` | both | NPC positions and angles, ten times a second. The server forwards it to the rest of the room. |
+| `NPC_UPDATE` | both | NPC positions, angles and poses, twenty times a second. The server forwards it to the rest of the room. |
 | `ENEMY_UPDATE` | both | Enemy positions, angles, velocity, health and the colour filter of the last hit, ten times a second. Each enemy also carries the spawn point that names it. The server forwards it to the rest of the room. |
 | `ENEMY_DEATH` | both | One enemy died: id, params and the spawn point that names it. Any client sends it for an enemy that it killed, and the other clients kill their copy. The server relays it to the rest of the room. |
 | `ENEMY_SPAWN` | both | One client made an enemy that the other clients may not have: id, params, home position, world position, rotation and health. The server sends it only to the clients that are in the same scene and within 4000 units of the spawn point. |
@@ -174,9 +174,24 @@ sends `ENEMY_HIT` with the reaction of its copy, and the room master takes that
 reaction over. For half a second after the hit the follower keeps its own copy,
 so the reaction is not cancelled by a packet that does not know about the hit.
 
-NPCs work the same way through `NPC_UPDATE`, with transform and pose but without
-AI state. The lowest client id in the scene sends them. An NPC that the local
-player talks to is not moved.
+NPCs use the same packet format through `NPC_UPDATE` and are named by their
+spawn point too. The lowest client id in the scene that is not frozen drives
+them. They sync position, angles, speed and pose. Their AI state, scale and
+flags stay local, because they can depend on the quests of each player.
+
+A client can control a single actor in place of the authority. It then sends the
+actor in an `ENEMY_UPDATE` with `carried` set, and everybody follows that, the
+authority too. This is used for:
+
+- an actor in the hands of a player, and a dog until five seconds after the throw
+- an NPC that talks to a player
+- an NPC that stands still, for the nearest player within 200 units
+
+Cuccos are driven by the room master like enemies. Small rocks, grass, pots,
+crates and snowballs (`PropTable` in `EnemyStateTable.c`) are separate copies on
+every client. When a player lifts or throws one, the copies are lifted and thrown
+too, and then break by their own code. A hit goes out as an `ENEMY_HIT` with
+`prop` set. Every client drops its own items.
 
 An enemy is named by its spawn point, not by a number in a list: the client
 sends the home position that the enemy had when the scene loaded, and the other

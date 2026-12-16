@@ -28,6 +28,19 @@ typedef struct {
     u32 colliders[ENEMY_STATE_MAX_COLLIDERS];
 } EnemyStateLayout;
 
+// Where a prop keeps the collider that takes hits.
+typedef struct {
+    s16 actorId;
+    u32 collider;
+    // ColliderJntSph. All others are ColliderCylinder.
+    bool isJntSph;
+    // Lifted, thrown and broken by its own code. The player can carry it.
+    bool canCarry;
+} PropLayout;
+
+// Returns NULL for a prop that is not synced.
+const PropLayout* PropTable_Find(s16 actorId);
+
 // Returns NULL for an enemy whose AI state is not synced.
 const EnemyStateLayout* EnemyStateTable_Find(s16 actorId);
 

@@ -52,6 +52,8 @@ void MMOnline::Disable() {
     remoteNpcs.clear();
     remoteNpcTimeMs.clear();
     remoteEnemies.clear();
+    remoteCarried.clear();
+    remoteCarriedTimeMs.clear();
     remoteEnemyTimeMs.clear();
     ResetEnemySyncState();
     hasServerTime = false;
@@ -215,6 +217,7 @@ void MMOnline::Tick() {
     if (nowMs - m_lastEnemyUpdateMs >= ACTOR_UPDATE_MS) {
         m_lastEnemyUpdateMs = nowMs;
         SendPacket_EnemyUpdate();
+        SendPacket_Carried();
         SendEnemySpawns();
     }
 
@@ -229,6 +232,7 @@ void MMOnline::Tick() {
     ApplyInvertedSongOfTimeState();
     ApplyRemoteNpcs();
     ApplyRemoteEnemies();
+    ApplyRemoteCarried();
     WakeActorsNearRemotePlayers();
 
     if (now - m_lastHeartbeat >= 5) {
@@ -314,8 +318,9 @@ void MMOnline_RegisterHooks() {
     ActorSync::RegisterHooks();
 
     COND_HOOK(ShouldActorUpdate, true, [](Actor* actor, bool* should) {
-        if (MMOnline::Instance != nullptr) {
-            MMOnline::Instance->BeforeActorUpdate(actor);
+        // Another player keeps the NPC busy, so it only shows what it does there.
+        if (MMOnline::Instance != nullptr && !MMOnline::Instance->BeforeActorUpdate(actor)) {
+            *should = false;
         }
     });
 

@@ -31,6 +31,7 @@ void MMOnline_NotifyInvertedSongOfTimePlayed(void);
 int MMOnline_IsInvertedSongOfTimeRequest(void);
 void MMOnline_NotifyInvertedSongOfTimeChoice(int agree);
 int MMOnline_IsConnected(void);
+void MMOnline_NotifyNpcBusy(void);
 
 const char* gBombersNotebookPhotos[] = {
     gBombersNotebookPhotoAnjuTex,
@@ -3590,6 +3591,8 @@ void Message_PauseMenu_ShowDescription(PlayState* play, u16 textId, u8 textBoxPo
 
 void Message_StartTextbox(PlayState* play, u16 textId, Actor* actor) {
     MessageContext* msgCtx = &play->msgCtx;
+
+    MMOnline_NotifyNpcBusy(); // 2S2H [MMOnline]
 
     msgCtx->ocarinaAction = 0xFFFF;
     Message_OpenText(play, textId);
