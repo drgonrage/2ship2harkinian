@@ -14,9 +14,10 @@ constexpr int POLL_TIMEOUT_US = 20000;
 constexpr int RECV_CHUNK = 8192;
 constexpr uint32_t MAX_FRAME = 4 * 1024 * 1024;
 
-// Game time units per real second. The game moves the clock by 3 units per
-// logic frame, and it runs 20 logic frames a second.
-constexpr uint64_t GAME_TIME_UNITS_PER_SECOND = 60;
+// The game moves the clock by 3 units per logic frame, and it runs 20 logic
+// frames a second. The Inverted Song of Time subtracts 2 from the speed.
+constexpr int64_t NORMAL_TIME_SPEED = 3;
+constexpr int64_t FRAMES_PER_SECOND = 20;
 
 // A new enemy goes to the clients within this distance of the client that
 // spawned it.
@@ -29,6 +30,30 @@ constexpr int SCENE_SOUTH_CLOCK_TOWN = 0x6F;
 
 // Morning of day 1 in the game clock: CLOCK_TIME(6, 0).
 constexpr uint16_t DAY1_MORNING_TIME = 0x4000;
+// Evening of the same day in the game clock: CLOCK_TIME(18, 0).
+constexpr uint16_t NIGHT_TIME = 0xC000;
+
+const char* TimeVoteCancelType(MMOnline::TimeVoteKind kind) {
+    switch (kind) {
+        case MMOnline::TimeVoteKind::SongOfDoubleTime:
+            return "SDT_CANCEL";
+        case MMOnline::TimeVoteKind::InvertedSongOfTime:
+            return "IST_CANCEL";
+        default:
+            return "SOT_CANCEL";
+    }
+}
+
+const char* TimeVotePromptType(MMOnline::TimeVoteKind kind) {
+    switch (kind) {
+        case MMOnline::TimeVoteKind::SongOfDoubleTime:
+            return "SDT_PROMPT";
+        case MMOnline::TimeVoteKind::InvertedSongOfTime:
+            return "IST_PROMPT";
+        default:
+            return "SOT_PROMPT";
+    }
+}
 
 // Accepts a bool or a number for a flag. A wrong type must not abort the
 // server.
@@ -465,50 +490,24 @@ void Server::HandlePacket(Client& client, nlohmann::json& payload) {
         return;
     }
 
-    if (type == "SOT_REQUEST") {
-        // A new request replaces an old vote of the room.
-        auto& vote = m_sotVotes[client.room];
-        bool hadPending = vote.active;
-        vote = SongOfTimeVote{};
-        vote.active = true;
-        vote.requesterId = client.id;
-
-        if (hadPending) {
-            BroadcastToRoom(client.room, nlohmann::json{ { "type", "SOT_CANCEL" } }, 0);
+    if (type == "SOT_REQUEST" || type == "SDT_REQUEST" || type == "IST_REQUEST") {
+        TimeVoteKind kind = TimeVoteKind::SongOfTime;
+        if (type == "SDT_REQUEST") {
+            kind = TimeVoteKind::SongOfDoubleTime;
+        } else if (type == "IST_REQUEST") {
+            kind = TimeVoteKind::InvertedSongOfTime;
         }
-
-        nlohmann::json prompt{ { "type", "SOT_PROMPT" }, { "requesterId", client.id } };
-        for (auto& [id, other] : m_clients) {
-            if (id == client.id || !other->Connected() || !other->handshaken || other->room != client.room) {
-                continue;
-            }
-            if (!other->state.contains("isSaveLoaded") || !JsonFlag(other->state["isSaveLoaded"], false)) {
-                continue;
-            }
-            Send(*other, prompt);
-            FlushClient(*other);
-        }
+        StartTimeVote(client.room, client.id, kind);
         return;
     }
 
-    if (type == "SOT_VOTE") {
-        auto it = m_sotVotes.find(client.room);
-        if (it == m_sotVotes.end() || !it->second.active) {
-            return;
-        }
-
+    if (type == "SOT_VOTE" || type == "SDT_VOTE" || type == "IST_VOTE") {
         bool agree = payload.contains("agree") ? JsonFlag(payload["agree"], false) : false;
-        it->second.votes[client.id] = agree;
-
-        if (!agree) {
-            CancelSongOfTimeVote(client.room);
-        } else {
-            CheckSongOfTimeVote(client.room);
-        }
+        HandleTimeVote(client.room, client.id, agree);
         return;
     }
 
-    if (type == "ENEMY_UPDATE" || type == "ENEMY_DEATH" || type == "FLAG_STATE") {
+    if (type == "ENEMY_UPDATE" || type == "ENEMY_DEATH" || type == "ENEMY_HIT" || type == "FLAG_STATE") {
         // Enemy data and flags only matter to the other players in the room.
         nlohmann::json out = payload;
         out["clientId"] = client.id;
@@ -687,7 +686,9 @@ void Server::TickClocks() {
         }
 
         clock.paused = false;
-        clock.unitRemainder += elapsed * GAME_TIME_UNITS_PER_SECOND;
+        uint64_t unitsPerSecond =
+            (uint64_t)((NORMAL_TIME_SPEED + clock.timeSpeedOffset) * FRAMES_PER_SECOND);
+        clock.unitRemainder += elapsed * unitsPerSecond;
         uint32_t advance = (uint32_t)(clock.unitRemainder / 1000);
         clock.unitRemainder %= 1000;
         uint16_t oldTime = clock.time;
@@ -733,6 +734,7 @@ void Server::LoadState() {
         entry["visited"] = false;
         entry["time"] = 0x4000;
         entry["day"] = 1;
+        entry["timeSpeedOffset"] = 0;
         rooms["default"] = entry;
         nlohmann::json out{ { "version", 1 }, { "rooms", rooms } };
 
@@ -787,6 +789,9 @@ void Server::LoadState() {
         clock.valid = true;
         clock.time = (uint16_t)entry["time"].get<int>();
         clock.day = (uint8_t)entry["day"].get<int>();
+        if (entry.contains("timeSpeedOffset") && entry["timeSpeedOffset"].is_number()) {
+            clock.timeSpeedOffset = (int8_t)entry["timeSpeedOffset"].get<int>();
+        }
         clock.paused = true;
         clock.lastTickMs = now;
         clock.lastSendMs = 0;
@@ -811,6 +816,7 @@ void Server::SaveState() {
         if (clock.valid) {
             entry["time"] = clock.time;
             entry["day"] = clock.day;
+            entry["timeSpeedOffset"] = clock.timeSpeedOffset;
         }
         // Save the entry when the clock has started or the town was visited.
         if (clock.valid || clock.visited) {
@@ -846,17 +852,81 @@ void Server::SaveState() {
     }
 }
 
-void Server::CheckSongOfTimeVote(const std::string& room) {
-    auto it = m_sotVotes.find(room);
-    if (it == m_sotVotes.end() || !it->second.active) {
+void Server::StartTimeVote(const std::string& room, uint32_t requesterId, TimeVoteKind kind) {
+    auto& vote = m_timeVotes[room];
+    bool hadPending = vote.active;
+    std::string cancelType = TimeVoteCancelType(vote.kind);
+
+    vote = TimeVote{};
+    vote.active = true;
+    vote.kind = kind;
+    vote.requesterId = requesterId;
+
+    // A new request replaces the open vote of the room.
+    if (hadPending) {
+        BroadcastToRoom(room, nlohmann::json{ { "type", cancelType } }, 0);
+    }
+
+    nlohmann::json prompt{ { "type", TimeVotePromptType(kind) }, { "requesterId", requesterId } };
+    for (auto& [id, other] : m_clients) {
+        if (id == requesterId || !other->Connected() || !other->handshaken || other->room != room) {
+            continue;
+        }
+        if (!other->state.contains("isSaveLoaded") || !JsonFlag(other->state["isSaveLoaded"], false)) {
+            continue;
+        }
+        Send(*other, prompt);
+        FlushClient(*other);
+    }
+}
+
+void Server::HandleTimeVote(const std::string& room, uint32_t clientId, bool agree) {
+    auto it = m_timeVotes.find(room);
+    if (it == m_timeVotes.end() || !it->second.active) {
         return;
     }
 
-    SongOfTimeVote& vote = it->second;
+    it->second.votes[clientId] = agree;
 
+    if (!agree) {
+        CancelTimeVote(room);
+        return;
+    }
+
+    CheckTimeVote(room);
+}
+
+void Server::CheckTimeVote(const std::string& room) {
+    auto it = m_timeVotes.find(room);
+    if (it == m_timeVotes.end() || !it->second.active) {
+        return;
+    }
+
+    if (!AllLoadedClientsAgree(room, it->second)) {
+        return;
+    }
+
+    uint32_t requesterId = it->second.requesterId;
+    TimeVoteKind kind = it->second.kind;
+    m_timeVotes.erase(it);
+
+    switch (kind) {
+        case TimeVoteKind::SongOfDoubleTime:
+            ApplySongOfDoubleTime(room, requesterId);
+            break;
+        case TimeVoteKind::InvertedSongOfTime:
+            ApplyInvertedSongOfTime(room, requesterId);
+            break;
+        default:
+            ResetRoomClockToDayOne(room, requesterId);
+            break;
+    }
+}
+
+bool Server::AllLoadedClientsAgree(const std::string& room, const TimeVote& vote) const {
     auto requesterVote = vote.votes.find(vote.requesterId);
     if (requesterVote == vote.votes.end() || !requesterVote->second) {
-        return;
+        return false;
     }
 
     // Every loaded client in the room must agree. The requester always
@@ -871,23 +941,22 @@ void Server::CheckSongOfTimeVote(const std::string& room) {
         }
         auto clientVote = vote.votes.find(id);
         if (clientVote == vote.votes.end() || !clientVote->second) {
-            return;
+            return false;
         }
     }
 
-    uint32_t requesterId = vote.requesterId;
-    m_sotVotes.erase(it);
-    ResetRoomClockToDayOne(room, requesterId);
+    return true;
 }
 
-void Server::CancelSongOfTimeVote(const std::string& room) {
-    auto it = m_sotVotes.find(room);
-    if (it == m_sotVotes.end() || !it->second.active) {
+void Server::CancelTimeVote(const std::string& room) {
+    auto it = m_timeVotes.find(room);
+    if (it == m_timeVotes.end() || !it->second.active) {
         return;
     }
 
-    m_sotVotes.erase(it);
-    BroadcastToRoom(room, nlohmann::json{ { "type", "SOT_CANCEL" } }, 0);
+    std::string cancelType = TimeVoteCancelType(it->second.kind);
+    m_timeVotes.erase(it);
+    BroadcastToRoom(room, nlohmann::json{ { "type", cancelType } }, 0);
 }
 
 void Server::ResetRoomClockToDayOne(const std::string& room, uint32_t requesterId) {
@@ -895,6 +964,7 @@ void Server::ResetRoomClockToDayOne(const std::string& room, uint32_t requesterI
     clock.valid = true;
     clock.time = DAY1_MORNING_TIME;
     clock.day = 1;
+    clock.timeSpeedOffset = 0;
     clock.sourceId = requesterId;
     clock.paused = false;
     clock.lastTickMs = SteadyMs();
@@ -906,6 +976,87 @@ void Server::ResetRoomClockToDayOne(const std::string& room, uint32_t requesterI
 
     BroadcastWorldTime(room);
     BroadcastToRoom(room, nlohmann::json{ { "type", "SOT_RESET" }, { "clientId", requesterId } }, 0);
+    SaveState();
+}
+
+void Server::ApplySongOfDoubleTime(const std::string& room, uint32_t requesterId) {
+    RoomClock& clock = m_roomClocks[room];
+
+    if (!clock.valid) {
+        // The room clock has not started yet. Use the time that the requester
+        // last reported, so the jump still lands on a real value.
+        auto requester = m_clients.find(requesterId);
+        if (requester != m_clients.end()) {
+            int time = JsonInt(requester->second->state, "time", -1);
+            int day = JsonInt(requester->second->state, "day", -1);
+            if (time >= 0 && day > 0) {
+                clock.time = (uint16_t)time;
+                clock.day = (uint8_t)day;
+            }
+        }
+    }
+
+    clock.valid = true;
+
+    // Daytime goes to night of the same day. Night goes to dawn of the next
+    // day.
+    bool night = (clock.time >= NIGHT_TIME) || (clock.time < DAY1_MORNING_TIME);
+    if (night) {
+        if (clock.day < 9) {
+            clock.day++;
+        }
+        clock.time = DAY1_MORNING_TIME;
+    } else {
+        clock.time = NIGHT_TIME;
+    }
+
+    clock.sourceId = requesterId;
+    clock.paused = false;
+    clock.lastTickMs = SteadyMs();
+    clock.lastSendMs = 0;
+    clock.unitRemainder = 0;
+
+    printf("MMOnlineServer: room '%s' clock forwarded to 0x%04X day %u by client %u\n", room.c_str(), clock.time,
+           (unsigned)clock.day, requesterId);
+    fflush(stdout);
+
+    BroadcastWorldTime(room);
+    BroadcastToRoom(room, nlohmann::json{ { "type", "SDT_APPLY" }, { "clientId", requesterId } }, 0);
+    SaveState();
+}
+
+void Server::ApplyInvertedSongOfTime(const std::string& room, uint32_t requesterId) {
+    RoomClock& clock = m_roomClocks[room];
+
+    if (!clock.valid) {
+        // The room clock has not started yet. Use the time that the requester
+        // last reported, so the clock does not start at zero.
+        auto requester = m_clients.find(requesterId);
+        if (requester != m_clients.end()) {
+            int time = JsonInt(requester->second->state, "time", -1);
+            int day = JsonInt(requester->second->state, "day", -1);
+            if (time >= 0 && day > 0) {
+                clock.time = (uint16_t)time;
+                clock.day = (uint8_t)day;
+            }
+        }
+    }
+
+    clock.valid = true;
+    // Toggle between normal speed and one third speed, like the base game.
+    clock.timeSpeedOffset = (clock.timeSpeedOffset == 0) ? -2 : 0;
+    clock.sourceId = requesterId;
+    clock.paused = false;
+    clock.lastTickMs = SteadyMs();
+    clock.lastSendMs = 0;
+    clock.unitRemainder = 0;
+
+    printf("MMOnlineServer: room '%s' clock speed offset set to %d by client %u\n", room.c_str(),
+           (int)clock.timeSpeedOffset, requesterId);
+    fflush(stdout);
+
+    BroadcastWorldTime(room);
+    BroadcastToRoom(room, nlohmann::json{ { "type", "IST_APPLY" }, { "clientId", requesterId } }, 0);
     SaveState();
 }
 
@@ -938,6 +1089,7 @@ void Server::SendWorldTime(Client& client) {
     Send(client, nlohmann::json{ { "type", "WORLD_TIME" },
                                  { "time", it->second.time },
                                  { "day", it->second.day },
+                                 { "timeSpeedOffset", it->second.timeSpeedOffset },
                                  { "sourceClientId", it->second.sourceId } });
 }
 
@@ -950,6 +1102,7 @@ void Server::BroadcastWorldTime(const std::string& room) {
     nlohmann::json out{ { "type", "WORLD_TIME" },
                         { "time", it->second.time },
                         { "day", it->second.day },
+                        { "timeSpeedOffset", it->second.timeSpeedOffset },
                         { "sourceClientId", it->second.sourceId } };
 
     // No exception: the reporter follows the server value too.
@@ -972,12 +1125,12 @@ void Server::Disconnect(Client& client, const std::string& reason) {
     std::string room = client.room;
     client.handshaken = false;
 
-    auto voteIt = m_sotVotes.find(room);
-    if (voteIt != m_sotVotes.end() && voteIt->second.active) {
+    auto voteIt = m_timeVotes.find(room);
+    if (voteIt != m_timeVotes.end() && voteIt->second.active) {
         if (voteIt->second.requesterId == client.id) {
-            CancelSongOfTimeVote(room);
+            CancelTimeVote(room);
         } else {
-            CheckSongOfTimeVote(room);
+            CheckTimeVote(room);
         }
     }
 

@@ -58,7 +58,7 @@ void MMOnline::Disable() {
     serverTimeMs = 0;
     ownClientId = 0;
     m_lastSignature.clear();
-    ResetSongOfTimeState();
+    ResetSongVoteStates();
 }
 
 void MMOnline::OnConnected() {
@@ -74,7 +74,7 @@ void MMOnline::OnDisconnected() {
     ResetEnemySyncState();
     hasServerTime = false;
     serverTimeMs = 0;
-    ResetSongOfTimeState();
+    ResetSongVoteStates();
 }
 
 void MMOnline::OnIncomingJson(nlohmann::json payload) {
@@ -202,6 +202,12 @@ void MMOnline::Tick() {
     if (nowMs - m_lastNpcUpdateMs >= 100) {
         m_lastNpcUpdateMs = nowMs;
         SendPacket_NpcUpdate();
+    }
+
+    // The room master sends enemy state twenty times per second, so the
+    // animation pose and the effects on the followers look smooth.
+    if (nowMs - m_lastEnemyUpdateMs >= 50) {
+        m_lastEnemyUpdateMs = nowMs;
         SendPacket_EnemyUpdate();
         SendEnemySpawns();
     }
@@ -213,6 +219,8 @@ void MMOnline::Tick() {
 
     ApplyServerTime();
     ApplySongOfTimeState();
+    ApplySongOfDoubleTimeState();
+    ApplyInvertedSongOfTimeState();
     ApplyRemoteNpcs();
     ApplyRemoteEnemies();
 
@@ -254,16 +262,30 @@ void MMOnline::ProcessIncoming() {
                 HandlePacket_EnemyDeath(payload);
             } else if (type == ENEMY_SPAWN) {
                 HandlePacket_EnemySpawn(payload);
+            } else if (type == ENEMY_HIT) {
+                HandlePacket_EnemyHit(payload);
             } else if (type == FLAG_STATE) {
                 HandlePacket_FlagState(payload);
             } else if (type == WORLD_TIME) {
                 HandlePacket_WorldTime(payload);
             } else if (type == SOT_PROMPT) {
-                HandlePacket_SongOfTimePrompt(payload);
+                HandleSongVotePrompt(sotVote, SOT_VOTE);
             } else if (type == SOT_CANCEL) {
-                HandlePacket_SongOfTimeCancel(payload);
+                HandleSongVoteCancel(sotVote, OCARINA_MODE_PROCESS_SOT, OCARINA_MODE_PROCESS_SOT_MMO);
             } else if (type == SOT_RESET) {
-                HandlePacket_SongOfTimeReset(payload);
+                HandleSongVoteApply(sotVote, OCARINA_MODE_PROCESS_SOT, OCARINA_MODE_PROCESS_SOT_MMO);
+            } else if (type == SDT_PROMPT) {
+                HandleSongVotePrompt(sdtVote, SDT_VOTE);
+            } else if (type == SDT_CANCEL) {
+                HandleSongVoteCancel(sdtVote, OCARINA_MODE_PROCESS_DOUBLE_TIME, OCARINA_MODE_PROCESS_SDT_MMO);
+            } else if (type == SDT_APPLY) {
+                HandleSongVoteApply(sdtVote, OCARINA_MODE_PROCESS_DOUBLE_TIME, OCARINA_MODE_PROCESS_SDT_MMO);
+            } else if (type == IST_PROMPT) {
+                HandleSongVotePrompt(istVote, IST_VOTE);
+            } else if (type == IST_CANCEL) {
+                HandleSongVoteCancel(istVote, OCARINA_MODE_PROCESS_INVERTED_TIME, OCARINA_MODE_PROCESS_IST_MMO);
+            } else if (type == IST_APPLY) {
+                HandleSongVoteApply(istVote, OCARINA_MODE_PROCESS_INVERTED_TIME, OCARINA_MODE_PROCESS_IST_MMO);
             } else if (type == SERVER_MESSAGE) {
                 HandlePacket_ServerMessage(payload);
             }
@@ -306,10 +328,16 @@ void MMOnline_RegisterHooks() {
             return;
         }
 
-        // Enemies die through the normal kill path. The authority tells the
-        // other clients, so their copy dies too.
+        // Enemies die through the normal kill path. The room master tells the
+        // other clients, so their copy dies too. A follower reports a lowering
+        // hit to the room master, which owns the death. A despawn does not
+        // lower the health, so it sends no hit.
         if (actor->category == ACTORCAT_ENEMY) {
-            MMOnline::Instance->SendPacket_EnemyDeath(actor);
+            if (MMOnline::Instance->IsEnemyRoomMaster()) {
+                MMOnline::Instance->SendPacket_EnemyDeath(actor);
+            } else {
+                MMOnline::Instance->SendPacket_EnemyHit(actor, actor->colChkInfo.health);
+            }
         }
     });
 }

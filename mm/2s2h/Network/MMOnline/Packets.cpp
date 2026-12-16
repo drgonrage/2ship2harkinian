@@ -14,6 +14,9 @@
 extern "C" {
 #include "z64.h"
 extern PlayState* gPlayState;
+void MMOnline_StartSongOfDoubleTimePrompt(PlayState* play);
+void MMOnline_StartInvertedSongOfTimePrompt(PlayState* play);
+s32 Player_TryCsAction(PlayState* play, Player* player, PlayerCsAction csAction);
 }
 
 namespace {
@@ -173,6 +176,11 @@ std::map<Actor*, EnemyHome> sEnemyHome;
 // must not go back to the other clients.
 bool sApplyingRemoteDeath = false;
 
+// Lowest health that this machine has seen or reported for each local enemy.
+// The value only goes down. A follower compares its local health with this
+// value to see a local hit, and reports that hit to the room master.
+std::map<Actor*, u8> sEnemySyncedHealth;
+
 // Enemies whose spawn this machine already sent, with the time of the last
 // send. The room master repeats a spawn while a listener is near, because the
 // server drops a spawn for a client that is not ready and the sender gets no
@@ -189,6 +197,94 @@ bool SameHome(const Vec3f& a, const Vec3f& b) {
     f32 dx = a.x - b.x;
     f32 dz = a.z - b.z;
     return ((dx * dx) + (dz * dz)) <= (SAME_HOME_DIST * SAME_HOME_DIST);
+}
+
+// The enemy actors that keep a SkelAnime at a known offset. The table is
+// explicit, so this code never reads an offset that is not a SkelAnime. An
+// actor that is not in the table gets no animation sync.
+struct EnemyAnimEntry {
+    s16 actorId;
+    u16 offset;
+};
+
+constexpr EnemyAnimEntry sEnemyAnimTable[] = {
+    { ACTOR_EN_AM, 0x144 },
+    { ACTOR_EN_ATTACK_NIW, 0x144 },
+    { ACTOR_EN_BAGUO, 0x144 },
+    { ACTOR_EN_BB, 0x144 },
+    { ACTOR_EN_BBFALL, 0x144 },
+    { ACTOR_EN_BEE, 0x144 },
+    { ACTOR_EN_BIGPO, 0x144 },
+    { ACTOR_EN_CROW, 0x144 },
+    { ACTOR_EN_DEATH, 0x144 },
+    { ACTOR_EN_DEKUBABA, 0x144 },
+    { ACTOR_EN_DEKUNUTS, 0x144 },
+    { ACTOR_EN_DG, 0x14C },
+    { ACTOR_EN_DINOFOS, 0x144 },
+    { ACTOR_EN_DODONGO, 0x144 },
+    { ACTOR_EN_DRAGON, 0x144 },
+    { ACTOR_EN_EGOL, 0x144 },
+    { ACTOR_EN_FAMOS, 0x144 },
+    { ACTOR_EN_FIREFLY, 0x144 },
+    { ACTOR_EN_FLOORMAS, 0x144 },
+    { ACTOR_EN_GRASSHOPPER, 0x144 },
+    { ACTOR_EN_IK, 0x144 },
+    { ACTOR_EN_JSO, 0x144 },
+    { ACTOR_EN_JSO2, 0x144 },
+    { ACTOR_EN_KAIZOKU, 0x148 },
+    { ACTOR_EN_KAREBABA, 0x144 },
+    { ACTOR_EN_NEO_REEBA, 0x144 },
+    { ACTOR_EN_OKUTA, 0x144 },
+    { ACTOR_EN_PEEHAT, 0x144 },
+    { ACTOR_EN_POH, 0x144 },
+    { ACTOR_EN_PO_SISTERS, 0x144 },
+    { ACTOR_EN_PP, 0x144 },
+    { ACTOR_EN_PR, 0x144 },
+    { ACTOR_EN_PR2, 0x144 },
+    { ACTOR_EN_PRZ, 0x144 },
+    { ACTOR_EN_RAILGIBUD, 0x190 },
+    { ACTOR_EN_RAIL_SKB, 0x1E4 },
+    { ACTOR_EN_RAT, 0x144 },
+    { ACTOR_EN_RD, 0x144 },
+    { ACTOR_EN_RUPPECROW, 0x194 },
+    { ACTOR_EN_SB, 0x144 },
+    { ACTOR_EN_SKB, 0x144 },
+    { ACTOR_EN_SNOWMAN, 0x144 },
+    { ACTOR_EN_ST, 0x144 },
+    { ACTOR_EN_SYATEKI_CROW, 0x174 },
+    { ACTOR_EN_SYATEKI_DEKUNUTS, 0x144 },
+    { ACTOR_EN_SYATEKI_OKUTA, 0x144 },
+    { ACTOR_EN_SYATEKI_WF, 0x144 },
+    { ACTOR_EN_TALK_GIBUD, 0x190 },
+    { ACTOR_EN_THIEFBIRD, 0x144 },
+    { ACTOR_EN_TITE, 0x144 },
+    { ACTOR_EN_VM, 0x144 },
+    { ACTOR_EN_WALLMAS, 0x144 },
+    { ACTOR_EN_WDHAND, 0x144 },
+    { ACTOR_EN_WIZ, 0x144 },
+};
+
+// Returns the SkelAnime of an enemy actor. Only actors in the table have one.
+SkelAnime* FindEnemySkelAnime(Actor* actor) {
+    if (actor == nullptr || actor->overlayEntry == nullptr || actor->overlayEntry->profile == nullptr) {
+        return nullptr;
+    }
+
+    for (const EnemyAnimEntry& entry : sEnemyAnimTable) {
+        if (entry.actorId != actor->id) {
+            continue;
+        }
+        if (actor->overlayEntry->profile->instanceSize < (u32)entry.offset + sizeof(SkelAnime)) {
+            return nullptr;
+        }
+        SkelAnime* skelAnime = (SkelAnime*)((u8*)actor + entry.offset);
+        if (skelAnime->jointTable == nullptr || skelAnime->limbCount <= 0 || skelAnime->limbCount > 64) {
+            return nullptr;
+        }
+        return skelAnime;
+    }
+
+    return nullptr;
 }
 
 // The spawn point from scene load names an enemy. It does not change when the
@@ -305,6 +401,21 @@ void PruneEnemyHome(const std::vector<ActorGroupEntry>& all) {
             it = sEnemyHome.erase(it);
         }
     }
+
+    for (auto it = sEnemySyncedHealth.begin(); it != sEnemySyncedHealth.end();) {
+        bool found = false;
+        for (const ActorGroupEntry& entry : all) {
+            if (entry.actor == it->first) {
+                found = true;
+                break;
+            }
+        }
+        if (found) {
+            ++it;
+        } else {
+            it = sEnemySyncedHealth.erase(it);
+        }
+    }
 }
 
 // Builds the packet list of one actor category: id, params, position,
@@ -384,6 +495,91 @@ nlohmann::json BuildActorListJson(PlayState* play, u8 category, const Vec3f& ori
             const Vec3f& homePos = sEnemyHome[actor].pos;
             item.push_back(homePos.x);
             item.push_back(homePos.z);
+        }
+
+        list.push_back(item);
+
+        if (++count >= maxCount) {
+            break;
+        }
+    }
+
+    return list;
+}
+
+// Builds the enemy list of the room master. The list holds every detail that
+// the followers need: transform, animation pose and effects.
+nlohmann::json BuildEnemyListJson(PlayState* play, const std::vector<Vec3f>& origins, f32 maxDistSq, int maxCount) {
+    std::vector<ActorGroupEntry> all;
+
+    for (Actor* actor = play->actorCtx.actorLists[ACTORCAT_ENEMY].first; actor != nullptr; actor = actor->next) {
+        if (actor->update == nullptr) {
+            continue;
+        }
+        ActorGroupEntry entry;
+        entry.actor = actor;
+        entry.id = actor->id;
+        entry.params = actor->params;
+        all.push_back(entry);
+    }
+
+    PruneEnemyHome(all);
+    for (const ActorGroupEntry& entry : all) {
+        if (sEnemyHome.find(entry.actor) == sEnemyHome.end()) {
+            sEnemyHome[entry.actor] = EnemyHome{ entry.id, entry.params, entry.actor->home.pos };
+        }
+    }
+
+    nlohmann::json list = nlohmann::json::array();
+    int count = 0;
+
+    for (const ActorGroupEntry& entry : all) {
+        Actor* actor = entry.actor;
+
+        bool near = origins.empty();
+        for (const Vec3f& origin : origins) {
+            f32 dx = actor->world.pos.x - origin.x;
+            f32 dz = actor->world.pos.z - origin.z;
+            if ((dx * dx) + (dz * dz) <= maxDistSq) {
+                near = true;
+                break;
+            }
+        }
+        if (!near) {
+            continue;
+        }
+
+        const Vec3f& homePos = sEnemyHome[actor].pos;
+        nlohmann::json item = nlohmann::json::array(
+            { (int)entry.id, (int)entry.params, homePos.x, homePos.y, homePos.z, actor->world.pos.x,
+              actor->world.pos.y, actor->world.pos.z, (int)actor->world.rot.x, (int)actor->world.rot.y,
+              (int)actor->world.rot.z, (int)actor->shape.rot.x, (int)actor->shape.rot.y, (int)actor->shape.rot.z,
+              actor->velocity.x, actor->velocity.y, actor->velocity.z, actor->speed, actor->gravity, actor->scale.x,
+              actor->scale.y, actor->scale.z, (int)actor->colChkInfo.health, (int)actor->colorFilterParams,
+              (int)actor->colorFilterTimer, (int)actor->freezeTimer, (int)actor->bgCheckFlags,
+              actor->shape.yOffset, actor->shape.shadowScale, (int)actor->shape.shadowAlpha });
+
+        SkelAnime* skelAnime = FindEnemySkelAnime(actor);
+        bool hasAnimation = skelAnime != nullptr && skelAnime->jointTable != nullptr && skelAnime->limbCount > 0 &&
+                            skelAnime->limbCount <= 64;
+
+        if (hasAnimation) {
+            item.push_back(1);
+            item.push_back((int)skelAnime->limbCount);
+            item.push_back(skelAnime->curFrame);
+            item.push_back(skelAnime->playSpeed);
+            item.push_back(skelAnime->animLength);
+            item.push_back((int)skelAnime->mode);
+            item.push_back(skelAnime->startFrame);
+            item.push_back(skelAnime->endFrame);
+            item.push_back(skelAnime->morphWeight);
+            for (s16 i = 0; i < skelAnime->limbCount; i++) {
+                item.push_back((int)skelAnime->jointTable[i].x);
+                item.push_back((int)skelAnime->jointTable[i].y);
+                item.push_back((int)skelAnime->jointTable[i].z);
+            }
+        } else {
+            item.push_back(0);
         }
 
         list.push_back(item);
@@ -584,96 +780,90 @@ void MMOnline::SendPacket_TimeState() {
     SendJsonToRemote(payload);
 }
 
-void MMOnline::SendPacket_SongOfTimeRequest() {
+void MMOnline::SendPacket_SongRequest(const std::string& type) {
     if (!isConnected) {
         return;
     }
 
-    SendJsonToRemote(nlohmann::json{ { "type", SOT_REQUEST }, { "clientId", ownClientId } });
+    SendJsonToRemote(nlohmann::json{ { "type", type }, { "clientId", ownClientId } });
 }
 
-void MMOnline::SendPacket_SongOfTimeVote(bool agree) {
+void MMOnline::SendPacket_SongVote(const std::string& type, bool agree) {
     if (!isConnected) {
         return;
     }
 
-    SendJsonToRemote(nlohmann::json{ { "type", SOT_VOTE }, { "clientId", ownClientId }, { "agree", agree } });
+    SendJsonToRemote(nlohmann::json{ { "type", type }, { "clientId", ownClientId }, { "agree", agree } });
 }
 
-void MMOnline::OnLocalSongOfTimePlayed() {
+void MMOnline::OnLocalSongPlayed(MMOnlineTimeVoteState& state, const std::string& requestType) {
     if (!isEnabled || !isConnected || !IsSaveLoaded()) {
         return;
     }
 
     // A prompt of this client is already in the vote.
-    if (sotLocalRequest || sotPromptOpen || sotPromptQueued) {
+    if (state.localRequest || state.promptOpen || state.promptQueued) {
         return;
     }
 
-    sotLocalRequest = true;
-    SendPacket_SongOfTimeRequest();
+    state.localRequest = true;
+    SendPacket_SongRequest(requestType);
 }
 
-void MMOnline::OnSongOfTimeChoice(bool agree) {
+void MMOnline::OnSongChoice(MMOnlineTimeVoteState& state, const std::string& voteType, bool agree) {
     if (!isEnabled || !isConnected) {
         return;
     }
 
-    sotLocalRequest = false;
-    sotPromptOpen = false;
-    SendPacket_SongOfTimeVote(agree);
+    state.localRequest = false;
+    state.promptOpen = false;
+    SendPacket_SongVote(voteType, agree);
 }
 
-void MMOnline::ResetSongOfTimeState() {
-    sotLocalRequest = false;
-    sotPromptQueued = false;
-    sotPromptOpen = false;
-    sotResetPending = false;
-}
-
-void MMOnline::HandlePacket_SongOfTimePrompt(nlohmann::json& payload) {
+void MMOnline::HandleSongVotePrompt(MMOnlineTimeVoteState& state, const std::string& voteType) {
     if (!isEnabled || gPlayState == nullptr || !IsSaveLoaded()) {
         // This client cannot answer, so it must not hold the vote. A no vote
         // cancels the vote and closes the prompt of the other clients.
-        SendPacket_SongOfTimeVote(false);
+        SendPacket_SongVote(voteType, false);
         return;
     }
 
-    sotPromptQueued = true;
+    state.promptQueued = true;
 }
 
-void MMOnline::HandlePacket_SongOfTimeCancel(nlohmann::json& payload) {
-    bool involved = sotLocalRequest || sotPromptOpen || sotPromptQueued;
-    sotLocalRequest = false;
-    sotPromptQueued = false;
-    sotPromptOpen = false;
-
-    if (!involved || gPlayState == nullptr) {
+void MMOnline::CloseSongVoteTextbox(u8 promptMode, u8 remotePromptMode) {
+    if (gPlayState == nullptr) {
         return;
     }
 
     u8 mode = gPlayState->msgCtx.ocarinaMode;
-    if ((mode == OCARINA_MODE_PROCESS_SOT || mode == OCARINA_MODE_PROCESS_SOT_MMO) &&
-        gPlayState->msgCtx.msgMode != MSGMODE_NONE) {
+    if ((mode == promptMode || mode == remotePromptMode) && gPlayState->msgCtx.msgMode != MSGMODE_NONE) {
         gPlayState->msgCtx.ocarinaMode = OCARINA_MODE_END;
         Message_CloseTextbox(gPlayState);
     }
 }
 
-void MMOnline::HandlePacket_SongOfTimeReset(nlohmann::json& payload) {
-    sotLocalRequest = false;
-    sotPromptQueued = false;
-    sotPromptOpen = false;
-    sotResetPending = true;
+void MMOnline::HandleSongVoteCancel(MMOnlineTimeVoteState& state, u8 promptMode, u8 remotePromptMode) {
+    bool involved = state.localRequest || state.promptOpen || state.promptQueued;
+    state.Reset();
 
-    if (gPlayState != nullptr) {
-        u8 mode = gPlayState->msgCtx.ocarinaMode;
-        if ((mode == OCARINA_MODE_PROCESS_SOT || mode == OCARINA_MODE_PROCESS_SOT_MMO) &&
-            gPlayState->msgCtx.msgMode != MSGMODE_NONE) {
-            gPlayState->msgCtx.ocarinaMode = OCARINA_MODE_END;
-            Message_CloseTextbox(gPlayState);
-        }
+    if (!involved) {
+        return;
     }
+
+    CloseSongVoteTextbox(promptMode, remotePromptMode);
+}
+
+void MMOnline::HandleSongVoteApply(MMOnlineTimeVoteState& state, u8 promptMode, u8 remotePromptMode) {
+    state.Reset();
+    state.applyPending = true;
+    CloseSongVoteTextbox(promptMode, remotePromptMode);
+}
+
+void MMOnline::ResetSongVoteStates() {
+    sotVote.Reset();
+    sdtVote.Reset();
+    istVote.Reset();
 }
 
 void MMOnline::ApplySongOfTimeState() {
@@ -700,17 +890,17 @@ void MMOnline::ApplySongOfTimeState() {
         msgCtx->msgLength = 0;
     }
 
-    if (sotPromptQueued && msgCtx->msgMode == MSGMODE_NONE && gPlayState->csCtx.state == CS_STATE_IDLE &&
+    if (sotVote.promptQueued && msgCtx->msgMode == MSGMODE_NONE && gPlayState->csCtx.state == CS_STATE_IDLE &&
         gPlayState->transitionTrigger == TRANS_TRIGGER_OFF) {
-        sotPromptQueued = false;
-        sotPromptOpen = true;
+        sotVote.promptQueued = false;
+        sotVote.promptOpen = true;
         Message_StartTextbox(gPlayState, 0x1B8A, NULL);
         msgCtx->ocarinaMode = OCARINA_MODE_PROCESS_SOT_MMO;
     }
 
-    if (sotResetPending && msgCtx->msgMode == MSGMODE_NONE &&
+    if (sotVote.applyPending && msgCtx->msgMode == MSGMODE_NONE &&
         gPlayState->transitionTrigger == TRANS_TRIGGER_OFF) {
-        sotResetPending = false;
+        sotVote.applyPending = false;
         msgCtx->ocarinaMode = OCARINA_MODE_PROCESS_SOT;
         msgCtx->msgMode = MSGMODE_NEW_CYCLE_0;
         // Message_Update skips the mode switch when the text length is zero.
@@ -720,19 +910,121 @@ void MMOnline::ApplySongOfTimeState() {
     }
 }
 
+void MMOnline::ApplySongOfDoubleTimeState() {
+    if (gPlayState == nullptr || !IsSaveLoaded()) {
+        return;
+    }
+
+    MessageContext* msgCtx = &gPlayState->msgCtx;
+
+    if (sdtVote.promptQueued && msgCtx->msgMode == MSGMODE_NONE && gPlayState->csCtx.state == CS_STATE_IDLE &&
+        gPlayState->transitionTrigger == TRANS_TRIGGER_OFF) {
+        sdtVote.promptQueued = false;
+        sdtVote.promptOpen = true;
+        MMOnline_StartSongOfDoubleTimePrompt(gPlayState);
+    }
+
+    if (sdtVote.applyPending && msgCtx->msgMode == MSGMODE_NONE &&
+        gPlayState->transitionTrigger == TRANS_TRIGGER_OFF) {
+        sdtVote.applyPending = false;
+        StartSongOfTimeEffect(OCARINA_MODE_APPLY_DOUBLE_SOT);
+        msgCtx->ocarinaMode = OCARINA_MODE_END;
+    }
+}
+
+void MMOnline::ApplyInvertedSongOfTimeState() {
+    if (gPlayState == nullptr || !IsSaveLoaded()) {
+        return;
+    }
+
+    MessageContext* msgCtx = &gPlayState->msgCtx;
+
+    if (istVote.promptQueued && msgCtx->msgMode == MSGMODE_NONE && gPlayState->csCtx.state == CS_STATE_IDLE &&
+        gPlayState->transitionTrigger == TRANS_TRIGGER_OFF) {
+        istVote.promptQueued = false;
+        istVote.promptOpen = true;
+        MMOnline_StartInvertedSongOfTimePrompt(gPlayState);
+    }
+
+    if (istVote.applyPending && msgCtx->msgMode == MSGMODE_NONE &&
+        gPlayState->transitionTrigger == TRANS_TRIGGER_OFF) {
+        istVote.applyPending = false;
+        u8 mode = (gSaveContext.save.timeSpeedOffset == -2) ? OCARINA_MODE_APPLY_INV_SOT_SLOW
+                                                            : OCARINA_MODE_APPLY_INV_SOT_FAST;
+        StartSongOfTimeEffect(mode);
+        msgCtx->ocarinaMode = OCARINA_MODE_END;
+    }
+}
+
+void MMOnline::StartSongOfTimeEffect(u8 ocarinaMode) {
+    Player* player = GET_PLAYER(gPlayState);
+    if (player == nullptr) {
+        return;
+    }
+
+    gSaveContext.timerStates[TIMER_ID_MOON_CRASH] = TIMER_STATE_OFF;
+    gPlayState->interfaceCtx.bButtonInterfaceDoActionActive = false;
+    CutsceneManager_Stop(gPlayState->playerCsIds[PLAYER_CS_ID_ITEM_OCARINA]);
+    player->actor.flags &= ~ACTOR_FLAG_OCARINA_INTERACTION;
+
+    // Same spawn as the Song of Time branches of Player_Action_63. The local
+    // player did not play the ocarina in multiplayer, so start the effect here
+    // on every client.
+    Actor* actor = Actor_Spawn(&gPlayState->actorCtx, gPlayState, ACTOR_EN_TEST6, player->actor.world.pos.x,
+                               player->actor.world.pos.y, player->actor.world.pos.z, 0, 0, 0, ocarinaMode);
+    if (actor != NULL) {
+        player->stateFlags1 &= ~PLAYER_STATE1_20000000;
+        player->csAction = PLAYER_CSACTION_NONE;
+        Player_TryCsAction(gPlayState, NULL, PLAYER_CSACTION_19);
+        player->stateFlags1 |= PLAYER_STATE1_10000000 | PLAYER_STATE1_20000000;
+    }
+}
+
+extern "C" void MMOnline_NotifySongOfDoubleTimePlayed(void) {
+    if (MMOnline::Instance != nullptr) {
+        MMOnline::Instance->OnLocalSongPlayed(MMOnline::Instance->sdtVote, MMOnline::SDT_REQUEST);
+    }
+}
+
+extern "C" int MMOnline_IsSongOfDoubleTimeRequest(void) {
+    return (MMOnline::Instance != nullptr && MMOnline::Instance->sdtVote.localRequest) ? 1 : 0;
+}
+
+extern "C" void MMOnline_NotifySongOfDoubleTimeChoice(int agree) {
+    if (MMOnline::Instance != nullptr) {
+        MMOnline::Instance->OnSongChoice(MMOnline::Instance->sdtVote, MMOnline::SDT_VOTE, agree != 0);
+    }
+}
+
+extern "C" void MMOnline_NotifyInvertedSongOfTimePlayed(void) {
+    if (MMOnline::Instance != nullptr) {
+        MMOnline::Instance->OnLocalSongPlayed(MMOnline::Instance->istVote, MMOnline::IST_REQUEST);
+    }
+}
+
+extern "C" int MMOnline_IsInvertedSongOfTimeRequest(void) {
+    return (MMOnline::Instance != nullptr && MMOnline::Instance->istVote.localRequest) ? 1 : 0;
+}
+
+extern "C" void MMOnline_NotifyInvertedSongOfTimeChoice(int agree) {
+    if (MMOnline::Instance != nullptr) {
+        MMOnline::Instance->OnSongChoice(MMOnline::Instance->istVote, MMOnline::IST_VOTE, agree != 0);
+    }
+}
+
 extern "C" void MMOnline_NotifySongOfTimePlayed(void) {
     if (MMOnline::Instance != nullptr) {
-        MMOnline::Instance->OnLocalSongOfTimePlayed();
+        MMOnline::Instance->OnLocalSongPlayed(MMOnline::Instance->sotVote, MMOnline::SOT_REQUEST);
     }
 }
 
 extern "C" int MMOnline_IsSongOfTimeRequest(void) {
-    return (MMOnline::Instance != nullptr && MMOnline::Instance->sotLocalRequest) ? 1 : 0;
+    return (MMOnline::Instance != nullptr && MMOnline::Instance->sotVote.localRequest) ? 1 : 0;
 }
 
 extern "C" void MMOnline_NotifySongOfTimeChoice(int agree) {
     if (MMOnline::Instance != nullptr) {
-        MMOnline::Instance->OnSongOfTimeChoice(agree != 0);
+        MMOnline::Instance->OnSongChoice(MMOnline::Instance->sotVote, MMOnline::SOT_VOTE, agree != 0);
     }
 }
 
@@ -771,85 +1063,23 @@ void MMOnline::SendPacket_FlagState() {
     SendJsonToRemote(payload);
 }
 
-// The owner of an enemy is the nearest player in the same scene and room. The
-// lowest client id wins a tie. The distance is rounded to a bucket, so a small
-// step does not move the ownership back and forth, and every client gets the
-// same answer from the same data.
-uint32_t MMOnline::EnemyOwnerClientId(const Vec3f& home) const {
+// The room master for enemies is the lowest client id in this scene and room.
+// Every client computes it from the same client list, so all clients agree.
+bool MMOnline::IsEnemyRoomMaster() const {
     if (gPlayState == nullptr || ownClientId == 0) {
-        return 0;
-    }
-
-    constexpr f32 OWNER_DIST_BUCKET = 150.0f;
-    Player* local = GET_PLAYER(gPlayState);
-
-    uint32_t bestId = 0;
-    s32 bestBucket = 0x7FFFFFFF;
-
-    for (const auto& [clientId, client] : clients) {
-        if (!client.online || !client.isSaveLoaded) {
-            continue;
-        }
-        if (client.sceneNum != (s16)gPlayState->sceneId || client.roomNum != (s8)gPlayState->roomCtx.curRoom.num) {
-            continue;
-        }
-
-        // The local entry has no position from the server. Use the live player.
-        Vec3f pos = client.posRot.pos;
-        if (clientId == ownClientId) {
-            if (local == nullptr) {
-                continue;
-            }
-            pos = local->actor.world.pos;
-        }
-
-        f32 dx = pos.x - home.x;
-        f32 dz = pos.z - home.z;
-        s32 bucket = (s32)(std::sqrt((dx * dx) + (dz * dz)) / OWNER_DIST_BUCKET);
-
-        if (bucket < bestBucket || (bucket == bestBucket && (bestId == 0 || clientId < bestId))) {
-            bestBucket = bucket;
-            bestId = clientId;
-        }
-    }
-
-    return bestId;
-}
-
-// True when the owner is near this enemy and its latest enemy list does not
-// have it. A report for an enemy that is far from the owner would only make a
-// copy that no client moves, so that case is not a reason to report.
-bool MMOnline::OwnerLacksEnemy(uint32_t owner, s16 id, s16 params, const Vec3f& spawn) const {
-    auto ownerIt = clients.find(owner);
-    if (ownerIt == clients.end()) {
         return false;
     }
-
-    constexpr f32 MAX_DIST_SQ = 2000.0f * 2000.0f;
-    f32 dx = ownerIt->second.posRot.pos.x - spawn.x;
-    f32 dz = ownerIt->second.posRot.pos.z - spawn.z;
-    if ((dx * dx) + (dz * dz) > MAX_DIST_SQ) {
-        return false;
-    }
-
-    auto list = remoteEnemies.find(owner);
-    auto stamp = remoteEnemyTimeMs.find(owner);
-    if (list == remoteEnemies.end() || stamp == remoteEnemyTimeMs.end() ||
-        (NowMs() - stamp->second) > NPC_DATA_MAX_AGE_MS) {
-        return false;
-    }
-
-    for (const MMOnlineEnemyState& enemy : list->second) {
-        if (enemy.id == id && enemy.params == params && SameHome(enemy.home, spawn)) {
-            return false;
-        }
-    }
-
-    return true;
+    return RoomAuthorityClientId() == ownClientId;
 }
 
 void MMOnline::SendPacket_EnemyUpdate() {
-    if (!isConnected || !IsSaveLoaded()) {
+    if (!isConnected || !IsSaveLoaded() || gPlayState == nullptr || ownClientId == 0) {
+        return;
+    }
+
+    // Only the room master sends enemy state. The other clients only show
+    // what it sends.
+    if (!IsEnemyRoomMaster()) {
         return;
     }
 
@@ -858,11 +1088,29 @@ void MMOnline::SendPacket_EnemyUpdate() {
         return;
     }
 
-    constexpr int MAX_ENEMIES = 32;
-    constexpr f32 MAX_DIST_SQ = 2000.0f * 2000.0f;
+    // Send the enemies near this player and near every other player in the same
+    // scene and room. A follower far from the room master still gets the
+    // enemies near itself.
+    constexpr size_t MAX_POINTS = 8;
+    std::vector<Vec3f> points;
+    points.push_back(local->actor.world.pos);
+    for (const auto& [clientId, client] : clients) {
+        if (client.self || clientId == ownClientId || !client.online || !client.isSaveLoaded) {
+            continue;
+        }
+        if (client.sceneNum != (s16)gPlayState->sceneId || client.roomNum != (s8)gPlayState->roomCtx.curRoom.num) {
+            continue;
+        }
+        if (points.size() >= MAX_POINTS) {
+            break;
+        }
+        points.push_back(client.posRot.pos);
+    }
 
-    nlohmann::json enemies =
-        BuildActorListJson(gPlayState, ACTORCAT_ENEMY, local->actor.world.pos, MAX_DIST_SQ, MAX_ENEMIES);
+    constexpr int MAX_ENEMIES = 64;
+    constexpr f32 MAX_DIST_SQ = 4000.0f * 4000.0f;
+
+    nlohmann::json enemies = BuildEnemyListJson(gPlayState, points, MAX_DIST_SQ, MAX_ENEMIES);
 
     nlohmann::json payload;
     payload["type"] = ENEMY_UPDATE;
@@ -876,6 +1124,12 @@ void MMOnline::SendPacket_EnemyUpdate() {
 
 void MMOnline::SendEnemySpawns() {
     if (!isConnected || !IsSaveLoaded() || gPlayState == nullptr || ownClientId == 0) {
+        return;
+    }
+
+    // Only the room master sends enemy spawns. The other clients only show
+    // what it sends.
+    if (!IsEnemyRoomMaster()) {
         return;
     }
 
@@ -898,6 +1152,9 @@ void MMOnline::SendEnemySpawns() {
     }
     for (auto it = sEnemyHome.begin(); it != sEnemyHome.end();) {
         it = (current.find(it->first) == current.end()) ? sEnemyHome.erase(it) : std::next(it);
+    }
+    for (auto it = sEnemySyncedHealth.begin(); it != sEnemySyncedHealth.end();) {
+        it = (current.find(it->first) == current.end()) ? sEnemySyncedHealth.erase(it) : std::next(it);
     }
 
     // With no other player in the scene the spawns are not needed. Forget the
@@ -948,18 +1205,6 @@ void MMOnline::SendEnemySpawns() {
     for (Actor* actor : current) {
         auto known = sSpawnSentMs.find(actor);
         if (known != sSpawnSentMs.end() && (nowMs - known->second) < RESEND_MS) {
-            continue;
-        }
-
-        auto homeIt = sEnemyHome.find(actor);
-        const Vec3f& spawn = (homeIt != sEnemyHome.end()) ? homeIt->second.pos : actor->home.pos;
-
-        // The owner reports the enemy. Every client computes the same owner, so
-        // two clients do not report the same enemy. A client also reports an
-        // enemy that the owner does not have, for example one that only this
-        // machine started, so the owner makes it too.
-        uint32_t owner = EnemyOwnerClientId(spawn);
-        if (owner != ownClientId && !OwnerLacksEnemy(owner, actor->id, actor->params, spawn)) {
             continue;
         }
 
@@ -1465,6 +1710,12 @@ void MMOnline::HandlePacket_EnemyUpdate(nlohmann::json& payload) {
         return;
     }
 
+    // Only the room master sends enemy state. Ignore other clients.
+    uint32_t master = RoomAuthorityClientId();
+    if (master == 0 || master == ownClientId || clientId != master) {
+        return;
+    }
+
     // Drop the list when the sender is not in this room any more. The saved
     // home positions are pruned against the local actors every frame, so they
     // need no reset here.
@@ -1482,32 +1733,79 @@ void MMOnline::HandlePacket_EnemyUpdate(nlohmann::json& payload) {
     std::vector<MMOnlineEnemyState>& list = remoteEnemies[clientId];
     list.clear();
 
-    // Each entry is: id, params, x, y, z, rotX, rotY, rotZ, vx, vy, vz,
-    // variant, health, colorFilterParams, colorFilterTimer, homeX, homeZ. The
-    // enemy needs the spawn point, so an entry without it is dropped.
+    // Each entry is: id, params, homeX, homeY, homeZ, x, y, z,
+    // worldRotX, worldRotY, worldRotZ, shapeRotX, shapeRotY, shapeRotZ,
+    // vx, vy, vz, speed, gravity, scaleX, scaleY, scaleZ,
+    // health, colorFilterParams, colorFilterTimer, freezeTimer, bgCheckFlags,
+    // shapeYOffset, shadowScale, shadowAlpha, hasAnimation,
+    // limbCount, curFrame, playSpeed, animLength, animMode, startFrame,
+    // endFrame, morphWeight, joints...
     for (auto& entry : payload["enemies"]) {
-        if (!entry.is_array() || entry.size() < 17) {
+        if (!entry.is_array() || entry.size() < 31) {
             continue;
         }
 
         MMOnlineEnemyState enemy;
         enemy.id = (s16)entry[0].get<int>();
         enemy.params = (s16)entry[1].get<int>();
-        enemy.pos.x = entry[2].get<f32>();
-        enemy.pos.y = entry[3].get<f32>();
-        enemy.pos.z = entry[4].get<f32>();
-        enemy.rotX = (s16)entry[5].get<int>();
-        enemy.rotY = (s16)entry[6].get<int>();
-        enemy.rotZ = (s16)entry[7].get<int>();
-        enemy.velocity.x = entry[8].get<f32>();
-        enemy.velocity.y = entry[9].get<f32>();
-        enemy.velocity.z = entry[10].get<f32>();
-        enemy.health = (u8)entry[12].get<int>();
-        enemy.colorFilterParams = (u16)entry[13].get<int>();
-        enemy.colorFilterTimer = (u8)entry[14].get<int>();
+        enemy.home.x = entry[2].get<f32>();
+        enemy.home.y = entry[3].get<f32>();
+        enemy.home.z = entry[4].get<f32>();
+        enemy.pos.x = entry[5].get<f32>();
+        enemy.pos.y = entry[6].get<f32>();
+        enemy.pos.z = entry[7].get<f32>();
+        enemy.worldRotX = (s16)entry[8].get<int>();
+        enemy.worldRotY = (s16)entry[9].get<int>();
+        enemy.worldRotZ = (s16)entry[10].get<int>();
+        enemy.shapeRotX = (s16)entry[11].get<int>();
+        enemy.shapeRotY = (s16)entry[12].get<int>();
+        enemy.shapeRotZ = (s16)entry[13].get<int>();
+        enemy.velocity.x = entry[14].get<f32>();
+        enemy.velocity.y = entry[15].get<f32>();
+        enemy.velocity.z = entry[16].get<f32>();
+        enemy.speed = entry[17].get<f32>();
+        enemy.gravity = entry[18].get<f32>();
+        enemy.scale.x = entry[19].get<f32>();
+        enemy.scale.y = entry[20].get<f32>();
+        enemy.scale.z = entry[21].get<f32>();
+        enemy.health = (u8)entry[22].get<int>();
+        enemy.colorFilterParams = (u16)entry[23].get<int>();
+        enemy.colorFilterTimer = (u8)entry[24].get<int>();
         enemy.hasHealth = true;
-        enemy.home.x = entry[15].get<f32>();
-        enemy.home.z = entry[16].get<f32>();
+        enemy.freezeTimer = (u16)entry[25].get<int>();
+        enemy.bgCheckFlags = (u16)entry[26].get<int>();
+        enemy.shapeYOffset = entry[27].get<f32>();
+        enemy.shadowScale = entry[28].get<f32>();
+        enemy.shadowAlpha = (u8)entry[29].get<int>();
+
+        enemy.hasAnimation = entry[30].get<int>() != 0;
+        if (enemy.hasAnimation) {
+            if (entry.size() < 39) {
+                enemy.hasAnimation = false;
+            } else {
+                enemy.limbCount = (s16)entry[31].get<int>();
+                enemy.curFrame = entry[32].get<f32>();
+                enemy.playSpeed = entry[33].get<f32>();
+                enemy.animLength = entry[34].get<f32>();
+                enemy.animMode = (u8)entry[35].get<int>();
+                enemy.startFrame = entry[36].get<f32>();
+                enemy.endFrame = entry[37].get<f32>();
+                enemy.morphWeight = entry[38].get<f32>();
+
+                if (enemy.limbCount > 0 && enemy.limbCount <= 64 &&
+                    entry.size() >= (size_t)(39 + (enemy.limbCount * 3))) {
+                    enemy.joints.resize((size_t)enemy.limbCount);
+                    for (int i = 0; i < enemy.limbCount; i++) {
+                        size_t base = (size_t)(39 + (i * 3));
+                        enemy.joints[i].x = (s16)entry[base].get<int>();
+                        enemy.joints[i].y = (s16)entry[base + 1].get<int>();
+                        enemy.joints[i].z = (s16)entry[base + 2].get<int>();
+                    }
+                } else {
+                    enemy.hasAnimation = false;
+                }
+            }
+        }
 
         list.push_back(enemy);
     }
@@ -1522,8 +1820,44 @@ void MMOnline::ApplyRemoteEnemies() {
         return;
     }
 
+    // Only the room master drives the enemies. Its machine runs the enemy AI
+    // from the local game, so there is nothing to apply there.
+    uint32_t master = RoomAuthorityClientId();
+    if (master == 0 || master == ownClientId) {
+        return;
+    }
+
     // Do not move enemies while a cutscene plays.
     if (gPlayState->csCtx.state != CS_STATE_IDLE) {
+        return;
+    }
+
+    // Drop saved homes and health of actors that left the list, for example
+    // after a scene reload put a new actor at the same address.
+    {
+        std::vector<ActorGroupEntry> allEnemies;
+        for (Actor* actor = gPlayState->actorCtx.actorLists[ACTORCAT_ENEMY].first; actor != nullptr;
+             actor = actor->next) {
+            ActorGroupEntry entry;
+            entry.actor = actor;
+            entry.id = actor->id;
+            entry.params = actor->params;
+            allEnemies.push_back(entry);
+        }
+        PruneEnemyHome(allEnemies);
+        // Keep the spawn point of every local enemy, so matching stays stable
+        // after the master position moves home.pos below.
+        for (const ActorGroupEntry& entry : allEnemies) {
+            if (sEnemyHome.find(entry.actor) == sEnemyHome.end()) {
+                sEnemyHome[entry.actor] = EnemyHome{ entry.id, entry.params, entry.actor->home.pos };
+            }
+        }
+    }
+
+    auto list = remoteEnemies.find(master);
+    auto stamp = remoteEnemyTimeMs.find(master);
+    if (list == remoteEnemies.end() || stamp == remoteEnemyTimeMs.end() ||
+        (NowMs() - stamp->second) > NPC_DATA_MAX_AGE_MS) {
         return;
     }
 
@@ -1540,139 +1874,141 @@ void MMOnline::ApplyRemoteEnemies() {
     // The first enemy that this machine applied, for the log.
     Actor* firstActor = nullptr;
     const MMOnlineEnemyState* firstEnemy = nullptr;
-    // The client whose state this machine applied first, for the log.
-    uint32_t firstSender = 0;
 
-    // Drop saved homes of actors that left the list, for example after a
-    // scene reload put a new actor at the same address.
-    {
-        std::vector<ActorGroupEntry> allEnemies;
-        for (Actor* actor = gPlayState->actorCtx.actorLists[ACTORCAT_ENEMY].first; actor != nullptr;
-             actor = actor->next) {
-            ActorGroupEntry entry;
-            entry.actor = actor;
-            entry.id = actor->id;
-            entry.params = actor->params;
-            allEnemies.push_back(entry);
+    for (const MMOnlineEnemyState& enemy : list->second) {
+        if (!std::isfinite(enemy.pos.x) || !std::isfinite(enemy.pos.y) || !std::isfinite(enemy.pos.z)) {
+            continue;
         }
-        PruneEnemyHome(allEnemies);
-    }
-
-    // Every client reports the enemies near it. The owner of an enemy drives its
-    // position and its angle. Any client can lower its health, because any
-    // client can hit it.
-    for (const auto& [senderId, list] : remoteEnemies) {
-        if (senderId == ownClientId) {
+        if ((fabsf(enemy.pos.x) > MAX_COORD) || (fabsf(enemy.pos.y) > MAX_COORD) ||
+            (fabsf(enemy.pos.z) > MAX_COORD)) {
+            continue;
+        }
+        if (!std::isfinite(enemy.home.x) || !std::isfinite(enemy.home.y) || !std::isfinite(enemy.home.z)) {
+            skippedMatch++;
             continue;
         }
 
-        auto stamp = remoteEnemyTimeMs.find(senderId);
-        if (stamp == remoteEnemyTimeMs.end() || (NowMs() - stamp->second) > NPC_DATA_MAX_AGE_MS) {
+        // Pick the actor by its spawn point, never by its position or by a
+        // number in a list. Two clients that have a different set of enemies
+        // still agree on the spawn points that both of them have.
+        Actor* best = FindEnemyByHome(enemy.id, enemy.params, enemy.home);
+        if (best == nullptr) {
+            skippedMatch++;
             continue;
         }
 
-        for (const MMOnlineEnemyState& enemy : list) {
-            if (!std::isfinite(enemy.pos.x) || !std::isfinite(enemy.pos.y) || !std::isfinite(enemy.pos.z)) {
-                continue;
+        f32 cdx = best->world.pos.x - enemy.pos.x;
+        f32 cdy = best->world.pos.y - enemy.pos.y;
+        f32 cdz = best->world.pos.z - enemy.pos.z;
+        f32 bestDist = (cdx * cdx) + (cdy * cdy) + (cdz * cdz);
+
+        matched++;
+
+        if (bestDist > (MAX_SYNC_DIST * MAX_SYNC_DIST)) {
+            skippedFar++;
+            continue;
+        }
+
+        if (firstActor == nullptr) {
+            firstActor = best;
+            firstEnemy = &enemy;
+        }
+
+        // Move a part of the way each frame, so the enemy walks to the target
+        // instead of jumping.
+        f32 dx = enemy.pos.x - best->world.pos.x;
+        f32 dy = enemy.pos.y - best->world.pos.y;
+        f32 dz = enemy.pos.z - best->world.pos.z;
+        f32 gap = std::sqrt((dx * dx) + (dy * dy) + (dz * dz));
+        f32 step = gap * 0.25f;
+        if (step > MAX_STEP) {
+            step = MAX_STEP;
+        }
+        f32 t = (gap > 0.001f) ? (step / gap) : 0.0f;
+
+        best->world.pos.x += dx * t;
+        best->world.pos.y += dy * t;
+        best->world.pos.z += dz * t;
+
+        // Many enemies rebuild world.pos from home.pos in their own update,
+        // so the home position must move too. The saved scene-load home names
+        // the enemy, so it does not change.
+        best->home.pos.x += dx * t;
+        best->home.pos.y += dy * t;
+        best->home.pos.z += dz * t;
+
+        if (t > 0.0f) {
+            moved++;
+        }
+
+        best->world.rot.x = enemy.worldRotX;
+        best->world.rot.y = enemy.worldRotY;
+        best->world.rot.z = enemy.worldRotZ;
+        best->shape.rot.x = enemy.shapeRotX;
+        best->shape.rot.y = enemy.shapeRotY;
+        best->shape.rot.z = enemy.shapeRotZ;
+
+        if (std::isfinite(enemy.velocity.x) && std::isfinite(enemy.velocity.y) &&
+            std::isfinite(enemy.velocity.z)) {
+            best->velocity = enemy.velocity;
+        }
+        if (std::isfinite(enemy.speed)) {
+            best->speed = enemy.speed;
+        }
+        if (std::isfinite(enemy.gravity)) {
+            best->gravity = enemy.gravity;
+        }
+        if (std::isfinite(enemy.scale.x) && std::isfinite(enemy.scale.y) && std::isfinite(enemy.scale.z) &&
+            enemy.scale.x > 0.0f && enemy.scale.y > 0.0f && enemy.scale.z > 0.0f) {
+            best->scale = enemy.scale;
+        }
+
+        best->freezeTimer = enemy.freezeTimer;
+        best->bgCheckFlags = enemy.bgCheckFlags;
+        if (std::isfinite(enemy.shapeYOffset)) {
+            best->shape.yOffset = enemy.shapeYOffset;
+        }
+        if (std::isfinite(enemy.shadowScale)) {
+            best->shape.shadowScale = enemy.shadowScale;
+        }
+        best->shape.shadowAlpha = enemy.shadowAlpha;
+
+        best->focus.pos = best->world.pos;
+        best->focus.rot = best->shape.rot;
+
+        // Health and hit flash. Health only goes down. A local hit lowers the
+        // health on this copy first, so report that hit to the room master.
+        // The master's lower value always wins, and health is never raised.
+        if (enemy.hasHealth) {
+            auto healthIt = sEnemySyncedHealth.find(best);
+            u8 lowest = (healthIt != sEnemySyncedHealth.end()) ? healthIt->second : best->colChkInfo.health;
+
+            if (best->colChkInfo.health < lowest) {
+                lowest = best->colChkInfo.health;
+                SendPacket_EnemyHit(best, lowest);
             }
-            if ((fabsf(enemy.pos.x) > MAX_COORD) || (fabsf(enemy.pos.y) > MAX_COORD) ||
-                (fabsf(enemy.pos.z) > MAX_COORD)) {
-                continue;
+            if (enemy.health < lowest) {
+                lowest = enemy.health;
             }
 
-            // Pick the actor by its spawn point, never by its position or by a
-            // number in a list. Two clients that have a different set of enemies
-            // still agree on the spawn points that both of them have.
-            if (!std::isfinite(enemy.home.x) || !std::isfinite(enemy.home.z)) {
-                skippedMatch++;
-                continue;
-            }
+            best->colChkInfo.health = lowest;
+            sEnemySyncedHealth[best] = lowest;
+        }
 
-            Actor* best = FindEnemyByHome(enemy.id, enemy.params, enemy.home);
-            if (best == nullptr) {
-                skippedMatch++;
-                continue;
-            }
+        best->colorFilterParams = enemy.colorFilterParams;
+        best->colorFilterTimer = enemy.colorFilterTimer;
 
-            f32 cdx = best->world.pos.x - enemy.pos.x;
-            f32 cdy = best->world.pos.y - enemy.pos.y;
-            f32 cdz = best->world.pos.z - enemy.pos.z;
-            f32 bestDist = (cdx * cdx) + (cdy * cdy) + (cdz * cdz);
-
-            matched++;
-
-            if (bestDist > (MAX_SYNC_DIST * MAX_SYNC_DIST)) {
-                skippedFar++;
-                continue;
-            }
-
-            // The owner of this enemy, as every client computes it. The owner
-            // drives the position and the angle, and a client that does not own the
-            // enemy cannot move it. Any client can lower the health.
-            bool fromOwner = (EnemyOwnerClientId(enemy.home) == senderId);
-
-            if (fromOwner) {
-                if (firstActor == nullptr) {
-                    firstActor = best;
-                    firstEnemy = &enemy;
-                    firstSender = senderId;
+        // Copy the animation pose. The local game keeps its own animation
+        // state, but the drawn pose comes from the room master.
+        if (enemy.hasAnimation) {
+            SkelAnime* skelAnime = FindEnemySkelAnime(best);
+            if (skelAnime != nullptr && skelAnime->jointTable != nullptr && enemy.limbCount > 0 &&
+                skelAnime->limbCount == enemy.limbCount && enemy.joints.size() >= (size_t)enemy.limbCount) {
+                for (s16 i = 0; i < enemy.limbCount; i++) {
+                    skelAnime->jointTable[i] = enemy.joints[i];
                 }
-
-                f32 dx = enemy.pos.x - best->world.pos.x;
-                f32 dy = enemy.pos.y - best->world.pos.y;
-                f32 dz = enemy.pos.z - best->world.pos.z;
-                f32 gap = std::sqrt((dx * dx) + (dy * dy) + (dz * dz));
-                f32 step = gap * 0.25f;
-                if (step > MAX_STEP) {
-                    step = MAX_STEP;
-                }
-                f32 t = (gap > 0.001f) ? (step / gap) : 0.0f;
-
-                best->world.pos.x += dx * t;
-                best->world.pos.y += dy * t;
-                best->world.pos.z += dz * t;
-
-                // Many enemies rebuild world.pos from home.pos in their own update,
-                // so the home position must move too. The sort above uses the saved
-                // scene-load home, so the variant numbers stay the same.
-                //
-                // Item drops use world.pos, not home.pos, so a kill still drops
-                // where the enemy dies. The step uses the same 0.25 and 40 unit
-                // limits as world.pos, so home.pos cannot jump either.
-                best->home.pos.x += dx * t;
-                best->home.pos.y += dy * t;
-                best->home.pos.z += dz * t;
-
-                if (t > 0.0f) {
-                    moved++;
-                }
-
-                best->world.rot.x = enemy.rotX;
-                best->world.rot.y = enemy.rotY;
-                best->world.rot.z = enemy.rotZ;
-                best->shape.rot.x = enemy.rotX;
-                best->shape.rot.y = enemy.rotY;
-                best->shape.rot.z = enemy.rotZ;
-
-                if (std::isfinite(enemy.velocity.x) && std::isfinite(enemy.velocity.y) &&
-                    std::isfinite(enemy.velocity.z)) {
-                    best->velocity = enemy.velocity;
-                }
-
-                best->focus.pos = best->world.pos;
-                best->focus.rot = best->shape.rot;
-            }
-
-            // Health only goes down: any client can hit the enemy. The hit flash
-            // comes from the owner, or from the client that lowered the health.
-            if (enemy.hasHealth) {
-                bool lower = enemy.health < best->colChkInfo.health;
-                if (lower) {
-                    best->colChkInfo.health = enemy.health;
-                }
-                if (lower || fromOwner) {
-                    best->colorFilterParams = enemy.colorFilterParams;
-                    best->colorFilterTimer = enemy.colorFilterTimer;
+                if (std::isfinite(enemy.morphWeight)) {
+                    skelAnime->morphWeight = enemy.morphWeight;
                 }
             }
         }
@@ -1686,15 +2022,16 @@ void MMOnline::ApplyRemoteEnemies() {
     sEnemySync.lastLogMs = nowMs;
 
     if (firstActor == nullptr || firstEnemy == nullptr) {
-        MMO_DEBUG_LOG("[MMOnline] Enemy sync: client {} matched {} moved {} skippedFar {} skippedHome {}",
-                      firstSender, matched, moved, skippedFar, skippedMatch);
+        MMO_DEBUG_LOG("[MMOnline] Enemy sync: master {} matched {} moved {} skippedFar {} skippedHome {}", master,
+                      matched, moved, skippedFar, skippedMatch);
         return;
     }
 
-    MMO_DEBUG_LOG("[MMOnline] Enemy sync: client {} matched {} moved {} skippedFar {} skippedHome {} first id {} home {:.0f} hp {} at ({:.0f},{:.0f},{:.0f}) target ({:.0f},{:.0f},{:.0f})",
-                  firstSender, matched, moved, skippedFar, skippedMatch, firstEnemy->id, firstEnemy->home.x,
-                  (int)firstActor->colChkInfo.health, firstActor->world.pos.x, firstActor->world.pos.y,
-                  firstActor->world.pos.z, firstEnemy->pos.x, firstEnemy->pos.y, firstEnemy->pos.z);
+    MMO_DEBUG_LOG("[MMOnline] Enemy sync: master {} matched {} moved {} skippedFar {} skippedHome {} first id {} home {:.0f} hp {} anim {} at ({:.0f},{:.0f},{:.0f}) target ({:.0f},{:.0f},{:.0f})",
+                  master, matched, moved, skippedFar, skippedMatch, firstEnemy->id, firstEnemy->home.x,
+                  (int)firstActor->colChkInfo.health, firstEnemy->hasAnimation ? 1 : 0, firstActor->world.pos.x,
+                  firstActor->world.pos.y, firstActor->world.pos.z, firstEnemy->pos.x, firstEnemy->pos.y,
+                  firstEnemy->pos.z);
 }
 
 void MMOnline::SendPacket_EnemyDeath(Actor* actor) {
@@ -1706,10 +2043,9 @@ void MMOnline::SendPacket_EnemyDeath(Actor* actor) {
         return;
     }
 
-    // Every client may report a death, because every client can damage the
-    // enemy that it sees. The authority is still the only client that sends the
-    // enemy state.
-    if (ownClientId == 0 || sApplyingRemoteDeath) {
+    // Only the room master reports a death. A follower reports its hits to the
+    // room master through ENEMY_HIT.
+    if (ownClientId == 0 || sApplyingRemoteDeath || !IsEnemyRoomMaster()) {
         return;
     }
 
@@ -1734,9 +2070,112 @@ void MMOnline::SendPacket_EnemyDeath(Actor* actor) {
     SendJsonToRemote(payload);
 }
 
+void MMOnline::SendPacket_EnemyHit(Actor* actor, u8 health) {
+    if (!isConnected || !IsSaveLoaded() || gPlayState == nullptr || actor == nullptr) {
+        return;
+    }
+
+    if (actor->category != ACTORCAT_ENEMY) {
+        return;
+    }
+
+    // Only a follower reports a hit. The room master owns the health and the
+    // death of every enemy.
+    if (ownClientId == 0 || sApplyingRemoteDeath || IsEnemyRoomMaster()) {
+        return;
+    }
+
+    // Report only a lower health. A despawn kills the local actor without a
+    // hit, so its health is not lower and no packet goes out.
+    auto healthIt = sEnemySyncedHealth.find(actor);
+    if (healthIt == sEnemySyncedHealth.end() || healthIt->second <= health) {
+        return;
+    }
+    healthIt->second = health;
+
+    auto home = sEnemyHome.find(actor);
+    if (home == sEnemyHome.end()) {
+        return;
+    }
+
+    nlohmann::json payload;
+    payload["type"] = ENEMY_HIT;
+    payload["clientId"] = ownClientId;
+    payload["sceneNum"] = (int)gPlayState->sceneId;
+    payload["roomNum"] = (int)gPlayState->roomCtx.curRoom.num;
+    payload["id"] = (int)actor->id;
+    payload["params"] = (int)actor->params;
+    payload["homeX"] = home->second.pos.x;
+    payload["homeY"] = home->second.pos.y;
+    payload["homeZ"] = home->second.pos.z;
+    payload["health"] = (int)health;
+
+    MMO_DEBUG_LOG("[MMOnline] Enemy hit sent: id {} home {:.0f} health {}", actor->id, home->second.pos.x, (int)health);
+    SendJsonToRemote(payload);
+}
+
+void MMOnline::HandlePacket_EnemyHit(nlohmann::json& payload) {
+    if (gPlayState == nullptr || !IsSaveLoaded()) {
+        return;
+    }
+
+    // Only the room master applies hits.
+    if (!IsEnemyRoomMaster()) {
+        return;
+    }
+
+    uint32_t clientId = payload.value("clientId", 0u);
+    if (clientId == 0 || clientId == ownClientId) {
+        return;
+    }
+
+    if (!SameRoom(payload)) {
+        return;
+    }
+
+    s16 id = (s16)IntOf(payload.contains("id") ? payload["id"] : nlohmann::json(), -1);
+    s16 params = (s16)IntOf(payload.contains("params") ? payload["params"] : nlohmann::json(), 0);
+    if (id < 0 || !payload.contains("homeX") || !payload.contains("homeZ") || !payload.contains("health")) {
+        return;
+    }
+
+    Vec3f home;
+    home.x = payload["homeX"].is_number() ? payload["homeX"].get<f32>() : 0.0f;
+    home.y = (payload.contains("homeY") && payload["homeY"].is_number()) ? payload["homeY"].get<f32>() : 0.0f;
+    home.z = payload["homeZ"].is_number() ? payload["homeZ"].get<f32>() : 0.0f;
+
+    int health = IntOf(payload["health"], 0);
+    if (health < 0) {
+        health = 0;
+    }
+    if (health > 255) {
+        health = 255;
+    }
+
+    Actor* actor = FindEnemyByHome(id, params, home);
+    if (actor == nullptr) {
+        return;
+    }
+
+    if ((int)actor->colChkInfo.health > health) {
+        actor->colChkInfo.health = (u8)health;
+    }
+
+    if (actor->colChkInfo.health == 0) {
+        MMO_DEBUG_LOG("[MMOnline] Enemy hit: client {} killed id {} home {:.0f}", clientId, id, home.x);
+        Actor_Kill(actor);
+    }
+}
+
 void MMOnline::HandlePacket_EnemyDeath(nlohmann::json& payload) {
     uint32_t clientId = payload.value("clientId", 0u);
     if (clientId == 0 || clientId == ownClientId || gPlayState == nullptr) {
+        return;
+    }
+
+    // Only the room master reports a death.
+    uint32_t master = RoomAuthorityClientId();
+    if (master == 0 || master == ownClientId || clientId != master) {
         return;
     }
 
@@ -1817,6 +2256,12 @@ void MMOnline::HandlePacket_EnemySpawn(nlohmann::json& payload) {
 
     uint32_t clientId = payload.value("clientId", 0u);
     if (clientId == 0 || clientId == ownClientId) {
+        return;
+    }
+
+    // Only the room master creates enemies.
+    uint32_t master = RoomAuthorityClientId();
+    if (master == 0 || master == ownClientId || clientId != master) {
         return;
     }
 
@@ -1928,6 +2373,7 @@ void MMOnline::DebugKillNearbyEnemies() {
 
 void MMOnline::ResetEnemySyncState() {
     sEnemyHome.clear();
+    sEnemySyncedHealth.clear();
     sSpawnSentMs.clear();
     sEnemySync.lastLogMs = 0;
 }
@@ -1939,6 +2385,7 @@ void MMOnline::HandlePacket_WorldTime(nlohmann::json& payload) {
 
     serverTime = (u16)payload["time"].get<int>();
     serverDay = (u8)payload.value("day", (int)gSaveContext.save.day);
+    serverTimeSpeedOffset = (s8)payload.value("timeSpeedOffset", 0);
     serverTimeMs = NowMs();
 
     if (!hasServerTime) {
@@ -1950,6 +2397,12 @@ void MMOnline::HandlePacket_WorldTime(nlohmann::json& payload) {
 void MMOnline::ApplyServerTime() {
     if (gPlayState == nullptr || !IsSaveLoaded() || !hasServerTime) {
         return;
+    }
+
+    // The server owns the clock speed too. This keeps the local clock in step
+    // with the server after an Inverted Song of Time vote.
+    if (gSaveContext.save.timeSpeedOffset != serverTimeSpeedOffset) {
+        gSaveContext.save.timeSpeedOffset = serverTimeSpeedOffset;
     }
 
     // If the day differs, the client is desynced. Fix the day and the time

@@ -133,11 +133,16 @@ void Puppet_Init(Actor* thisx, PlayState* play) {
 
     // Each form's meshes live in its own object. Spawn that object for the
     // puppet if the scene has not loaded it yet, so transformed players can be
-    // drawn instead of crashing on a missing mesh.
+    // drawn instead of crashing on a missing mesh. If the object is not loaded
+    // yet, cancel the spawn instead of drawing through the wrong object.
     s16 formObjectId = gPlayerFormObjectIds[form];
     s32 formObjectSlot = Object_GetSlot(&play->objectCtx, formObjectId);
     if (formObjectSlot == OBJECT_SLOT_NONE) {
         formObjectSlot = Object_SpawnPersistent(&play->objectCtx, formObjectId);
+    }
+    if (formObjectSlot == OBJECT_SLOT_NONE || !Object_IsLoaded(&play->objectCtx, formObjectSlot)) {
+        Actor_Kill(thisx);
+        return;
     }
     thisx->objectSlot = (s8)formObjectSlot;
 
@@ -195,9 +200,14 @@ Actor* SpawnPuppet(uint32_t clientId, MMOnlineClientState& client) {
 
     // Spawn through the normal actor path, but with the puppet init and with
     // the NPC category. The NPC category keeps GET_PLAYER() on the local
-    // player. Restore both fields right after the spawn, even on failure.
+    // player. Restore init, type and objectId right after the spawn, even on
+    // failure. objectId is global state: Player_InitCommon resets it to
+    // GAMEPLAY_KEEP, which would clobber a transform in progress on the local
+    // player. Use GAMEPLAY_KEEP while spawning so Actor_Spawn does not depend
+    // on the local transform's object.
     ActorFunc savedInit = profile->init;
     u8 savedType = profile->type;
+    s16 savedObjectId = profile->objectId;
 
     sPuppetInitOk = false;
     sSpawnForm = client.form < PLAYER_FORM_MAX ? client.form : (u8)PLAYER_FORM_HUMAN;
@@ -205,12 +215,14 @@ Actor* SpawnPuppet(uint32_t clientId, MMOnlineClientState& client) {
 
     profile->init = Puppet_Init;
     profile->type = ACTORCAT_NPC;
+    profile->objectId = GAMEPLAY_KEEP;
 
     Actor* actor = Actor_Spawn(&gPlayState->actorCtx, gPlayState, ACTOR_PLAYER, client.posRot.pos.x,
                                client.posRot.pos.y, client.posRot.pos.z, 0, client.posRot.rot.y, 0, 0);
 
     profile->init = savedInit;
     profile->type = savedType;
+    profile->objectId = savedObjectId;
 
     if (actor == nullptr || !sPuppetInitOk) {
         MMO_DEBUG_LOG("[MMOnline] Could not spawn puppet for {}", client.name);

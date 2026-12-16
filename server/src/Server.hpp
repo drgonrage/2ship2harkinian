@@ -49,12 +49,22 @@ struct RoomClock {
     // True once a client has visited South Clock Town. The clock stays stopped
     // until that first visit.
     bool visited = false;
+    // 0 is normal speed, -2 is the Inverted Song of Time speed (one third).
+    int8_t timeSpeedOffset = 0;
 };
 
-// One open Song of Time vote of a room. The client that played the song and
-// every loaded client in the room must agree before the clock resets.
-struct SongOfTimeVote {
+enum class TimeVoteKind {
+    SongOfTime,
+    SongOfDoubleTime,
+    InvertedSongOfTime,
+};
+
+// One open time vote of a room (Song of Time or Song of Double Time). The
+// client that played the song and every loaded client in the room must agree
+// before the server changes the clock.
+struct TimeVote {
     bool active = false;
+    TimeVoteKind kind = TimeVoteKind::SongOfTime;
     uint32_t requesterId = 0;
     std::unordered_map<uint32_t, bool> votes;
 };
@@ -90,11 +100,21 @@ class Server {
     // loaded clients in that room are paused.
     void TickClocks();
     bool RoomAllPaused(const std::string& room) const;
-    // Song of Time vote. The clock goes to day 1 morning when every loaded
-    // client in the room agrees.
-    void CheckSongOfTimeVote(const std::string& room);
-    void CancelSongOfTimeVote(const std::string& room);
+    // Time vote (Song of Time or Song of Double Time). The clock changes when
+    // every loaded client in the room agrees.
+    void StartTimeVote(const std::string& room, uint32_t requesterId, TimeVoteKind kind);
+    void HandleTimeVote(const std::string& room, uint32_t clientId, bool agree);
+    void CheckTimeVote(const std::string& room);
+    void CancelTimeVote(const std::string& room);
+    bool AllLoadedClientsAgree(const std::string& room, const TimeVote& vote) const;
+    // Song of Time: the clock goes to day 1 morning.
     void ResetRoomClockToDayOne(const std::string& room, uint32_t requesterId);
+    // Song of Double Time: daytime goes to night, night goes to dawn of the
+    // next day.
+    void ApplySongOfDoubleTime(const std::string& room, uint32_t requesterId);
+    // Inverted Song of Time: toggle the clock between normal and one third
+    // speed.
+    void ApplyInvertedSongOfTime(const std::string& room, uint32_t requesterId);
 
     // Reads and writes the room clocks in the state file next to the server.
     void LoadState();
@@ -108,7 +128,7 @@ class Server {
 
     std::unordered_map<uint32_t, std::unique_ptr<Client>> m_clients;
     std::unordered_map<std::string, RoomClock> m_roomClocks;
-    std::unordered_map<std::string, SongOfTimeVote> m_sotVotes;
+    std::unordered_map<std::string, TimeVote> m_timeVotes;
 
     std::string m_statePath;
     uint64_t m_lastSaveMs = 0;

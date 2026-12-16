@@ -24,6 +24,12 @@
 void MMOnline_NotifySongOfTimePlayed(void);
 int MMOnline_IsSongOfTimeRequest(void);
 void MMOnline_NotifySongOfTimeChoice(int agree);
+void MMOnline_NotifySongOfDoubleTimePlayed(void);
+int MMOnline_IsSongOfDoubleTimeRequest(void);
+void MMOnline_NotifySongOfDoubleTimeChoice(int agree);
+void MMOnline_NotifyInvertedSongOfTimePlayed(void);
+int MMOnline_IsInvertedSongOfTimeRequest(void);
+void MMOnline_NotifyInvertedSongOfTimeChoice(int agree);
 int MMOnline_IsConnected(void);
 
 const char* gBombersNotebookPhotos[] = {
@@ -5531,6 +5537,40 @@ s16 sDoubleTimeSkipToDayTextIds[] = {
     0x1B8E, // Dawn of final day
 };
 
+// Shows the Song of Double Time prompt for a player that did not play the
+// song. The prompt confirms the vote that starts the time jump on every client.
+void MMOnline_StartSongOfDoubleTimePrompt(PlayState* play) {
+    s32 dayIndex = CURRENT_DAY - 1;
+
+    if (gSaveContext.save.isNight) {
+        if (dayIndex < 0) {
+            dayIndex = 0;
+        } else if (dayIndex > 1) {
+            dayIndex = 1;
+        }
+        Message_StartTextbox(play, sDoubleTimeSkipToDayTextIds[dayIndex], NULL);
+    } else {
+        if (dayIndex < 0) {
+            dayIndex = 0;
+        } else if (dayIndex > 2) {
+            dayIndex = 2;
+        }
+        Message_StartTextbox(play, sDoubleTimeSkipToNightTextIds[dayIndex], NULL);
+    }
+    play->msgCtx.ocarinaMode = OCARINA_MODE_PROCESS_SDT_MMO;
+}
+
+// Shows the Inverted Song of Time prompt for a player that did not play the
+// song. The prompt confirms the vote that changes the clock speed.
+void MMOnline_StartInvertedSongOfTimePrompt(PlayState* play) {
+    if (gSaveContext.save.timeSpeedOffset == 0) {
+        Message_StartTextbox(play, 0x1B8C, NULL);
+    } else {
+        Message_StartTextbox(play, 0x1B8D, NULL);
+    }
+    play->msgCtx.ocarinaMode = OCARINA_MODE_PROCESS_IST_MMO;
+}
+
 void Message_Update(PlayState* play) {
     static u8 D_801D0468 = 0;
     MessageContext* msgCtx = &play->msgCtx;
@@ -5895,12 +5935,16 @@ void Message_Update(PlayState* play) {
                         Message_CloseTextbox(play);
                     }
                 } else if ((msgCtx->textboxEndType == TEXTBOX_ENDTYPE_TWO_CHOICE) &&
-                           (play->msgCtx.ocarinaMode == OCARINA_MODE_PROCESS_SOT)) {
+                           ((play->msgCtx.ocarinaMode == OCARINA_MODE_PROCESS_SOT) ||
+                            (play->msgCtx.ocarinaMode == OCARINA_MODE_PROCESS_SOT_MMO))) {
                     if (Message_ShouldAdvance(play)) {
-                        if (MMOnline_IsSongOfTimeRequest()) {
-                            // Multiplayer: send the vote instead of the local new
-                            // cycle. The server starts the new cycle on every
-                            // client when all agree.
+                        // Multiplayer: send the vote instead of the local new
+                        // cycle. The server starts the new cycle on every client
+                        // when all agree.
+                        bool mmoVote = (play->msgCtx.ocarinaMode == OCARINA_MODE_PROCESS_SOT_MMO) ||
+                                       MMOnline_IsSongOfTimeRequest();
+
+                        if (mmoVote) {
                             if (msgCtx->choiceIndex == 0) {
                                 Audio_PlaySfx_MessageDecide();
                             } else {
@@ -5922,22 +5966,25 @@ void Message_Update(PlayState* play) {
                         }
                     }
                 } else if ((msgCtx->textboxEndType == TEXTBOX_ENDTYPE_TWO_CHOICE) &&
-                           (play->msgCtx.ocarinaMode == OCARINA_MODE_PROCESS_SOT_MMO)) {
-                    // The prompt that another client's Song of Time opened.
+                           ((play->msgCtx.ocarinaMode == OCARINA_MODE_PROCESS_INVERTED_TIME) ||
+                            (play->msgCtx.ocarinaMode == OCARINA_MODE_PROCESS_IST_MMO))) {
                     if (Message_ShouldAdvance(play)) {
-                        if (msgCtx->choiceIndex == 0) {
-                            Audio_PlaySfx_MessageDecide();
-                        } else {
-                            Audio_PlaySfx_MessageCancel();
-                        }
-                        MMOnline_NotifySongOfTimeChoice(msgCtx->choiceIndex == 0);
-                        play->msgCtx.ocarinaMode = OCARINA_MODE_END;
-                        Message_CloseTextbox(play);
-                    }
-                } else if ((msgCtx->textboxEndType == TEXTBOX_ENDTYPE_TWO_CHOICE) &&
-                           (play->msgCtx.ocarinaMode == OCARINA_MODE_PROCESS_INVERTED_TIME)) {
-                    if (Message_ShouldAdvance(play)) {
-                        if (msgCtx->choiceIndex == 0) {
+                        // Multiplayer: send the vote instead of changing the
+                        // clock speed here. The server changes it when every
+                        // client agrees.
+                        bool mmoVote = (play->msgCtx.ocarinaMode == OCARINA_MODE_PROCESS_IST_MMO) ||
+                                       MMOnline_IsInvertedSongOfTimeRequest();
+
+                        if (mmoVote) {
+                            if (msgCtx->choiceIndex == 0) {
+                                Audio_PlaySfx_MessageDecide();
+                            } else {
+                                Audio_PlaySfx_MessageCancel();
+                            }
+                            MMOnline_NotifyInvertedSongOfTimeChoice(msgCtx->choiceIndex == 0);
+                            play->msgCtx.ocarinaMode = OCARINA_MODE_END;
+                            Message_CloseTextbox(play);
+                        } else if (msgCtx->choiceIndex == 0) {
                             Audio_PlaySfx_MessageDecide();
                             if (gSaveContext.save.timeSpeedOffset == 0) {
                                 play->msgCtx.ocarinaMode = OCARINA_MODE_APPLY_INV_SOT_SLOW;
@@ -5954,9 +6001,25 @@ void Message_Update(PlayState* play) {
                         }
                     }
                 } else if ((msgCtx->textboxEndType == TEXTBOX_ENDTYPE_TWO_CHOICE) &&
-                           (play->msgCtx.ocarinaMode == OCARINA_MODE_PROCESS_DOUBLE_TIME)) {
+                           ((play->msgCtx.ocarinaMode == OCARINA_MODE_PROCESS_DOUBLE_TIME) ||
+                            (play->msgCtx.ocarinaMode == OCARINA_MODE_PROCESS_SDT_MMO))) {
                     if (Message_ShouldAdvance(play)) {
-                        if (msgCtx->choiceIndex == 0) {
+                        // Multiplayer: send the vote instead of changing the
+                        // clock here. The server moves the clock forward when
+                        // every client agrees.
+                        bool mmoVote = (play->msgCtx.ocarinaMode == OCARINA_MODE_PROCESS_SDT_MMO) ||
+                                       MMOnline_IsSongOfDoubleTimeRequest();
+
+                        if (mmoVote) {
+                            if (msgCtx->choiceIndex == 0) {
+                                Audio_PlaySfx_MessageDecide();
+                            } else {
+                                Audio_PlaySfx_MessageCancel();
+                            }
+                            MMOnline_NotifySongOfDoubleTimeChoice(msgCtx->choiceIndex == 0);
+                            play->msgCtx.ocarinaMode = OCARINA_MODE_END;
+                            Message_CloseTextbox(play);
+                        } else if (msgCtx->choiceIndex == 0) {
                             Audio_PlaySfx_MessageDecide();
                             if (gSaveContext.save.isNight != 0) {
                                 gSaveContext.save.time = CLOCK_TIME(6, 0);
@@ -5965,11 +6028,12 @@ void Message_Update(PlayState* play) {
                             }
                             play->msgCtx.ocarinaMode = OCARINA_MODE_APPLY_DOUBLE_SOT;
                             gSaveContext.timerStates[TIMER_ID_MOON_CRASH] = TIMER_STATE_OFF;
+                            Message_CloseTextbox(play);
                         } else {
                             Audio_PlaySfx_MessageCancel();
                             play->msgCtx.ocarinaMode = OCARINA_MODE_END;
+                            Message_CloseTextbox(play);
                         }
-                        Message_CloseTextbox(play);
                     }
                 } else if ((msgCtx->textboxEndType != TEXTBOX_ENDTYPE_TWO_CHOICE) ||
                            (pauseCtx->state != PAUSE_STATE_OWL_WARP_CONFIRM)) {
@@ -6153,6 +6217,7 @@ void Message_Update(PlayState* play) {
                                 Message_StartTextbox(play, 0x1B8D, NULL);
                             }
                             play->msgCtx.ocarinaMode = OCARINA_MODE_PROCESS_INVERTED_TIME;
+                            MMOnline_NotifyInvertedSongOfTimePlayed();
                         } else {
                             Message_StartTextbox(play, 0x1B8B, NULL);
                             play->msgCtx.ocarinaMode = OCARINA_MODE_END;
@@ -6173,6 +6238,7 @@ void Message_Update(PlayState* play) {
                                     Message_StartTextbox(play, sDoubleTimeSkipToNightTextIds[CURRENT_DAY - 1], NULL);
                                 }
                                 play->msgCtx.ocarinaMode = OCARINA_MODE_PROCESS_DOUBLE_TIME;
+                                MMOnline_NotifySongOfDoubleTimePlayed();
                             }
                         } else {
                             Message_StartTextbox(play, 0x1B94, NULL);

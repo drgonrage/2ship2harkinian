@@ -161,7 +161,9 @@ typedef enum OcarinaMode {
     /* 0x28 */ OCARINA_MODE_28,
     /* 0x29 */ OCARINA_MODE_29,
     /* 0x2A */ OCARINA_MODE_PLAYED_FULL_EVAN_SONG,
-    /* 0x2B */ OCARINA_MODE_PROCESS_SOT_MMO // Song of Time prompt from another player
+    /* 0x2B */ OCARINA_MODE_PROCESS_SOT_MMO, // Song of Time prompt from another player
+    /* 0x2C */ OCARINA_MODE_PROCESS_SDT_MMO, // Song of Double Time prompt from another player
+    /* 0x2D */ OCARINA_MODE_PROCESS_IST_MMO  // Inverted Song of Time prompt from another player
 } OcarinaMode;
 
 typedef enum OcarinaButtonIndex {
