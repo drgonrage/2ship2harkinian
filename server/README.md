@@ -41,13 +41,20 @@ Each JSON object has a `type` field:
 | `ENEMY_UPDATE` | both | Enemy positions, angles, velocity, health and the colour filter of the last hit, ten times a second. Each enemy also carries the spawn point that names it. The server forwards it to the rest of the room. |
 | `ENEMY_DEATH` | both | One enemy died: id, params and the spawn point that names it. Any client sends it for an enemy that it killed, and the other clients kill their copy. The server relays it to the rest of the room. |
 | `ENEMY_SPAWN` | both | One client made an enemy that the other clients may not have: id, params, home position, world position, rotation and health. The server sends it only to the clients that are in the same scene and within 4000 units of the spawn point. |
-| `FLAG_STATE` | both | The scene flags of one client, once a second while **Flag Sync** is on: `flags`, the 11 numbers of `switches[0..3]`, `chest`, `clearedRoom`, `clearedRoomTemp` and `collectible[0..3]`. The server relays it to the rest of the room. |
+| `WORLD_STATE_REQUEST` | client → server | Asks for the shared world. Sent on join and after a new cycle. |
+| `WORLD_STATE` | server → client | The shared world of the room: `cycle`, the scene flags (`scenes`), the flags that only last while a player is in the scene (`temp`), the lit `torches` and the `items`. |
+| `WORLD_FLAG` | both | Scene flags that changed: `changes`, a list of `scene`, `word`, `bit`, `on`, `keep` and `dungeon`. `keep` is set when the Song of Time does not reset the flag. `dungeon` is set when a small key was used. |
+| `WORLD_ITEM` | both | One player got an item that everyone gets. `key` names the chest or the giver, so it counts only once. |
+| `WORLD_ITEM_SHOWN` | both | The player who opened the chest holds the item up now. |
+| `WORLD_TORCH` | both | One torch was lit, and for how many milliseconds (`ms`, -1 for good). |
+| `WORLD_SCENE_ENTER` | client → server | The client entered a scene. When nobody else is in it, the scene starts over. |
+| `WORLD_SCENE_CLEAR` | server → client | The temporary flags and torches of a scene are gone. |
 | `TIME_STATE` | client → server | The pause state, `sceneNum`, `day` and `time` of one client, once a second. The server uses it to start the room clock when the client is in Clock Town, and to stop the clock only when every loaded client is paused. |
 | `WORLD_TIME` | server → client | The clock of the room: `time`, `day` and the client id that reported it. The server owns it and advances it. Sent when a client joins, four times a second, and when the clock starts or stops. |
 | `HEARTBEAT` | client → server | Keeps an idle client connected. |
 | `SERVER_MESSAGE` | server → client | Info or error, for example a version mismatch. |
 
-The protocol version is `MMO000001`. The server refuses other versions.
+The protocol version is `MMO000002`. The server refuses other versions.
 
 ## Tests
 
@@ -69,10 +76,9 @@ python3 server/test/mmo_proxy_test.py --case clock   # one case
   authority's enemies to 1, and the authority kills its enemies with the
   `gMMOnline.DebugKillEnemies` test CVar. The follower must take the health,
   receive the death and kill its own Deku Baba.
-- `flag sync` turns **Flag Sync** on in both clients. The proxy sets one
-  clear switch bit and one clear chest bit in the `FLAG_STATE` packet of the
-  first client. The follower must send both flags in its own packets, which
-  shows that its game took them.
+- `shared world` (`--case world`) needs no game. Two socket clients check the
+  flags, items, torches, a late join, the resets of the Song of Time and of a
+  moon crash, and a server restart.
 - `spawn` runs in the same spot. The proxy adds one `ENEMY_SPAWN` packet from
   the first client. The server must pass it to the second client, and the
   second client must make the enemy, log it and report it back.
@@ -134,20 +140,41 @@ stops only when all loaded clients in the room are paused, for example in the
 pause menu, a message or a cutscene. A clock with no loaded clients is also
 stopped. A client that is not paused keeps the room clock running.
 
-## Flag sync
+## Shared world
 
-**Network → MM Online → Flag Sync** shares the scene flags between the
-players. The option is off by default.
+**Network → MM Online → Share World** shares the progress in the world. The
+option is on by default. It does nothing in a randomizer save.
 
-A client sends `FLAG_STATE` once a second, and only when another player is in
-its scene. The packet holds `gPlayState->actorCtx.sceneFlags`: the same flags
-that the save editor shows under the current scene flags. That is the four
-switch words, the chest, the cleared rooms and the four collectible words.
+The server keeps the world of each online room in its state file, so it also
+reaches players in other scenes, players who join later and a restarted
+server. It holds:
 
-The receiver adds the flags to its own scene flags. It never clears a flag, so
-two players cannot undo each other and a late packet cannot remove a flag that
-the player just set. A client applies the flags only when the sender is in the
-same scene, because the bits belong to that scene.
+- switches, cleared rooms, opened chests and unlocked doors of every scene. A
+  small key that opens a door is taken from every player once.
+- lit torches, with the time that they still burn.
+- items from chests, heart pieces, small keys, stray fairies and Skulltula
+  tokens, and quest items from characters. A player near the opened chest
+  (same scene, 600 units) holds the item up together with the opener. The
+  others get it straight into the inventory with a message.
+
+Each player keeps their own rupees, ammunition and hearts, Great Fairy
+rewards and the Clock Town stray fairy.
+
+A new cycle resets the same things as the base game:
+
+| | Song of Time | Moon crash |
+| --- | --- | --- |
+| Flags that the game resets each cycle | reset | back to the last Song of Time |
+| Flags that the game keeps | kept | back to the last Song of Time |
+| Trade items and dungeon keys | reset | back to the last Song of Time |
+| Other items | kept | back to the last Song of Time |
+| Torches and temporary switches | reset | reset |
+
+`cycle` counts the cycles. The server ignores a `WORLD_` packet with an old
+number, so a late packet cannot bring back something from the last cycle.
+
+Progress from before a player joined is not uploaded. Only changes made while
+online are shared.
 
 ## Enemy sync
 
@@ -165,6 +192,8 @@ enemies. A client reports that in the `frozen` field of `PLAYER_UPDATE`, and the
 lowest id that is not frozen becomes the room master. The NPCs have their own
 bit, because a conversation does not stop them. After a pause the client follows
 for 0.4 seconds more, so it has the current state before it takes over again.
+A client that just came into a room also counts as frozen, for 1.5 seconds, so it
+takes over the state of the others and does not reset it.
 When every client is frozen, the lowest id stays the master. Enemies do not go
 after a frozen player.
 
@@ -267,6 +296,65 @@ takes part in the targeting on the follower:
   so `pose.anim` names it for the animations in `sDrawAnims` (`RemotePlayer.cpp`).
 - Tatl (`fairy`): position, size, colours and glow. She belongs to the puppet and
   is not an actor.
+- The Deku bubble (`bubbles`), in front of the mouth and in flight, and the thrown
+  Zora fins (`fins`). A fin on its way is not drawn on the arm.
+
+- Arrows, Deku nuts, bombs, powder kegs, Bombchus and carried bomb flowers
+  (`shots`), from the moment the player holds them. Each has an id, so the follower
+  keeps one copy with its own trail and fuse. `UpdateOwnShots` decides in the first
+  frame if a shot belongs to the local player or to an enemy.
+
+`shotEvents` carries what a shot leaves behind, once: an explosion, the fizzle of a
+bomb in water, the flash of a nut. The ice platform of an ice arrow is the only one
+with collision on the follower, so everybody can stand on it.
+
+## Bosses
+
+Odolwa is synced (`BossSync.cpp`, and the hooks in `z_boss_01.c` that are marked
+`2S2H [MMOnline]`). Every other boss is not: each client fights its own.
+
+In the fight, Odolwa and his bugs are synced like enemies: the room master runs
+them, and the hits of everybody count. Damage to a player is worked out on that
+player's own machine.
+
+- The intro, the summoning of the bugs and the death are cutscenes of the boss. Their
+  actions are never copied. Each client runs its own, and starts it when another
+  client in the room reports it. `PLAYER_UPDATE` carries that in `boss`: the stage
+  (`BossStage`), the attack of the player that the boss guards against, and the place
+  of the warp. Each client names that place some seconds before the warp appears, or
+  takes over one that is named already. The one of the lowest client id counts.
+- A cutscene that puts the player on a fixed spot puts the players next to each other.
+- Falling blocks, the fire ring and the moths go out once, as `bossEffects` in
+  `ENEMY_UPDATE`. The moths are a separate swarm on each client, after its own player.
+- A player who comes in late skips the intro and joins the fight. When Odolwa is
+  already dead, they get the warp and the heart container.
+
+## Cutscenes
+
+When a player starts a cutscene of the scene, the players nearby start it too.
+`PLAYER_UPDATE` carries it in `cutscene` while it runs: a serial, its number, the
+scene layer, the room, the position of the player at the start and the actor it
+belongs to. A client joins when it is in the same room and layer and within 1000
+units of that position. When it is in a conversation or a menu, it joins up to 3
+seconds later, or not at all.
+
+- A scripted cutscene ends by itself. A camera cutscene ends with the one of the
+  player who started it, or when that player leaves.
+- A joined cutscene is not sent again, so it does not spread from player to player.
+- When a local actor wants the cutscene that runs already, it takes it over
+  (`MMOnline_TakeOverCutscene`), so it does not play twice.
+- The cutscenes of one player alone are not sent: items, masks, doors, and the
+  camera of a shop or a conversation.
+
+Some cutscenes start with a change of the scene, for example the warp after a
+boss. `cutsceneExit` carries the entrance and the cutscene index while the player
+leaves, and the players nearby go along. `IsSharedExit` leaves out the ones that
+all clients start anyway (time songs, moon crash, midnight of the carnival) and
+the start and end of races.
+
+Cutscenes that an actor runs with its own code (`Cutscene_StartManual`), like the
+intro of a boss, can not be started from outside and are not shared. The ones of
+Odolwa have their own sync, see [Bosses](#bosses).
 
 ## Player sounds
 

@@ -13,12 +13,14 @@
 #endif
 
 #include "2s2h/GameInteractor/GameInteractor.h"
+#include "BossSync.h"
 #include "EnemyStateTable.h"
 #include "NpcStateTable.h"
 
 extern "C" {
 #include "variables.h"
 #include "functions.h"
+#include "overlays/actors/ovl_En_St/z_en_st.h"
 extern PlayState* gPlayState;
 }
 
@@ -617,6 +619,17 @@ bool ApplyBehavior(Actor* actor, const Behavior& behavior) {
         return false;
     }
 
+    // Every client runs the cutscenes of a boss with its own copy.
+    if (actor->id == ACTOR_BOSS_01 && Boss01_IsCutsceneAction(CodePointer<void*>(behavior.actionFunc))) {
+        return false;
+    }
+
+    // It makes its skeleton in its first update, not when it loads. Without that
+    // the actions of the other one crash.
+    if (actor->id == ACTOR_EN_ST && ((EnSt*)actor)->skelAnime.skeleton == nullptr) {
+        return false;
+    }
+
     // Some actions use the child actor without a check.
     if (behavior.hasChild && actor->child == nullptr) {
         if (actor->id == ACTOR_EN_WF) {
@@ -673,7 +686,7 @@ void SetNpcCollision(Actor* actor) {
 
 bool HasPendingHit(Actor* actor) {
     const EnemyStateLayout* layout = LayoutOf(actor);
-    if (layout == nullptr) {
+    if (layout == nullptr || layout->reportsHits) {
         return false;
     }
     for (u32 i = 0; i < layout->colliderCount; i++) {
@@ -684,9 +697,14 @@ bool HasPendingHit(Actor* actor) {
     return false;
 }
 
+bool ReportsHits(Actor* actor) {
+    const EnemyStateLayout* layout = LayoutOf(actor);
+    return layout != nullptr && layout->reportsHits;
+}
+
 bool HasPlayerContact(Actor* actor) {
     const EnemyStateLayout* layout = LayoutOf(actor);
-    if (layout == nullptr) {
+    if (layout == nullptr || layout->reportsHits) {
         return false;
     }
     for (u32 i = 0; i < layout->colliderCount; i++) {

@@ -40,8 +40,7 @@ inline constexpr const char* Port = "gMMOnline.Port";
 inline constexpr const char* Name = "gMMOnline.Name";
 inline constexpr const char* Room = "gMMOnline.Room";
 inline constexpr const char* ShowOtherPlayers = "gMMOnline.ShowOtherPlayers";
-// Share the current scene flags (switches, chests and rooms) with the other
-// players.
+// Share the world: switches, doors, chests, torches and items (WorldSync.h).
 inline constexpr const char* FlagSync = "gMMOnline.FlagSync";
 inline constexpr const char* Debug = "gMMOnline.Debug";
 // Test aid. When it is 1, the client kills the enemies near the local player
@@ -113,6 +112,104 @@ struct MMOnlineThunderState {
     u8 type = 0;
 };
 
+// The bubble of a Deku player, in front of its mouth or in flight.
+struct MMOnlineBubbleState {
+    Vec3f pos{};
+    Vec3s rot{};
+    f32 size = 0.0f;
+    f32 speed = 0.0f;
+};
+
+// A thrown fin of a Zora player.
+struct MMOnlineFinState {
+    bool active = false;
+    Vec3f pos{};
+    Vec3s rot{};
+    u8 spin = 0;
+};
+
+enum class MMOnlineShotKind : u8 { Arrow, Bomb, Bombchu, BombFlower, Max };
+
+// Something that a player shot, threw or holds: an arrow, a Deku nut, a bomb.
+struct MMOnlineShotState {
+    u32 id = 0; // the same as long as it exists
+    MMOnlineShotKind kind = MMOnlineShotKind::Arrow;
+    u8 type = 0; // arrow: its params. Bomb: 1 is a powder keg
+    bool hidden = false;
+    bool hit = false;     // arrow: it sticks or bounced. Bombchu: it does not drive
+    bool bounced = false; // arrow
+    Vec3f pos{};
+    Vec3s rot{};
+    f32 scale = 0.0f;
+    f32 speed = 0.0f;
+    f32 velocityY = 0.0f;
+    s16 timer = 0;
+    f32 glow = 0.0f; // bomb: the red of the fuse
+    s16 roll = 0;    // powder keg
+    s16 yaw = 0;     // powder keg: where it rolls to
+    // The fire, ice or light of a magic arrow.
+    bool magic = false;
+    Vec3f magicPos{};
+    Vec3s magicRot{};
+    s16 magicRadius = 0;
+    f32 magicHeight = 0.0f;
+    u8 magicAlpha = 0;
+    u16 magicTimer = 0;
+};
+
+enum class MMOnlineShotEffect : u8 { Explosion, BigExplosion, WetBomb, Flash, IceFloe, Max };
+
+// What a shot left behind. It is sent once.
+struct MMOnlineShotEvent {
+    MMOnlineShotEffect effect = MMOnlineShotEffect::Explosion;
+    Vec3f pos{};
+    u16 sfxId = 0; // 0: the sound is sent with the other sounds, or there is none
+};
+
+// The cutscene that a player started and that the players nearby join.
+struct MMOnlineCutsceneState {
+    u32 serial = 0; // 0: no cutscene
+    s16 csId = -1;
+    s16 sceneLayer = 0;
+    s8 roomNum = -1;
+    u8 startMethod = 0;
+    // Where the player stood when it started.
+    Vec3f pos{};
+    // The actor of the cutscene. Id -1: none, or the player.
+    s16 actorId = -1;
+    s16 actorParams = 0;
+    u8 actorCategory = 0;
+    Vec3f actorHome{};
+};
+
+// A change of the scene that starts a cutscene there, for example the warp after a
+// boss. The players nearby go along.
+struct MMOnlineCutsceneExitState {
+    u32 serial = 0; // 0: none
+    u16 entrance = 0;
+    u16 cutsceneIndex = 0;
+    u8 transitionType = 0;
+    u8 nextTransitionType = 0;
+    s16 bossWarpScene = 0;
+    s16 sceneLayer = 0;
+    s8 roomNum = -1;
+    Vec3f pos{};
+};
+
+// The boss in the room of a player, see BossSync.h.
+struct MMOnlineBossState {
+    s16 actorId = -1;
+    u8 stage = 0; // BossStage
+    int64_t timeMs = 0;
+    // Where the warp comes up after the fight.
+    bool hasWarp = false;
+    f32 warpX = 0.0f;
+    f32 warpZ = 0.0f;
+    // The player attacks: Player.unk_ADC and Player.unk_D57.
+    s8 swing = 0;
+    u8 shoot = 0;
+};
+
 // One connected client, as this machine knows it.
 // The actors that a machine does not update at the moment, for example in the
 // pause menu or a cutscene. Another client runs them in that time.
@@ -149,6 +246,15 @@ struct MMOnlineClientState {
     MMOnlinePoseState pose;
     MMOnlineFairyState fairy;
     std::vector<MMOnlineThunderState> thunder;
+    std::vector<MMOnlineBubbleState> bubbles;
+    MMOnlineFinState fins[2]; // by the params of EN_BOOM
+    std::vector<MMOnlineShotState> shots;
+    std::vector<MMOnlineShotEvent> shotEvents; // until the puppet shows them
+
+    MMOnlineCutsceneState cutscene;
+    MMOnlineCutsceneExitState cutsceneExit;
+    int64_t cutsceneTimeMs = 0;
+    MMOnlineBossState boss;
 
     // Which actors stand still on that machine (MMOnlineFrozenActors).
     u8 frozenActors = 0;
@@ -241,11 +347,44 @@ struct MMOnlineTimeVoteState {
     }
 };
 
+// The arrows, nuts and bombs of the local player (Packets.cpp).
+bool MMOnline_IsOwnShot(const Actor* actor);
+void MMOnline_OnShotKilled(const Actor* actor);
+void MMOnline_OnIceFloeSpawned(const Actor* actor);
+void MMOnline_ClearShotEvents();
+extern bool gMMOnlineSpawnsRemoteShot;
+
+// Puppets stand in for the other players (RemotePlayer.cpp).
+extern "C" bool MMOnline_IsPuppetActor(Actor* actor);
+// An enemy, or a boss that is synced like one.
+bool MMOnline_IsSyncedEnemy(const Actor* actor);
+
+// BossSync.cpp
+namespace BossSync {
+// A boss itself, not one of its helpers.
+bool IsBoss(const Actor* actor);
+// Something that a boss makes and that is synced like an enemy.
+bool IsHelper(s16 id, s16 params);
+bool IsSynced(const Actor* actor);
+// The synced boss of this room, or null.
+Actor* Find();
+s32 Stage(Actor* actor); // BossStage
+// True when the copy of a boss takes over the state of the room master now. It
+// first skips the intro when the fight already runs.
+bool CanFollow(Actor* actor, uint32_t masterId);
+// Starts the cutscenes that the boss of another player has started.
+void Update();
+void AddToPayload(nlohmann::json& payload);
+void ReadFromPayload(const nlohmann::json& payload, MMOnlineClientState& client);
+void AddEffects(nlohmann::json& payload);
+void ReadEffects(const nlohmann::json& payload);
+} // namespace BossSync
+
 class MMOnline : public Network {
   public:
     static MMOnline* Instance;
 
-    static constexpr const char* ClientVersion = "MMO000001";
+    static constexpr const char* ClientVersion = "MMO000002";
 
     // The state bits that change the player draw code. A puppet copies only
     // these:
@@ -271,7 +410,6 @@ class MMOnline : public Network {
     inline static const std::string ENEMY_DEATH = "ENEMY_DEATH";
     inline static const std::string ENEMY_SPAWN = "ENEMY_SPAWN";
     inline static const std::string ENEMY_HIT = "ENEMY_HIT";
-    inline static const std::string FLAG_STATE = "FLAG_STATE";
     inline static const std::string WORLD_TIME = "WORLD_TIME";
     inline static const std::string TIME_STATE = "TIME_STATE";
     inline static const std::string SOT_REQUEST = "SOT_REQUEST";
@@ -405,9 +543,6 @@ class MMOnline : public Network {
     MMOnlineTimeVoteState sotVote;
     MMOnlineTimeVoteState sdtVote;
     MMOnlineTimeVoteState istVote;
-    // Sends the scene flags of the local game, once a second, when flag sync
-    // is on.
-    void SendPacket_FlagState();
     // Sends the death of one enemy to the other clients. Only the room master
     // calls this.
     void SendPacket_EnemyDeath(Actor* actor);
@@ -427,15 +562,21 @@ class MMOnline : public Network {
     void HandlePacket_EnemySpawn(nlohmann::json& payload);
     // The room master takes a hit that a follower reported.
     void HandlePacket_EnemyHit(nlohmann::json& payload);
-    // Sets the flags that another client reports. Flags are added, never
-    // cleared, so two players cannot undo each other.
-    void HandlePacket_FlagState(nlohmann::json& payload);
     // Test aid for the two-client test. Kills the enemies near the local
     // player. It only runs when gMMOnline.DebugKillEnemies is set.
     void DebugKillNearbyEnemies();
     void HandlePacket_WorldTime(nlohmann::json& payload);
     // Sets the local clock to the clock of the server.
     void ApplyServerTime();
+    // Collects the arrows, nuts and bombs of the local player, for the next packet.
+    void UpdateOwnShots();
+    // Finds the cutscene that the local player started, for the next packet.
+    void UpdateOwnCutscene();
+    // Starts the cutscene of a player nearby here too, and ends it with that player.
+    void UpdateRemoteCutscene();
+    void UpdateOwnCutsceneExit();
+    void UpdateRemoteCutsceneExit();
+    void OnCutsceneActorDestroy(Actor* actor);
     void OnMoonCrashStart();
     void UpdateMoonCrash();
     // Match the local NPCs and enemies with the latest state of the authority
@@ -486,7 +627,6 @@ class MMOnline : public Network {
     time_t m_lastHeartbeat = 0;
     time_t m_lastStateCheck = 0;
     time_t m_lastTimeState = 0;
-    time_t m_lastFlagState = 0;
     std::string m_lastSignature;
 };
 

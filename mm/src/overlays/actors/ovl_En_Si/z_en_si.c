@@ -5,6 +5,7 @@
  */
 
 #include "z_en_si.h"
+#include "2s2h/Network/MMOnline/WorldSync.h"
 #include "2s2h/GameInteractor/GameInteractor.h"
 
 #define FLAGS (ACTOR_FLAG_ATTENTION_ENABLED | ACTOR_FLAG_HOOKSHOT_PULLS_ACTOR)
@@ -100,6 +101,7 @@ void EnSi_GiveToken(EnSi* this, PlayState* play) {
     s32 chestFlag = ENSI_GET_CHEST_FLAG(&this->actor);
 
     if ((chestFlag < 0x20) && (chestFlag >= 0)) {
+        MMOnline_OnSkullToken(chestFlag);
         Flags_SetTreasure(play, chestFlag);
     }
 

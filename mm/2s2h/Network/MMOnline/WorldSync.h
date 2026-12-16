@@ -1,0 +1,53 @@
+#ifndef MM_ONLINE_WORLD_SYNC_H
+#define MM_ONLINE_WORLD_SYNC_H
+
+#include "z64.h"
+
+// The shared world: switches, unlocked doors, chests, torches and items. The
+// server stores it for each online room, so a player who joins later or stands
+// in another scene gets it too.
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+// MARK: - Called by the game
+
+// True while this machine shares its world with others.
+s32 MMOnline_SharesWorld(void);
+// Call these before the flag of the item is set. The others get the item too.
+void MMOnline_OnChestOpened(Actor* chest, s32 getItemId, s32 chestFlag, s32 collectibleFlag, s32 slow);
+void MMOnline_OnPickup(Actor* actor, s32 getItemId, s32 collectibleFlag);
+void MMOnline_OnSkullToken(s32 chestFlag);
+typedef enum { FAIRY_FLAG_SWITCH, FAIRY_FLAG_CHEST, FAIRY_FLAG_COLLECTIBLE } FairyFlagKind;
+void MMOnline_OnStrayFairy(s32 flagKind, s32 flag);
+// Call it before the switch flag of a door is set that takes a small key.
+void MMOnline_OnKeyUsed(void);
+// `frames` is -1 for a torch that does not go out.
+void MMOnline_OnTorchLit(Actor* torch, s32 frames);
+// Another player keeps this switch down.
+s32 MMOnline_IsSwitchHeld(Actor* actor, s32 switchFlag, s32 isPressedWhenSet, s32 isHeavy);
+
+// MARK: - Called by the sync
+
+void ObjSyokudai_LightRemote(Actor* thisx, PlayState* play, s32 frames);
+// Starts the get item scene. False when the player cannot do it now.
+s32 Player_StartSharedGetItem(PlayState* play, Player* player, s32 getItemId, s32 fromChest);
+s32 Player_IsRaisingItem(Player* player);
+
+#ifdef __cplusplus
+}
+
+#include <nlohmann/json.hpp>
+#include <string>
+
+namespace WorldSync {
+void RegisterHooks();
+void Update();
+void Reset();
+// False for another packet type.
+bool HandlePacket(const std::string& type, const nlohmann::json& payload);
+} // namespace WorldSync
+#endif
+
+#endif // MM_ONLINE_WORLD_SYNC_H

@@ -1,0 +1,233 @@
+#include "Server.hpp"
+
+#include <chrono>
+#include <cstdio>
+
+// The shared world of a room: scene flags, torches and items.
+namespace {
+
+// The flag words of a scene. They match the client (WorldSync.cpp).
+constexpr int WORD_COUNT = 6;
+// The words from here on are gone when the last player leaves the scene.
+constexpr int FIRST_TEMP_WORD = 4;
+constexpr int SCENE_COUNT = 256;
+constexpr size_t MAX_CHANGES = 512;
+constexpr size_t MAX_ITEMS = 2048;
+constexpr size_t MAX_TORCHES = 256;
+constexpr size_t MAX_KEY_LENGTH = 64;
+
+int64_t NowMs() {
+    return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch())
+        .count();
+}
+
+int IntField(const nlohmann::json& object, const char* key, int fallback) {
+    auto it = object.find(key);
+    return it != object.end() && it->is_number_integer() ? it->get<int>() : fallback;
+}
+
+bool BoolField(const nlohmann::json& object, const char* key) {
+    auto it = object.find(key);
+    return it != object.end() && it->is_boolean() && it->get<bool>();
+}
+
+std::string KeyField(const nlohmann::json& object, const char* key) {
+    auto it = object.find(key);
+    if (it == object.end() || !it->is_string()) {
+        return "";
+    }
+    std::string text = it->get<std::string>();
+    return text.size() <= MAX_KEY_LENGTH ? text : "";
+}
+
+bool IsScene(int scene) {
+    return scene >= 0 && scene < SCENE_COUNT;
+}
+
+// Removes what a new cycle resets.
+void DropCycleEntries(nlohmann::json& entries) {
+    for (auto it = entries.begin(); it != entries.end();) {
+        if (BoolField(*it, "keep")) {
+            ++it;
+        } else {
+            it = entries.erase(it);
+        }
+    }
+}
+
+} // namespace
+
+namespace MMOnline {
+
+bool Server::HandleWorldPacket(Client& client, const std::string& type, const nlohmann::json& payload) {
+    if (type == "WORLD_STATE_REQUEST") {
+        SendWorldState(client);
+        return true;
+    }
+
+    if (!type.starts_with("WORLD_")) {
+        return false;
+    }
+    if (IntField(payload, "cycle", -1) != m_worlds[client.room].cycle) {
+        return true;
+    }
+
+    if (type == "WORLD_SCENE_ENTER") {
+        // The scene starts over for a player who is alone in it, as in the base game.
+        ForgetEmptyScene(client.room, IntField(payload, "scene", -1), client.id);
+        return true;
+    }
+
+    if (type == "WORLD_FLAG") {
+        auto changes = payload.find("changes");
+        if (changes == payload.end() || !changes->is_array()) {
+            return true;
+        }
+        RoomWorld& world = m_worlds[client.room];
+        nlohmann::json accepted = nlohmann::json::array();
+        for (const auto& change : *changes) {
+            if (!change.is_object() || accepted.size() >= MAX_CHANGES) {
+                continue;
+            }
+            int scene = IntField(change, "scene", -1);
+            int word = IntField(change, "word", -1);
+            int bit = IntField(change, "bit", -1);
+            if (!IsScene(scene) || word < 0 || word >= WORD_COUNT || bit < 0 || bit >= 32) {
+                continue;
+            }
+            nlohmann::json entry{ { "on", BoolField(change, "on") },
+                                  { "keep", BoolField(change, "keep") },
+                                  { "dungeon", IntField(change, "dungeon", -1) } };
+            nlohmann::json& scenes = word >= FIRST_TEMP_WORD ? world.temp : world.scenes;
+            nlohmann::json& stored = scenes[std::to_string(scene)][std::to_string(word) + ":" + std::to_string(bit)];
+            if (stored.is_object() && BoolField(stored, "on") == BoolField(entry, "on")) {
+                // Two players opened the same door. Its key counts once.
+                continue;
+            }
+            stored = entry;
+            entry["scene"] = scene;
+            entry["word"] = word;
+            entry["bit"] = bit;
+            accepted.push_back(entry);
+        }
+        if (!accepted.empty()) {
+            BroadcastToRoom(client.room,
+                            nlohmann::json{ { "type", "WORLD_FLAG" }, { "clientId", client.id }, { "changes", accepted } },
+                            client.id);
+        }
+        return true;
+    }
+
+    if (type == "WORLD_ITEM") {
+        std::string key = KeyField(payload, "key");
+        RoomWorld& world = m_worlds[client.room];
+        if (key.empty() || world.items.size() >= MAX_ITEMS) {
+            return true;
+        }
+        nlohmann::json item = payload;
+        item["clientId"] = client.id;
+        if (world.items.contains(key)) {
+            return true; // somebody else opened the same chest
+        }
+        world.items[key] = item;
+        BroadcastToRoom(client.room, item, client.id);
+        SaveState();
+        return true;
+    }
+
+    if (type == "WORLD_ITEM_SHOWN") {
+        // The player who opened the chest holds the item up now.
+        BroadcastToRoom(client.room,
+                        nlohmann::json{ { "type", type }, { "clientId", client.id }, { "key", KeyField(payload, "key") } },
+                        client.id);
+        return true;
+    }
+
+    if (type == "WORLD_TORCH") {
+        int scene = IntField(payload, "scene", -1);
+        std::string key = KeyField(payload, "key");
+        int lastsMs = IntField(payload, "ms", 0);
+        if (!IsScene(scene) || key.empty() || lastsMs == 0) {
+            return true;
+        }
+        auto& torches = m_worlds[client.room].torches[std::to_string(scene)];
+        if (torches.size() < MAX_TORCHES || torches.contains(key)) {
+            torches[key] = lastsMs < 0 ? -1 : NowMs() + lastsMs;
+        }
+        nlohmann::json out = payload;
+        out["clientId"] = client.id;
+        BroadcastToRoom(client.room, out, client.id);
+        return true;
+    }
+
+    return false;
+}
+
+void Server::SendWorldState(Client& client) {
+    RoomWorld& world = m_worlds[client.room];
+    int64_t now = NowMs();
+
+    nlohmann::json torches = nlohmann::json::object();
+    for (auto& [scene, list] : world.torches) {
+        for (auto it = list.begin(); it != list.end();) {
+            if (it->second >= 0 && it->second <= now) {
+                it = list.erase(it);
+                continue;
+            }
+            torches[scene][it->first] = it->second < 0 ? -1 : it->second - now;
+            ++it;
+        }
+    }
+
+    Send(client, nlohmann::json{ { "type", "WORLD_STATE" },
+                                 { "cycle", world.cycle },
+                                 { "scenes", world.scenes },
+                                 { "temp", world.temp },
+                                 { "torches", torches },
+                                 { "items", world.items } });
+    FlushClient(client);
+}
+
+void Server::ForgetEmptyScene(const std::string& room, int sceneNum, uint32_t exceptId) {
+    auto it = m_worlds.find(room);
+    if (it == m_worlds.end() || !IsScene(sceneNum)) {
+        return;
+    }
+    std::string scene = std::to_string(sceneNum);
+    if (!it->second.temp.contains(scene) && !it->second.torches.contains(scene)) {
+        return;
+    }
+    for (auto& [id, client] : m_clients) {
+        if (id != exceptId && client->Connected() && client->handshaken && client->room == room &&
+            IntField(client->state, "sceneNum", -1) == sceneNum) {
+            return;
+        }
+    }
+    it->second.temp.erase(scene);
+    it->second.torches.erase(scene);
+    BroadcastToRoom(room, nlohmann::json{ { "type", "WORLD_SCENE_CLEAR" }, { "scene", sceneNum } }, 0);
+}
+
+void Server::StartNewWorldCycle(const std::string& room, bool moonCrash) {
+    RoomWorld& world = m_worlds[room];
+    world.cycle++;
+    world.temp = nlohmann::json::object();
+    world.torches.clear();
+
+    if (moonCrash) {
+        // The clients load their save of the last new cycle.
+        world.scenes = world.saved.value("scenes", nlohmann::json::object());
+        world.items = world.saved.value("items", nlohmann::json::object());
+    } else {
+        for (auto& scene : world.scenes) {
+            DropCycleEntries(scene);
+        }
+        DropCycleEntries(world.items);
+        world.saved = nlohmann::json{ { "scenes", world.scenes }, { "items", world.items } };
+    }
+    printf("MMOnlineServer: room '%s' world starts cycle %d with %zu items\n", room.c_str(), world.cycle,
+           world.items.size());
+    fflush(stdout);
+}
+
+} // namespace MMOnline

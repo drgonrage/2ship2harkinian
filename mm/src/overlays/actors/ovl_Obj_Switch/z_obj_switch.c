@@ -5,6 +5,7 @@
  */
 
 #include "z_obj_switch.h"
+#include "2s2h/Network/MMOnline/WorldSync.h"
 #include "z64rumble.h"
 #include "overlays/actors/ovl_Obj_Ice_Poly/z_obj_ice_poly.h"
 #include "objects/gameplay_dangeon_keep/gameplay_dangeon_keep.h"
@@ -497,6 +498,13 @@ void ObjSwitch_TryPlayCutscene(ObjSwitch* this, PlayState* play) {
     }
 }
 
+// 2S2H [Online] Another player stands on this switch
+s32 ObjSwitch_IsHeldByOther(ObjSwitch* this, s32 isHeavy) {
+    return MMOnline_IsSwitchHeld(&this->dyna.actor, OBJ_SWITCH_GET_SWITCH_FLAG(&this->dyna.actor),
+                                 OBJ_SWITCH_GET_SUBTYPE(&this->dyna.actor) != OBJSWITCH_SUBTYPE_RESET_INVERTED,
+                                 isHeavy);
+}
+
 void ObjSwitch_FloorSwitchUpInit(ObjSwitch* this) {
     this->actionFunc = ObjSwitch_FloorSwitchUp;
     this->dyna.actor.scale.y = this->floorSwitchUpScale;
@@ -592,7 +600,7 @@ void ObjSwitch_FloorSwitchDown(ObjSwitch* this, PlayState* play) {
         case OBJSWITCH_SUBTYPE_TOGGLE:
         case OBJSWITCH_SUBTYPE_RESET:
         case OBJSWITCH_SUBTYPE_RESET_INVERTED:
-            if (!DynaPolyActor_IsSwitchPressed(&this->dyna) &&
+            if (!DynaPolyActor_IsSwitchPressed(&this->dyna) && !ObjSwitch_IsHeldByOther(this, false) &&
                 (!Player_InCsMode(play) || (play->sceneId == SCENE_SECOM))) {
                 if (this->floorSwitchReleaseTimer <= 0) {
                     if (subType == OBJSWITCH_SUBTYPE_RESET) {
@@ -883,7 +891,7 @@ void ObjSwitch_LargeFloorSwitchDown(ObjSwitch* this, PlayState* play) {
             ObjSwitch_LargeFloorSwitchRiseUpInit(this);
         }
     } else if (subType == OBJSWITCH_SUBTYPE_RESET || subType == OBJSWITCH_SUBTYPE_RESET_INVERTED) {
-        if (!DynaPolyActor_IsHeavySwitchPressed(&this->dyna) && !Player_InCsMode(play)) {
+        if (!DynaPolyActor_IsHeavySwitchPressed(&this->dyna) && !ObjSwitch_IsHeldByOther(this, true) && !Player_InCsMode(play)) {
             if (this->floorSwitchReleaseTimer <= 0) {
                 if (OBJ_SWITCH_GET_SUBTYPE(&this->dyna.actor) == OBJSWITCH_SUBTYPE_RESET) {
                     ObjSwitch_SetSwitchFlagState(this, play, false);
@@ -911,6 +919,40 @@ void ObjSwitch_LargeFloorSwitchRiseUp(ObjSwitch* this, PlayState* play) {
     }
 }
 
+// 2S2H [Online] Most switches only look at their flag when they load. This makes them follow a flag that another
+// player changed, without the cutscene.
+void ObjSwitch_FollowSharedFlag(ObjSwitch* this, PlayState* play) {
+    s32 isSet = Flags_GetSwitch(play, OBJ_SWITCH_GET_SWITCH_FLAG(&this->dyna.actor)) != 0;
+    s32 subType = OBJ_SWITCH_GET_SUBTYPE(&this->dyna.actor);
+    s32 isUp = this->actionFunc == ObjSwitch_FloorSwitchUp;
+    s32 isLargeUp = this->actionFunc == ObjSwitch_LargeFloorSwitchUp;
+
+    if (isUp || isLargeUp) {
+        s32 goesDown = false;
+
+        if (subType == OBJSWITCH_SUBTYPE_ONCE) {
+            goesDown = isSet;
+        } else if (subType == OBJSWITCH_SUBTYPE_RESET) {
+            goesDown = isSet && ObjSwitch_IsHeldByOther(this, isLargeUp);
+        } else if (subType == OBJSWITCH_SUBTYPE_RESET_INVERTED) {
+            goesDown = !isSet && ObjSwitch_IsHeldByOther(this, isLargeUp);
+        }
+        if (goesDown && isUp) {
+            ObjSwitch_FloorSwitchPushDownInit(this);
+        } else if (goesDown) {
+            ObjSwitch_LargeFloorSwitchPushDownInit(this);
+        }
+    } else if ((this->actionFunc == ObjSwitch_EyeSwitchOpen) && isSet && !OBJ_SWITCH_IS_FROZEN(&this->dyna.actor)) {
+        ObjSwitch_EyeSwitchClosingInit(this);
+    } else if ((this->actionFunc == ObjSwitch_EyeSwitchClosed) && !isSet) {
+        ObjSwitch_EyeSwitchOpeningInit(this);
+    } else if ((this->actionFunc == ObjSwitch_CrystalSwitchOff) && isSet) {
+        ObjSwitch_CrystalSwitchTurnOnInit(this);
+    } else if ((this->actionFunc == ObjSwitch_CrystalSwitchOn) && !isSet) {
+        ObjSwitch_CrystalSwitchTurnOffInit(this);
+    }
+}
+
 void ObjSwitch_Update(Actor* thisx, PlayState* play) {
     ObjSwitch* this = (ObjSwitch*)thisx;
 
@@ -919,6 +961,9 @@ void ObjSwitch_Update(Actor* thisx, PlayState* play) {
     }
     if (this->sfxTimer > 0) {
         this->sfxTimer--;
+    }
+    if (MMOnline_SharesWorld()) {
+        ObjSwitch_FollowSharedFlag(this, play);
     }
     this->actionFunc(this, play);
     if (this->floorSwitchPlayerSnapState != 0) {

@@ -24,11 +24,38 @@ void KaleidoScopeCall_LoadPlayer(void);
 void ResourceMgr_UnregisterSkeleton(SkelAnime* skelAnime);
 #include "overlays/actors/ovl_En_Elf/z_en_elf.h"
 #include "overlays/actors/ovl_En_M_Thunder/z_en_m_thunder.h"
+#include "overlays/actors/ovl_En_Arrow/z_en_arrow.h"
+#include "overlays/actors/ovl_En_Boom/z_en_boom.h"
+#include "overlays/actors/ovl_En_Bom/z_en_bom.h"
+#include "overlays/actors/ovl_En_Bom_Chu/z_en_bom_chu.h"
+#include "overlays/actors/ovl_En_Bombf/z_en_bombf.h"
+#include "overlays/actors/ovl_En_Clear_Tag/z_en_clear_tag.h"
+#include "overlays/actors/ovl_Arrow_Fire/z_arrow_fire.h"
+#include "overlays/actors/ovl_Arrow_Ice/z_arrow_ice.h"
+#include "overlays/actors/ovl_Arrow_Light/z_arrow_light.h"
+#include "overlays/effects/ovl_Effect_Ss_Hitmark/z_eff_ss_hitmark.h"
 extern EffectBlureInit2 D_8085D30C; // the sword trail of Player_Init
 void Player_OverrideBlureColors(PlayState* play, Player* player, s32 colorType, s32 elemDuration);
 void EnElf_Draw(Actor* thisx, PlayState* play);
 void func_8088F5F4(EnElf* fairy, PlayState* play, s32 sparkleLife);
 void EnMThunder_Draw(Actor* thisx, PlayState* play);
+void EnArrow_Draw(Actor* thisx, PlayState* play);
+void EnBom_Draw(Actor* thisx, PlayState* play);
+void EnBomChu_Draw(Actor* thisx, PlayState* play);
+void EnBombf_Draw(Actor* thisx, PlayState* play);
+void ArrowFire_Draw(Actor* thisx, PlayState* play);
+void ArrowIce_Draw(Actor* thisx, PlayState* play);
+void ArrowLight_Draw(Actor* thisx, PlayState* play);
+
+// The fuse of the powder keg (z_en_bom.c). The game has one, because it has one keg.
+typedef struct {
+    Vec3f pos;
+    Vec3f velocity;
+    s16 rotY;
+    s16 rotX;
+} PowderKegFuseSegment;
+extern PowderKegFuseSegment sPowderKegFuseSegments[16];
+void func_80872648(PlayState* play, Vec3f* arg1);
 }
 
 // Puppets are real ACTOR_PLAYER actors, but they must never run the normal
@@ -70,12 +97,42 @@ const char* const sDrawAnims[] = {
 // Not a slot of the effect system, so Effect_GetByIndex returns null.
 constexpr s32 NO_EFFECT = 0x7FFF;
 
+// The copy of an arrow, a nut or a bomb of a remote player. It is only for the
+// draw: not an actor of this game, so it hits nothing and nobody can pick it up.
+struct PuppetShot {
+    MMOnlineShotState state;
+    bool seen = false;
+    union Copy {
+        EnArrow arrow;
+        EnBom bomb;
+        EnBomChu chu;
+        EnBombf flower;
+    } copy{};
+    union Magic {
+        Actor actor;
+        ArrowFire fire;
+        ArrowIce ice;
+        ArrowLight light;
+    } magic{};
+    bool hasSkeleton = false;
+    s32 trail[2] = { NO_EFFECT, NO_EFFECT };
+    PowderKegFuseSegment fuse[16]{};
+    // The burning end of the fuse, known after the first draw.
+    bool hasFuseTip = false;
+};
+
 // What a puppet owns next to its Player actor.
 struct PuppetExtras {
     // Tatl. She is not an actor of this game: an EN_ELF actor would take part in
     // the targeting and the hints of the local player.
     EnElf fairy{};
     bool fairyShown = false;
+    // The thrown Zora fins, by their params. The player draw looks at them to hide
+    // the fins on the arms. They are not actors of this game, so they hit nothing.
+    EnBoom fins[2]{};
+    bool finShown[2] = {};
+    s32 finTrail[2] = { NO_EFFECT, NO_EFFECT };
+    std::unordered_map<u32, std::unique_ptr<PuppetShot>> shots;
 };
 std::unordered_map<Actor*, std::unique_ptr<PuppetExtras>> sPuppetExtras;
 
@@ -223,6 +280,17 @@ void FreeTrails(Player* player, PlayState* play) {
     }
 }
 
+void FreeShot(PuppetShot& shot, PlayState* play) {
+    if (shot.hasSkeleton) {
+        ResourceMgr_UnregisterSkeleton(&shot.copy.arrow.arrow.skelAnime);
+    }
+    for (s32 index : shot.trail) {
+        if (index != NO_EFFECT) {
+            Effect_Destroy(play, index);
+        }
+    }
+}
+
 // Runs in place of Player_Destroy. It only frees what the puppet owns.
 // Magic_Reset would change the local game state.
 void Puppet_Destroy(Actor* thisx, PlayState* play) {
@@ -233,6 +301,14 @@ void Puppet_Destroy(Actor* thisx, PlayState* play) {
         EnElf* fairy = &extras->second->fairy;
         LightContext_RemoveLight(play, &play->lightCtx, fairy->lightNodeGlow);
         ResourceMgr_UnregisterSkeleton(&fairy->skelAnime);
+        for (s32 index : extras->second->finTrail) {
+            if (index != NO_EFFECT) {
+                Effect_Destroy(play, index);
+            }
+        }
+        for (auto& [id, shot] : extras->second->shots) {
+            FreeShot(*shot, play);
+        }
         sPuppetExtras.erase(extras);
     }
     FreeTrails(player, play);
@@ -432,6 +508,244 @@ void UpdateFairy(PuppetExtras& extras, PlayState* play, const MMOnlineFairyState
     }
 }
 
+void UpdateFins(PuppetExtras& extras, Player* player, PlayState* play, const MMOnlineFinState (&states)[2]) {
+    player->zoraBoomerangActor = nullptr;
+    for (int i = 0; i < 2; i++) {
+        const MMOnlineFinState& state = states[i];
+        EnBoom* fin = &extras.fins[i];
+        s32& trail = extras.finTrail[i];
+        bool wasShown = extras.finShown[i];
+        bool shown = state.active && IsFinite(state.pos);
+
+        extras.finShown[i] = shown;
+        fin->actor.child = nullptr;
+
+        EffectBlure* blure = (EffectBlure*)Effect_GetByIndex(trail);
+        if (trail != NO_EFFECT && ((shown && !wasShown) || (!shown && (blure == nullptr || blure->numElements == 0)))) {
+            // A new throw must not draw a line from the end of the last one.
+            Effect_Destroy(play, trail);
+            trail = NO_EFFECT;
+        }
+        if (!shown) {
+            continue;
+        }
+
+        if (trail == NO_EFFECT && !wasShown) {
+            // The same trail as in EnBoom_Init.
+            EffectBlureInit1 init{};
+            const u8 alpha[4] = { 255, 64, 0, 0 };
+            u8* colors[4] = { init.p1StartColor, init.p2StartColor, init.p1EndColor, init.p2EndColor };
+            for (int k = 0; k < 4; k++) {
+                colors[k][0] = 255;
+                colors[k][1] = 255;
+                colors[k][2] = 100;
+                colors[k][3] = alpha[k];
+            }
+            init.elemDuration = 8;
+            Effect_Add(play, &trail, EFFECT_BLURE1, 0, 0, &init);
+            if (Effect_GetByIndex(trail) == nullptr) {
+                trail = NO_EFFECT;
+            }
+        }
+
+        fin->actor.params = i;
+        fin->actor.world.pos = state.pos;
+        fin->actor.world.rot = state.rot;
+        fin->unk_1CD = state.spin;
+        if (player->zoraBoomerangActor == nullptr) {
+            player->zoraBoomerangActor = &fin->actor;
+        } else {
+            player->zoraBoomerangActor->child = &fin->actor;
+        }
+    }
+}
+
+void SetColor(u8 (&out)[4], u8 r, u8 g, u8 b, u8 a) {
+    out[0] = r;
+    out[1] = g;
+    out[2] = b;
+    out[3] = a;
+}
+
+void AddShotTrail(PlayState* play, s32& trail, EffectBlureInit2& init) {
+    Effect_Add(play, &trail, EFFECT_BLURE2, 0, 0, &init);
+    if (Effect_GetByIndex(trail) == nullptr) {
+        trail = NO_EFFECT; // all slots are taken
+    }
+}
+
+// The parts of EnArrow_Init and EnBomChu_Init that the draw needs.
+void InitShot(PuppetShot& shot, PlayState* play) {
+    const MMOnlineShotState& state = shot.state;
+
+    if (state.kind == MMOnlineShotKind::Arrow && ARROW_IS_ARROW(state.type)) {
+        EnArrow* arrow = &shot.copy.arrow;
+        SkelAnime_Init(play, &arrow->arrow.skelAnime, (SkeletonHeader*)&gameplay_keep_Skel_014560,
+                       (AnimationHeader*)&gameplay_keep_Anim_0128BC, arrow->arrow.jointTable,
+                       arrow->arrow.jointTable, ARROW_LIMB_MAX);
+        shot.hasSkeleton = true;
+
+        static const Color_RGBA8 PRIM[] = {
+            { 255, 255, 170, 255 }, { 255, 200, 0, 255 }, { 170, 255, 255, 255 }, { 255, 255, 170, 255 }
+        };
+        static const Color_RGBA8 ENV[] = {
+            { 0, 150, 0, 0 }, { 255, 0, 0, 0 }, { 0, 100, 255, 0 }, { 255, 255, 0, 0 }
+        };
+        int color = ARROW_IS_MAGICAL(state.type) ? state.type - ARROW_TYPE_FIRE + 1 : 0;
+        EffectBlureInit2 init{};
+        init.flags = EFFECT_BLURE_ELEMENT_FLAG_4;
+        SetColor(init.p1StartColor, 0, 255, 200, 255);
+        SetColor(init.p2StartColor, 0, 255, 255, 255);
+        SetColor(init.p1EndColor, 0, 255, 200, 0);
+        SetColor(init.p2EndColor, 0, 255, 255, 0);
+        init.elemDuration = state.type == ARROW_TYPE_NORMAL_HORSE ? 4 : 16;
+        init.drawMode = EFF_BLURE_DRAW_MODE_SIMPLE_ALT_COLORS;
+        init.altPrimColor = PRIM[color];
+        init.altEnvColor = ENV[color];
+        AddShotTrail(play, shot.trail[0], init);
+    } else if (state.kind == MMOnlineShotKind::Bombchu) {
+        EffectBlureInit2 init{};
+        SetColor(init.p1StartColor, 250, 0, 0, 250);
+        SetColor(init.p2StartColor, 200, 0, 0, 130);
+        SetColor(init.p1EndColor, 150, 0, 0, 100);
+        SetColor(init.p2EndColor, 100, 0, 0, 50);
+        init.elemDuration = 16;
+        init.drawMode = EFF_BLURE_DRAW_MODE_SIMPLE;
+        AddShotTrail(play, shot.trail[0], init);
+        AddShotTrail(play, shot.trail[1], init);
+    } else if (state.kind == MMOnlineShotKind::Bomb && state.type == 1) {
+        PowderKegFuseSegment saved[16];
+        std::memcpy(saved, sPowderKegFuseSegments, sizeof(saved));
+        Vec3f pos = state.pos;
+        func_80872648(play, &pos);
+        std::memcpy(shot.fuse, sPowderKegFuseSegments, sizeof(saved));
+        std::memcpy(sPowderKegFuseSegments, saved, sizeof(saved));
+    }
+}
+
+// The arrow stops: it sticks, or falls down.
+void UpdateArrowHit(PuppetShot& shot, PlayState* play, bool wasHit, bool hadBounced) {
+    const MMOnlineShotState& state = shot.state;
+    if (!shot.hasSkeleton || !state.hit) {
+        return;
+    }
+    SkelAnime* skelAnime = &shot.copy.arrow.arrow.skelAnime;
+    if (!wasHit) {
+        Vec3f pos = state.pos;
+        EffectSsHitmark_SpawnCustomScale(play, EFFECT_HITMARK_WHITE, 150, &pos);
+    }
+    if (!wasHit || hadBounced != state.bounced) {
+        Animation_PlayOnce(skelAnime, (AnimationHeader*)(state.bounced ? &gameplay_keep_Anim_012860
+                                                                       : &gameplay_keep_Anim_0128BC));
+    }
+    SkelAnime_Update(skelAnime);
+}
+
+// The sparks and the smoke of a burning fuse, as in EnBom_Update.
+void BurnFuse(PuppetShot& shot, PlayState* play) {
+    if (shot.state.kind != MMOnlineShotKind::Bomb || shot.state.hit || !shot.hasFuseTip) {
+        return;
+    }
+    Vec3f pos = shot.copy.bomb.actor.home.pos;
+    if (!IsFinite(pos)) {
+        return;
+    }
+    Vec3f zero = { 0.0f, 0.0f, 0.0f };
+    Vec3f dustAccel = { 0.0f, 0.2f, 0.0f };
+    Color_RGBA8 white = { 255, 255, 255, 255 };
+    Color_RGBA8 sparkPrim = { 255, 255, 150, 255 };
+    Color_RGBA8 sparkEnv = { 255, 0, 0, 0 };
+    if ((play->gameplayFrames % 2) == 0) {
+        // The other spark functions read the actor that the spark moves with.
+        EffectSsGSpk_SpawnNoAccel(play, nullptr, &pos, &zero, &zero, &sparkPrim, &sparkEnv, 100, 5);
+    }
+    pos.y += 3.0f;
+    func_800B0DE0(play, &pos, &zero, &dustAccel, &white, &white, 50, 5);
+}
+
+void UpdateShots(PuppetExtras& extras, PlayState* play, const std::vector<MMOnlineShotState>& states) {
+    for (const MMOnlineShotState& state : states) {
+        if (!IsFinite(state.pos) || !IsFinite(state.magicPos)) {
+            continue;
+        }
+        std::unique_ptr<PuppetShot>& shot = extras.shots[state.id];
+        if (shot != nullptr && shot->state.kind != state.kind) {
+            FreeShot(*shot, play);
+            shot = nullptr;
+        }
+        bool isNew = shot == nullptr;
+        if (isNew) {
+            shot = std::make_unique<PuppetShot>();
+        }
+        bool wasHit = shot->state.hit;
+        bool hadBounced = shot->state.bounced;
+        shot->state = state;
+        shot->seen = true;
+        if (isNew) {
+            InitShot(*shot, play);
+        }
+        if (state.kind == MMOnlineShotKind::Arrow) {
+            UpdateArrowHit(*shot, play, wasHit, hadBounced);
+        }
+        BurnFuse(*shot, play);
+    }
+
+    for (auto it = extras.shots.begin(); it != extras.shots.end();) {
+        if (!it->second->seen) {
+            FreeShot(*it->second, play);
+            it = extras.shots.erase(it);
+        } else {
+            it->second->seen = false;
+            ++it;
+        }
+    }
+}
+
+void ShowShotEvents(PlayState* play, std::vector<MMOnlineShotEvent>& events) {
+    for (const MMOnlineShotEvent& event : events) {
+        Vec3f pos = event.pos;
+        if (!IsFinite(pos)) {
+            continue;
+        }
+        bool hasRoom = play->actorCtx.totalLoadedActors < MAX_LOADED_ACTORS;
+        auto spawn = [&](s16 id, s16 rotZ, s32 params) {
+            if (hasRoom) {
+                gMMOnlineSpawnsRemoteShot = true;
+                Actor_Spawn(&play->actorCtx, play, id, pos.x, pos.y, pos.z, 0, 0, rotZ, params);
+                gMMOnlineSpawnsRemoteShot = false;
+            }
+        };
+        switch (event.effect) {
+            case MMOnlineShotEffect::Explosion:
+                spawn(ACTOR_EN_CLEAR_TAG, 0, CLEAR_TAG_PARAMS(CLEAR_TAG_SMALL_EXPLOSION));
+                break;
+            case MMOnlineShotEffect::BigExplosion:
+                spawn(ACTOR_EN_CLEAR_TAG, 0, CLEAR_TAG_PARAMS(CLEAR_TAG_LARGE_EXPLOSION));
+                break;
+            case MMOnlineShotEffect::WetBomb:
+                EffectSsGRipple_Spawn(play, &pos, 70, 500, 0);
+                EffectSsGRipple_Spawn(play, &pos, 70, 500, 10);
+                pos.y += 10.0f;
+                EffectSsGSplash_Spawn(play, &pos, nullptr, nullptr, 1, 500);
+                spawn(ACTOR_EN_CLEAR_TAG, 1, CLEAR_TAG_PARAMS(CLEAR_TAG_SMOKE));
+                break;
+            case MMOnlineShotEffect::Flash:
+                EffectSsStone1_Spawn(play, &pos, 0);
+                break;
+            case MMOnlineShotEffect::IceFloe:
+                // A real platform, so this player can stand on it too.
+                spawn(ACTOR_BG_ICEFLOE, 0, 300);
+                break;
+            default:
+                break;
+        }
+        if (event.sfxId != 0) {
+            SoundSource_PlaySfxAtFixedWorldPos(play, &pos, 30, event.sfxId);
+        }
+    }
+    events.clear();
+}
+
 void Puppet_Update(Actor* actor, PlayState* play) {
     if (actor == nullptr || play == nullptr || MMOnline::Instance == nullptr) {
         return;
@@ -577,7 +891,10 @@ void Puppet_Update(Actor* actor, PlayState* play) {
     auto extras = sPuppetExtras.find(actor);
     if (extras != sPuppetExtras.end()) {
         UpdateFairy(*extras->second, play, client.fairy);
+        UpdateFins(*extras->second, player, play, client.fins);
+        UpdateShots(*extras->second, play, client.shots);
     }
+    ShowShotEvents(play, client.shotEvents);
 }
 
 } // namespace
@@ -762,6 +1079,218 @@ static void DrawPuppetThunder(Player* puppet, PlayState* play, const std::vector
     local->leftHandMf = savedHand;
 }
 
+static void DrawPuppetBubbles(Player* puppet, PlayState* play, const std::vector<MMOnlineBubbleState>& list) {
+    for (size_t i = 0; i < list.size(); i++) {
+        const MMOnlineBubbleState& state = list[i];
+        if (!IsFinite(state.pos) || state.size <= 0.0f) {
+            continue;
+        }
+        // Without an actionFunc the draw does not set up the hit of the bubble.
+        EnArrow bubble{};
+        bubble.actor.params = ARROW_TYPE_DEKU_BUBBLE;
+        bubble.actor.world.pos = state.pos;
+        bubble.actor.shape.rot = state.rot;
+        bubble.actor.speed = state.speed;
+        Actor_SetScale(&bubble.actor, 1.0f);
+        bubble.bubble.unk_144 = state.size;
+
+        DrawEffectActor(puppet, 110 + (int)i, &bubble.actor, play, EnArrow_Draw);
+    }
+}
+
+static void AddTrailPoint(s32 trail, Vec3f p1, Vec3f p2) {
+    EffectBlure* blure = (EffectBlure*)Effect_GetByIndex(trail);
+    if (blure != nullptr) {
+        Vec3f world1;
+        Vec3f world2;
+        Matrix_MultVec3f(&p1, &world1);
+        Matrix_MultVec3f(&p2, &world2);
+        EffectBlure_AddVertex(blure, &world1, &world2);
+    }
+}
+
+static void PlaceShot(Actor* copy, const MMOnlineShotState& state, PlayState* play) {
+    copy->world.pos = state.pos;
+    copy->shape.rot = state.rot;
+    copy->world.rot.y = state.yaw;
+    copy->speed = state.speed;
+    copy->velocity.y = state.velocityY;
+    Actor_SetScale(copy, state.scale);
+    SkinMatrix_Vec3fMtxFMultXYZ(&play->viewProjectionMtxF, &copy->world.pos, &copy->projectedPos);
+}
+
+static void DrawArrow(Player* puppet, int id, PuppetShot& shot, PlayState* play) {
+    const MMOnlineShotState& state = shot.state;
+    EnArrow* arrow = &shot.copy.arrow;
+    PlaceShot(&arrow->actor, state, play);
+    arrow->actor.params = state.type;
+    arrow->unk_260 = (u8)state.timer;
+    arrow->unk_261 = (state.hit ? 1 : 0) | (state.bounced ? 2 : 0);
+    if (ARROW_IS_ARROW(state.type) && !shot.hasSkeleton) {
+        return;
+    }
+
+    if (!state.hidden) {
+        // Without an actionFunc the draw does not set up the hit.
+        DrawEffectActor(puppet, id, &arrow->actor, play, EnArrow_Draw);
+    }
+    if (shot.trail[0] != NO_EFFECT && !state.hit && state.speed > 0.0f) {
+        Matrix_Push();
+        Matrix_SetTranslateRotateYXZ(state.pos.x, state.pos.y, state.pos.z, &arrow->actor.shape.rot);
+        Matrix_Scale(state.scale, state.scale, state.scale, MTXMODE_APPLY);
+        AddTrailPoint(shot.trail[0], { 400.0f, 400.0f, 0.0f }, { -400.0f, 400.0f, 0.0f });
+        Matrix_Pop();
+    }
+
+    if (!state.magic || !ARROW_IS_MAGICAL(state.type)) {
+        return;
+    }
+    // The effect takes its place from the arrow. It only asks if the arrow lives.
+    arrow->actor.update = EnArrow_Draw;
+    auto fill = [&](auto* effect) {
+        effect->radius = state.magicRadius;
+        effect->height = state.magicHeight;
+        effect->alpha = state.magicAlpha;
+        effect->timer = state.magicTimer;
+        effect->actor.parent = &arrow->actor;
+        effect->actor.world.pos = state.magicPos;
+        effect->actor.shape.rot = state.magicRot;
+        Actor_SetScale(&effect->actor, 0.01f);
+    };
+    switch (state.type) {
+        case ARROW_TYPE_FIRE:
+            fill(&shot.magic.fire);
+            DrawEffectActor(puppet, id + 1, &shot.magic.actor, play, ArrowFire_Draw);
+            break;
+        case ARROW_TYPE_ICE:
+            fill(&shot.magic.ice);
+            DrawEffectActor(puppet, id + 1, &shot.magic.actor, play, ArrowIce_Draw);
+            break;
+        default:
+            fill(&shot.magic.light);
+            DrawEffectActor(puppet, id + 1, &shot.magic.actor, play, ArrowLight_Draw);
+            break;
+    }
+}
+
+static void DrawBomb(Player* puppet, int id, PuppetShot& shot, PlayState* play) {
+    const MMOnlineShotState& state = shot.state;
+    EnBom* bomb = &shot.copy.bomb;
+    PlaceShot(&bomb->actor, state, play);
+    bomb->actor.id = ACTOR_EN_BOM;
+    bomb->actor.params = BOMB_TYPE_BODY;
+    bomb->isPowderKeg = state.type == 1;
+    bomb->timer = state.timer;
+    bomb->unk_1F4 = state.glow;
+    bomb->unk_1FA = state.roll;
+
+    if (!bomb->isPowderKeg) {
+        DrawEffectActor(puppet, id, &bomb->actor, play, EnBom_Draw);
+    } else {
+        // Each keg has its own fuse, also one of the local player.
+        PowderKegFuseSegment saved[16];
+        std::memcpy(saved, sPowderKegFuseSegments, sizeof(saved));
+        std::memcpy(sPowderKegFuseSegments, shot.fuse, sizeof(saved));
+        DrawEffectActor(puppet, id, &bomb->actor, play, EnBom_Draw);
+        std::memcpy(shot.fuse, sPowderKegFuseSegments, sizeof(saved));
+        std::memcpy(sPowderKegFuseSegments, saved, sizeof(saved));
+    }
+    shot.hasFuseTip = true;
+}
+
+static void DrawBombchu(Player* puppet, int id, PuppetShot& shot, PlayState* play) {
+    const MMOnlineShotState& state = shot.state;
+    EnBomChu* chu = &shot.copy.chu;
+    PlaceShot(&chu->actor, state, play);
+    chu->timer = state.timer;
+    chu->visualJitter =
+        state.hit ? 0.0f
+                  : (5.0f + Rand_ZeroOne() * 3.0f) * Math_SinS(((s32)(Rand_ZeroOne() * 0x200) + 0x3000) * state.timer);
+    DrawEffectActor(puppet, id, &chu->actor, play, EnBomChu_Draw);
+
+    if (!state.hit) {
+        Matrix_Push();
+        Matrix_SetTranslateRotateYXZ(state.pos.x, state.pos.y, state.pos.z, &chu->actor.shape.rot);
+        AddTrailPoint(shot.trail[0], { 0.0f, 7.0f, -6.0f }, { 12.0f, 0.0f, -5.0f });
+        AddTrailPoint(shot.trail[1], { 0.0f, 7.0f, -6.0f }, { -12.0f, 0.0f, -5.0f });
+        Matrix_Pop();
+    }
+}
+
+static void DrawPuppetShots(Player* puppet, PlayState* play) {
+    auto extras = sPuppetExtras.find(&puppet->actor);
+    if (extras == sPuppetExtras.end()) {
+        return;
+    }
+    for (auto& [shotId, shot] : extras->second->shots) {
+        int id = 1000 + (int)(shotId % 1000) * 2;
+        switch (shot->state.kind) {
+            case MMOnlineShotKind::Arrow:
+                DrawArrow(puppet, id, *shot, play);
+                break;
+            case MMOnlineShotKind::Bomb:
+                DrawBomb(puppet, id, *shot, play);
+                break;
+            case MMOnlineShotKind::Bombchu:
+                DrawBombchu(puppet, id, *shot, play);
+                break;
+            default: {
+                EnBombf* flower = &shot->copy.flower;
+                PlaceShot(&flower->actor, shot->state, play);
+                flower->actor.params = ENBOMBF_0;
+                flower->unk_200 = shot->state.glow;
+                DrawEffectActor(puppet, id, &flower->actor, play, EnBombf_Draw);
+                break;
+            }
+        }
+    }
+}
+
+// EnBoom_Draw without the hit.
+static void DrawFin(Actor* actor, PlayState* play, s32 trail) {
+    bool left = actor->params == ZORA_BOOMERANG_LEFT;
+    Vec3f tip = { -960.0f, 0.0f, 0.0f };
+    Vec3f base = { 960.0f, 0.0f, 0.0f };
+    Vec3f tipPos;
+    Vec3f basePos;
+
+    OPEN_DISPS(play->state.gfxCtx);
+
+    Matrix_Translate(actor->world.pos.x, actor->world.pos.y, actor->world.pos.z, MTXMODE_NEW);
+    Matrix_Scale(0.01f, 0.01f, 0.01f, MTXMODE_APPLY);
+    Matrix_RotateYS(actor->world.rot.y, MTXMODE_APPLY);
+    Matrix_RotateZS(left ? -0x1F40 : 0x1F40, MTXMODE_APPLY);
+    Matrix_RotateXS(actor->world.rot.x, MTXMODE_APPLY);
+    Matrix_MultVec3f(&tip, &tipPos);
+    Matrix_MultVec3f(&base, &basePos);
+
+    EffectBlure* blure = (EffectBlure*)Effect_GetByIndex(trail);
+    if (blure != nullptr) {
+        EffectBlure_AddVertex(blure, &tipPos, &basePos);
+    }
+
+    Gfx_SetupDL25_Opa(play->state.gfxCtx);
+    Matrix_RotateYS((s16)(((EnBoom*)actor)->unk_1CD * 0x2EE0), MTXMODE_APPLY);
+    MATRIX_FINALIZE_AND_LOAD(POLY_OPA_DISP++, play->state.gfxCtx);
+    gSPDisplayList(POLY_OPA_DISP++, (Gfx*)(left ? gameplay_keep_DL_06FE20 : gameplay_keep_DL_06FF68));
+
+    CLOSE_DISPS(play->state.gfxCtx);
+}
+
+static void DrawPuppetFins(Player* puppet, PlayState* play) {
+    auto extras = sPuppetExtras.find(&puppet->actor);
+    if (extras == sPuppetExtras.end()) {
+        return;
+    }
+    for (int i = 0; i < 2; i++) {
+        if (extras->second->finShown[i]) {
+            FrameInterpolation_RecordOpenChild(puppet, 120 + i);
+            DrawFin(&extras->second->fins[i].actor, play, extras->second->finTrail[i]);
+            FrameInterpolation_RecordCloseChild();
+        }
+    }
+}
+
 // Draws the hookshot chain of a remote player, from the hand height of the
 // puppet to the tip that the authority sent. The chain display list lives in
 // gameplay_keep, so no extra object is needed. This uses OPEN_DISPS, whose
@@ -865,6 +1394,9 @@ void Puppet_Draw(Actor* actor, PlayState* play) {
 
     DrawPuppetFairy((Player*)actor, play);
     DrawPuppetThunder((Player*)actor, play, it->second.thunder);
+    DrawPuppetBubbles((Player*)actor, play, it->second.bubbles);
+    DrawPuppetFins((Player*)actor, play);
+    DrawPuppetShots((Player*)actor, play);
 
     // Draw the hookshot chain after the body, when the remote has a hookshot
     // out. The chain is at the actor position, because the draw of a puppet

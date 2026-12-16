@@ -829,7 +829,7 @@ void Flags_SetSwitch(PlayState* play, s32 flag) {
  */
 void Flags_UnsetSwitch(PlayState* play, s32 flag) {
     if ((flag > SWITCH_FLAG_NONE) && (flag < 0x80)) {
-        u8 previouslyOn = Flags_GetSwitch(play, flag);
+        u8 previouslyOn = Flags_GetSwitch(play, flag) != 0;
         play->actorCtx.sceneFlags.switches[(flag & ~0x1F) >> 5] &= ~(1 << (flag & 0x1F));
         if (previouslyOn) {
             GameInteractor_ExecuteOnSceneFlagUnset(play->sceneId, FLAG_CYCL_SCENE_SWITCH, flag);
@@ -891,7 +891,7 @@ void Flags_SetClear(PlayState* play, s32 roomNumber) {
  * Unsets a current scene clear flag.
  */
 void Flags_UnsetClear(PlayState* play, s32 roomNumber) {
-    u8 previouslyOn = Flags_GetClear(play, roomNumber);
+    u8 previouslyOn = Flags_GetClear(play, roomNumber) != 0;
     play->actorCtx.sceneFlags.clearedRoom &= ~(1 << roomNumber);
     if (previouslyOn) {
         GameInteractor_ExecuteOnSceneFlagUnset(play->sceneId, FLAG_CYCL_SCENE_CLEARED_ROOM, roomNumber);

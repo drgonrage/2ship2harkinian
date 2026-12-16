@@ -5,6 +5,7 @@
  */
 
 #include "z_obj_syokudai.h"
+#include "2s2h/Network/MMOnline/WorldSync.h"
 #include "objects/gameplay_keep/gameplay_keep.h"
 #include "overlays/actors/ovl_En_Arrow/z_en_arrow.h"
 #include "objects/object_syokudai/object_syokudai.h"
@@ -226,6 +227,10 @@ void ObjSyokudai_Update(Actor* thisx, PlayState* play2) {
                         (this->snuffTimer < (OBJ_SYOKUDAI_SNUFF_TIMER_INITIAL(groupSize))) &&
                         (type != OBJ_SYOKUDAI_TYPE_SWITCH_CAUSES_FLAME)) {
 
+                        // 2S2H [Online] A stick in the flame does this in every frame
+                        if (this->snuffTimer < (OBJ_SYOKUDAI_SNUFF_TIMER_INITIAL(groupSize) - 10)) {
+                            MMOnline_OnTorchLit(thisx, OBJ_SYOKUDAI_SNUFF_TIMER_INITIAL(groupSize));
+                        }
                         this->snuffTimer = OBJ_SYOKUDAI_SNUFF_TIMER_INITIAL(groupSize);
                     }
                 } else if ((type != OBJ_SYOKUDAI_TYPE_SWITCH_CAUSES_FLAME) &&
@@ -252,6 +257,9 @@ void ObjSyokudai_Update(Actor* thisx, PlayState* play2) {
                                 OBJ_SYOKUDAI_SNUFF_TIMER_INITIAL(groupSize) + OBJ_SYOKUDAI_SNUFF_TIMER_JUST_LIT_BONUS;
                         }
                     }
+                    MMOnline_OnTorchLit(thisx, (groupSize == 0) ? OBJ_SYOKUDAI_SNUFF_NEVER
+                                                                : (OBJ_SYOKUDAI_SNUFF_TIMER_INITIAL(groupSize) +
+                                                                   OBJ_SYOKUDAI_SNUFF_TIMER_JUST_LIT_BONUS));
                     AudioSfx_PlaySfx(NA_SE_EV_FLAME_IGNITION, &thisx->projectedPos, 4, &gSfxDefaultFreqAndVolScale,
                                      &gSfxDefaultFreqAndVolScale, &gSfxDefaultReverb);
                 }
@@ -283,6 +291,22 @@ void ObjSyokudai_Update(Actor* thisx, PlayState* play2) {
     }
     Lights_PointSetColorAndRadius(&this->lightInfo, lightIntensity, lightIntensity * 0.7f, 0, lightRadius);
     this->flameTexScroll++;
+}
+
+// 2S2H [Online] Another player lit this torch. The switch of a group comes as a flag.
+void ObjSyokudai_LightRemote(Actor* thisx, PlayState* play, s32 frames) {
+    ObjSyokudai* this = (ObjSyokudai*)thisx;
+
+    if ((this->pendingAction != OBJ_SYOKUDAI_PENDING_ACTION_NONE) || (this->snuffTimer <= OBJ_SYOKUDAI_SNUFF_NEVER)) {
+        return;
+    }
+    if (this->snuffTimer == OBJ_SYOKUDAI_SNUFF_OUT) {
+        if (OBJ_SYOKUDAI_GET_GROUP_SIZE(thisx) != 0) {
+            sNumLitTorchesInGroup++;
+        }
+        Audio_PlaySfx_AtPos(&thisx->projectedPos, NA_SE_EV_FLAME_IGNITION);
+    }
+    this->snuffTimer = frames;
 }
 
 void ObjSyokudai_Draw(Actor* thisx, PlayState* play) {

@@ -8,7 +8,7 @@ extern "C" {
 #endif
 
 #define ENEMY_STATE_MAX_RANGES 5
-#define ENEMY_STATE_MAX_COLLIDERS 4
+#define ENEMY_STATE_MAX_COLLIDERS 6
 
 typedef struct {
     u32 offset;
@@ -26,6 +26,9 @@ typedef struct {
     EnemyStateRange ranges[ENEMY_STATE_MAX_RANGES];
     u32 colliderCount;
     u32 colliders[ENEMY_STATE_MAX_COLLIDERS];
+    // Its code tells about its hits (MMOnline_NotifyBossHit) and takes care that
+    // it hurts the player of this machine. Its colliders keep old hits.
+    bool reportsHits;
 } EnemyStateLayout;
 
 // Where a prop keeps the collider that takes hits.

@@ -5,6 +5,7 @@
  */
 
 #include "z_en_elforg.h"
+#include "2s2h/Network/MMOnline/WorldSync.h"
 #include "2s2h/GameInteractor/GameInteractor.h"
 #include "2s2h/BenGui/CosmeticEditor.h"
 
@@ -472,6 +473,15 @@ void EnElforg_FreeFloating(EnElforg* this, PlayState* play) {
         if ((this->actor.xzDistToPlayer < 30.0f) && (scaledYDistance < 12.0f) && (scaledYDistance > -68.0f)) {
             EnElforg_SetupFairyCollected(this, play);
             Health_ChangeBy(play, 0x30);
+
+            if (STRAY_FAIRY_TYPE(&this->actor) != STRAY_FAIRY_TYPE_CLOCK_TOWN) {
+                s32 type = STRAY_FAIRY_TYPE(&this->actor);
+
+                MMOnline_OnStrayFairy((type == STRAY_FAIRY_TYPE_COLLECTIBLE) ? FAIRY_FLAG_COLLECTIBLE
+                                      : (type == STRAY_FAIRY_TYPE_CHEST)     ? FAIRY_FLAG_CHEST
+                                                                             : FAIRY_FLAG_SWITCH,
+                                      STRAY_FAIRY_GET_FLAG(&this->actor));
+            }
 
             switch (STRAY_FAIRY_TYPE(&this->actor)) {
                 case STRAY_FAIRY_TYPE_COLLECTIBLE:

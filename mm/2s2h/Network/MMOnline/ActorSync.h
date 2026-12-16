@@ -75,6 +75,9 @@ void SetNpcCollision(Actor* actor);
 // True when something hit the enemy and its update has not handled it yet. Only
 // known for enemies whose AI state is synced.
 bool HasPendingHit(Actor* actor);
+// True when HasPendingHit and HasPlayerContact do not work for this enemy, because
+// its own code reports its hits.
+bool ReportsHits(Actor* actor);
 // True when the enemy touched or hit the player of this machine.
 bool HasPlayerContact(Actor* actor);
 // True when the AI may look at a remote player in place of the local one. The

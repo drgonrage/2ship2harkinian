@@ -5,6 +5,7 @@
  */
 
 #include "z_door_shutter.h"
+#include "2s2h/Network/MMOnline/WorldSync.h"
 #include "z64quake.h"
 #include "z64rumble.h"
 #include "objects/gameplay_keep/gameplay_keep.h"
@@ -341,10 +342,22 @@ void func_808A1080(DoorShutter* this, PlayState* play) {
 }
 
 void func_808A1090(DoorShutter* this, PlayState* play) {
+    // 2S2H [Online] Another player unlocked this door
+    if ((this->unk_166 != 0) && MMOnline_SharesWorld() &&
+        Flags_GetSwitch(play, DOORSHUTTER_GET_SWITCH_FLAG(&this->slidingDoor.dyna.actor))) {
+        this->unk_166 = 0;
+        Actor_PlaySfx(&this->slidingDoor.dyna.actor, (this->doorType == DOORSHUTTER_TYPE_BOSS_DOOR)
+                                                         ? NA_SE_EV_CHAIN_KEY_UNLOCK_B
+                                                         : NA_SE_EV_CHAIN_KEY_UNLOCK);
+    }
+
     if (this->slidingDoor.unk_15C != 0) {
         DoorShutter_SetupAction(this, func_808A1684);
         this->slidingDoor.dyna.actor.velocity.y = 0.0f;
         if (this->unk_166 != 0) {
+            if (this->doorType != DOORSHUTTER_TYPE_BOSS_DOOR) {
+                MMOnline_OnKeyUsed();
+            }
             Flags_SetSwitch(play, DOORSHUTTER_GET_SWITCH_FLAG(&this->slidingDoor.dyna.actor));
             if (this->doorType != DOORSHUTTER_TYPE_BOSS_DOOR) {
                 DUNGEON_KEY_COUNT(gSaveContext.mapIndex) = DUNGEON_KEY_COUNT(gSaveContext.mapIndex) - 1;

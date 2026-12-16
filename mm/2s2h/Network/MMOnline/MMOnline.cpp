@@ -1,4 +1,5 @@
 #include "MMOnline.h"
+#include "WorldSync.h"
 
 #include <chrono>
 
@@ -63,6 +64,7 @@ void MMOnline::Disable() {
     ownClientId = 0;
     m_lastSignature.clear();
     ResetSongVoteStates();
+    WorldSync::Reset();
 }
 
 void MMOnline::OnConnected() {
@@ -79,6 +81,7 @@ void MMOnline::OnDisconnected() {
     hasServerTime = false;
     serverTimeMs = 0;
     ResetSongVoteStates();
+    WorldSync::Reset();
 }
 
 void MMOnline::OnIncomingJson(nlohmann::json payload) {
@@ -155,6 +158,8 @@ void MMOnline::Tick() {
     // does not leave an old state.
     UpdateMoonCrash();
     UpdateTimeSong();
+    UpdateRemoteCutscene();
+    UpdateRemoteCutsceneExit();
 
     if (!isEnabled) {
         return;
@@ -203,14 +208,15 @@ void MMOnline::Tick() {
         SendPacket_TimeState();
     }
 
-    if (now - m_lastFlagState >= 1) {
-        m_lastFlagState = now;
-        SendPacket_FlagState();
-    }
+    WorldSync::Update();
 
     // Before the player update, which carries the result.
+    UpdateOwnShots();
+    UpdateOwnCutscene();
+    UpdateOwnCutsceneExit();
     UpdateActorAuthority();
     SendPacket_PlayerUpdate();
+    MMOnline_ClearShotEvents();
     RemoteAudio::EndFrame(IsSaveLoaded() && HasOtherPlayerInScene());
 
     // The game runs at 20 frames per second. The limit is a little below one
@@ -243,6 +249,7 @@ void MMOnline::Tick() {
     ApplySongOfDoubleTimeState();
     ApplyInvertedSongOfTimeState();
     ApplyRemoteNpcs();
+    BossSync::Update();
     ApplyRemoteEnemies();
     ApplyRemoteCarried();
     WakeActorsNearRemotePlayers();
@@ -271,6 +278,9 @@ void MMOnline::ProcessIncoming() {
         std::string type = payload["type"].get<std::string>();
 
         try {
+            if (WorldSync::HandlePacket(type, payload)) {
+                continue;
+            }
             if (type == ALL_CLIENT_STATE) {
                 HandlePacket_AllClientState(payload);
             } else if (type == UPDATE_CLIENT_STATE) {
@@ -287,8 +297,6 @@ void MMOnline::ProcessIncoming() {
                 HandlePacket_EnemySpawn(payload);
             } else if (type == ENEMY_HIT) {
                 HandlePacket_EnemyHit(payload);
-            } else if (type == FLAG_STATE) {
-                HandlePacket_FlagState(payload);
             } else if (type == WORLD_TIME) {
                 HandlePacket_WorldTime(payload);
             } else if (type == SOT_PROMPT) {
@@ -340,6 +348,7 @@ void MMOnline_RegisterHooks() {
     });
 
     ActorSync::RegisterHooks();
+    WorldSync::RegisterHooks();
 
     COND_HOOK(ShouldActorUpdate, true, [](Actor* actor, bool* should) {
         // Another player keeps the NPC busy, so it only shows what it does there.
@@ -368,10 +377,14 @@ void MMOnline_RegisterHooks() {
         }
     });
 
+    COND_HOOK(OnActorInit, true, [](Actor* actor) { MMOnline_OnIceFloeSpawned(actor); });
+    COND_HOOK(OnActorDestroy, true, [](Actor* actor) { MMOnline::Instance->OnCutsceneActorDestroy(actor); });
     COND_HOOK(OnActorKill, true, [](Actor* actor) {
         if (MMOnline::Instance == nullptr || actor == nullptr) {
             return;
         }
+
+        MMOnline_OnShotKilled(actor);
 
         if (actor->id == ACTOR_PLAYER) {
             MMOnline::Instance->OnPuppetActorKilled(actor);
@@ -382,7 +395,7 @@ void MMOnline_RegisterHooks() {
         // other clients, so their copy dies too. A follower reports a lowering
         // hit to the room master, which owns the death. A despawn does not
         // lower the health, so it sends no hit.
-        if (actor->category == ACTORCAT_ENEMY) {
+        if (MMOnline_IsSyncedEnemy(actor)) {
             if (MMOnline::Instance->IsEnemyRoomMaster()) {
                 MMOnline::Instance->SendPacket_EnemyDeath(actor);
             } else {

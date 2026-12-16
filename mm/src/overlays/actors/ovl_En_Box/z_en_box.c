@@ -5,6 +5,7 @@
  */
 
 #include "z_en_box.h"
+#include "2s2h/Network/MMOnline/WorldSync.h"
 #include "objects/gameplay_keep/gameplay_keep.h"
 #include "objects/object_box/object_box.h"
 #include "overlays/actors/ovl_En_Elforg/z_en_elforg.h"
@@ -488,6 +489,9 @@ void EnBox_WaitOpen(EnBox* this, PlayState* play) {
         if (this->getItemId == GI_STRAY_FAIRY) {
             this->movementFlags |= ENBOX_MOVE_0x20;
         } else {
+            // 2S2H [Online] The item in the chest, not the rupee for a player who already has it
+            MMOnline_OnChestOpened(&this->dyna.actor, ENBOX_GET_ITEM(&this->dyna.actor),
+                                   ENBOX_GET_CHEST_FLAG(&this->dyna.actor), this->collectableFlag, this->unk_1EC > 0);
             if ((this->getItemId == GI_HEART_PIECE) || (this->getItemId == GI_BOTTLE)) {
                 Flags_SetCollectible(play, this->collectableFlag);
             }

@@ -8,7 +8,7 @@
 #include <vector>
 
 namespace {
-constexpr const char* ALLOWED_VERSION = "MMO000001";
+constexpr const char* ALLOWED_VERSION = "MMO000002";
 constexpr int IDLE_TIMEOUT_SECONDS = 20;
 constexpr int POLL_TIMEOUT_US = 20000;
 constexpr int RECV_CHUNK = 8192;
@@ -412,8 +412,12 @@ void Server::HandlePacket(Client& client, nlohmann::json& payload) {
     }
 
     if (type == "UPDATE_CLIENT_STATE") {
+        int oldScene = JsonInt(client.state, "sceneNum", -1);
         if (payload.contains("state")) {
             client.state = payload["state"];
+        }
+        if (JsonInt(client.state, "sceneNum", -1) != oldScene) {
+            ForgetEmptyScene(client.room, oldScene);
         }
 
         nlohmann::json out;
@@ -427,7 +431,11 @@ void Server::HandlePacket(Client& client, nlohmann::json& payload) {
 
     if (type == "PLAYER_UPDATE") {
         // Cache the slow fields so new joiners start in the right scene.
+        int oldScene = JsonInt(client.state, "sceneNum", -1);
         client.state["sceneNum"] = payload.value("sceneNum", -1);
+        if (JsonInt(client.state, "sceneNum", -1) != oldScene) {
+            ForgetEmptyScene(client.room, oldScene);
+        }
         client.state["roomNum"] = payload.value("roomNum", -1);
         client.state["entranceIndex"] = payload.value("entranceIndex", 0);
         client.state["form"] = payload.value("form", 0);
@@ -499,6 +507,7 @@ void Server::HandlePacket(Client& client, nlohmann::json& payload) {
         // that still has to see the moon fall reports day 3 or later.
         if (clock.day > LAST_DAY && loaded && (day == 1 || day == 2)) {
             StartNewCycle(clock);
+            StartNewWorldCycle(client.room, true);
             printf("MMOnlineServer: room '%s' new cycle after the moon crash, client %u\n", client.room.c_str(),
                    client.id);
             fflush(stdout);
@@ -532,8 +541,8 @@ void Server::HandlePacket(Client& client, nlohmann::json& payload) {
         return;
     }
 
-    if (type == "ENEMY_UPDATE" || type == "ENEMY_DEATH" || type == "ENEMY_HIT" || type == "FLAG_STATE") {
-        // Enemy data and flags only matter to the other players in the room.
+    if (type == "ENEMY_UPDATE" || type == "ENEMY_DEATH" || type == "ENEMY_HIT") {
+        // Enemy data only matters to the other players in the room.
         nlohmann::json out = payload;
         out["clientId"] = client.id;
         BroadcastToRoom(client.room, out, client.id);
@@ -589,6 +598,10 @@ void Server::HandlePacket(Client& client, nlohmann::json& payload) {
     }
 
     if (type == "HEARTBEAT") {
+        return;
+    }
+
+    if (HandleWorldPacket(client, type, payload)) {
         return;
     }
 
@@ -811,6 +824,17 @@ void Server::LoadState() {
             continue;
         }
 
+        if (entry.contains("world") && entry["world"].is_object()) {
+            RoomWorld& world = m_worlds[room];
+            world.cycle = JsonInt(entry["world"], "cycle", 1);
+            for (auto [key, target] : { std::pair{ "scenes", &world.scenes }, std::pair{ "items", &world.items },
+                                        std::pair{ "saved", &world.saved } }) {
+                if (entry["world"].contains(key) && entry["world"][key].is_object()) {
+                    *target = entry["world"][key];
+                }
+            }
+        }
+
         RoomClock& clock = m_roomClocks[room];
         if (entry.contains("visited") && entry["visited"].is_boolean()) {
             clock.visited = entry["visited"].get<bool>();
@@ -830,6 +854,7 @@ void Server::LoadState() {
         if (clock.day > LAST_DAY) {
             // The server stopped during the moon crash.
             StartNewCycle(clock);
+            StartNewWorldCycle(room, true);
         }
         clock.paused = true;
         clock.lastTickMs = now;
@@ -863,8 +888,15 @@ void Server::SaveState() {
         }
     }
 
+    for (auto& [room, world] : m_worlds) {
+        if (!world.scenes.empty() || !world.items.empty() || !world.saved.empty() || world.cycle > 1) {
+            rooms[room]["world"] = { { "scenes", world.scenes }, { "items", world.items }, { "saved", world.saved },
+                                     { "cycle", world.cycle } };
+        }
+    }
+
     if (rooms.empty()) {
-        // No clock has started yet. Do not write an empty file.
+        // Nothing has started yet. Do not write an empty file.
         return;
     }
 
@@ -1009,6 +1041,7 @@ void Server::ResetRoomClockToDayOne(const std::string& room, uint32_t requesterI
     // The song first. The clients then play its cutscene before they follow the
     // new clock.
     BroadcastToRoom(room, nlohmann::json{ { "type", "SOT_RESET" }, { "clientId", requesterId } }, 0);
+    StartNewWorldCycle(room, false);
     BroadcastWorldTime(room);
     SaveState();
 }
@@ -1169,6 +1202,7 @@ void Server::Disconnect(Client& client, const std::string& reason) {
         }
     }
 
+    ForgetEmptyScene(room, JsonInt(client.state, "sceneNum", -1));
     BroadcastState(room);
 }
 

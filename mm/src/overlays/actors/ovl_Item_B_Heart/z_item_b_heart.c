@@ -5,6 +5,7 @@
  */
 
 #include "z_item_b_heart.h"
+#include "2s2h/Network/MMOnline/WorldSync.h"
 #include "objects/object_gi_hearts/object_gi_hearts.h"
 
 #define FLAGS 0x00000000
@@ -65,6 +66,7 @@ void ItemBHeart_Update(Actor* thisx, PlayState* play) {
 
     if (!(this->baseScale < BHEART_SCALE_MIN_COLLECTIBLE)) {
         if (Actor_HasParent(&this->actor, play)) {
+            MMOnline_OnPickup(&this->actor, GI_HEART_CONTAINER, 0x1F);
             Flags_SetCollectible(play, 0x1F);
             Actor_Kill(&this->actor);
             return;

@@ -14,9 +14,10 @@ the proxy reports clock 0x2AAA, pauses only client 1, then pauses both clients.
 The clock must run in the first two phases and stop in the last one. The
 follower must take the clock from the server.
 
-Case 5, flag sync: the proxy sets a clear switch bit and a clear chest bit in
-the FLAG_STATE packet of client 1. Client 2 must send both flags back in its
-own packets, so its game took them.
+Case 5, shared world: two plain socket clients talk to the server without a
+game. The server must relay flags, items and torches, count a door or chest
+only once, reset the right things on a new cycle, give the world to a player
+who joins late and keep it over a restart.
 
 Case 6, enemy spawn: the proxy adds one ENEMY_SPAWN packet from client 1. The
 server must pass it to client 2, because client 2 is near client 1. Client 2
@@ -571,98 +572,212 @@ def run_death(args, repo):
     )
 
 
-class FlagRewriter:
-    """Sets one switch and one chest flag in client 1's FLAG_STATE.
+class WorldClient:
+    """A player without a game. It speaks the wire protocol of the server."""
 
-    The bits are picked from the bits that are clear in the packet, so the
-    change cannot come from the save file. Client 2 sends its own scene flags
-    once a second, so its packets show whether its game took the flags.
+    def __init__(self, port, name, scene):
+        self.name = name
+        self.cycle = 0
+        self.sock = socket.create_connection(("127.0.0.1", port), timeout=5)
+        self.state = {
+            "name": name,
+            "version": PROTOCOL_VERSION,
+            "isSaveLoaded": True,
+            "sceneNum": scene,
+        }
+        self.send({"type": "HANDSHAKE", "room": "default", "clientId": 0, "state": self.state})
+        self.expect("ALL_CLIENT_STATE")
 
-    The flags array is: switches[0..3], chest, clearedRoom, clearedRoomTemp,
-    collectible[0..3].
-    """
+    def send(self, packet):
+        data = json.dumps(packet).encode()
+        self.sock.sendall(struct.pack("<I", len(data)) + data)
 
-    SWITCH = 0
-    CHEST = 4
+    def send_world(self, packet):
+        self.send(dict(packet, cycle=self.cycle))
 
-    # Client 2 must report a few clear packets before the flags change, so the
-    # check can see that client 2 started without the flags.
-    CLEAR_PACKETS = 3
+    def expect(self, kind, wait=3.0):
+        """Returns the next packet of this type, or None."""
+        deadline = time.time() + wait
+        while time.time() < deadline:
+            self.sock.settimeout(max(0.05, deadline - time.time()))
+            try:
+                head = recv_exact(self.sock, 4)
+                if head is None:
+                    return None
+                body = recv_exact(self.sock, struct.unpack("<I", head)[0])
+            except (socket.timeout, OSError):
+                return None
+            packet = json.loads(body)
+            if packet.get("type") == kind:
+                return packet
+        return None
 
-    def __init__(self, proxy):
-        self.proxy = proxy
-        self.switch_mask = None
-        self.chest_mask = None
-        self.alpha_sent = 0
-        self.beta_seen = []
-        self.beta_clear = 0
-        self.noted = False
+    def load_world(self):
+        self.send({"type": "WORLD_STATE_REQUEST"})
+        world = self.expect("WORLD_STATE") or {}
+        self.cycle = world.get("cycle", -1)
+        return world
 
-    def __call__(self, pkt):
-        if pkt.get("type") != "FLAG_STATE":
-            return pkt
+    def flag(self, word, bit, keep=False, on=True, dungeon=-1):
+        change = {"scene": WORLD_SCENE, "word": word, "bit": bit, "on": on, "keep": keep, "dungeon": dungeon}
+        self.send_world({"type": "WORLD_FLAG", "changes": [change]})
 
-        flags = pkt.get("flags") or []
-        if len(flags) < 11:
-            return pkt
+    def item(self, key, item, keep=False):
+        self.send_world({"type": "WORLD_ITEM", "key": key, "item": item, "keep": keep, "scene": WORLD_SCENE})
 
-        if pkt.get("clientId") == 1:
-            self.alpha_sent += 1
+    def clock(self, day, clock_time=0x6000):
+        self.send(
+            {"type": "TIME_STATE", "paused": False, "sceneNum": WORLD_SCENE, "day": day, "time": clock_time}
+        )
 
-            if self.switch_mask is None:
-                for bit in range(32):
-                    if not (int(flags[self.SWITCH]) >> bit) & 1:
-                        self.switch_mask = 1 << bit
-                        break
-                for bit in range(32):
-                    if not (int(flags[self.CHEST]) >> bit) & 1:
-                        self.chest_mask = 1 << bit
-                        break
-                if self.switch_mask is None or self.chest_mask is None:
-                    return pkt
-
-            if self.beta_clear < self.CLEAR_PACKETS:
-                return pkt
-
-            if not self.noted:
-                self.noted = True
-                self.proxy.note(
-                    "flag set switch0&0x%X chest&0x%X" % (self.switch_mask, self.chest_mask)
-                )
-
-            flags[self.SWITCH] = int(flags[self.SWITCH]) | self.switch_mask
-            flags[self.CHEST] = int(flags[self.CHEST]) | self.chest_mask
-            pkt["flags"] = flags
-            return pkt
-
-        # Client 2 sends the flags of its own game.
-        if self.switch_mask is not None:
-            switch_has = bool(int(flags[self.SWITCH]) & self.switch_mask)
-            chest_has = bool(int(flags[self.CHEST]) & self.chest_mask)
-            self.beta_seen.append((switch_has, chest_has))
-            if not switch_has and not chest_has:
-                self.beta_clear += 1
-            if switch_has and chest_has and len(self.beta_seen) > self.CLEAR_PACKETS:
-                if not any(note.startswith("beta flag") for note in self.proxy.notes):
-                    self.proxy.note(
-                        "beta flag switch0&0x%X chest&0x%X seen" % (self.switch_mask, self.chest_mask)
-                    )
-        return pkt
+    def close(self):
+        self.sock.close()
 
 
-def run_flag(args, repo):
-    return run_case(
-        args,
-        repo,
-        "flag sync",
-        FlagRewriter,
-        args.flag_wait,
-        args.server_port + 40,
-        args.proxy_port + 40,
-        TWO_CLIENTS_ENTRANCE,
-        alpha_cvars={"FlagSync": 1},
-        beta_cvars={"FlagSync": 1},
-    )
+PROTOCOL_VERSION = "MMO000002"
+WORLD_SCENE = 27  # Woodfall Temple
+
+
+def world_flags(world, part="scenes"):
+    return sorted(key for key, entry in world.get(part, {}).get(str(WORLD_SCENE), {}).items() if entry.get("on"))
+
+
+def run_world(args):
+    print("\n== shared world ==", flush=True)
+    port = args.server_port + 40
+    home = tempfile.mkdtemp(prefix="mmo_test_")
+    state_path = os.path.join(home, "server_state.json")
+    results = []
+    clients = []
+    server = None
+
+    def check(ok, message):
+        results.append((bool(ok), message))
+
+    def start_server():
+        process = subprocess.Popen(
+            [args.server, "--port", str(port), "--state", state_path],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.STDOUT,
+        )
+        time.sleep(1)
+        return process
+
+    def stop_server(process):
+        process.terminate()
+        process.wait(timeout=10)
+
+    def join(name, scene=WORLD_SCENE):
+        client = WorldClient(port, name, scene)
+        clients.append(client)
+        return client
+
+    def put_clock(day, clock_time):
+        with open(state_path, "r", encoding="utf-8") as handle:
+            state = json.load(handle)
+        state["rooms"]["default"].update(visited=True, day=day, time=clock_time)
+        with open(state_path, "w", encoding="utf-8") as handle:
+            json.dump(state, handle)
+
+    try:
+        with open(state_path, "w", encoding="utf-8") as handle:
+            json.dump({"version": 1, "rooms": {"default": {"visited": True, "day": 1, "time": 0x6000}}}, handle)
+        server = start_server()
+        alpha = join("Alpha")
+        beta = join("Beta")
+        alpha.load_world()
+        beta.load_world()
+
+        # Flags, doors and chests
+        alpha.flag(0, 17, dungeon=0)
+        packet = beta.expect("WORLD_FLAG") or {}
+        check([c["bit"] for c in packet.get("changes", [])] == [17], "Beta got the door that Alpha unlocked")
+        beta.flag(0, 17, dungeon=0)
+        check(alpha.expect("WORLD_FLAG", 1.0) is None, "the same door does not use a second key")
+        alpha.flag(0, 22, keep=True)
+        alpha.flag(4, 1)
+        beta.expect("WORLD_FLAG")
+        check(beta.expect("WORLD_FLAG") is not None, "Beta got the temporary switch")
+
+        alpha.item("f:27:2:5", 0x41, keep=True)
+        check((beta.expect("WORLD_ITEM") or {}).get("item") == 0x41, "Beta got the item of the chest")
+        beta.item("f:27:2:5", 0x41, keep=True)
+        check(alpha.expect("WORLD_ITEM", 1.0) is None, "the same chest does not give a second item")
+        alpha.item("g:27:40", 40)
+        beta.expect("WORLD_ITEM")
+        alpha.send_world({"type": "WORLD_ITEM_SHOWN", "key": "f:27:2:5"})
+        check((beta.expect("WORLD_ITEM_SHOWN") or {}).get("key") == "f:27:2:5", "Beta knows when Alpha shows the item")
+
+        alpha.send_world({"type": "WORLD_TORCH", "scene": WORLD_SCENE, "key": "1", "ms": -1})
+        alpha.send_world({"type": "WORLD_TORCH", "scene": WORLD_SCENE, "key": "2", "ms": 600})
+        check(beta.expect("WORLD_TORCH") is not None, "Beta got the torch")
+        time.sleep(1)
+
+        late = join("Late")
+        world = late.load_world()
+        check(world_flags(world) == ["0:17", "0:22"], "a late player gets the flags: %s" % world_flags(world))
+        check(world_flags(world, "temp") == ["4:1"], "a late player gets the temporary switch")
+        check(sorted(world.get("items", {})) == ["f:27:2:5", "g:27:40"], "a late player gets the items")
+        check(
+            world.get("torches", {}).get(str(WORLD_SCENE)) == {"1": -1},
+            "a late player gets the lit torch and not the one that went out",
+        )
+        late.close()
+        time.sleep(0.5)
+
+        # Song of Time
+        alpha.send({"type": "SOT_REQUEST"})
+        beta.expect("SOT_PROMPT")
+        alpha.send({"type": "SOT_VOTE", "agree": True})
+        beta.send({"type": "SOT_VOTE", "agree": True})
+        check(alpha.expect("SOT_RESET") is not None, "the Song of Time starts a new cycle")
+        alpha.flag(0, 3)  # still has the number of the old cycle
+        world = alpha.load_world()
+        check(world.get("cycle") == 2, "the cycle number went up")
+        check(world_flags(world) == ["0:22"], "only the lasting flags are left: %s" % world_flags(world))
+        check(not world.get("temp") and not world.get("torches"), "temporary switches and torches are reset")
+        check(sorted(world.get("items", {})) == ["f:27:2:5"], "only the lasting items are left")
+
+        # A restart keeps the world
+        alpha.flag(0, 23, keep=True)
+        alpha.item("g:27:107", 107, keep=True)
+        time.sleep(0.5)
+        for client in clients:
+            client.close()
+        stop_server(server)
+        put_clock(3, 0x3F80)
+        server = start_server()
+        alpha = join("Alpha")
+        world = alpha.load_world()
+        check(world_flags(world) == ["0:22", "0:23"], "a restart keeps the flags: %s" % world_flags(world))
+        check(len(world.get("items", {})) == 2 and world.get("cycle") == 2, "a restart keeps the items and the cycle")
+
+        # Moon crash: the clock runs to day 4, then the player is back on day 1
+        alpha.clock(3, 0x3F80)
+        deadline = time.time() + 30.0
+        day = 3
+        while day < 4 and time.time() < deadline:
+            day = (alpha.expect("WORLD_TIME") or {}).get("day", day)
+            alpha.clock(min(day, 3), 0x3F80)
+        check(day == 4, "the moon falls after the third night")
+        alpha.clock(1)
+        world = alpha.load_world()
+        check(world.get("cycle") == 3, "the moon crash starts a new cycle")
+        check(world_flags(world) == ["0:22"], "the flags since the last song are gone: %s" % world_flags(world))
+        check(sorted(world.get("items", {})) == ["f:27:2:5"], "the items since the last song are gone")
+
+        # The scene starts over when the last player leaves
+        alpha.flag(4, 1)
+        alpha.send({"type": "UPDATE_CLIENT_STATE", "state": dict(alpha.state, sceneNum=45)})
+        world = alpha.load_world()
+        check(not world_flags(world, "temp"), "an empty scene forgets its temporary switches")
+    finally:
+        for client in clients:
+            client.close()
+        if server is not None and server.poll() is None:
+            stop_server(server)
+        shutil.rmtree(home, ignore_errors=True)
+    return results
 
 
 SPAWN_DELAY = 12.0
@@ -798,29 +913,6 @@ def check_enemy_spawn(rewriter, lines, relays, notes):
             "the follower reported the new enemy back (%d packets)" % rewriter.beta_spawns,
         )
     )
-    return results
-
-
-def check_flag_sync(rewriter, notes):
-    if rewriter is None or rewriter.switch_mask is None:
-        return [(False, "the proxy did not set a flag in a FLAG_STATE packet")]
-
-    results = [
-        (rewriter.alpha_sent >= 3, "Alpha sent %d flag packets" % rewriter.alpha_sent),
-        (bool(rewriter.beta_seen), "Beta sent %d flag packets" % len(rewriter.beta_seen)),
-        (
-            any(not switch for switch, _ in rewriter.beta_seen),
-            "Beta started with the switch flag clear (seen %d packets)" % len(rewriter.beta_seen),
-        ),
-        (
-            any(switch for switch, _ in rewriter.beta_seen),
-            "Beta took the switch flag 0x%X" % rewriter.switch_mask,
-        ),
-        (
-            any(chest for _, chest in rewriter.beta_seen),
-            "Beta took the chest flag 0x%X" % rewriter.chest_mask,
-        ),
-    ]
     return results
 
 
@@ -1138,7 +1230,6 @@ def main():
     parser.add_argument("--clock-wait", type=int, default=55, help="seconds to watch the server clock (3 phases of 15 s)")
     parser.add_argument("--enemy-wait", type=int, default=75, help="seconds to watch the enemy sync")
     parser.add_argument("--death-wait", type=int, default=55, help="seconds to watch the enemy death")
-    parser.add_argument("--flag-wait", type=int, default=60, help="seconds to watch the flag sync")
     parser.add_argument("--spawn-wait", type=int, default=45, help="seconds to watch the enemy spawn")
     parser.add_argument("--entrance", type=int, default=None, help="entrance id for the enemy case (default: Termina Field)")
     parser.add_argument(
@@ -1152,7 +1243,7 @@ def main():
     parser.add_argument("--wayland-display", default=os.environ.get("WAYLAND_DISPLAY", "wayland-0"))
     parser.add_argument(
         "--case",
-        choices=("all", "stable", "clock", "enemy", "death", "flag", "spawn", "kill", "owner"),
+        choices=("all", "stable", "clock", "enemy", "death", "world", "spawn", "kill", "owner"),
         default="all",
     )
     args = parser.parse_args()
@@ -1195,9 +1286,8 @@ def main():
             print("  %s %s" % ("PASS" if ok else "FAIL", message))
             passed = passed and ok
 
-    if args.case in ("all", "flag"):
-        text, proxy = run_flag(args, args.repo)
-        for ok, message in check_flag_sync(proxy.rewrite, proxy.notes):
+    if args.case in ("all", "world"):
+        for ok, message in run_world(args):
             print("  %s %s" % ("PASS" if ok else "FAIL", message))
             passed = passed and ok
 

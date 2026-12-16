@@ -53,6 +53,27 @@ struct RoomClock {
     int8_t timeSpeedOffset = 0;
 };
 
+// What the players of one room did in the world: the scene flags, the lit
+// torches and the items that everybody gets. The server does not know the
+// meaning of a flag. The clients say if it stays after the Song of Time.
+struct RoomWorld {
+    // scene id -> "word:bit" -> { on, keep, dungeon }. A flag without an entry
+    // was not touched yet, and every client keeps its own value.
+    nlohmann::json scenes = nlohmann::json::object();
+    // key -> the last WORLD_ITEM packet of it.
+    nlohmann::json items = nlohmann::json::object();
+    // Like scenes, but only while somebody is in the scene.
+    nlohmann::json temp = nlohmann::json::object();
+    // scene id -> torch -> the time in ms when it goes out, -1 for never.
+    std::unordered_map<std::string, std::unordered_map<std::string, int64_t>> torches;
+    // The scenes and items at the last new cycle. A moon crash goes back to it,
+    // like the save files of the clients.
+    nlohmann::json saved = nlohmann::json::object();
+    // Goes up with every new cycle. The clients send it back, so a late packet of
+    // the old cycle cannot change the new one.
+    int cycle = 1;
+};
+
 enum class TimeVoteKind {
     SongOfTime,
     SongOfDoubleTime,
@@ -116,7 +137,14 @@ class Server {
     // speed.
     void ApplyInvertedSongOfTime(const std::string& room, uint32_t requesterId);
 
-    // Reads and writes the room clocks in the state file next to the server.
+    // Handles the WORLD_ packets. False for another type.
+    bool HandleWorldPacket(Client& client, const std::string& type, const nlohmann::json& payload);
+    void SendWorldState(Client& client);
+    // The flags that only last while somebody is in the scene.
+    void ForgetEmptyScene(const std::string& room, int sceneNum, uint32_t exceptId = 0);
+    void StartNewWorldCycle(const std::string& room, bool moonCrash);
+
+    // Reads and writes the room clocks and the worlds in the state file next to the server.
     void LoadState();
     void SaveState();
 
@@ -129,6 +157,7 @@ class Server {
     std::unordered_map<uint32_t, std::unique_ptr<Client>> m_clients;
     std::unordered_map<std::string, RoomClock> m_roomClocks;
     std::unordered_map<std::string, TimeVote> m_timeVotes;
+    std::unordered_map<std::string, RoomWorld> m_worlds;
 
     std::string m_statePath;
     uint64_t m_lastSaveMs = 0;

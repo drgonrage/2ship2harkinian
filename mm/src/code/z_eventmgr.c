@@ -10,6 +10,7 @@
 #include "2s2h/GameInteractor/GameInteractor.h"
 
 void MMOnline_NotifyNpcBusy(void);
+s32 MMOnline_TakeOverCutscene(s16 csId);
 
 ActorCutscene sGlobalCutsceneList[] = {
     // CS_ID_GLOBAL_78
@@ -345,8 +346,54 @@ s16 CutsceneManager_IsNext(s16 csId) {
     if (csId <= CS_ID_NONE) {
         return -1;
     }
+    // #region 2S2H [MMOnline] The cutscene already runs here, because a player nearby started it. The actor that
+    // wants it now goes on as if it had started it, so it does not play a second time.
+    if ((csId == sCutsceneMgr.csId) && MMOnline_TakeOverCutscene(csId)) {
+        return 1;
+    }
+    // #endregion
     return (sNextCutsceneList[csId >> 3] & (1 << (csId & 7))) ? 1 : 0;
 }
+
+// #region 2S2H [MMOnline]
+s32 CutsceneManager_GetStartMethod(void) {
+    return sCutsceneMgr.startMethod;
+}
+
+Actor* CutsceneManager_GetTargetActor(void) {
+    return sCutsceneMgr.targetActor;
+}
+
+// The actor of the running cutscene is deleted. The cutscene goes on with the player as its actor.
+void CutsceneManager_SetTargetToPlayer(void) {
+    Actor* player = &GET_PLAYER(sCutsceneMgr.play)->actor;
+
+    sCutsceneMgr.targetActor = player;
+    if (sCutsceneMgr.subCamId != SUB_CAM_ID_DONE) {
+        CUR_CAM->target = player;
+    }
+    if (sCutsceneMgr.startMethod == CS_START_2) {
+        // The end would take a flag from the actor, which the player has to keep.
+        sCutsceneMgr.startMethod = CS_START_1;
+    }
+}
+
+s16 CutsceneManager_GetSceneCsCount(void) {
+    return sSceneCutsceneCount;
+}
+
+// True when a cutscene of this scene waits to be started by its actor in the next frame.
+s32 CutsceneManager_HasNextSceneCs(void) {
+    s32 i;
+
+    for (i = 0; i < (CS_ID_GLOBAL_78 >> 3); i++) {
+        if (sNextCutsceneList[i] != 0) {
+            return true;
+        }
+    }
+    return false;
+}
+// #endregion
 
 /**
  * Start an actor cutscene, activate Player Cutscene Action "Wait"

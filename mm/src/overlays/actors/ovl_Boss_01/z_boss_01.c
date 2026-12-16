@@ -36,6 +36,7 @@
 
 #include "2s2h/BenPort.h"
 #include "2s2h/GameInteractor/GameInteractor.h"
+#include "2s2h/Network/MMOnline/BossSync.h"
 
 #define FLAGS                                                                                 \
     (ACTOR_FLAG_ATTENTION_ENABLED | ACTOR_FLAG_HOSTILE | ACTOR_FLAG_UPDATE_CULLING_DISABLED | \
@@ -956,6 +957,10 @@ void Boss01_Init(Actor* thisx, PlayState* play) {
 }
 
 void Boss01_Destroy(Actor* thisx, PlayState* play) {
+    // 2S2H [MMOnline] Counted here, because another player can kill the bug too
+    if (ODOLWA_GET_TYPE(thisx) == ODOLWA_TYPE_BUG) {
+        DECR(sOdolwaBugCount);
+    }
 }
 
 /**
@@ -972,6 +977,16 @@ void Boss01_JumpAwayFromExplosive(Boss01* this, PlayState* play) {
             Boss01_SetupJump(this, play, false);
         }
     }
+
+    // #region 2S2H [MMOnline]
+    {
+        Vec3f bombPos;
+
+        if (MMOnline_FindRemoteBomb(&this->actor.world.pos, 150.0f, &bombPos)) {
+            Boss01_SetupJump(this, play, false);
+        }
+    }
+    // #endregion
 }
 
 /**
@@ -1000,7 +1015,9 @@ void Boss01_IntroCutscene(Boss01* this, PlayState* play) {
 
     switch (this->cutsceneState) {
         case ODOLWA_INTRO_CS_STATE_WAITING_FOR_PLAYER_OR_DONE:
-            if ((CutsceneManager_GetCurrentCsId() != CS_ID_NONE) || !(player->actor.world.pos.z < 590.0f)) {
+            // 2S2H [MMOnline] The intro of another player starts this one too
+            if ((CutsceneManager_GetCurrentCsId() != CS_ID_NONE) ||
+                (!(player->actor.world.pos.z < 590.0f) && !MMOnline_JoinsBossIntro(play))) {
                 break;
             }
 
@@ -1019,10 +1036,10 @@ void Boss01_IntroCutscene(Boss01* this, PlayState* play) {
         case ODOLWA_INTRO_CS_STATE_LOOK_AT_PLAYER:
             player->actor.world.rot.y = -0x8000;
             player->actor.shape.rot.y = -0x8000;
-            player->actor.world.pos.x = -9.0f;
+            player->actor.world.pos.x = -9.0f + MMOnline_BossCutsceneOffsetX(); // 2S2H [MMOnline]
             player->actor.world.pos.z = 587.0f;
 
-            this->subCamEye.x = -9.0f;
+            this->subCamEye.x = player->actor.world.pos.x;
             this->subCamEye.y = (Player_GetHeight(player) + player->actor.world.pos.y) - 24.0f;
             this->subCamEye.z = (player->actor.world.pos.z - 200.0f) + 110.0f;
 
@@ -1222,12 +1239,23 @@ void Boss01_SummonBugsCutscene(Boss01* this, PlayState* play) {
                 Math_ApproachF(&this->subCamEyeNext.y, 800.0f, 0.1f, this->subCamVelocity);
                 Math_ApproachF(&this->subCamVelocity, 100.0f, 1.0f, 1.0f);
                 if ((this->cutsceneTimer > 80) && ((this->cutsceneTimer % 16) == 0)) {
+                    s16 yaw = Rand_ZeroFloat(0x10000);
+
                     Matrix_MultVecZ(100.0f, &offset);
                     pos.x = Rand_CenteredFloat(200.0f) + (this->actor.world.pos.x + offset.x);
                     pos.z = Rand_CenteredFloat(200.0f) + (this->actor.world.pos.z + offset.z);
+                    // #region 2S2H [MMOnline] Every player spawns these bugs, so they come down at the same places
+                    if (MMOnline_IsConnected()) {
+                        Boss01_InitRand(this->cutsceneTimer, 0x71A5, 0x263A);
+                        Boss01_RandZeroOne();
+                        pos.x = ((Boss01_RandZeroOne() - 0.5f) * 200.0f) + offset.x;
+                        pos.z = ((Boss01_RandZeroOne() - 0.5f) * 200.0f) + offset.z;
+                        yaw = Boss01_RandZeroOne() * 0x7FFF;
+                    }
+                    // #endregion
                     Audio_PlaySfx(NA_SE_PL_DEKUNUTS_DROP_BOMB);
-                    Actor_Spawn(&play->actorCtx, play, ACTOR_BOSS_01, pos.x, 1200.0f, pos.z, 0, Rand_ZeroFloat(0x10000),
-                                0, ODOLWA_PARAMS(ODOLWA_TYPE_BUG));
+                    Actor_Spawn(&play->actorCtx, play, ACTOR_BOSS_01, pos.x, 1200.0f, pos.z, 0, yaw, 0,
+                                ODOLWA_PARAMS(ODOLWA_TYPE_BUG));
                 }
             }
 
@@ -1239,7 +1267,7 @@ void Boss01_SummonBugsCutscene(Boss01* this, PlayState* play) {
                 Player_SetCsActionWithHaltedActors(play, &this->actor, PLAYER_CSACTION_END);
                 this->actor.flags |= ACTOR_FLAG_ATTENTION_ENABLED;
                 player->actor.world.rot.y = player->actor.shape.rot.y = -0x8000;
-                player->actor.world.pos.x = 0.0f;
+                player->actor.world.pos.x = MMOnline_BossCutsceneOffsetX(); // 2S2H [MMOnline]
                 player->actor.world.pos.z = -600.0f;
             }
             break;
@@ -1402,18 +1430,28 @@ void Boss01_Wait(Boss01* this, PlayState* play) {
     if (((this->waitType == ODOLWA_WAIT_SHAKE_DANCE) || (this->waitType == ODOLWA_WAIT_UP_AND_DOWN_DANCE) ||
          (this->waitType == ODOLWA_WAIT_DOUBLE_SLASH) || (this->waitType == ODOLWA_WAIT_SIDE_TO_SIDE_HOP)) &&
         (this->waitTimer == 30)) {
-        Boss01_SpawnEffectRingOfFire((OdolwaEffect*)play->specialEffects, &player->actor.world.pos);
+        // 2S2H [MMOnline] The room master sends the fire, the blocks and the bugs
+        if (!MMOnline_IsFollowedActor(&this->actor)) {
+            Boss01_SpawnEffectRingOfFire((OdolwaEffect*)play->specialEffects, &player->actor.world.pos);
+            MMOnline_NotifyBossEffect(BOSS_EFFECT_RING_OF_FIRE, &player->actor.world.pos);
+        }
         this->timers[TIMER_CURRENT_ACTION] = 120;
     }
 
     if (((this->timers[TIMER_CURRENT_ACTION] % 16) == 0) && (this->waitType != ODOLWA_WAIT_READY) &&
-        (sOdolwaBugCount < 5)) {
+        (sOdolwaBugCount < 5) && !MMOnline_IsFollowedActor(&this->actor)) { // 2S2H [MMOnline]
         Vec3f pos;
         Player* player2 = GET_PLAYER(play);
         s32 pad;
 
         if (Rand_ZeroOne() < 0.2f) {
             pos = player2->actor.world.pos;
+            // #region 2S2H [MMOnline] The place is the name of a bug, so two of them must not have the same one
+            if (MMOnline_IsConnected()) {
+                pos.x += Rand_CenteredFloat(30.0f);
+                pos.z += Rand_CenteredFloat(30.0f);
+            }
+            // #endregion
         } else {
             pos.x = Rand_CenteredFloat(1200.0f);
             pos.z = Rand_CenteredFloat(1200.0f);
@@ -1435,6 +1473,7 @@ void Boss01_Wait(Boss01* this, PlayState* play) {
             case ODOLWA_WAIT_JUMP_DANCE:
                 Audio_PlaySfx_AtPos(&sFallingBlockSfxPos, NA_SE_EV_ROCK_FALL);
                 Boss01_SpawnEffectFallingBlock((OdolwaEffect*)play->specialEffects, &pos, false);
+                MMOnline_NotifyBossEffect(BOSS_EFFECT_FALLING_BLOCK, &pos); // 2S2H [MMOnline]
                 break;
 
             default:
@@ -2017,6 +2056,7 @@ void Boss01_UpdateDamage(Boss01* this, PlayState* play) {
 
                     case ODOLWA_DMGEFF_STUN:
                     stunned:
+                        MMOnline_NotifyBossHit(&this->actor); // 2S2H [MMOnline]
                         Boss01_SetupStunned(this, play);
                         this->damagedTimer = 15;
                         Actor_PlaySfx(&this->actor, NA_SE_EN_COMMON_FREEZE);
@@ -2027,6 +2067,7 @@ void Boss01_UpdateDamage(Boss01* this, PlayState* play) {
                         break;
                 }
 
+                MMOnline_NotifyBossHit(&this->actor); // 2S2H [MMOnline]
                 damage = this->actor.colChkInfo.damage;
                 sMothSwarm->unk_148 = 0;
 
@@ -2044,6 +2085,7 @@ void Boss01_UpdateDamage(Boss01* this, PlayState* play) {
                     this->damagedTimer = 5;
                     this->actor.colChkInfo.health -= damage;
                     if ((s8)this->actor.colChkInfo.health <= 0) {
+                        this->actor.colChkInfo.health = 0; // 2S2H [MMOnline] The lowest health wins, so no wrap around
                         Boss01_SetupDeathCutscene(this, play);
                         Actor_PlaySfx(&this->actor, NA_SE_EN_MIBOSS_DEAD_OLD);
                         Enemy_StartFinishingBlow(play, &this->actor);
@@ -2091,6 +2133,7 @@ void Boss01_SummonMoths(Boss01* this, PlayState* play) {
         if (this->summonMothsTimer == 30) {
             sMothSwarm->unk_148 = 100;
             Actor_PlaySfx(&this->actor, NA_SE_SY_TRANSFORM_MASK_FLASH);
+            MMOnline_NotifyBossEffect(BOSS_EFFECT_MOTHS, &this->actor.world.pos); // 2S2H [MMOnline]
         }
     }
 
@@ -2113,6 +2156,30 @@ void Boss01_SetupDeathCutscene(Boss01* this, PlayState* play) {
     SEQCMD_STOP_SEQUENCE(SEQ_PLAYER_BGM_MAIN, 1);
     sMothSwarm->unk_144 = 250;
     Actor_ChangeCategory(play, &play->actorCtx, &sMothSwarm->actor, ACTORCAT_BOSS);
+}
+
+/**
+ * Finds a place for the blue warp that is not close to Odolwa or to a player.
+ */
+static void Boss01_FindWarpPos(Boss01* this, PlayState* play, f32* warpX, f32* warpZ) {
+    static f32 sBlueWarpSpawnsX[] = { 0.0f, 350.0f, -350.0f, 350.0f, -350.0f };
+    static f32 sBlueWarpSpawnsZ[] = { 0.0f, 350.0f, 350.0f, -350.0f, -350.0f };
+    Player* player = GET_PLAYER(play);
+    s32 i;
+
+    for (i = 0; i < ARRAY_COUNT(sBlueWarpSpawnsX); i++) {
+        *warpX = sBlueWarpSpawnsX[i];
+        *warpZ = sBlueWarpSpawnsZ[i];
+
+        if (((fabsf(*warpX - this->actor.focus.pos.x) < 220.0f) &&
+             (fabsf(*warpZ - this->actor.focus.pos.z) < 220.0f)) ||
+            ((fabsf(*warpX - player->actor.world.pos.x) < 220.0f) &&
+             (fabsf(*warpZ - player->actor.world.pos.z) < 220.0f)) ||
+            MMOnline_IsRemotePlayerNear(*warpX, *warpZ, 220.0f)) { // 2S2H [MMOnline]
+        } else {
+            break;
+        }
+    }
 }
 
 /**
@@ -2225,29 +2292,21 @@ void Boss01_DeathCutscene(Boss01* this, PlayState* play) {
             if (this->cutsceneTimer == 71) {
                 Actor_Spawn(&play->actorCtx, play, ACTOR_ITEM_B_HEART, this->actor.focus.pos.x, this->actor.focus.pos.y,
                             this->actor.focus.pos.z, 0, 0, 0, BHEART_PARAM_NORMAL);
+
+                // 2S2H [MMOnline] Early, so all players agree on the place before the warp comes up.
+                f32 warpX;
+                f32 warpZ;
+
+                Boss01_FindWarpPos(this, play, &warpX, &warpZ);
+                MMOnline_ProposeBossWarp(warpX, warpZ);
             }
 
             if (this->cutsceneTimer == 180) {
-                static f32 sBlueWarpSpawnsX[] = { 0.0f, 350.0f, -350.0f, 350.0f, -350.0f };
-                static f32 sBlueWarpSpawnsZ[] = { 0.0f, 350.0f, 350.0f, -350.0f, -350.0f };
-                Player* player = GET_PLAYER(play);
                 f32 warpX;
                 f32 warpZ;
-                s32 i;
 
-                for (i = 0; i < ARRAY_COUNT(sBlueWarpSpawnsX); i++) {
-                    warpX = sBlueWarpSpawnsX[i];
-                    warpZ = sBlueWarpSpawnsZ[i];
-
-                    if (((fabsf(warpX - this->actor.focus.pos.x) < 220.0f) &&
-                         (fabsf(warpZ - this->actor.focus.pos.z) < 220.0f)) ||
-                        ((fabsf(warpX - player->actor.world.pos.x) < 220.0f) &&
-                         (fabsf(warpZ - player->actor.world.pos.z) < 220.0f))) {
-                    } else {
-                        break;
-                    }
-                }
-
+                Boss01_FindWarpPos(this, play, &warpX, &warpZ);
+                MMOnline_PlaceBossWarp(&warpX, &warpZ); // 2S2H [MMOnline]
                 Actor_SpawnAsChild(&play->actorCtx, &this->actor, play, ACTOR_DOOR_WARP1, warpX, 0.0f, warpZ, 0, 0, 0,
                                    ENDOORWARP1_FF_1);
                 this->cutsceneState = ODOLWA_DEATH_CS_STATE_DONE;
@@ -2406,7 +2465,9 @@ void Boss01_Update(Actor* thisx, PlayState* play2) {
     this->actor.shape.rot = this->actor.world.rot;
 
     if (this->disableCollisionTimer == 0) {
+        MMOnline_PauseActorTarget(play, &this->actor); // 2S2H [MMOnline] It pushes the player of this machine
         Boss01_UpdateDamage(this, play);
+        MMOnline_ResumeActorTarget(play, &this->actor); // 2S2H [MMOnline]
 
         if (this->bodyInvincibilityTimer == 0) {
             CollisionCheck_SetAC(play, &play->colChkCtx, &this->bodyCollider.base);
@@ -2474,7 +2535,9 @@ void Boss01_Update(Actor* thisx, PlayState* play2) {
         }
     }
 
+    MMOnline_PauseActorTarget(play, &this->actor); // 2S2H [MMOnline] The blocks and the fire hurt that player
     Boss01_UpdateEffects(this, play);
+    MMOnline_ResumeActorTarget(play, &this->actor); // 2S2H [MMOnline]
 
     if (sOdolwaMusicStartTimer != 0) {
         sOdolwaMusicStartTimer--;
@@ -3149,6 +3212,8 @@ void Boss01_Bug_Crawl(Boss01* this, PlayState* play) {
     Actor* explosive = play->actorCtx.actorLists[ACTORCAT_EXPLOSIVES].first;
     s16 maxStep = 0x3E8;
 
+    Vec3f targetPos;
+
     if (this->actor.bgCheckFlags & BGCHECKFLAG_GROUND) {
         this->skelAnime.playSpeed = 1.0f;
 
@@ -3164,12 +3229,20 @@ void Boss01_Bug_Crawl(Boss01* this, PlayState* play) {
             }
         }
 
+        targetPos = targetActor->world.pos;
+        // #region 2S2H [MMOnline]
+        if ((explosive == NULL) && MMOnline_FindRemoteBomb(&this->actor.world.pos, 0.0f, &targetPos)) {
+            targetSpeed = 5.0f;
+            maxStep = 0x7D0;
+            this->skelAnime.playSpeed = 1.5f;
+        }
+        // #endregion
+
         SkelAnime_Update(&this->skelAnime);
         Actor_PlaySfx(&this->actor, NA_SE_EN_MB_INSECT_WALK - SFX_FLAG);
         Math_ApproachF(&this->actor.speed, targetSpeed, 1.0f, 1.0f);
         Math_ApproachS(&this->actor.world.rot.y,
-                       Math_Atan2S(targetActor->world.pos.x - this->actor.world.pos.x,
-                                   targetActor->world.pos.z - this->actor.world.pos.z),
+                       Math_Atan2S(targetPos.x - this->actor.world.pos.x, targetPos.z - this->actor.world.pos.z),
                        5, maxStep);
     }
 }
@@ -3179,6 +3252,7 @@ void Boss01_Bug_SetupDamaged(Boss01* this, PlayState* play) {
         this->actionFunc = Boss01_Bug_Damaged;
         this->timers[TIMER_BUG_CURRENT_ACTION] = 30;
     } else {
+        this->actor.colChkInfo.health = 0; // 2S2H [MMOnline] The lowest health wins, so no wrap around
         this->timers[TIMER_BUG_CURRENT_ACTION] = 15;
         Enemy_StartFinishingBlow(play, &this->actor);
         Boss01_Bug_SetupDead(this, play);
@@ -3238,7 +3312,6 @@ void Boss01_Bug_Dead(Boss01* this, PlayState* play) {
             if (this->bugDrawDmgEffAlpha < 0.01f) {
                 Actor_Kill(&this->actor);
                 Item_DropCollectibleRandom(play, NULL, &this->actor.world.pos, 0x60);
-                sOdolwaBugCount--;
             }
         }
 
@@ -3261,6 +3334,7 @@ void Boss01_Bug_UpdateDamage(Boss01* this, PlayState* play) {
         acHitElem = this->bugACCollider.elem.acHitElem;
 
         if (this->damagedTimer == 0) {
+            MMOnline_NotifyBossHit(&this->actor); // 2S2H [MMOnline]
             Matrix_RotateYS(this->actor.yawTowardsPlayer, MTXMODE_NEW);
             if (acHitElem->atDmgInfo.dmgFlags & 0x300000) {
                 this->damagedTimer = 10;
@@ -3337,7 +3411,9 @@ void Boss01_Bug_Update(Actor* thisx, PlayState* play) {
     }
 
     if (this->actionFunc != Boss01_Bug_Dead) {
+        MMOnline_PauseActorTarget(play, &this->actor); // 2S2H [MMOnline] A hit throws it away from this player
         Boss01_Bug_UpdateDamage(this, play);
+        MMOnline_ResumeActorTarget(play, &this->actor); // 2S2H [MMOnline]
         Collider_UpdateCylinder(&this->actor, &this->bugACCollider);
         CollisionCheck_SetAC(play, &play->colChkCtx, &this->bugACCollider.base);
         Collider_UpdateCylinder(&this->actor, &this->bugATCollider);
@@ -3607,3 +3683,99 @@ void Boss01_Reset(void) {
         sOdolwaEffects[i].type = ODOLWA_EFFECT_NONE;
     }
 }
+
+// #region 2S2H [MMOnline]
+s32 Boss01_IsCutsceneAction(const void* actionFunc) {
+    return (actionFunc == (const void*)Boss01_IntroCutscene) ||
+           (actionFunc == (const void*)Boss01_SummonBugsCutscene) ||
+           (actionFunc == (const void*)Boss01_DeathCutscene);
+}
+
+s32 Boss01_GetStage(Actor* thisx) {
+    Boss01* this = (Boss01*)thisx;
+
+    if (this->actionFunc == Boss01_IntroCutscene) {
+        return (this->cutsceneState == ODOLWA_INTRO_CS_STATE_WAITING_FOR_PLAYER_OR_DONE) ? BOSS_STAGE_INTRO_WAIT
+                                                                                         : BOSS_STAGE_INTRO;
+    }
+    if (this->actionFunc == Boss01_SummonBugsCutscene) {
+        return BOSS_STAGE_SUMMON;
+    }
+    if (this->actionFunc == Boss01_DeathCutscene) {
+        return (this->cutsceneState == ODOLWA_DEATH_CS_STATE_DONE) ? BOSS_STAGE_DEAD : BOSS_STAGE_DEATH;
+    }
+    return BOSS_STAGE_NONE;
+}
+
+s32 Boss01_HasSummonedBugs(Actor* thisx) {
+    return ((Boss01*)thisx)->hasPlayedSummonBugCs != 0;
+}
+
+void Boss01_StartStage(Actor* thisx, PlayState* play, s32 stage) {
+    Boss01* this = (Boss01*)thisx;
+
+    if (stage == BOSS_STAGE_SUMMON) {
+        Boss01_SetupSummonBugsCutscene(this, play);
+    } else if (stage == BOSS_STAGE_DEATH) {
+        this->actor.colChkInfo.health = 0;
+        this->damagedFlashTimer = 15;
+        this->canGuardOrEvade = false;
+        Boss01_SetupDeathCutscene(this, play);
+        Actor_PlaySfx(&this->actor, NA_SE_EN_MIBOSS_DEAD_OLD);
+        Enemy_StartFinishingBlow(play, &this->actor);
+        GameInteractor_ExecuteOnBossDefeated(this->actor.id);
+    }
+}
+
+void Boss01_SkipIntro(Actor* thisx, PlayState* play) {
+    Boss01* this = (Boss01*)thisx;
+
+    this->cutsceneState = ODOLWA_INTRO_CS_STATE_WAITING_FOR_PLAYER_OR_DONE;
+    this->phaseFrameCounter = 0;
+    this->actor.world.pos.y = 0.0f;
+    this->actor.gravity = -2.5f;
+    Boss01_SetupWait(this, play, ODOLWA_WAIT_READY);
+    sOdolwaMusicStartTimer = 20;
+    SET_EVENTINF(EVENTINF_INTRO_CS_WATCHED_ODOLWA);
+}
+
+void Boss01_SkipToDead(Actor* thisx, PlayState* play) {
+    Boss01* this = (Boss01*)thisx;
+    f32 warpX = 0.0f;
+    f32 warpZ = 0.0f;
+
+    this->actor.colChkInfo.health = 0;
+    this->actionFunc = Boss01_DeathCutscene;
+    this->cutsceneState = ODOLWA_DEATH_CS_STATE_DONE;
+    this->actor.flags &= ~ACTOR_FLAG_ATTENTION_ENABLED;
+    this->actor.world.pos.y = 5000.0f;
+    this->disableCollisionTimer = 1000;
+    sOdolwaMusicStartTimer = 0;
+    MMOnline_PlaceBossWarp(&warpX, &warpZ);
+    Actor_SpawnAsChild(&play->actorCtx, &this->actor, play, ACTOR_DOOR_WARP1, warpX, 0.0f, warpZ, 0, 0, 0,
+                       ENDOORWARP1_FF_1);
+    Actor_Spawn(&play->actorCtx, play, ACTOR_ITEM_B_HEART, 0.0f, 0.0f, 250.0f, 0, 0, 0, BHEART_PARAM_NORMAL);
+}
+
+void Boss01_SpawnRemoteEffect(PlayState* play, s32 effect, Vec3f* pos) {
+    switch (effect) {
+        case BOSS_EFFECT_FALLING_BLOCK:
+            Audio_PlaySfx_AtPos(&sFallingBlockSfxPos, NA_SE_EV_ROCK_FALL);
+            Boss01_SpawnEffectFallingBlock((OdolwaEffect*)play->specialEffects, pos, false);
+            break;
+
+        case BOSS_EFFECT_RING_OF_FIRE:
+            Boss01_SpawnEffectRingOfFire((OdolwaEffect*)play->specialEffects, pos);
+            break;
+
+        case BOSS_EFFECT_MOTHS:
+            if (sMothSwarm != NULL) {
+                sMothSwarm->unk_148 = 100;
+            }
+            break;
+
+        default:
+            break;
+    }
+}
+// #endregion

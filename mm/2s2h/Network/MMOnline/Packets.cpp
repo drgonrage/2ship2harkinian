@@ -1,4 +1,5 @@
 #include "MMOnline.h"
+#include "BossSync.h"
 #include "EnemyStateTable.h"
 
 #include <algorithm>
@@ -21,53 +22,28 @@ s32 Player_TryCsAction(PlayState* play, Player* player, PlayerCsAction csAction)
 bool MMOnline_IsPuppetActor(Actor* actor);
 #include "overlays/actors/ovl_En_Elf/z_en_elf.h"
 #include "overlays/actors/ovl_En_M_Thunder/z_en_m_thunder.h"
+#include "overlays/actors/ovl_En_Arrow/z_en_arrow.h"
+#include "overlays/actors/ovl_En_Boom/z_en_boom.h"
+#include "overlays/actors/ovl_En_Bom/z_en_bom.h"
+#include "overlays/actors/ovl_En_Bom_Chu/z_en_bom_chu.h"
+#include "overlays/actors/ovl_En_Bombf/z_en_bombf.h"
+#include "overlays/actors/ovl_Arrow_Fire/z_arrow_fire.h"
+#include "overlays/actors/ovl_Arrow_Ice/z_arrow_ice.h"
+#include "overlays/actors/ovl_Arrow_Light/z_arrow_light.h"
+s32 CutsceneManager_GetStartMethod(void);
+Actor* CutsceneManager_GetTargetActor(void);
+s16 CutsceneManager_GetSceneCsCount(void);
+void CutsceneManager_SetTargetToPlayer(void);
+s32 CutsceneManager_HasNextSceneCs(void);
 }
 
 namespace {
 // A player has one spin attack, or a few sword beams in the air.
 constexpr size_t MAX_THUNDER = 4;
-
-// The scene flags that the save editor shows, in one fixed order. Both sides
-// of the flag sync use this order.
-constexpr int SCENE_FLAG_WORDS = 11;
-
-void SceneFlagWords(const ActorContextSceneFlags& flags, u32 out[SCENE_FLAG_WORDS]) {
-    out[0] = flags.switches[0];
-    out[1] = flags.switches[1];
-    out[2] = flags.switches[2];
-    out[3] = flags.switches[3];
-    out[4] = flags.chest;
-    out[5] = flags.clearedRoom;
-    out[6] = flags.clearedRoomTemp;
-    out[7] = flags.collectible[0];
-    out[8] = flags.collectible[1];
-    out[9] = flags.collectible[2];
-    out[10] = flags.collectible[3];
-}
-
-void SetSceneFlagWords(ActorContextSceneFlags& flags, const u32 words[SCENE_FLAG_WORDS]) {
-    flags.switches[0] = words[0];
-    flags.switches[1] = words[1];
-    flags.switches[2] = words[2];
-    flags.switches[3] = words[3];
-    flags.chest = words[4];
-    flags.clearedRoom = words[5];
-    flags.clearedRoomTemp = words[6];
-    flags.collectible[0] = words[7];
-    flags.collectible[1] = words[8];
-    flags.collectible[2] = words[9];
-    flags.collectible[3] = words[10];
-}
-
-// A flag word from a packet. A broken value counts as zero, so one bad packet
-// cannot change a flag.
-u32 WordOf(const nlohmann::json& value) {
-    if (!value.is_number_integer()) {
-        return 0;
-    }
-    s64 number = value.get<s64>();
-    return number > 0 ? (u32)number : 0;
-}
+// One in front of the mouth and those in flight.
+constexpr size_t MAX_BUBBLES = 4;
+constexpr size_t MAX_SHOTS = 12;
+constexpr size_t MAX_SHOT_EVENTS = 16;
 
 // A whole number field. A wrong type counts as the fallback.
 int IntOf(const nlohmann::json& value, int fallback) {
@@ -241,6 +217,13 @@ std::map<Actor*, uint32_t> sEnemyTargets;
 // The puppet that the next actor update sees as the player, or null.
 Actor* sUpdateTarget = nullptr;
 Actor* sSavedPlayer = nullptr;
+// While a boss hurts the player of this machine (MMOnline_PauseActorTarget).
+Actor* sPausedTarget = nullptr;
+bool sPausedDistances = false;
+f32 sPausedXzDist = 0.0f;
+s16 sPausedYaw = 0;
+// The boss that took a hit in this update (MMOnline_NotifyBossHit).
+Actor* sReportedHit = nullptr;
 
 constexpr f32 ENEMY_SYNC_DIST_SQ = 4000.0f * 4000.0f;
 constexpr f32 NPC_SYNC_DIST_SQ = 2000.0f * 2000.0f;
@@ -333,7 +316,7 @@ bool IsOwnCarried(Actor* actor) {
 
 // The categories with synced actors. NPCs and props have their own lists in the
 // game, but the spawn point names them in the same way.
-constexpr u8 SYNC_CATEGORIES[] = { ACTORCAT_ENEMY, ACTORCAT_NPC, ACTORCAT_PROP };
+constexpr u8 SYNC_CATEGORIES[] = { ACTORCAT_ENEMY, ACTORCAT_NPC, ACTORCAT_PROP, ACTORCAT_BOSS };
 
 bool IsCarryProp(const Actor* actor) {
     if (actor->category != ACTORCAT_PROP) {
@@ -346,7 +329,7 @@ bool IsCarryProp(const Actor* actor) {
 // Cuccos walk around, so the room master drives them like enemies. Their health
 // and their death stay local.
 bool IsEnemyOrCucco(const Actor* actor) {
-    return actor->category == ACTORCAT_ENEMY || (actor->category == ACTORCAT_PROP && actor->id == ACTOR_EN_NIW);
+    return MMOnline_IsSyncedEnemy(actor) || (actor->category == ACTORCAT_PROP && actor->id == ACTOR_EN_NIW);
 }
 
 // Where each NPC was last seen, and since when it stands there.
@@ -668,6 +651,13 @@ Actor* FindByHome(s16 id, s16 params, const Vec3f& home, u8 category, f32 maxDis
 }
 
 Actor* FindEnemyByHome(s16 id, s16 params, const Vec3f& home) {
+    if (id == ACTOR_BOSS_01) {
+        // The bugs of Odolwa do not come from the scene. They can fall down close
+        // together, and their spawn point arrives in the spawn packet.
+        constexpr f32 SAME_BUG_DIST = 2.0f;
+        return FindByHome(id, params, home, ACTORCAT_BOSS,
+                          BossSync::IsHelper(id, params) ? SAME_BUG_DIST : SAME_HOME_DIST);
+    }
     return FindByHome(id, params, home, ACTORCAT_ENEMY, SAME_HOME_DIST);
 }
 
@@ -698,7 +688,8 @@ void RecordHomes() {
     for (u8 category : SYNC_CATEGORIES) {
         for (Actor* actor = gPlayState->actorCtx.actorLists[category].first; actor != nullptr; actor = actor->next) {
             if (actor->update == nullptr || MMOnline_IsPuppetActor(actor) ||
-                (category == ACTORCAT_PROP && PropTable_Find(actor->id) == nullptr)) {
+                (category == ACTORCAT_PROP && PropTable_Find(actor->id) == nullptr) ||
+                (category == ACTORCAT_BOSS && !BossSync::IsSynced(actor))) {
                 continue;
             }
             live.insert(actor);
@@ -814,7 +805,8 @@ nlohmann::json BuildSyncListJson(u8 category, const std::vector<Vec3f>& origins,
             break;
         }
         if (actor->update == nullptr || MMOnline_IsPuppetActor(actor) ||
-            (category == ACTORCAT_PROP && !IsEnemyOrCucco(actor))) {
+            (category == ACTORCAT_PROP && !IsEnemyOrCucco(actor)) ||
+            (category == ACTORCAT_BOSS && !BossSync::IsSynced(actor))) {
             continue;
         }
         if (std::none_of(origins.begin(), origins.end(), [actor, maxDistSq](const Vec3f& origin) {
@@ -876,6 +868,279 @@ void MMOnline::SendPacket_UpdateClientState() {
 }
 
 // Tatl, and the spin attack light and sword beams of the local player.
+// MARK: - Arrows, nuts and bombs
+
+// The shots of the local player by their actor. An enemy can have the same actors,
+// so the first frame decides who a shot belongs to.
+struct KnownShot {
+    u32 id = 0;
+    bool own = false;
+    bool done = false; // its explosion was sent
+    bool seen = false;
+};
+static std::map<const Actor*, KnownShot> sKnownShots;
+static std::vector<MMOnlineShotState> sOwnShots;
+static std::vector<MMOnlineShotEvent> sOwnShotEvents;
+
+static bool IsShotSfx(int sfxId) {
+    return sfxId == NA_SE_IT_BOMB_EXPLOSION || sfxId == NA_SE_IT_BOMB_UNEXPLOSION || sfxId == NA_SE_IT_DEKU ||
+           sfxId == NA_SE_IT_SLING_REFLECT || sfxId == NA_SE_IT_DEKUNUTS_BUBLE_VANISH;
+}
+
+static void PushShotEvent(MMOnlineShotEffect effect, const Vec3f& pos, u16 sfxId) {
+    if (sOwnShotEvents.size() < MAX_SHOT_EVENTS) {
+        sOwnShotEvents.push_back(MMOnlineShotEvent{ effect, pos, sfxId });
+    }
+}
+
+bool MMOnline_IsOwnShot(const Actor* actor) {
+    auto it = sKnownShots.find(actor);
+    return it != sKnownShots.end() && it->second.own;
+}
+
+// Nuts, seeds and bubbles burst where they hit. A shot that only runs out of time
+// hits nothing.
+void MMOnline_OnShotKilled(const Actor* actor) {
+    if (actor->id != ACTOR_EN_ARROW || actor->params < ARROW_TYPE_SLINGSHOT || !MMOnline_IsOwnShot(actor)) {
+        return;
+    }
+    const EnArrow* arrow = (const EnArrow*)actor;
+    if (arrow->unk_262 == 0 && !(arrow->collider.base.atFlags & AT_HIT)) {
+        return;
+    }
+    u16 sfxId = actor->params == ARROW_TYPE_DEKU_NUT    ? NA_SE_IT_DEKU
+                : actor->params == ARROW_TYPE_SLINGSHOT ? NA_SE_IT_SLING_REFLECT
+                                                        : NA_SE_IT_DEKUNUTS_BUBLE_VANISH;
+    PushShotEvent(MMOnlineShotEffect::Flash, actor->world.pos, sfxId);
+}
+
+// The copies that this machine spawns for another player must not go out again.
+bool gMMOnlineSpawnsRemoteShot = false;
+
+// An ice arrow makes a platform on the water.
+void MMOnline_OnIceFloeSpawned(const Actor* actor) {
+    if (actor != nullptr && actor->id == ACTOR_BG_ICEFLOE && !gMMOnlineSpawnsRemoteShot) {
+        PushShotEvent(MMOnlineShotEffect::IceFloe, actor->home.pos, 0);
+    }
+}
+
+static bool ReadMagicArrow(const Actor* arrow, MMOnlineShotState& shot) {
+    const Actor* effect = arrow->child;
+    if (effect == nullptr || effect->update == nullptr) {
+        return false;
+    }
+    auto copy = [&shot](const auto* it) {
+        shot.magicRadius = it->radius;
+        shot.magicHeight = it->height;
+        shot.magicAlpha = it->alpha;
+        shot.magicTimer = it->timer;
+    };
+    if (effect->id == ACTOR_ARROW_FIRE) {
+        copy((const ArrowFire*)effect);
+    } else if (effect->id == ACTOR_ARROW_ICE) {
+        copy((const ArrowIce*)effect);
+    } else if (effect->id == ACTOR_ARROW_LIGHT) {
+        copy((const ArrowLight*)effect);
+    } else {
+        return false;
+    }
+    shot.magicPos = effect->world.pos;
+    shot.magicRot = effect->shape.rot;
+    return true;
+}
+
+static bool IsNewShotOwn(const Actor* actor, const Player* player) {
+    if (actor->parent == &player->actor) {
+        return true;
+    }
+    f32 distSq = Math3D_Vec3fDistSq((Vec3f*)&actor->world.pos, (Vec3f*)&player->actor.world.pos);
+    if (actor->id == ACTOR_EN_ARROW) {
+        return actor->params >= ARROW_TYPE_NORMAL_LIT && distSq < SQ(200.0f);
+    }
+    // The blast mask: a bomb at the head that goes off at once.
+    return actor->id == ACTOR_EN_BOM && (actor->params != BOMB_TYPE_BODY || ((const EnBom*)actor)->timer == 0) &&
+           player->currentMask == PLAYER_MASK_BLAST && distSq < SQ(80.0f);
+}
+
+void MMOnline::UpdateOwnShots() {
+    static u32 nextId = 1;
+
+    sOwnShots.clear();
+    if (!IsSaveLoaded() || GET_PLAYER(gPlayState) == nullptr) {
+        sKnownShots.clear();
+        sOwnShotEvents.clear();
+        return;
+    }
+
+    Player* player = GET_PLAYER(gPlayState);
+    for (u8 category : { ACTORCAT_ITEMACTION, ACTORCAT_EXPLOSIVES }) {
+        for (Actor* actor = gPlayState->actorCtx.actorLists[category].first; actor != nullptr; actor = actor->next) {
+            bool isArrow = actor->id == ACTOR_EN_ARROW;
+            bool isBomb = actor->id == ACTOR_EN_BOM;
+            bool isChu = actor->id == ACTOR_EN_BOM_CHU;
+            bool isFlower = actor->id == ACTOR_EN_BOMBF;
+            if (actor->update == nullptr || actor->init != nullptr || !(isArrow || isBomb || isChu || isFlower)) {
+                continue;
+            }
+
+            auto [it, isNew] = sKnownShots.try_emplace(actor);
+            KnownShot& known = it->second;
+            known.seen = true;
+            if (isNew) {
+                known.id = nextId++;
+                known.own = IsNewShotOwn(actor, player);
+            } else if (!known.own && actor->parent == &player->actor) {
+                known.own = true; // taken from the ground
+            }
+            if (!known.own) {
+                continue;
+            }
+
+            MMOnlineShotState shot;
+            shot.id = known.id;
+            shot.pos = actor->world.pos;
+            shot.pos.y += actor->shape.yOffset * actor->scale.y;
+            shot.rot = actor->shape.rot;
+            shot.scale = actor->scale.x;
+            shot.speed = actor->speed;
+            shot.velocityY = actor->velocity.y;
+
+            if (isArrow) {
+                const EnArrow* arrow = (const EnArrow*)actor;
+                if (actor->params < ARROW_TYPE_NORMAL_LIT || actor->params == ARROW_TYPE_DEKU_BUBBLE) {
+                    continue; // the bubble has its own list
+                }
+                shot.kind = MMOnlineShotKind::Arrow;
+                shot.type = (u8)actor->params;
+                shot.hidden = actor->draw == nullptr;
+                shot.hit = (arrow->unk_261 & 1) != 0;
+                shot.bounced = (arrow->unk_261 & 2) != 0;
+                shot.timer = arrow->unk_260;
+                shot.magic = ARROW_IS_MAGICAL(actor->params) && ReadMagicArrow(actor, shot);
+            } else if (isBomb) {
+                const EnBom* bomb = (const EnBom*)actor;
+                // The fizzle of a bomb in the water and the explosion have no bomb.
+                if (bomb->unk_1FC != 0 || actor->params != BOMB_TYPE_BODY) {
+                    if (!known.done) {
+                        known.done = true;
+                        Vec3f pos = actor->world.pos;
+                        if (bomb->unk_1FC != 0) {
+                            pos.y += actor->depthInWater;
+                            PushShotEvent(MMOnlineShotEffect::WetBomb, pos, NA_SE_IT_BOMB_UNEXPLOSION);
+                        } else {
+                            pos.y += actor->parent != nullptr ? 30.0f : 0.0f;
+                            // The sound of a bomb that is known goes out with the other sounds.
+                            PushShotEvent(bomb->isPowderKeg ? MMOnlineShotEffect::BigExplosion
+                                                            : MMOnlineShotEffect::Explosion,
+                                          pos, isNew ? NA_SE_IT_BOMB_EXPLOSION : 0);
+                        }
+                    }
+                    if (actor->params != BOMB_TYPE_BODY) {
+                        continue;
+                    }
+                }
+                shot.kind = MMOnlineShotKind::Bomb;
+                shot.type = bomb->isPowderKeg ? 1 : 0;
+                shot.timer = bomb->timer;
+                shot.glow = bomb->unk_1F4;
+                shot.roll = bomb->unk_1FA;
+                shot.yaw = actor->world.rot.y;
+                shot.hit = bomb->unk_1FC != 0;
+            } else if (isChu) {
+                const EnBomChu* chu = (const EnBomChu*)actor;
+                if (actor->draw == nullptr) {
+                    if (!known.done) {
+                        known.done = true;
+                        PushShotEvent(MMOnlineShotEffect::Explosion, actor->world.pos, NA_SE_IT_BOMB_EXPLOSION);
+                    }
+                    continue;
+                }
+                shot.kind = MMOnlineShotKind::Bombchu;
+                shot.timer = chu->timer;
+                shot.hit = !chu->isMoving;
+            } else {
+                const EnBombf* flower = (const EnBombf*)actor;
+                if (ENBOMBF_GET(actor) != ENBOMBF_0) {
+                    if (ENBOMBF_GET(actor) == ENBOMBF_1 && !known.done) {
+                        known.done = true;
+                        PushShotEvent(MMOnlineShotEffect::Explosion, actor->world.pos, 0);
+                    }
+                    continue;
+                }
+                shot.kind = MMOnlineShotKind::BombFlower;
+                shot.timer = flower->timer;
+                shot.glow = flower->unk_200;
+            }
+            if (sOwnShots.size() < MAX_SHOTS) {
+                sOwnShots.push_back(shot);
+            }
+        }
+    }
+
+    // The memory of a dead actor can become the next one.
+    for (auto it = sKnownShots.begin(); it != sKnownShots.end();) {
+        if (!it->second.seen) {
+            it = sKnownShots.erase(it);
+        } else {
+            it->second.seen = false;
+            ++it;
+        }
+    }
+}
+
+// They are for one packet, also when nobody is there to get it.
+void MMOnline_ClearShotEvents() {
+    sOwnShotEvents.clear();
+}
+
+static void AddOwnShots(nlohmann::json& payload) {
+    if (!sOwnShots.empty()) {
+        nlohmann::json list = nlohmann::json::array();
+        for (const MMOnlineShotState& shot : sOwnShots) {
+            nlohmann::json entry = {
+                { "id", shot.id },
+                { "kind", (int)shot.kind },
+                { "type", (int)shot.type },
+                { "hidden", shot.hidden },
+                { "hit", shot.hit },
+                { "bounced", shot.bounced },
+                { "pos", Vec3fToJson(shot.pos) },
+                { "rot", Vec3sToJson(shot.rot) },
+                { "scale", shot.scale },
+                { "speed", shot.speed },
+                { "vy", shot.velocityY },
+                { "timer", (int)shot.timer },
+            };
+            if (shot.kind != MMOnlineShotKind::Arrow) {
+                entry["glow"] = shot.glow;
+                entry["roll"] = (int)shot.roll;
+                entry["yaw"] = (int)shot.yaw;
+            }
+            if (shot.magic) {
+                entry["magic"] = nlohmann::json{
+                    { "pos", Vec3fToJson(shot.magicPos) }, { "rot", Vec3sToJson(shot.magicRot) },
+                    { "radius", (int)shot.magicRadius },   { "height", shot.magicHeight },
+                    { "alpha", (int)shot.magicAlpha },     { "timer", (int)shot.magicTimer },
+                };
+            }
+            list.push_back(std::move(entry));
+        }
+        payload["shots"] = std::move(list);
+    }
+
+    if (!sOwnShotEvents.empty()) {
+        nlohmann::json list = nlohmann::json::array();
+        for (const MMOnlineShotEvent& event : sOwnShotEvents) {
+            list.push_back(nlohmann::json{
+                { "effect", (int)event.effect },
+                { "pos", Vec3fToJson(event.pos) },
+                { "sfx", (int)event.sfxId },
+            });
+        }
+        payload["shotEvents"] = std::move(list);
+    }
+}
+
 static void AddPlayerEffects(nlohmann::json& payload, Player* player) {
     EnElf* tatl = (EnElf*)player->tatlActor;
     // 8: the fairy is hidden.
@@ -922,6 +1187,99 @@ static void AddPlayerEffects(nlohmann::json& payload, Player* player) {
     }
     if (!thunder.empty()) {
         payload["thunder"] = thunder;
+    }
+
+    nlohmann::json bubbles = nlohmann::json::array();
+    nlohmann::json fins = nlohmann::json::array();
+    for (Actor* actor = gPlayState->actorCtx.actorLists[ACTORCAT_ITEMACTION].first; actor != nullptr;
+         actor = actor->next) {
+        if (actor->update == nullptr) {
+            continue;
+        }
+        if (actor->id == ACTOR_EN_ARROW && actor->params == ARROW_TYPE_DEKU_BUBBLE && bubbles.size() < MAX_BUBBLES) {
+            bubbles.push_back(nlohmann::json{
+                { "pos", Vec3fToJson(actor->world.pos) },
+                { "rot", Vec3sToJson(actor->shape.rot) },
+                { "size", ((EnArrow*)actor)->bubble.unk_144 },
+                { "speed", actor->speed },
+            });
+        } else if (actor->id == ACTOR_EN_BOOM && fins.size() < 2) {
+            fins.push_back(nlohmann::json{
+                { "side", (int)actor->params },
+                { "pos", Vec3fToJson(actor->world.pos) },
+                { "rot", Vec3sToJson(actor->world.rot) },
+                { "spin", (int)((EnBoom*)actor)->unk_1CD },
+            });
+        }
+    }
+    if (!bubbles.empty()) {
+        payload["bubbles"] = bubbles;
+    }
+    if (!fins.empty()) {
+        payload["fins"] = fins;
+    }
+    AddOwnShots(payload);
+}
+
+static void ReadShots(const nlohmann::json& payload, MMOnlineClientState& client) {
+    constexpr s16 MAX_KEG_TIMER = 3000; // the fuse has 16 parts of 240 frames
+
+    client.shots.clear();
+    if (payload.contains("shots") && payload["shots"].is_array()) {
+        for (const auto& entry : payload["shots"]) {
+            int kind = entry.value("kind", -1);
+            int type = entry.value("type", -1);
+            if (client.shots.size() >= MAX_SHOTS || kind < 0 || kind >= (int)MMOnlineShotKind::Max || type < 0 ||
+                type > ARROW_TYPE_DEKU_NUT) {
+                continue;
+            }
+            MMOnlineShotState shot;
+            shot.id = entry.value("id", 0u);
+            shot.kind = (MMOnlineShotKind)kind;
+            shot.type = (u8)type;
+            shot.hidden = entry.value("hidden", false);
+            shot.hit = entry.value("hit", false);
+            shot.bounced = entry.value("bounced", false);
+            shot.pos = JsonToVec3f(entry.at("pos"), client.posRot.pos);
+            shot.rot = JsonToVec3s(entry.at("rot"), Vec3s{});
+            shot.scale = std::clamp(entry.value("scale", 0.0f), 0.0f, 0.1f);
+            shot.speed = entry.value("speed", 0.0f);
+            shot.velocityY = entry.value("vy", 0.0f);
+            shot.timer = (s16)std::clamp(entry.value("timer", 0), 0, (int)MAX_KEG_TIMER);
+            shot.glow = std::clamp(entry.value("glow", 0.0f), 0.0f, 255.0f);
+            shot.roll = (s16)entry.value("roll", 0);
+            shot.yaw = (s16)entry.value("yaw", 0);
+            if (entry.contains("magic") && entry["magic"].is_object()) {
+                const auto& magic = entry["magic"];
+                shot.magic = true;
+                shot.magicPos = JsonToVec3f(magic.at("pos"), shot.pos);
+                shot.magicRot = JsonToVec3s(magic.at("rot"), Vec3s{});
+                shot.magicRadius = (s16)std::clamp(magic.value("radius", 0), 0, 400);
+                shot.magicHeight = std::clamp(magic.value("height", 0.0f), 0.0f, 400.0f);
+                shot.magicAlpha = (u8)magic.value("alpha", 0);
+                shot.magicTimer = (u16)magic.value("timer", 0);
+            }
+            client.shots.push_back(shot);
+        }
+    }
+
+    if (client.puppet == nullptr) {
+        client.shotEvents.clear();
+        return;
+    }
+    if (payload.contains("shotEvents") && payload["shotEvents"].is_array()) {
+        for (const auto& entry : payload["shotEvents"]) {
+            int effect = entry.value("effect", -1);
+            if (client.shotEvents.size() >= MAX_SHOT_EVENTS || effect < 0 || effect >= (int)MMOnlineShotEffect::Max) {
+                continue;
+            }
+            MMOnlineShotEvent event;
+            event.effect = (MMOnlineShotEffect)effect;
+            event.pos = JsonToVec3f(entry.at("pos"), client.posRot.pos);
+            int sfxId = entry.value("sfx", 0);
+            event.sfxId = IsShotSfx(sfxId) ? (u16)sfxId : 0;
+            client.shotEvents.push_back(event);
+        }
     }
 }
 
@@ -974,6 +1332,505 @@ static void ReadPlayerEffects(const nlohmann::json& payload, MMOnlineClientState
             client.thunder.push_back(state);
         }
     }
+
+    client.bubbles.clear();
+    if (payload.contains("bubbles") && payload["bubbles"].is_array()) {
+        for (const auto& entry : payload["bubbles"]) {
+            if (client.bubbles.size() >= MAX_BUBBLES) {
+                break;
+            }
+            MMOnlineBubbleState state;
+            state.pos = JsonToVec3f(entry.at("pos"), client.posRot.pos);
+            state.rot = JsonToVec3s(entry.at("rot"), Vec3s{});
+            state.size = std::clamp(entry.value("size", 0.0f), 0.0f, 16.0f);
+            state.speed = std::clamp(entry.value("speed", 0.0f), 0.0f, 80.0f);
+            client.bubbles.push_back(state);
+        }
+    }
+
+    for (MMOnlineFinState& fin : client.fins) {
+        fin.active = false;
+    }
+    if (payload.contains("fins") && payload["fins"].is_array()) {
+        for (const auto& entry : payload["fins"]) {
+            int side = entry.value("side", -1);
+            if (side != ZORA_BOOMERANG_LEFT && side != ZORA_BOOMERANG_RIGHT) {
+                continue;
+            }
+            MMOnlineFinState& fin = client.fins[side];
+            fin.pos = JsonToVec3f(entry.at("pos"), client.posRot.pos);
+            fin.rot = JsonToVec3s(entry.at("rot"), Vec3s{});
+            fin.spin = (u8)entry.value("spin", 0);
+            fin.active = true;
+        }
+    }
+    ReadShots(payload, client);
+}
+
+// MARK: - Cutscenes
+
+// The cutscene that the local player started. The players nearby join it.
+static MMOnlineCutsceneState sOwnCutscene;
+static s16 sLastCsId = CS_ID_NONE;
+static u32 sCutsceneSerial = 0;
+// The last scene cutscene that ran here, and when. Two players can start the same
+// one, so nobody joins a cutscene that they have just seen.
+static s16 sSeenCsId = CS_ID_NONE;
+static int64_t sSeenCsMs = 0;
+
+// The cutscene of another player that runs here.
+struct JoinedCutscene {
+    uint32_t clientId = 0; // 0: none
+    u32 serial = 0;
+    s16 csId = CS_ID_NONE;
+    bool scripted = false;
+    int64_t startMs = 0;
+};
+static JoinedCutscene sJoined;
+// Its actor here, if it is not the player. The game keeps a pointer to it until the
+// end of the cutscene.
+static Actor* sJoinedActor = nullptr;
+static s16 sJoinedActorCsId = CS_ID_NONE;
+
+// Per client: the last cutscene that this player joined or let pass.
+struct CutsceneOffer {
+    u32 serial = 0;
+    int64_t firstSeenMs = 0;
+    bool done = false;
+};
+static std::map<uint32_t, CutsceneOffer> sCutsceneOffers;
+
+static u32 NextCutsceneSerial() {
+    if (sCutsceneSerial == 0) {
+        // Not 1 after each start of the game, or the others would take the first
+        // cutscene for an old one.
+        sCutsceneSerial = (u32)NowMs();
+    }
+    sCutsceneSerial = std::max(sCutsceneSerial + 1, 1u);
+    return sCutsceneSerial;
+}
+
+static bool IsScriptedCutscene(s16 csId) {
+    return CutsceneManager_GetCutsceneScriptIndex(csId) != CS_SCRIPT_ID_NONE;
+}
+
+// Cutscenes of the scene. The global ones are the camera of a talk or a door, and
+// those of the player are about one player: to get an item, to change the mask.
+static bool IsSceneCutscene(s16 csId) {
+    if (csId <= CS_ID_NONE || csId >= CS_ID_GLOBAL_78 || csId >= CutsceneManager_GetSceneCsCount()) {
+        return false;
+    }
+    return std::find(std::begin(gPlayState->playerCsIds), std::end(gPlayState->playerCsIds), csId) ==
+           std::end(gPlayState->playerCsIds);
+}
+
+// The numbers of the cutscenes belong to one scene.
+static void ForgetCutscenesOfOldScene() {
+    static u32 lastFrame = 0;
+    static s16 lastScene = -1;
+    if (gPlayState->state.frames < lastFrame || gPlayState->sceneId != lastScene) {
+        sOwnCutscene = MMOnlineCutsceneState{};
+        sLastCsId = CS_ID_NONE;
+        sSeenCsId = CS_ID_NONE;
+        sJoined = JoinedCutscene{};
+        sJoinedActor = nullptr;
+    }
+    lastFrame = gPlayState->state.frames;
+    lastScene = gPlayState->sceneId;
+}
+
+void MMOnline::UpdateOwnCutscene() {
+    s16 csId = IsSaveLoaded() ? CutsceneManager_GetCurrentCsId() : (s16)CS_ID_NONE;
+    bool isNew = csId != sLastCsId;
+    sLastCsId = csId;
+
+    if (csId != CS_ID_NONE && IsSceneCutscene(csId)) {
+        sSeenCsId = csId;
+        sSeenCsMs = NowMs();
+    }
+    if (!isNew) {
+        return;
+    }
+
+    sOwnCutscene = MMOnlineCutsceneState{};
+    if (!IsSceneCutscene(csId) || (sJoined.clientId != 0 && sJoined.csId == csId)) {
+        return;
+    }
+    // Everybody has these at the same time without help.
+    Actor* target = CutsceneManager_GetTargetActor();
+    if (moonCrash != MoonCrash::None || timeSong != TimeSong::None ||
+        (target != nullptr && target->id == ACTOR_EN_TEST4)) {
+        return;
+    }
+    // In a shop or a conversation this is only a camera angle. It can last for
+    // minutes.
+    Player* player = GET_PLAYER(gPlayState);
+    if (!IsScriptedCutscene(csId) &&
+        (gPlayState->msgCtx.msgMode != MSGMODE_NONE || (player->stateFlags1 & PLAYER_STATE1_TALKING))) {
+        return;
+    }
+
+    sOwnCutscene.serial = NextCutsceneSerial();
+    sOwnCutscene.csId = csId;
+    sOwnCutscene.sceneLayer = (s16)gSaveContext.sceneLayer;
+    sOwnCutscene.roomNum = gPlayState->roomCtx.curRoom.num;
+    sOwnCutscene.startMethod = (u8)CutsceneManager_GetStartMethod();
+    sOwnCutscene.pos = player->actor.world.pos;
+    if (target != nullptr && target->id != ACTOR_PLAYER) {
+        sOwnCutscene.actorId = target->id;
+        sOwnCutscene.actorParams = target->params;
+        sOwnCutscene.actorCategory = target->category;
+        sOwnCutscene.actorHome = target->home.pos;
+    }
+    MMO_DEBUG_LOG("[MMOnline] Cutscene {} started here", csId);
+}
+
+// How far a player can be from another one to see the same cutscenes.
+static bool IsNearCutscene(const Vec3f& pos, s16 sceneLayer, s8 roomNum) {
+    constexpr f32 JOIN_DIST_SQ = 1000.0f * 1000.0f;
+    return sceneLayer == (s16)gSaveContext.sceneLayer && roomNum == gPlayState->roomCtx.curRoom.num &&
+           Math3D_Vec3fDistSq(&GET_PLAYER(gPlayState)->actor.world.pos, (Vec3f*)&pos) <= JOIN_DIST_SQ;
+}
+
+static MMOnlineCutsceneExitState sOwnExit;
+// The scene change of another player that this one follows. It is not sent again.
+static bool sFollowsExit = false;
+
+// Scene changes that everybody does without help, and those of one player alone.
+static bool IsSharedExit(u16 entrance, u16 cutsceneIndex) {
+    if (cutsceneIndex < 0xFFF0 || cutsceneIndex == 0xFFFD || gSaveContext.save.day >= 4) {
+        return false;
+    }
+    switch (entrance >> 9) {
+        case ENTR_SCENE_CUTSCENE:
+            // The Song of Time and the moon crash.
+            return cutsceneIndex != 0xFFF7 && cutsceneIndex != 0xFFF8;
+        case ENTR_SCENE_SOUTH_CLOCK_TOWN:
+        case ENTR_SCENE_TERMINA_FIELD:
+            // The midnight of the carnival.
+            return cutsceneIndex != 0xFFF1;
+        case ENTR_SCENE_GORON_RACETRACK:
+            return false;
+        case ENTR_SCENE_ROMANI_RANCH:
+            // The balloon game.
+            return cutsceneIndex != 0xFFF0;
+        default:
+            return true;
+    }
+}
+
+void MMOnline::UpdateOwnCutsceneExit() {
+    bool leaves = IsSaveLoaded() && (gPlayState->transitionTrigger == TRANS_TRIGGER_START ||
+                                     (gPlayState->transitionMode != TRANS_MODE_OFF && sOwnExit.serial != 0));
+    if (!leaves) {
+        sOwnExit = MMOnlineCutsceneExitState{};
+        if (!IsSaveLoaded() || gPlayState->transitionMode == TRANS_MODE_OFF) {
+            sFollowsExit = false;
+        }
+        return;
+    }
+    if (sOwnExit.serial != 0 || sFollowsExit || moonCrash != MoonCrash::None || timeSong != TimeSong::None ||
+        !IsSharedExit(gPlayState->nextEntrance, gSaveContext.nextCutsceneIndex)) {
+        return;
+    }
+
+    sOwnExit.serial = NextCutsceneSerial();
+    sOwnExit.entrance = gPlayState->nextEntrance;
+    sOwnExit.cutsceneIndex = gSaveContext.nextCutsceneIndex;
+    sOwnExit.transitionType = (u8)gPlayState->transitionType;
+    sOwnExit.nextTransitionType = (u8)gSaveContext.nextTransitionType;
+    sOwnExit.bossWarpScene = gDungeonBossWarpSceneId;
+    sOwnExit.sceneLayer = (s16)gSaveContext.sceneLayer;
+    sOwnExit.roomNum = gPlayState->roomCtx.curRoom.num;
+    sOwnExit.pos = GET_PLAYER(gPlayState)->actor.world.pos;
+    MMO_DEBUG_LOG("[MMOnline] Leaves for a cutscene: entrance {:#x}, index {:#x}", sOwnExit.entrance,
+                  sOwnExit.cutsceneIndex);
+}
+
+static void AddOwnCutsceneExit(nlohmann::json& payload) {
+    if (sOwnExit.serial == 0) {
+        return;
+    }
+    payload["cutsceneExit"] = nlohmann::json{
+        { "serial", sOwnExit.serial },
+        { "entrance", (int)sOwnExit.entrance },
+        { "index", (int)sOwnExit.cutsceneIndex },
+        { "type", (int)sOwnExit.transitionType },
+        { "nextType", (int)sOwnExit.nextTransitionType },
+        { "boss", (int)sOwnExit.bossWarpScene },
+        { "layer", (int)sOwnExit.sceneLayer },
+        { "room", (int)sOwnExit.roomNum },
+        { "pos", Vec3fToJson(sOwnExit.pos) },
+    };
+}
+
+static void ReadCutsceneExit(const nlohmann::json& payload, MMOnlineClientState& client) {
+    client.cutsceneExit = MMOnlineCutsceneExitState{};
+    if (!payload.contains("cutsceneExit") || !payload["cutsceneExit"].is_object()) {
+        return;
+    }
+    const auto& entry = payload["cutsceneExit"];
+    int entrance = entry.value("entrance", -1);
+    if (entrance < 0 || (entrance >> 9) >= ENTR_SCENE_MAX) {
+        return;
+    }
+    client.cutsceneExit.serial = entry.value("serial", 0u);
+    client.cutsceneExit.entrance = (u16)entrance;
+    client.cutsceneExit.cutsceneIndex = (u16)entry.value("index", 0);
+    client.cutsceneExit.transitionType = (u8)entry.value("type", (int)TRANS_TYPE_FADE_BLACK);
+    client.cutsceneExit.nextTransitionType = (u8)entry.value("nextType", (int)TRANS_NEXT_TYPE_DEFAULT);
+    client.cutsceneExit.bossWarpScene = (s16)entry.value("boss", 0);
+    client.cutsceneExit.sceneLayer = (s16)entry.value("layer", -1);
+    client.cutsceneExit.roomNum = (s8)entry.value("room", -1);
+    client.cutsceneExit.pos = JsonToVec3f(entry.at("pos"), client.posRot.pos);
+}
+
+static void AddOwnCutscene(nlohmann::json& payload) {
+    if (sOwnCutscene.serial == 0) {
+        return;
+    }
+    payload["cutscene"] = nlohmann::json{
+        { "serial", sOwnCutscene.serial },
+        { "id", (int)sOwnCutscene.csId },
+        { "layer", (int)sOwnCutscene.sceneLayer },
+        { "room", (int)sOwnCutscene.roomNum },
+        { "method", (int)sOwnCutscene.startMethod },
+        { "pos", Vec3fToJson(sOwnCutscene.pos) },
+        { "actor", (int)sOwnCutscene.actorId },
+        { "params", (int)sOwnCutscene.actorParams },
+        { "category", (int)sOwnCutscene.actorCategory },
+        { "home", Vec3fToJson(sOwnCutscene.actorHome) },
+    };
+}
+
+static void ReadCutscene(const nlohmann::json& payload, MMOnlineClientState& client) {
+    client.cutscene = MMOnlineCutsceneState{};
+    client.cutsceneTimeMs = NowMs();
+    if (!payload.contains("cutscene") || !payload["cutscene"].is_object()) {
+        return;
+    }
+    const auto& entry = payload["cutscene"];
+    client.cutscene.serial = entry.value("serial", 0u);
+    client.cutscene.csId = (s16)entry.value("id", -1);
+    client.cutscene.sceneLayer = (s16)entry.value("layer", -1);
+    client.cutscene.roomNum = (s8)entry.value("room", -1);
+    client.cutscene.startMethod = (u8)entry.value("method", 0);
+    client.cutscene.pos = JsonToVec3f(entry.at("pos"), client.posRot.pos);
+    client.cutscene.actorId = (s16)entry.value("actor", -1);
+    client.cutscene.actorParams = (s16)entry.value("params", 0);
+    client.cutscene.actorCategory = (u8)entry.value("category", 0);
+    client.cutscene.actorHome = JsonToVec3f(entry.at("home"), Vec3f{});
+}
+
+static Actor* FindCutsceneActor(const MMOnlineCutsceneState& state) {
+    if (state.actorId < 0 || state.actorCategory >= ACTORCAT_MAX) {
+        return nullptr;
+    }
+    Actor* best = nullptr;
+    f32 bestDistSq = SQ(100.0f);
+    for (Actor* actor = gPlayState->actorCtx.actorLists[state.actorCategory].first; actor != nullptr;
+         actor = actor->next) {
+        if (actor->id != state.actorId || actor->params != state.actorParams || actor->update == nullptr) {
+            continue;
+        }
+        f32 distSq = Math3D_Vec3fDistSq(&actor->home.pos, (Vec3f*)&state.actorHome);
+        if (distSq < bestDistSq) {
+            best = actor;
+            bestDistSq = distSq;
+        }
+    }
+    return best;
+}
+
+// The player can be put into a cutscene now.
+static bool CanJoinCutscene() {
+    Player* player = GET_PLAYER(gPlayState);
+    return CutsceneManager_GetCurrentCsId() == CS_ID_NONE && !CutsceneManager_HasNextSceneCs() &&
+           !Play_InCsMode(gPlayState) && gPlayState->msgCtx.msgMode == MSGMODE_NONE &&
+           gPlayState->pauseCtx.state == PAUSE_STATE_OFF && !gPlayState->pauseCtx.bombersNotebookOpen &&
+           gPlayState->transitionTrigger == TRANS_TRIGGER_OFF && gPlayState->transitionMode == TRANS_MODE_OFF &&
+           gSaveContext.save.cutsceneIndex < 0xFFF0 && gSaveContext.cutsceneTrigger == 0 &&
+           !(player->stateFlags1 & (PLAYER_STATE1_DEAD | PLAYER_STATE1_TALKING | PLAYER_STATE1_400));
+}
+
+static void JoinCutscene(uint32_t clientId, const MMOnlineCutsceneState& state) {
+    bool scripted = IsScriptedCutscene(state.csId);
+    Actor* actor = FindCutsceneActor(state);
+    // The end of the cutscene reads the actor, so there has to be one.
+    Actor* target = actor != nullptr ? actor : &GET_PLAYER(gPlayState)->actor;
+
+    // Set first: the cutscene must not count as one of this player.
+    sJoined = JoinedCutscene{ clientId, state.serial, state.csId, scripted, NowMs() };
+    sJoinedActor = actor;
+    sJoinedActorCsId = state.csId;
+
+    if (scripted && state.startMethod == 0) {
+        CutsceneManager_Start(state.csId, target);
+    } else if (actor != nullptr && !(actor->flags & ACTOR_FLAG_FREEZE_EXCEPTION)) {
+        // Only the actor of the cutscene goes on, all others stand still.
+        CutsceneManager_StartWithPlayerCsAndSetFlag(state.csId, actor);
+    } else {
+        CutsceneManager_StartWithPlayerCs(state.csId, target);
+    }
+
+    if (CutsceneManager_GetCurrentCsId() != state.csId) {
+        // An enhancement skips it.
+        sJoined = JoinedCutscene{};
+        sJoinedActor = nullptr;
+        return;
+    }
+    MMO_DEBUG_LOG("[MMOnline] Joined cutscene {} of client {} (scripted {}, actor {})", state.csId, clientId, scripted,
+                  actor != nullptr ? (int)actor->id : -1);
+}
+
+void MMOnline::UpdateRemoteCutscene() {
+    // The player can be in a conversation or a menu when the cutscene starts.
+    constexpr int64_t JOIN_WAIT_MS = 3000;
+    constexpr int64_t SEEN_MS = 3000;
+    constexpr int64_t LOST_MS = 1500;
+    // No camera cutscene takes this long. It must never hold the player for good.
+    constexpr int64_t MAX_CAMERA_MS = 60000;
+
+    if (!IsSaveLoaded()) {
+        sJoined = JoinedCutscene{};
+        return;
+    }
+    ForgetCutscenesOfOldScene();
+
+    int64_t now = NowMs();
+
+    if (sJoined.clientId != 0) {
+        if (CutsceneManager_GetCurrentCsId() != sJoined.csId) {
+            sJoined = JoinedCutscene{};
+        } else if (!sJoined.scripted) {
+            // The actor of the other player ends it. A script ends by itself.
+            auto it = clients.find(sJoined.clientId);
+            bool runs = isConnected && it != clients.end() && it->second.online &&
+                        it->second.cutscene.serial == sJoined.serial && it->second.sceneNum == gPlayState->sceneId &&
+                        now - it->second.cutsceneTimeMs < LOST_MS && now - sJoined.startMs < MAX_CAMERA_MS;
+            if (!runs) {
+                // Refuses until the minimum length is over.
+                CutsceneManager_Stop(sJoined.csId);
+            }
+        }
+    }
+
+    if (!isConnected) {
+        return;
+    }
+
+    for (const auto& [clientId, client] : clients) {
+        const MMOnlineCutsceneState& state = client.cutscene;
+        if (client.self || clientId == ownClientId || !client.online || state.serial == 0 ||
+            client.sceneNum != gPlayState->sceneId || now - client.cutsceneTimeMs > LOST_MS) {
+            continue;
+        }
+
+        CutsceneOffer& offer = sCutsceneOffers[clientId];
+        if (offer.serial != state.serial) {
+            offer = CutsceneOffer{ state.serial, now, false };
+            // Decided once, so nobody walks into a cutscene that runs already.
+            offer.done = !IsNearCutscene(state.pos, state.sceneLayer, state.roomNum) || !IsSceneCutscene(state.csId);
+        }
+        if (offer.done) {
+            continue;
+        }
+        if ((state.csId == sSeenCsId && now - sSeenCsMs < SEEN_MS) || now - offer.firstSeenMs > JOIN_WAIT_MS ||
+            moonCrash != MoonCrash::None || timeSong != TimeSong::None) {
+            offer.done = true;
+            continue;
+        }
+        if (CanJoinCutscene()) {
+            offer.done = true;
+            JoinCutscene(clientId, state);
+        }
+    }
+}
+
+void MMOnline::UpdateRemoteCutsceneExit() {
+    constexpr int64_t FOLLOW_WAIT_MS = 5000;
+    // Kept here, because the other player is gone soon.
+    static MMOnlineCutsceneExitState sExit;
+    static std::map<uint32_t, u32> sSeenExits;
+    static int64_t sExitMs = 0;
+    static s16 sExitScene = 0;
+    static u32 sExitFrame = 0;
+
+    if (!IsSaveLoaded() || !isConnected) {
+        sExit.serial = 0;
+        return;
+    }
+
+    int64_t now = NowMs();
+    for (const auto& [clientId, client] : clients) {
+        const MMOnlineCutsceneExitState& state = client.cutsceneExit;
+        if (client.self || clientId == ownClientId || !client.online || state.serial == 0 ||
+            client.sceneNum != gPlayState->sceneId || sSeenExits[clientId] == state.serial) {
+            continue;
+        }
+        sSeenExits[clientId] = state.serial;
+        if (IsSharedExit(state.entrance, state.cutsceneIndex) &&
+            IsNearCutscene(state.pos, state.sceneLayer, state.roomNum)) {
+            sExit = state;
+            sExitMs = now;
+            sExitScene = gPlayState->sceneId;
+            sExitFrame = gPlayState->state.frames;
+        }
+    }
+
+    if (sExit.serial == 0) {
+        return;
+    }
+    // This player left too, or died, or a time song plays.
+    if (now - sExitMs > FOLLOW_WAIT_MS || sExitScene != gPlayState->sceneId || gPlayState->state.frames < sExitFrame ||
+        gPlayState->transitionTrigger != TRANS_TRIGGER_OFF || gPlayState->transitionMode != TRANS_MODE_OFF ||
+        (GET_PLAYER(gPlayState)->stateFlags1 & PLAYER_STATE1_DEAD) || moonCrash != MoonCrash::None ||
+        timeSong != TimeSong::None) {
+        sExit.serial = 0;
+        return;
+    }
+    // Not in the middle of a conversation or a menu. A cutscene does not hold it up:
+    // it is the one that the new scene follows on.
+    if (gPlayState->msgCtx.msgMode != MSGMODE_NONE || gPlayState->pauseCtx.state != PAUSE_STATE_OFF ||
+        gPlayState->pauseCtx.bombersNotebookOpen) {
+        return;
+    }
+
+    if ((sExit.entrance >> 9) == ENTR_SCENE_GIANTS_CHAMBER) {
+        // Where the cutscene with the giant leads to.
+        gDungeonBossWarpSceneId = sExit.bossWarpScene;
+    }
+    gPlayState->nextEntrance = sExit.entrance;
+    gSaveContext.nextCutsceneIndex = sExit.cutsceneIndex;
+    gPlayState->transitionTrigger = TRANS_TRIGGER_START;
+    gPlayState->transitionType = sExit.transitionType;
+    gSaveContext.nextTransitionType = sExit.nextTransitionType;
+    sFollowsExit = true;
+    MMO_DEBUG_LOG("[MMOnline] Follows to a cutscene: entrance {:#x}, index {:#x}", sExit.entrance,
+                  sExit.cutsceneIndex);
+    sExit.serial = 0;
+}
+
+void MMOnline::OnCutsceneActorDestroy(Actor* actor) {
+    if (actor == nullptr || actor != sJoinedActor) {
+        return;
+    }
+    sJoinedActor = nullptr;
+    if (gPlayState != nullptr && GET_PLAYER(gPlayState) != nullptr &&
+        CutsceneManager_GetCurrentCsId() == sJoinedActorCsId && CutsceneManager_GetTargetActor() == actor) {
+        CutsceneManager_SetTargetToPlayer();
+    }
+}
+
+// A local actor wants the cutscene that runs because of another player. From now on
+// it belongs to that actor, which also ends it.
+extern "C" s32 MMOnline_TakeOverCutscene(s16 csId) {
+    if (sJoined.clientId == 0 || sJoined.csId != csId) {
+        return false;
+    }
+    MMO_DEBUG_LOG("[MMOnline] Cutscene {} taken over by its actor", csId);
+    sJoined = JoinedCutscene{};
+    return true;
 }
 
 void MMOnline::SendPacket_PlayerUpdate() {
@@ -1059,6 +1916,9 @@ void MMOnline::SendPacket_PlayerUpdate() {
     }
 
     AddPlayerEffects(payload, player);
+    AddOwnCutscene(payload);
+    AddOwnCutsceneExit(payload);
+    BossSync::AddToPayload(payload);
     RemoteAudio::AddToPayload(payload);
 
     // The hookshot tip draws the chain on the puppets of the other clients.
@@ -1517,30 +2377,6 @@ void MMOnline::UpdateMoonCrash() {
     }
 }
 
-void MMOnline::SendPacket_FlagState() {
-    if (!isConnected || !IsSaveLoaded() || gPlayState == nullptr) {
-        return;
-    }
-
-    if (CVarGetInteger(MMOnlineCVar::FlagSync, 0) == 0 || !HasOtherPlayerInScene()) {
-        return;
-    }
-
-    u32 words[SCENE_FLAG_WORDS];
-    SceneFlagWords(gPlayState->actorCtx.sceneFlags, words);
-
-    nlohmann::json payload;
-    payload["type"] = FLAG_STATE;
-    payload["clientId"] = ownClientId;
-    payload["sceneNum"] = (int)gPlayState->sceneId;
-    payload["flags"] = nlohmann::json::array();
-    for (u32 word : words) {
-        payload["flags"].push_back(word);
-    }
-
-    SendJsonToRemote(payload);
-}
-
 // The room master for enemies is the lowest client id in this scene and room.
 // Every client computes it from the same client list, so all clients agree.
 bool MMOnline::IsEnemyRoomMaster() const {
@@ -1588,6 +2424,9 @@ void MMOnline::SendPacket_EnemyUpdate() {
     constexpr int MAX_ENEMIES = 64;
 
     nlohmann::json enemies = BuildSyncListJson(ACTORCAT_ENEMY, points, ENEMY_SYNC_DIST_SQ, MAX_ENEMIES);
+    for (auto& boss : BuildSyncListJson(ACTORCAT_BOSS, points, ENEMY_SYNC_DIST_SQ, MAX_ENEMIES)) {
+        enemies.push_back(std::move(boss));
+    }
     constexpr int MAX_CUCCOS = 16;
     for (auto& cucco : BuildSyncListJson(ACTORCAT_PROP, points, ENEMY_SYNC_DIST_SQ, MAX_CUCCOS)) {
         enemies.push_back(std::move(cucco));
@@ -1600,6 +2439,7 @@ void MMOnline::SendPacket_EnemyUpdate() {
     payload["roomNum"] = (int)gPlayState->roomCtx.curRoom.num;
     payload["build"] = ActorSync::BuildId();
     payload["enemies"] = enemies;
+    BossSync::AddEffects(payload);
 
     SendJsonToRemote(payload);
 }
@@ -1652,6 +2492,12 @@ void MMOnline::SendEnemySpawns() {
             continue;
         }
         current.insert(actor);
+    }
+    for (Actor* actor = gPlayState->actorCtx.actorLists[ACTORCAT_BOSS].first; actor != nullptr; actor = actor->next) {
+        // A boss is always there from the start, or this player beat it before.
+        if (actor->update != nullptr && BossSync::IsHelper(actor->id, actor->params)) {
+            current.insert(actor);
+        }
     }
 
     for (auto it = sSpawnSentMs.begin(); it != sSpawnSentMs.end();) {
@@ -1803,6 +2649,12 @@ void MMOnline::HandlePacket_AllClientState(nlohmann::json& payload) {
             client.hookTip = existing->second.hookTip;
             client.hookActive = existing->second.hookActive;
             client.frozenActors = existing->second.frozenActors;
+            client.boss = existing->second.boss;
+            client.shots = existing->second.shots;
+            client.shotEvents = existing->second.shotEvents;
+            client.cutscene = existing->second.cutscene;
+            client.cutsceneExit = existing->second.cutsceneExit;
+            client.cutsceneTimeMs = existing->second.cutsceneTimeMs;
         }
     }
 
@@ -1934,6 +2786,9 @@ void MMOnline::HandlePacket_PlayerUpdate(nlohmann::json& payload) {
     }
 
     ReadPlayerEffects(payload, client);
+    ReadCutscene(payload, client);
+    ReadCutsceneExit(payload, client);
+    BossSync::ReadFromPayload(payload, client);
     RemoteAudio::ReadFromPayload(payload, client);
 
     client.textActive = false;
@@ -2083,6 +2938,23 @@ void MMOnline::UpdateActorAuthority() {
     }
 
     int64_t now = NowMs();
+
+    // Somebody who just came in has the enemies of the scene load. It follows the
+    // others first, or a fight that already runs would start again.
+    constexpr int64_t ARRIVED_MS = 1500;
+    static u32 sLastFrame = 0;
+    static s16 sLastScene = -1;
+    static s8 sLastRoom = -1;
+    if (IsSaveLoaded()) {
+        s8 room = gPlayState->roomCtx.curRoom.num;
+        if (gPlayState->state.frames < sLastFrame || gPlayState->sceneId != sLastScene || room != sLastRoom) {
+            sFrozenUntilMs[0] = std::max(sFrozenUntilMs[0], now + ARRIVED_MS);
+        }
+        sLastFrame = gPlayState->state.frames;
+        sLastScene = gPlayState->sceneId;
+        sLastRoom = room;
+    }
+
     sOwnFrozenActors = 0;
     for (u8 bit : { MMONLINE_FROZEN_ENEMIES, MMONLINE_FROZEN_NPCS }) {
         int64_t& until = sFrozenUntilMs[bit == MMONLINE_FROZEN_NPCS];
@@ -2277,6 +3149,9 @@ void MMOnline::HandlePacket_EnemyUpdate(nlohmann::json& payload) {
     }
 
     lists[clientId] = ParseSyncList(payload["enemies"], payload.value("build", 0u) == ActorSync::BuildId());
+    if (!carried) {
+        BossSync::ReadEffects(payload);
+    }
 }
 
 // Lifts or throws the copy of a prop that another player carries. Returns true
@@ -2386,6 +3261,34 @@ void MMOnline::ApplyRemoteCarried() {
     }
 }
 
+// Kills the bugs that the room master does not have, for example because they died
+// there while this player was in the menu.
+static void RemoveStrayBossHelpers() {
+    constexpr int64_t STRAY_MS = 1500;
+    static std::map<Actor*, int64_t> sSinceMs;
+
+    int64_t now = NowMs();
+    std::set<Actor*> stray;
+    for (Actor* actor = gPlayState->actorCtx.actorLists[ACTORCAT_BOSS].first; actor != nullptr; actor = actor->next) {
+        if (actor->update != nullptr && BossSync::IsHelper(actor->id, actor->params) &&
+            sFollowedEnemies.find(actor) == sFollowedEnemies.end() && sLocalKills.find(actor) == sLocalKills.end()) {
+            stray.insert(actor);
+        }
+    }
+    for (auto it = sSinceMs.begin(); it != sSinceMs.end();) {
+        it = (stray.find(it->first) == stray.end()) ? sSinceMs.erase(it) : std::next(it);
+    }
+    for (Actor* actor : stray) {
+        auto since = sSinceMs.try_emplace(actor, now).first;
+        if (now - since->second > STRAY_MS) {
+            sApplyingRemoteDeath = true;
+            Actor_Kill(actor);
+            sApplyingRemoteDeath = false;
+            sSinceMs.erase(since);
+        }
+    }
+}
+
 void MMOnline::ApplyRemoteEnemies() {
     if (gPlayState == nullptr || !IsSaveLoaded()) {
         return;
@@ -2458,6 +3361,10 @@ void MMOnline::ApplyRemoteEnemies() {
             continue;
         }
 
+        if (!BossSync::CanFollow(best, master)) {
+            continue;
+        }
+
         f32 cdx = best->world.pos.x - enemy.pos.x;
         f32 cdy = best->world.pos.y - enemy.pos.y;
         f32 cdz = best->world.pos.z - enemy.pos.z;
@@ -2486,7 +3393,7 @@ void MMOnline::ApplyRemoteEnemies() {
         // The update did not run in the last frame, so do its part here.
         bool localHit = sLocalHitUntilMs.find(best) != sLocalHitUntilMs.end();
         if (!localHit && best->update != nullptr && sUpdatedActors.find(best) == sUpdatedActors.end()) {
-            if (best->category == ACTORCAT_ENEMY) {
+            if (MMOnline_IsSyncedEnemy(best)) {
                 SyncEnemyHealth(best, enemy);
             }
             ApplyEnemyState(best, enemy, best->world.pos);
@@ -2495,6 +3402,8 @@ void MMOnline::ApplyRemoteEnemies() {
         sFollowedEnemies[best] = FollowedEnemy{ best->id, enemy };
         enemy.fresh = false;
     }
+
+    RemoveStrayBossHelpers();
 
     int64_t nowMs = NowMs();
     if ((nowMs - sEnemySync.lastLogMs) < 1000 || matched == 0) {
@@ -2621,6 +3530,10 @@ void MMOnline::WakeActorsNearRemotePlayers() {
 
 // While an enemy updates, the player it is after takes the place of the local
 // player, so GET_PLAYER in its AI gives the right one.
+bool MMOnline_IsSyncedEnemy(const Actor* actor) {
+    return actor->category == ACTORCAT_ENEMY || (actor->category == ACTORCAT_BOSS && BossSync::IsSynced(actor));
+}
+
 extern "C" void MMOnline_BeginActorTarget(PlayState* play) {
     if (sUpdateTarget != nullptr) {
         sSavedPlayer = play->actorCtx.actorLists[ACTORCAT_PLAYER].first;
@@ -2635,6 +3548,46 @@ extern "C" void MMOnline_EndActorTarget(PlayState* play) {
     }
     sUpdateTarget = nullptr;
     sUpdatingNpc = nullptr;
+}
+
+extern "C" void MMOnline_PauseActorTarget(PlayState* play, Actor* actor) {
+    sPausedTarget = nullptr;
+    sPausedDistances = false;
+    if (MMOnline::Instance == nullptr || !MMOnline::Instance->isConnected || sRemoteTargets.empty()) {
+        return;
+    }
+    if (sSavedPlayer != nullptr) {
+        sPausedTarget = play->actorCtx.actorLists[ACTORCAT_PLAYER].first;
+        play->actorCtx.actorLists[ACTORCAT_PLAYER].first = sSavedPlayer;
+        sSavedPlayer = nullptr;
+    }
+    sPausedDistances = true;
+    sPausedXzDist = actor->xzDistToPlayer;
+    sPausedYaw = actor->yawTowardsPlayer;
+    actor->xzDistToPlayer = Actor_WorldDistXZToActor(actor, &GET_PLAYER(play)->actor);
+    actor->yawTowardsPlayer = Actor_WorldYawTowardActor(actor, &GET_PLAYER(play)->actor);
+}
+
+extern "C" void MMOnline_ResumeActorTarget(PlayState* play, Actor* actor) {
+    if (sPausedTarget != nullptr) {
+        sSavedPlayer = play->actorCtx.actorLists[ACTORCAT_PLAYER].first;
+        play->actorCtx.actorLists[ACTORCAT_PLAYER].first = sPausedTarget;
+        sPausedTarget = nullptr;
+    }
+    if (sPausedDistances) {
+        actor->xzDistToPlayer = sPausedXzDist;
+        actor->yawTowardsPlayer = sPausedYaw;
+        sPausedDistances = false;
+    }
+}
+
+extern "C" void MMOnline_NotifyBossHit(Actor* actor) {
+    sReportedHit = actor;
+}
+
+extern "C" s32 MMOnline_IsFollowedActor(Actor* actor) {
+    auto followed = sFollowedEnemies.find(actor);
+    return followed != sFollowedEnemies.end() && followed->second.id == actor->id;
 }
 
 // An NPC starts a text, a cutscene or a player action, or offers an item. From now
@@ -2701,6 +3654,7 @@ void MMOnline::DrawRemoteText(PlayState* play, Gfx** gfxP) {
 bool MMOnline::BeforeActorUpdate(Actor* actor) {
     sUpdateTarget = nullptr;
     sUpdatingNpc = nullptr;
+    sReportedHit = nullptr;
 
     if (actor->category == ACTORCAT_NPC) {
         auto npc = sFollowedNpcs.find(actor);
@@ -2733,7 +3687,9 @@ bool MMOnline::BeforeActorUpdate(Actor* actor) {
 
     // A touch is always about the local player, because a puppet takes no
     // damage. The damage and the knockback must not go to a puppet.
-    bool canTarget = ActorSync::CanTargetPuppet(actor) && !ActorSync::HasPlayerContact(actor);
+    // The cutscenes of a boss are about the local player too.
+    bool canTarget = ActorSync::CanTargetPuppet(actor) && !ActorSync::HasPlayerContact(actor) &&
+                     BossSync::Stage(actor) == BOSS_STAGE_NONE;
 
     // Nobody can take an actor out of the hands of another player.
     auto carried = sFollowedEnemies.find(actor);
@@ -2819,7 +3775,7 @@ void MMOnline::AfterActorUpdate(Actor* actor) {
         return;
     }
 
-    if (actor->category != ACTORCAT_ENEMY && actor->category != ACTORCAT_PROP) {
+    if (!MMOnline_IsSyncedEnemy(actor) && actor->category != ACTORCAT_PROP) {
         return;
     }
 
@@ -2835,6 +3791,9 @@ void MMOnline::AfterActorUpdate(Actor* actor) {
 
     FollowedEnemy& followed = it->second;
     followed.updated = true;
+    if (ActorSync::ReportsHits(actor)) {
+        followed.wasHit = sReportedHit == actor;
+    }
 
     if (followed.carried || actor->category == ACTORCAT_PROP) {
         followed.posed = true;
@@ -2868,7 +3827,7 @@ void MMOnline::SendPacket_EnemyDeath(Actor* actor) {
         return;
     }
 
-    if (actor->category != ACTORCAT_ENEMY) {
+    if (!MMOnline_IsSyncedEnemy(actor)) {
         return;
     }
 
@@ -2904,7 +3863,7 @@ void MMOnline::SendPacket_EnemyHit(Actor* actor, u8 health, bool force) {
         return;
     }
 
-    if (actor->category != ACTORCAT_ENEMY) {
+    if (!MMOnline_IsSyncedEnemy(actor)) {
         return;
     }
 
@@ -3056,6 +4015,19 @@ void MMOnline::HandlePacket_EnemyHit(nlohmann::json& payload) {
         actor->colChkInfo.health = (u8)health;
     }
 
+    // A boss dies by its own cutscene, see BossSync::Update. In a cutscene it does
+    // not react.
+    if (BossSync::IsBoss(actor)) {
+        MMOnlineEnemyState reaction;
+        if (actor->colChkInfo.health != 0 && BossSync::Stage(actor) == BOSS_STAGE_NONE &&
+            payload.value("build", 0u) == ActorSync::BuildId() && payload.contains("state") &&
+            EnemyFromJson(payload["state"], true, reaction) && reaction.id == id && reaction.behavior.valid) {
+            ApplyEnemyAction(actor, reaction);
+        }
+        MMO_DEBUG_LOG("[MMOnline] Boss hit: client {} health {}", clientId, (int)actor->colChkInfo.health);
+        return;
+    }
+
     // Take over the reaction, so the enemy flinches, is stunned or plays its
     // death here too. After that the local AI goes on with it and drops the
     // item.
@@ -3099,7 +4071,7 @@ void MMOnline::HandlePacket_EnemyDeath(nlohmann::json& payload) {
     home.z = payload["homeZ"].is_number() ? payload["homeZ"].get<f32>() : 0.0f;
 
     Actor* actor = FindEnemyByHome(id, params, home);
-    if (actor == nullptr) {
+    if (actor == nullptr || BossSync::IsBoss(actor)) {
         return;
     }
 
@@ -3111,50 +4083,6 @@ void MMOnline::HandlePacket_EnemyDeath(nlohmann::json& payload) {
     sApplyingRemoteDeath = true;
     Actor_Kill(actor);
     sApplyingRemoteDeath = false;
-}
-
-void MMOnline::HandlePacket_FlagState(nlohmann::json& payload) {
-    if (!isConnected || !IsSaveLoaded() || gPlayState == nullptr) {
-        return;
-    }
-
-    if (CVarGetInteger(MMOnlineCVar::FlagSync, 0) == 0) {
-        return;
-    }
-
-    uint32_t clientId = payload.value("clientId", 0u);
-    if (clientId == 0 || clientId == ownClientId) {
-        return;
-    }
-
-    // The bits belong to the scene of the sender, so the sender must be in the
-    // scene that this machine shows.
-    if (!payload.contains("sceneNum") || IntOf(payload["sceneNum"], -1) != (int)gPlayState->sceneId) {
-        return;
-    }
-
-    if (!payload.contains("flags") || !payload["flags"].is_array() || payload["flags"].size() < SCENE_FLAG_WORDS) {
-        return;
-    }
-
-    // Add the flags, never clear one, so two players cannot undo each other.
-    ActorContextSceneFlags& flags = gPlayState->actorCtx.sceneFlags;
-    u32 local[SCENE_FLAG_WORDS];
-    u32 merged[SCENE_FLAG_WORDS];
-    SceneFlagWords(flags, local);
-
-    const auto& remote = payload["flags"];
-    for (int i = 0; i < SCENE_FLAG_WORDS; i++) {
-        merged[i] = local[i] | WordOf(remote[i]);
-    }
-
-    // Write only a real change, so the flags are not touched every second.
-    if (std::equal(std::begin(local), std::end(local), std::begin(merged))) {
-        return;
-    }
-
-    SetSceneFlagWords(flags, merged);
-    MMO_DEBUG_LOG("[MMOnline] Flag sync: took flags from client {}", clientId);
 }
 
 void MMOnline::HandlePacket_EnemySpawn(nlohmann::json& payload) {
@@ -3188,6 +4116,12 @@ void MMOnline::HandlePacket_EnemySpawn(nlohmann::json& payload) {
     }
 
     s16 params = (s16)IntOf(payload.contains("params") ? payload["params"] : nlohmann::json(), 0);
+
+    // The bugs of Odolwa need him. A boss is never made here: it is missing when
+    // this player beat it before.
+    if (id == ACTOR_BOSS_01 && (!BossSync::IsHelper(id, params) || BossSync::Find() == nullptr)) {
+        return;
+    }
 
     // The home position is the spawn point. Use the world position when the
     // sender did not send a home position.

@@ -3,6 +3,7 @@
 #include <stddef.h>
 
 #include "global.h"
+#include "overlays/actors/ovl_Boss_01/z_boss_01.h"
 #include "overlays/actors/ovl_En_Am/z_en_am.h"
 #include "overlays/actors/ovl_En_Baguo/z_en_baguo.h"
 #include "overlays/actors/ovl_En_Bat/z_en_bat.h"
@@ -47,6 +48,14 @@
 // Wallmaster, Floormaster, Like Like), needs another actor (Eeno, Freezard) or
 // drives a camera or a light (Dinolfos, Poe).
 static const EnemyStateLayout sLayouts[] = {
+    // Odolwa and his bugs. The cameras of the cutscenes are left out.
+    { HEAD(ACTOR_BOSS_01, Boss01), 4,
+      { RANGE(Boss01, frameCounter, lookAtPlayer), RANGE(Boss01, animEndFrame, headRotX),
+        RANGE(Boss01, cutsceneTimer, cutsceneTimer), RANGE(Boss01, bugDrawDmgEffScale, drawDmgEffTimer) },
+      6,
+      { COL(Boss01, swordCollider), COL(Boss01, shieldCollider), COL(Boss01, bodyCollider),
+        COL(Boss01, kickAndShieldBashCollider), COL(Boss01, bugACCollider), COL(Boss01, bugATCollider) },
+      true },
     { HEAD(ACTOR_EN_AM, EnAm), 1, { RANGE(EnAm, textureBlend, drawDmgEffScale) },
       2, { COL(EnAm, enemyCollider), COL(EnAm, interactCollider) } },
     { HEAD(ACTOR_EN_BAGUO, EnBaguo), 1, { RANGE(EnBaguo, eyeIndex, targetRotation) }, 1, { COL(EnBaguo, collider) } },

@@ -45,8 +45,16 @@ const Actor* FindSourceOfPlayer(PlayState* play, Player* player, const Vec3f* po
     for (Actor* actor = play->actorCtx.actorLists[ACTORCAT_ITEMACTION].first; actor != nullptr; actor = actor->next) {
         if (pos == &actor->projectedPos) {
             bool isOfPlayer = actor->id == ACTOR_ARMS_HOOK || actor->id == ACTOR_EN_BOOM ||
-                              actor->id == ACTOR_EN_ARROW || actor->id == ACTOR_EN_M_THUNDER;
+                              actor->id == ACTOR_EN_ARROW || actor->id == ACTOR_EN_M_THUNDER ||
+                              actor->id == ACTOR_ARROW_FIRE || actor->id == ACTOR_ARROW_ICE ||
+                              actor->id == ACTOR_ARROW_LIGHT;
             return isOfPlayer ? actor : nullptr;
+        }
+    }
+
+    for (Actor* actor = play->actorCtx.actorLists[ACTORCAT_EXPLOSIVES].first; actor != nullptr; actor = actor->next) {
+        if (pos == &actor->projectedPos) {
+            return (actor->parent == &player->actor || MMOnline_IsOwnShot(actor)) ? actor : nullptr;
         }
     }
     return nullptr;

@@ -5,6 +5,7 @@
  */
 
 #include "z_en_door.h"
+#include "2s2h/Network/MMOnline/WorldSync.h"
 
 #include "libc/assert.h"
 
@@ -695,6 +696,12 @@ void EnDoor_Idle(EnDoor* this, PlayState* play) {
         sDoorIsMilkBarMember = true;
     }
 
+    // 2S2H [Online] Another player unlocked this door
+    if ((this->lockTimer != 0) && MMOnline_SharesWorld() && Flags_GetSwitch(play, this->typeVar.switchFlag)) {
+        this->lockTimer = 0;
+        Actor_PlaySfx(&this->knobDoor.dyna.actor, NA_SE_EV_CHAIN_KEY_UNLOCK);
+    }
+
     if (this->knobDoor.requestOpen) {
         // Player or an NPC has requested this door to open
 
@@ -705,6 +712,7 @@ void EnDoor_Idle(EnDoor* this, PlayState* play) {
         // If this is a locked door then handle small key counts, sfx and switch flag
         if (this->lockTimer != 0) {
             DUNGEON_KEY_COUNT(gSaveContext.mapIndex) = DUNGEON_KEY_COUNT(gSaveContext.mapIndex) - 1;
+            MMOnline_OnKeyUsed();
             Flags_SetSwitch(play, this->typeVar.switchFlag);
             Actor_PlaySfx(&this->knobDoor.dyna.actor, NA_SE_EV_CHAIN_KEY_UNLOCK);
         }

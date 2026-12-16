@@ -5,6 +5,7 @@
  */
 
 #include "global.h"
+#include "2s2h/Network/MMOnline/WorldSync.h"
 #include "z64horse.h"
 #include "z64malloc.h"
 #include "z64quake.h"
@@ -9718,6 +9719,44 @@ s32 Player_ActionHandler_2(Player* this, PlayState* play) {
     }
 
     return false;
+}
+
+// 2S2H [Online] The get item scene for an item that another player nearby takes. After a chest that player turns
+// around with the item, so this one does too.
+s32 Player_StartSharedGetItem(PlayState* play, Player* this, s32 getItemId, s32 fromChest) {
+    s32 isDeku = this->transformation == PLAYER_FORM_DEKU;
+
+    if ((gSaveContext.save.saveInfo.playerData.health == 0) || Player_InBlockingCsMode(play, this) ||
+        Player_InCsMode(play) || (this->csAction != PLAYER_CSACTION_NONE) || (this->getItemId > GI_NONE) ||
+        (play->msgCtx.msgMode != MSGMODE_NONE) || (play->transitionTrigger != TRANS_TRIGGER_OFF) ||
+        !(this->actor.bgCheckFlags & BGCHECKFLAG_GROUND) || (this->actor.freezeTimer != 0) ||
+        (this->stateFlags1 & (PLAYER_STATE1_1 | PLAYER_STATE1_4 | PLAYER_STATE1_DEAD | PLAYER_STATE1_400 |
+                              PLAYER_STATE1_2000 | PLAYER_STATE1_4000 | PLAYER_STATE1_40000 | PLAYER_STATE1_80000 |
+                              PLAYER_STATE1_100000 | PLAYER_STATE1_200000 | PLAYER_STATE1_800000 |
+                              PLAYER_STATE1_4000000 | PLAYER_STATE1_8000000 | PLAYER_STATE1_20000000)) ||
+        (this->stateFlags3 & (PLAYER_STATE3_FLYING_WITH_HOOKSHOT | PLAYER_STATE3_100 | PLAYER_STATE3_200 |
+                              PLAYER_STATE3_1000 | PLAYER_STATE3_2000 | PLAYER_STATE3_80000))) {
+        return false;
+    }
+
+    Player_DetachHeldActor(play, this);
+    this->getItemId = getItemId;
+    func_80838830(this, sGetItemTable[getItemId - 1].objectId);
+    Player_StopCutscene(this);
+    Player_SetupWaitForPutAwayWithCs(play, this, func_80837C78, play->playerCsIds[PLAYER_CS_ID_ITEM_GET]);
+    Player_Anim_PlayOnceAdjusted(play, this,
+                                 fromChest ? (isDeku ? &gPlayerAnim_pn_getA : &gPlayerAnim_link_demo_get_itemA)
+                                           : (isDeku ? &gPlayerAnim_pn_getB : &gPlayerAnim_link_demo_get_itemB));
+    this->stateFlags1 |= (PLAYER_STATE1_400 | PLAYER_STATE1_CARRYING_ACTOR | PLAYER_STATE1_20000000);
+    func_8082DAD4(this);
+    return true;
+}
+
+s32 Player_IsRaisingItem(Player* this) {
+    return BEN_ANIM_EQUAL(this->skelAnime.animation, gPlayerAnim_pn_getA) ||
+           BEN_ANIM_EQUAL(this->skelAnime.animation, gPlayerAnim_pn_getB) ||
+           BEN_ANIM_EQUAL(this->skelAnime.animation, gPlayerAnim_link_demo_get_itemA) ||
+           BEN_ANIM_EQUAL(this->skelAnime.animation, gPlayerAnim_link_demo_get_itemB);
 }
 
 // Player_SetAction_Throwing

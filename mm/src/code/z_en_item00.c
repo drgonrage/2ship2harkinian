@@ -1,4 +1,5 @@
 #include "global.h"
+#include "2s2h/Network/MMOnline/WorldSync.h"
 #include "overlays/actors/ovl_En_Elforg/z_en_elforg.h"
 #include "objects/gameplay_keep/gameplay_keep.h"
 #include "objects/object_gi_hearts/object_gi_hearts.h"
@@ -669,6 +670,7 @@ void EnItem00_Update(Actor* thisx, PlayState* play) {
         case ITEM00_MAP:
         case ITEM00_COMPASS:
             if (Actor_HasParent(&this->actor, play)) {
+                MMOnline_OnPickup(&this->actor, getItemId, this->collectibleFlag);
                 Flags_SetCollectible(play, this->collectibleFlag);
                 Actor_Kill(&this->actor);
             }
