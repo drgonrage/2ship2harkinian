@@ -400,6 +400,8 @@ s32 EnBaba_InitTimePath(EnBaba* this, PlayState* play, ScheduleOutput* scheduleO
 
     numWaypoints = startTime = this->timePath->count - (SUBS_TIME_PATHING_ORDER - 1);
     this->timePathWaypointTime = this->timePathTotalTime / numWaypoints;
+    // 2S2H [MMOnline] A copied schedule can start a path again at its end. The time must not be 0, it is a divisor.
+    this->timePathWaypointTime = CLAMP_MIN(this->timePathWaypointTime, 1);
 
     this->timePathIsSetup = false;
     this->timePathWaypoint = (this->timePathElapsedTime / this->timePathWaypointTime) + (SUBS_TIME_PATHING_ORDER - 1);

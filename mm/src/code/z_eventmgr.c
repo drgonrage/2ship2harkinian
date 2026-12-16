@@ -325,7 +325,11 @@ void CutsceneManager_Queue(s16 csId) {
         return;
     }
     if (csId > CS_ID_NONE) {
-        MMOnline_NotifyNpcBusy(); // 2S2H [MMOnline]
+        // #region 2S2H [MMOnline] An NPC queues the talk camera for every player next to it, also without a conversation
+        if (csId != CS_ID_GLOBAL_TALK) {
+            MMOnline_NotifyNpcBusy();
+        }
+        // #endregion
         sWaitingCutsceneList[csId >> 3] |= 1 << (csId & 7);
     }
 }

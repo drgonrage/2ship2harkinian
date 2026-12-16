@@ -2987,6 +2987,8 @@ s32 EnAn_ProcessSchedule_Walking(EnAn* this, PlayState* play, ScheduleOutput* sc
         this->timePathElapsedTime = now - startTime;
         startTime = (this->timePath->count - 2);
         this->timePathWaypointTime = this->timePathTotalTime / startTime;
+        // 2S2H [MMOnline] A copied schedule can start a path again at its end. The time must not be 0, it is a divisor.
+        this->timePathWaypointTime = CLAMP_MIN(this->timePathWaypointTime, 1);
 
         this->timePathWaypoint = (this->timePathElapsedTime / this->timePathWaypointTime) + 2;
         this->stateFlags &= ~ENAN_STATE_8;

@@ -704,6 +704,8 @@ s32 func_80BF1FA8(EnIg* this, PlayState* play, ScheduleOutput* scheduleOutput) {
         tmp = phi_v1 = this->timePath->count - (SUBS_TIME_PATHING_ORDER - 1);
 
         this->timePathWaypointTime = this->timePathTotalTime / tmp;
+        // 2S2H [MMOnline] A copied schedule can start a path again at its end. The time must not be 0, it is a divisor.
+        this->timePathWaypointTime = CLAMP_MIN(this->timePathWaypointTime, 1);
         this->timePathWaypoint =
             (this->timePathElapsedTime / this->timePathWaypointTime) + (SUBS_TIME_PATHING_ORDER - 1);
 
