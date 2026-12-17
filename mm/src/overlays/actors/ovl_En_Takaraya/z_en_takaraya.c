@@ -159,7 +159,7 @@ void EnTakaraya_Blink(EnTakaraya* this) {
 }
 
 void EnTakaraya_SetupWait(EnTakaraya* this) {
-    if (this->skelAnime.animation == &object_bg_Anim_001384) {
+    if (Animation_IsSame(this->skelAnime.animation, &object_bg_Anim_001384)) {
         Animation_MorphToPlayOnce(&this->skelAnime, &object_bg_Anim_00AD98, 5.0f);
     }
     this->actionFunc = EnTakaraya_Wait;
@@ -167,7 +167,7 @@ void EnTakaraya_SetupWait(EnTakaraya* this) {
 
 void EnTakaraya_Wait(EnTakaraya* this, PlayState* play) {
     if (SkelAnime_Update(&this->skelAnime)) {
-        if (this->skelAnime.animation == &object_bg_Anim_00A280) {
+        if (Animation_IsSame(this->skelAnime.animation, &object_bg_Anim_00A280)) {
             Animation_MorphToPlayOnce(&this->skelAnime, &object_bg_Anim_00AD98, 5.0f);
         } else {
             Animation_MorphToLoop(&this->skelAnime, &object_bg_Anim_009890, -4.0f);
@@ -209,9 +209,9 @@ void EnTakaraya_Talk(EnTakaraya* this, PlayState* play) {
     u8 talkState;
 
     if (SkelAnime_Update(&this->skelAnime)) {
-        if (this->skelAnime.animation == &object_bg_Anim_00AD98) {
+        if (Animation_IsSame(this->skelAnime.animation, &object_bg_Anim_00AD98)) {
             Animation_PlayOnce(&this->skelAnime, &object_bg_Anim_000968);
-        } else if (this->skelAnime.animation == &object_bg_Anim_00A280) {
+        } else if (Animation_IsSame(this->skelAnime.animation, &object_bg_Anim_00A280)) {
             Animation_PlayLoop(&this->skelAnime, &object_bg_Anim_001384);
         } else {
             Animation_PlayLoop(&this->skelAnime, &object_bg_Anim_009890);
@@ -236,7 +236,7 @@ void EnTakaraya_Talk(EnTakaraya* this, PlayState* play) {
         if (play->msgCtx.choiceIndex == 0) {
             if (gSaveContext.save.saveInfo.playerData.rupees < play->msgCtx.firstChoicePrice) {
                 this->actor.textId = 0x77B;
-                if (this->skelAnime.animation == &object_bg_Anim_009890) {
+                if (Animation_IsSame(this->skelAnime.animation, &object_bg_Anim_009890)) {
                     Animation_MorphToPlayOnce(&this->skelAnime, &object_bg_Anim_000968, 5.0f);
                 }
                 Audio_PlaySfx(NA_SE_SY_ERROR);
@@ -245,14 +245,14 @@ void EnTakaraya_Talk(EnTakaraya* this, PlayState* play) {
                 Rupees_ChangeBy(-play->msgCtx.firstChoicePrice);
                 EnTakaraya_SpawnWalls(this, play);
                 this->actor.textId = 0x778;
-                if (this->skelAnime.animation != &object_bg_Anim_009890) {
+                if (!Animation_IsSame(this->skelAnime.animation, &object_bg_Anim_009890)) {
                     Animation_MorphToLoop(&this->skelAnime, &object_bg_Anim_009890, 5.0f);
                 }
             }
         } else {
             Audio_PlaySfx_MessageCancel();
             this->actor.textId = D_80ADFB44[GET_PLAYER_FORM];
-            if (this->skelAnime.animation == &object_bg_Anim_009890) {
+            if (Animation_IsSame(this->skelAnime.animation, &object_bg_Anim_009890)) {
                 Animation_MorphToPlayOnce(&this->skelAnime, &object_bg_Anim_000968, 5.0f);
             }
         }

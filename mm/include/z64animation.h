@@ -312,6 +312,9 @@ void SkelAnime_CopyFrameTableTrue(SkelAnime* skelAnime, Vec3s* dst, Vec3s* src, 
 void SkelAnime_CopyFrameTableFalse(SkelAnime* skelAnime, Vec3s* dst, Vec3s* src, u8* copyFlag);
 void SkelAnime_UpdateTranslation(SkelAnime* skelAnime, Vec3f* diff, s16 angle);
 s32 Animation_OnFrame(SkelAnime* skelAnime, f32 frame);
+// 2S2H [MMOnline] Compares animations by the path of the asset, because an animation from another player has its own
+// copy of the path
+s32 Animation_IsSame(const void* a, const void* b);
 void SkelAnime_Free(SkelAnime* skelAnime, struct PlayState* play);
 
 // ZAPD compatibility typedefs

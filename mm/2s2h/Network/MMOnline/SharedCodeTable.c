@@ -1,0 +1,6560 @@
+// Made by tools/gen_shared_code_table.py. Do not edit.
+#include "SharedCodeTable.h"
+
+#include "global.h"
+
+// Only the addresses are used, so the real types do not matter. The headers of the
+// actors are left out on purpose.
+void Boss01_Afterimage_Draw(void);
+void Boss01_Afterimage_WaitToDespawn(void);
+void Boss01_Bug_Crawl(void);
+void Boss01_Bug_Damaged(void);
+void Boss01_Bug_Dead(void);
+void Boss01_Bug_Draw(void);
+void Boss01_Bug_OverrideLimbDraw(void);
+void Boss01_Bug_Stunned(void);
+void Boss01_Bug_Update(void);
+void Boss01_Damaged(void);
+void Boss01_DanceBeforeAttack(void);
+void Boss01_Dazed(void);
+void Boss01_DeathCutscene(void);
+void Boss01_Destroy(void);
+void Boss01_Draw(void);
+void Boss01_Guard(void);
+void Boss01_HorizontalSlash(void);
+void Boss01_Init(void);
+void Boss01_IntroCutscene(void);
+void Boss01_Jump(void);
+void Boss01_JumpLand(void);
+void Boss01_JumpSquat(void);
+void Boss01_Kick(void);
+void Boss01_OverrideLimbDraw(void);
+void Boss01_PostLimbDraw(void);
+void Boss01_Reset(void);
+void Boss01_Run(void);
+void Boss01_ShieldBash(void);
+void Boss01_SpinAttack(void);
+void Boss01_Stunned(void);
+void Boss01_SummonBugsCutscene(void);
+void Boss01_SummonMoths(void);
+void Boss01_Update(void);
+void Boss01_VerticalSlash(void);
+void Boss01_Wait(void);
+void Boss04_Destroy(void);
+void Boss04_Draw(void);
+void Boss04_Init(void);
+void Boss04_OverrideLimbDraw(void);
+void Boss04_PostLimbDraw(void);
+void Boss04_Reset(void);
+void Boss04_Update(void);
+extern const unsigned char D_8092DCB0[];
+extern const unsigned char D_8092DCC0[];
+extern const unsigned char D_8092DCD0[];
+extern const unsigned char D_8092DCE0[];
+extern const unsigned char D_8092DCF0[];
+extern const unsigned char D_8092DD00[];
+extern const unsigned char D_80951A88[];
+extern const unsigned char D_80951A90[];
+extern const unsigned char D_80951A98[];
+extern const unsigned char D_80951AD8[];
+extern const unsigned char D_80951B98[];
+extern const unsigned char D_80951BE8[];
+extern const unsigned char D_80951C2C[];
+extern const unsigned char D_80951C34[];
+extern const unsigned char D_80A51250[];
+extern const unsigned char D_80A51384[];
+extern const unsigned char D_80A5138C[];
+extern const unsigned char D_80A53400[];
+extern const unsigned char D_80A53420[];
+extern const unsigned char D_80A53438[];
+extern const unsigned char D_80A88910[];
+extern const unsigned char D_80A88918[];
+extern const unsigned char D_80A88924[];
+extern const unsigned char D_80A8892C[];
+extern const unsigned char D_80A88984[];
+extern const unsigned char D_80A889A4[];
+extern const unsigned char D_80AE6F00[];
+extern const unsigned char D_80AE70B0[];
+extern const unsigned char D_80AE70B8[];
+extern const unsigned char D_80AE71C4[];
+extern const unsigned char D_80AFB5A0[];
+extern const unsigned char D_80AFB60C[];
+extern const unsigned char D_80AFB614[];
+extern const unsigned char D_80AFB61C[];
+extern const unsigned char D_80AFB624[];
+extern const unsigned char D_80AFB62C[];
+extern const unsigned char D_80AFB634[];
+extern const unsigned char D_80AFB63C[];
+extern const unsigned char D_80AFB644[];
+extern const unsigned char D_80AFB650[];
+extern const unsigned char D_80AFB658[];
+extern const unsigned char D_80AFB6BC[];
+extern const unsigned char D_80AFB710[];
+extern const unsigned char D_80AFB744[];
+extern const unsigned char D_80AFB74C[];
+extern const unsigned char D_80AFB764[];
+extern const unsigned char D_80BA502C[];
+extern const unsigned char D_80BA5088[];
+extern const unsigned char D_80BC1464[];
+extern const unsigned char D_80BC1574[];
+extern const unsigned char D_80BC15C8[];
+extern const unsigned char D_80BC360C[];
+extern const unsigned char D_80BC362C[];
+extern const unsigned char D_80BC364C[];
+extern const unsigned char D_80BC366C[];
+extern const unsigned char D_80BD3DE8[];
+extern const unsigned char D_80BD3DF0[];
+extern const unsigned char D_80BD3DF8[];
+extern const unsigned char D_80BD3E08[];
+extern const unsigned char D_80BDFCBC[];
+extern const unsigned char D_80BDFD14[];
+extern const unsigned char D_80BDFDD0[];
+extern const unsigned char D_80BDFDE8[];
+extern const unsigned char D_80BDFDF8[];
+extern const unsigned char D_80BDFE7C[];
+extern const unsigned char D_80BDFE84[];
+extern const unsigned char D_80BDFE8C[];
+extern const unsigned char D_80BDFED4[];
+extern const unsigned char D_80BDFF24[];
+extern const unsigned char D_80BE1914[];
+extern const unsigned char D_80BE1940[];
+extern const unsigned char D_80BE1970[];
+extern const unsigned char D_80BE1984[];
+extern const unsigned char D_80BE1998[];
+extern const unsigned char D_80BE19A0[];
+extern const unsigned char D_80BE1A0C[];
+extern const unsigned char D_80BF3354[];
+extern const unsigned char D_80BF335C[];
+extern const unsigned char D_80BF33E0[];
+extern const unsigned char D_80BF33E8[];
+extern const unsigned char D_80BF33F0[];
+void DmAh_Destroy(void);
+void DmAh_DoNothing(void);
+void DmAh_Draw(void);
+void DmAh_HandleCutscene(void);
+void DmAh_Init(void);
+void DmAh_PostLimbDraw(void);
+void DmAh_TransformLimbDraw(void);
+void DmAh_Update(void);
+void DmAl_Destroy(void);
+void DmAl_Draw(void);
+void DmAl_HandleCutscene(void);
+void DmAl_Init(void);
+void DmAl_OverrideLimbDraw(void);
+void DmAl_PostLimbDraw(void);
+void DmAl_TransformLimbDraw(void);
+void DmAl_Update(void);
+void DmAn_Destroy(void);
+void DmAn_DoNothing(void);
+void DmAn_Draw(void);
+void DmAn_HandleCouplesMaskCs(void);
+void DmAn_Init(void);
+void DmAn_PostLimbDraw(void);
+void DmAn_TransformLimbDraw(void);
+void DmAn_Update(void);
+void DmAn_WaitForObject(void);
+void DmBal_Destroy(void);
+void DmBal_DoNothing(void);
+void DmBal_Draw(void);
+void DmBal_Init(void);
+void DmBal_OverrideLimbDraw(void);
+void DmBal_PostLimbDraw(void);
+void DmBal_Update(void);
+void DmGm_Destroy(void);
+void DmGm_DoNothing(void);
+void DmGm_Draw(void);
+void DmGm_HandleCouplesMaskCs(void);
+void DmGm_Init(void);
+void DmGm_PostLimbDraw(void);
+void DmGm_TransformLimbDraw(void);
+void DmGm_Update(void);
+void DmGm_WaitForObject(void);
+void DmNb_Destroy(void);
+void DmNb_Draw(void);
+void DmNb_HandleCutscene(void);
+void DmNb_Init(void);
+void DmNb_TransformLimbDraw(void);
+void DmNb_Update(void);
+void EffDust_Destroy(void);
+void EffDust_Draw(void);
+void EffDust_Init(void);
+void EffDust_Update(void);
+void EnAh_Destroy(void);
+void EnAh_Draw(void);
+void EnAh_Init(void);
+void EnAh_PostLimbDraw(void);
+void EnAh_TransformLimbDraw(void);
+void EnAh_Update(void);
+void EnAkindonuts_Destroy(void);
+void EnAkindonuts_Draw(void);
+void EnAkindonuts_Init(void);
+void EnAkindonuts_OverrideLimbDraw(void);
+void EnAkindonuts_PostLimbDraw(void);
+void EnAkindonuts_TransformLimbDraw(void);
+void EnAkindonuts_Update(void);
+void EnAl_Destroy(void);
+void EnAl_Draw(void);
+void EnAl_Init(void);
+void EnAl_OverrideLimbDraw(void);
+void EnAl_PostLimbDraw(void);
+void EnAl_TransformLimbDraw(void);
+void EnAl_Update(void);
+void EnAm_ApplyEnemyTexture(void);
+void EnAm_Destroy(void);
+void EnAm_Draw(void);
+void EnAm_Init(void);
+void EnAm_PostLimbDraw(void);
+void EnAm_RemoveEnemyTexture(void);
+void EnAm_Update(void);
+void EnAn_Destroy(void);
+void EnAn_DialogueFunc_80B556F8(void);
+void EnAn_DialogueFunc_80B557AC(void);
+void EnAn_DialogueFunc_80B55860(void);
+void EnAn_Draw(void);
+void EnAn_FinishInit(void);
+void EnAn_FollowSchedule(void);
+void EnAn_Init(void);
+void EnAn_MsgEvent_AttendGoron(void);
+void EnAn_MsgEvent_Cooking(void);
+void EnAn_MsgEvent_GiveLunchToGranny(void);
+void EnAn_MsgEvent_LaundryPool(void);
+void EnAn_MsgEvent_MidnightMeeting(void);
+void EnAn_MsgEvent_ReceiveLetterFromPostman(void);
+void EnAn_PostLimbDraw(void);
+void EnAn_Talk(void);
+void EnAn_TransformLimbDraw(void);
+void EnAn_Update(void);
+void EnAnd_Destroy(void);
+void EnAnd_Draw(void);
+void EnAnd_HandleCutscene(void);
+void EnAnd_Init(void);
+void EnAnd_TransformLimbDraw(void);
+void EnAnd_Update(void);
+void EnAni_DefaultBlink(void);
+void EnAni_Destroy(void);
+void EnAni_Draw(void);
+void EnAni_FallOverInPain(void);
+void EnAni_FallToGround(void);
+void EnAni_HangInTree(void);
+void EnAni_IdleInPain(void);
+void EnAni_IdleStanding(void);
+void EnAni_Init(void);
+void EnAni_LandOnFoot(void);
+void EnAni_LoseBalance(void);
+void EnAni_OverrideLimbDraw(void);
+void EnAni_PostLimbDraw(void);
+void EnAni_Talk(void);
+void EnAni_Update(void);
+void EnAni_WaitForEyeClose(void);
+void EnAni_WaitForEyeOpen(void);
+void EnAob01_AfterRace_AfterGivingReward(void);
+void EnAob01_AfterRace_AskToPlayAgain(void);
+void EnAob01_AfterRace_GiveRaceResult(void);
+void EnAob01_AfterRace_GiveReward(void);
+void EnAob01_AfterRace_Talk(void);
+void EnAob01_BeforeRace_Idle(void);
+void EnAob01_BeforeRace_RespondToPlayAgainQuestion(void);
+void EnAob01_BeforeRace_StartRace(void);
+void EnAob01_BeforeRace_Talk(void);
+void EnAob01_Destroy(void);
+void EnAob01_Draw(void);
+void EnAob01_Init(void);
+void EnAob01_OverrideLimbDraw(void);
+void EnAob01_PostLimbDraw(void);
+void EnAob01_Race_HandleRaceCutscene(void);
+void EnAob01_Race_HandleRaceEndCutscene(void);
+void EnAob01_Race_SkipNonRaceCutscene(void);
+void EnAob01_Race_StartCutscene(void);
+void EnAob01_TransformLimbDraw(void);
+void EnAob01_Update(void);
+void EnAz_Destroy(void);
+void EnAz_Draw(void);
+void EnAz_Init(void);
+void EnAz_OverrideLimbDraw(void);
+void EnAz_PostLimbDraw(void);
+void EnAz_Update(void);
+void EnBaba_Destroy(void);
+void EnBaba_DoNothing(void);
+void EnBaba_Draw(void);
+void EnBaba_FaceForward(void);
+void EnBaba_FinishInit(void);
+void EnBaba_FollowSchedule(void);
+void EnBaba_FollowSchedule_Talk(void);
+void EnBaba_GaveBlastMask(void);
+void EnBaba_GiveBlastMask(void);
+void EnBaba_Idle(void);
+void EnBaba_Init(void);
+void EnBaba_KnockedOver(void);
+void EnBaba_OverrideLimbDraw(void);
+void EnBaba_PostLimbDraw(void);
+void EnBaba_Talk(void);
+void EnBaba_TransformLimbDraw(void);
+void EnBaba_Update(void);
+void EnBaba_Walk(void);
+void EnBaguo_Destroy(void);
+void EnBaguo_DrawBody(void);
+void EnBaguo_EmergeFromUnderground(void);
+void EnBaguo_Idle(void);
+void EnBaguo_Init(void);
+void EnBaguo_PostDetonation(void);
+void EnBaguo_PostLimbDraw(void);
+void EnBaguo_RetreatUnderground(void);
+void EnBaguo_Roll(void);
+void EnBaguo_UndergroundIdle(void);
+void EnBaguo_Update(void);
+void EnBaisen_Destroy(void);
+void EnBaisen_Draw(void);
+void EnBaisen_Init(void);
+void EnBaisen_OverrideLimbDraw(void);
+void EnBaisen_Update(void);
+void EnBal_Destroy(void);
+void EnBal_Draw(void);
+void EnBal_Fall(void);
+void EnBal_FloatIdle(void);
+void EnBal_FloatUp(void);
+void EnBal_GroundIdle(void);
+void EnBal_InflateBalloon(void);
+void EnBal_Init(void);
+void EnBal_OfferGetItem(void);
+void EnBal_OverrideLimbDraw(void);
+void EnBal_PopBalloon(void);
+void EnBal_PostLimbDraw(void);
+void EnBal_Talk(void);
+void EnBal_ThankYou(void);
+void EnBal_Update(void);
+void EnBal_ValidatePictograph(void);
+void EnBat_Destroy(void);
+void EnBat_Die(void);
+void EnBat_DiveAttack(void);
+void EnBat_Draw(void);
+void EnBat_FlyIdle(void);
+void EnBat_Init(void);
+void EnBat_Perch(void);
+void EnBat_Reset(void);
+void EnBat_Stunned(void);
+void EnBat_Update(void);
+void EnBb_Attack(void);
+void EnBb_Damage(void);
+void EnBb_Dead(void);
+void EnBb_Destroy(void);
+void EnBb_Down(void);
+void EnBb_Draw(void);
+void EnBb_FlyIdle(void);
+void EnBb_Frozen(void);
+void EnBb_Init(void);
+void EnBb_OverrideLimbDraw(void);
+void EnBb_PostLimbDraw(void);
+void EnBb_Revive(void);
+void EnBb_Update(void);
+void EnBb_WaitForRevive(void);
+void EnBba01_Destroy(void);
+void EnBba01_Draw(void);
+void EnBba01_FaceFoward(void);
+void EnBba01_FinishInit(void);
+void EnBba01_Init(void);
+void EnBba01_OverrideLimbDraw(void);
+void EnBba01_PostLimbDraw(void);
+void EnBba01_Talk(void);
+void EnBba01_TransformLimbDraw(void);
+void EnBba01_Update(void);
+void EnBba01_Walk(void);
+void EnBee_Attack(void);
+void EnBee_Destroy(void);
+void EnBee_Draw(void);
+void EnBee_FlyIdle(void);
+void EnBee_Init(void);
+void EnBee_Update(void);
+void EnBigpamet_Destroy(void);
+void EnBigpamet_Draw(void);
+void EnBigpamet_Init(void);
+void EnBigpamet_OverrideLimbDraw1(void);
+void EnBigpamet_OverrideLimbDraw2(void);
+void EnBigpamet_PostLimbDraw1(void);
+void EnBigpamet_PostLimbDraw2(void);
+void EnBigpamet_Update(void);
+void EnBigpo_BurnAwayDeath(void);
+void EnBigpo_CheckHealth(void);
+void EnBigpo_Destroy(void);
+void EnBigpo_Die(void);
+void EnBigpo_DoNothing(void);
+void EnBigpo_DrawCircleFlames(void);
+void EnBigpo_DrawLantern(void);
+void EnBigpo_DrawMainBigpo(void);
+void EnBigpo_DrawScoopSoul(void);
+void EnBigpo_FireCounting(void);
+void EnBigpo_FlameCircleCutscene(void);
+void EnBigpo_IdleFlying(void);
+void EnBigpo_Init(void);
+void EnBigpo_LanternFalling(void);
+void EnBigpo_OverrideLimbDraw(void);
+void EnBigpo_PostLimbDraw(void);
+void EnBigpo_RevealedFire(void);
+void EnBigpo_RevealedFireGrowing(void);
+void EnBigpo_RevealedFireIdle(void);
+void EnBigpo_ScoopSoulAppearing(void);
+void EnBigpo_ScoopSoulFadingAway(void);
+void EnBigpo_ScoopSoulIdle(void);
+void EnBigpo_SelectRandomFireLocations(void);
+void EnBigpo_SpawnCutsceneStage2(void);
+void EnBigpo_SpawnCutsceneStage4(void);
+void EnBigpo_SpawnCutsceneStage6(void);
+void EnBigpo_SpawnCutsceneStage8(void);
+void EnBigpo_SpinAttack(void);
+void EnBigpo_SpinningDown(void);
+void EnBigpo_SpinningUp(void);
+void EnBigpo_Update(void);
+void EnBigpo_UpdateFire(void);
+void EnBigpo_WaitCutsceneQueue(void);
+void EnBigpo_WaitingForDampe(void);
+void EnBigpo_WarpingIn(void);
+void EnBigpo_WarpingOut(void);
+void EnBigpo_WellWaitForProximity(void);
+void EnBigslime_AttackPlayerInBigslime(void);
+void EnBigslime_CallMinislime(void);
+void EnBigslime_CutsceneDefeat(void);
+void EnBigslime_CutsceneFormBigslime(void);
+void EnBigslime_CutsceneGrabPlayer(void);
+void EnBigslime_CutsceneNoticePlayer(void);
+void EnBigslime_CutsceneStartBattle(void);
+void EnBigslime_DamageGekko(void);
+void EnBigslime_Despawn(void);
+void EnBigslime_Destroy(void);
+void EnBigslime_DrawBigslime(void);
+void EnBigslime_DrawGekko(void);
+void EnBigslime_Drop(void);
+void EnBigslime_FormBigslime(void);
+void EnBigslime_Freeze(void);
+void EnBigslime_FrogSpawn(void);
+void EnBigslime_FrozenFall(void);
+void EnBigslime_FrozenGround(void);
+void EnBigslime_GekkoDespawn(void);
+void EnBigslime_HoldOther(void);
+void EnBigslime_IdleLookAround(void);
+void EnBigslime_IdleNoticePlayer(void);
+void EnBigslime_Init(void);
+void EnBigslime_InitEntrance(void);
+void EnBigslime_JumpGekko(void);
+void EnBigslime_Melt(void);
+void EnBigslime_MoveOnCeiling(void);
+void EnBigslime_PlayCutscene(void);
+void EnBigslime_PostLimbDraw(void);
+void EnBigslime_Rise(void);
+void EnBigslime_SetDynamicVtxThrowPlayer(void);
+void EnBigslime_SquishFlat(void);
+void EnBigslime_StunGekko(void);
+void EnBigslime_ThrowMinislime(void);
+void EnBigslime_UpdateBigslime(void);
+void EnBigslime_UpdateGekko(void);
+void EnBigslime_WindupThrowPlayer(void);
+void EnBji01_Destroy(void);
+void EnBji01_DialogueHandler(void);
+void EnBji01_DoNothing(void);
+void EnBji01_Draw(void);
+void EnBji01_Init(void);
+void EnBji01_OverrideLimbDraw(void);
+void EnBji01_PostLimbDraw(void);
+void EnBji01_Update(void);
+void EnBjt_ChooseBehaviour(void);
+void EnBjt_Destroy(void);
+void EnBjt_Draw(void);
+void EnBjt_FollowSchedule(void);
+void EnBjt_Init(void);
+void EnBjt_Talk(void);
+void EnBjt_Update(void);
+void EnBoj01_Destroy(void);
+void EnBoj01_Draw(void);
+void EnBoj01_Init(void);
+void EnBoj01_Update(void);
+void EnBoj02_Destroy(void);
+void EnBoj02_Draw(void);
+void EnBoj02_Init(void);
+void EnBoj02_Update(void);
+void EnBoj03_Destroy(void);
+void EnBoj03_Draw(void);
+void EnBoj03_Init(void);
+void EnBoj03_Update(void);
+void EnBoj04_Destroy(void);
+void EnBoj04_Draw(void);
+void EnBoj04_Init(void);
+void EnBoj04_Update(void);
+void EnBoj05_Destroy(void);
+void EnBoj05_Draw(void);
+void EnBoj05_Init(void);
+void EnBoj05_Update(void);
+void EnBomBowlMan_Destroy(void);
+void EnBomBowlMan_Draw(void);
+void EnBomBowlMan_Init(void);
+void EnBomBowlMan_OverrideLimbDraw(void);
+void EnBomBowlMan_Update(void);
+void EnBombers2_AwaitTalk(void);
+void EnBombers2_Destroy(void);
+void EnBombers2_Draw(void);
+void EnBombers2_Init(void);
+void EnBombers2_OverrideLimbDraw(void);
+void EnBombers2_Talking(void);
+void EnBombers2_Update(void);
+void EnBombers2_Walking(void);
+void EnBombers_Destroy(void);
+void EnBombers_Draw(void);
+void EnBombers_Init(void);
+void EnBombers_NpcBehavior(void);
+void EnBombers_OverrideLimbDraw(void);
+void EnBombers_Sitting(void);
+void EnBombers_TalkWhileSitting(void);
+void EnBombers_Update(void);
+void EnBombers_UpdateTalk(void);
+void EnBomjima_Destroy(void);
+void EnBomjima_Draw(void);
+void EnBomjima_Init(void);
+void EnBomjima_OverrideLimbDraw(void);
+void EnBomjima_Update(void);
+void EnBomjimb_Destroy(void);
+void EnBomjimb_Draw(void);
+void EnBomjimb_Init(void);
+void EnBomjimb_OverrideLimbDraw(void);
+void EnBomjimb_Update(void);
+void EnBsb_Destroy(void);
+void EnBsb_Draw(void);
+void EnBsb_Init(void);
+void EnBsb_OverrideLimbDrawOpa(void);
+void EnBsb_OverrideLimbDrawXlu(void);
+void EnBsb_PostLimbDrawOpa(void);
+void EnBsb_Update(void);
+void EnCne01_Destroy(void);
+void EnCne01_Draw(void);
+void EnCne01_FaceForward(void);
+void EnCne01_FinishInit(void);
+void EnCne01_Init(void);
+void EnCne01_OverrideLimbDraw(void);
+void EnCne01_PostLimbDraw(void);
+void EnCne01_Talk(void);
+void EnCne01_TransformLimbDraw(void);
+void EnCne01_Update(void);
+void EnCne01_Walk(void);
+void EnCow_CheckForEmptyBottle(void);
+void EnCow_Destroy(void);
+void EnCow_DoTail(void);
+void EnCow_Draw(void);
+void EnCow_DrawTail(void);
+void EnCow_GiveMilk(void);
+void EnCow_GiveMilkEnd(void);
+void EnCow_GiveMilkWait(void);
+void EnCow_Idle(void);
+void EnCow_Init(void);
+void EnCow_OverrideLimbDraw(void);
+void EnCow_PostLimbDraw(void);
+void EnCow_Talk(void);
+void EnCow_TalkEnd(void);
+void EnCow_Update(void);
+void EnCow_UpdateTail(void);
+void EnCrow_Damaged(void);
+void EnCrow_Destroy(void);
+void EnCrow_Die(void);
+void EnCrow_DiveAttack(void);
+void EnCrow_Draw(void);
+void EnCrow_FlyIdle(void);
+void EnCrow_Init(void);
+void EnCrow_OverrideLimbDraw(void);
+void EnCrow_PostLimbDraw(void);
+void EnCrow_Respawn(void);
+void EnCrow_TurnAway(void);
+void EnCrow_Update(void);
+void EnDai_Destroy(void);
+void EnDai_Draw(void);
+void EnDai_Init(void);
+void EnDai_OverrideLimbDraw(void);
+void EnDai_PostLimbDraw(void);
+void EnDai_TransformLimbDraw(void);
+void EnDai_Update(void);
+void EnDaiku2_Destroy(void);
+void EnDaiku2_Draw(void);
+void EnDaiku2_Init(void);
+void EnDaiku2_PostLimbDraw(void);
+void EnDaiku2_Update(void);
+void EnDaiku_Destroy(void);
+void EnDaiku_Draw(void);
+void EnDaiku_Init(void);
+void EnDaiku_OverrideLimbDraw(void);
+void EnDaiku_PostLimbDraw(void);
+void EnDaiku_Update(void);
+void EnDeath_ApproachPlayer(void);
+void EnDeath_BatSwarm(void);
+void EnDeath_BeginWithoutCutscene(void);
+void EnDeath_BlockProjectile(void);
+void EnDeath_Damaged(void);
+void EnDeath_Dead(void);
+void EnDeath_DeathCutscenePart1(void);
+void EnDeath_DeathCutscenePart2(void);
+void EnDeath_DeathCutscenePart3(void);
+void EnDeath_DeathCutscenePart4(void);
+void EnDeath_Destroy(void);
+void EnDeath_Draw(void);
+void EnDeath_EndSwingAttack(void);
+void EnDeath_Init(void);
+void EnDeath_IntroCutscenePart1(void);
+void EnDeath_IntroCutscenePart2(void);
+void EnDeath_IntroCutscenePart3(void);
+void EnDeath_IntroCutscenePart4(void);
+void EnDeath_IntroCutscenePart5(void);
+void EnDeath_OverrideLimbDraw(void);
+void EnDeath_PlayCutscene(void);
+void EnDeath_PostLimbDraw(void);
+void EnDeath_SpinAttack(void);
+void EnDeath_StartBatSwarm(void);
+void EnDeath_SwingAttack(void);
+void EnDeath_Update(void);
+void EnDekubaba_DeadStickDrop(void);
+void EnDekubaba_DecideLunge(void);
+void EnDekubaba_Destroy(void);
+void EnDekubaba_Draw(void);
+void EnDekubaba_Frozen(void);
+void EnDekubaba_Grow(void);
+void EnDekubaba_Hit(void);
+void EnDekubaba_Init(void);
+void EnDekubaba_Lunge(void);
+void EnDekubaba_PostLimbDraw(void);
+void EnDekubaba_PrepareLunge(void);
+void EnDekubaba_PrunedSomersaultDie(void);
+void EnDekubaba_PullBack(void);
+void EnDekubaba_Recover(void);
+void EnDekubaba_Retract(void);
+void EnDekubaba_ShrinkDie(void);
+void EnDekubaba_StunnedVertical(void);
+void EnDekubaba_Sway(void);
+void EnDekubaba_Update(void);
+void EnDekubaba_Wait(void);
+void EnDekunuts_Destroy(void);
+void EnDekunuts_Draw(void);
+void EnDekunuts_Init(void);
+void EnDekunuts_OverrideLimbDraw(void);
+void EnDekunuts_PostLimbDraw(void);
+void EnDekunuts_Update(void);
+void EnDemoheishi_Destroy(void);
+void EnDemoheishi_Draw(void);
+void EnDemoheishi_Idle(void);
+void EnDemoheishi_Init(void);
+void EnDemoheishi_OverrideLimbDraw(void);
+void EnDemoheishi_Talk(void);
+void EnDemoheishi_Update(void);
+void EnDinofos_BreatheFire(void);
+void EnDinofos_ChooseJump(void);
+void EnDinofos_CircleAroundPlayer(void);
+void EnDinofos_Damaged(void);
+void EnDinofos_Destroy(void);
+void EnDinofos_Die(void);
+void EnDinofos_DodgeProjectile(void);
+void EnDinofos_Draw(void);
+void EnDinofos_EndBreatheFire(void);
+void EnDinofos_Idle(void);
+void EnDinofos_Init(void);
+void EnDinofos_IntroCutsceneBeforeFall(void);
+void EnDinofos_IntroCutsceneFall(void);
+void EnDinofos_IntroCutsceneLandAndBreatheFire(void);
+void EnDinofos_IntroCutsceneYell(void);
+void EnDinofos_Jump(void);
+void EnDinofos_JumpSlash(void);
+void EnDinofos_Land(void);
+void EnDinofos_OverrideLimbDraw(void);
+void EnDinofos_PlayCutscene(void);
+void EnDinofos_PostLimbDraw(void);
+void EnDinofos_Recoil(void);
+void EnDinofos_Reset(void);
+void EnDinofos_Slash(void);
+void EnDinofos_StartBreatheFire(void);
+void EnDinofos_Stunned(void);
+void EnDinofos_TurnToPlayer(void);
+void EnDinofos_Update(void);
+void EnDinofos_Walk(void);
+void EnDnh_Destroy(void);
+void EnDnh_DoNothing(void);
+void EnDnh_Draw(void);
+void EnDnh_Init(void);
+void EnDnh_OverrideLimbDraw(void);
+void EnDnh_Update(void);
+void EnDnk_Destroy(void);
+void EnDnk_DoNothing(void);
+void EnDnk_Draw(void);
+void EnDnk_Guard_OverrideLimbDraw(void);
+void EnDnk_Guard_PostLimbDraw(void);
+void EnDnk_HandleCutscene(void);
+void EnDnk_Init(void);
+void EnDnk_Nuts_OverrideLimbDraw(void);
+void EnDnk_Nuts_PostLimbDraw(void);
+void EnDnk_Reset(void);
+void EnDnk_Update(void);
+void EnDnk_WaitForObject(void);
+void EnDno_ActorPathing_Move(void);
+void EnDno_ActorPathing_UpdateActorInfo(void);
+void EnDno_Destroy(void);
+void EnDno_DoNothing(void);
+void EnDno_Draw(void);
+void EnDno_Init(void);
+void EnDno_OverrideLimbDraw(void);
+void EnDno_PostLimbDraw(void);
+void EnDno_Update(void);
+void EnDnp_Destroy(void);
+void EnDnp_Draw(void);
+void EnDnp_Init(void);
+void EnDnp_PostLimbDraw(void);
+void EnDnp_TransformLimbDraw(void);
+void EnDnp_Update(void);
+void EnDnq_Destroy(void);
+void EnDnq_Draw(void);
+void EnDnq_Init(void);
+void EnDnq_Update(void);
+void EnDnq_ValidatePictograph(void);
+void EnDns_Destroy(void);
+void EnDns_DoNothing(void);
+void EnDns_Draw(void);
+void EnDns_Init(void);
+void EnDns_OverrideLimbDraw(void);
+void EnDns_PostLimbDraw(void);
+void EnDns_Update(void);
+void EnDodongo_Destroy(void);
+void EnDodongo_Draw(void);
+void EnDodongo_Init(void);
+void EnDodongo_OverrideLimbDraw(void);
+void EnDodongo_PostLimbDraw(void);
+void EnDodongo_Update(void);
+void EnDs2n_Destroy(void);
+void EnDs2n_Draw(void);
+void EnDs2n_Idle(void);
+void EnDs2n_Init(void);
+void EnDs2n_OverrideLimbDraw(void);
+void EnDs2n_PostLimbDraw(void);
+void EnDs2n_Update(void);
+void EnDt_Destroy(void);
+void EnDt_Draw(void);
+void EnDt_FinishMeetingCutscene(void);
+void EnDt_Init(void);
+void EnDt_OfferFinalNightTalk(void);
+void EnDt_OfferRegularTalk(void);
+void EnDt_OverrideLimbDraw(void);
+void EnDt_SetupCutsceneNpcs(void);
+void EnDt_TriggerFinalNightTalkEvent(void);
+void EnDt_TriggerMeetingNotebookEvent(void);
+void EnDt_TriggerMeetingRewardEvent(void);
+void EnDt_Update(void);
+void EnDt_UpdateMeetingCutscene(void);
+void EnEgol_Damaged(void);
+void EnEgol_Death(void);
+void EnEgol_Destroy(void);
+void EnEgol_Draw(void);
+void EnEgol_Init(void);
+void EnEgol_Laser(void);
+void EnEgol_OverrideLimbDraw(void);
+void EnEgol_PostLimbDraw(void);
+void EnEgol_Punch(void);
+void EnEgol_Retreat(void);
+void EnEgol_Slam(void);
+void EnEgol_SlamEnd(void);
+void EnEgol_SlamWait(void);
+void EnEgol_Stand(void);
+void EnEgol_StartDeathCutscene(void);
+void EnEgol_Stop(void);
+void EnEgol_StunEnd(void);
+void EnEgol_Stunned(void);
+void EnEgol_Update(void);
+void EnEgol_Wait(void);
+void EnEgol_Walk(void);
+void EnEndingHero1_Idle(void);
+void EnEndingHero2_Destroy(void);
+void EnEndingHero2_Draw(void);
+void EnEndingHero2_Idle(void);
+void EnEndingHero2_Init(void);
+void EnEndingHero2_Update(void);
+void EnEndingHero3_Destroy(void);
+void EnEndingHero3_Draw(void);
+void EnEndingHero3_Idle(void);
+void EnEndingHero3_Init(void);
+void EnEndingHero3_Update(void);
+void EnEndingHero4_Destroy(void);
+void EnEndingHero4_Draw(void);
+void EnEndingHero4_Idle(void);
+void EnEndingHero4_Init(void);
+void EnEndingHero4_Update(void);
+void EnEndingHero5_Destroy(void);
+void EnEndingHero5_Draw(void);
+void EnEndingHero5_Idle(void);
+void EnEndingHero5_Init(void);
+void EnEndingHero5_PostLimbDraw(void);
+void EnEndingHero5_Update(void);
+void EnEndingHero6_Destroy(void);
+void EnEndingHero6_Draw(void);
+void EnEndingHero6_Idle(void);
+void EnEndingHero6_Init(void);
+void EnEndingHero6_PostLimbDraw(void);
+void EnEndingHero6_Update(void);
+void EnEndingHero_Destroy(void);
+void EnEndingHero_Draw(void);
+void EnEndingHero_Init(void);
+void EnEndingHero_Update(void);
+void EnFg_Destroy(void);
+void EnFg_DoNothing(void);
+void EnFg_Draw(void);
+void EnFg_Idle(void);
+void EnFg_Init(void);
+void EnFg_Jump(void);
+void EnFg_Knockback(void);
+void EnFg_OverrideLimbDraw(void);
+void EnFg_PostLimbDraw(void);
+void EnFg_Update(void);
+void EnFirefly_Destroy(void);
+void EnFirefly_Die(void);
+void EnFirefly_DisturbDiveAttack(void);
+void EnFirefly_DiveAttack(void);
+void EnFirefly_Draw(void);
+void EnFirefly_Fall(void);
+void EnFirefly_FlyAway(void);
+void EnFirefly_FlyIdle(void);
+void EnFirefly_Init(void);
+void EnFirefly_OverrideLimbDraw(void);
+void EnFirefly_Perch(void);
+void EnFirefly_PostLimbDraw(void);
+void EnFirefly_Rebound(void);
+void EnFirefly_Stunned(void);
+void EnFirefly_Update(void);
+void EnFishing_BassOverrideLimbDraw(void);
+void EnFishing_BassPostLimbDraw(void);
+void EnFishing_Destroy(void);
+void EnFishing_DrawFish(void);
+void EnFishing_DrawOwner(void);
+void EnFishing_Init(void);
+void EnFishing_LoachOverrideLimbDraw(void);
+void EnFishing_LoachPostLimbDraw(void);
+void EnFishing_OwnerOverrideLimbDraw(void);
+void EnFishing_OwnerPostLimbDraw(void);
+void EnFishing_UpdateFish(void);
+void EnFishing_UpdateOwner(void);
+void EnFsn_AskBuyOrSell(void);
+void EnFsn_AskCanBuyAterRunningOutOfItems(void);
+void EnFsn_AskCanBuyMore(void);
+void EnFsn_BeginInteraction(void);
+void EnFsn_BrowseShelf(void);
+void EnFsn_ConverseBackroom(void);
+void EnFsn_Destroy(void);
+void EnFsn_DeterminePrice(void);
+void EnFsn_Draw(void);
+void EnFsn_FaceShopkeeperSelling(void);
+void EnFsn_GiveItem(void);
+void EnFsn_Haggle(void);
+void EnFsn_Idle(void);
+void EnFsn_IdleBackroom(void);
+void EnFsn_Init(void);
+void EnFsn_LookToShelf(void);
+void EnFsn_LookToShopkeeperFromShelf(void);
+void EnFsn_MakeOffer(void);
+void EnFsn_OverrideLimbDraw(void);
+void EnFsn_PlayerCannotBuy(void);
+void EnFsn_PostLimbDraw(void);
+void EnFsn_ResumeInteraction(void);
+void EnFsn_ResumeShoppingInteraction(void);
+void EnFsn_SelectItem(void);
+void EnFsn_SetupDeterminePrice(void);
+void EnFsn_SetupEndInteraction(void);
+void EnFsn_SetupEndInteractionImmediately(void);
+void EnFsn_SetupResumeInteraction(void);
+void EnFsn_StartBuying(void);
+void EnFsn_Update(void);
+void EnFu_Destroy(void);
+void EnFu_Draw(void);
+void EnFu_Init(void);
+void EnFu_OverrideLimbDraw(void);
+void EnFu_PostLimbDraw(void);
+void EnFu_Update(void);
+void EnGb2_Destroy(void);
+void EnGb2_Draw(void);
+void EnGb2_Init(void);
+void EnGb2_OverrideLimbDraw(void);
+void EnGb2_PostLimbDraw(void);
+void EnGb2_Update(void);
+void EnGe1_Destroy(void);
+void EnGe1_Draw(void);
+void EnGe1_Init(void);
+void EnGe1_OverrideLimbDraw(void);
+void EnGe1_PerformCutsceneActions(void);
+void EnGe1_PostLimbDraw(void);
+void EnGe1_ShadowDraw(void);
+void EnGe1_Update(void);
+void EnGe1_ValidatePictograph(void);
+void EnGe1_Wait(void);
+void EnGe2_CapturePlayer(void);
+void EnGe2_Charge(void);
+void EnGe2_Destroy(void);
+void EnGe2_Draw(void);
+void EnGe2_GuardStationary(void);
+void EnGe2_Init(void);
+void EnGe2_KnockedOut(void);
+void EnGe2_LookAround(void);
+void EnGe2_OverrideLimbDraw(void);
+void EnGe2_PerformCutsceneActions(void);
+void EnGe2_PostLimbDraw(void);
+void EnGe2_SetupCharge(void);
+void EnGe2_Stunned(void);
+void EnGe2_TurnToPlayerFast(void);
+void EnGe2_Update(void);
+void EnGe2_ValidatePictograph(void);
+void EnGe2_Walk(void);
+void EnGe3_AveilsChamberIdle(void);
+void EnGe3_Destroy(void);
+void EnGe3_Draw(void);
+void EnGe3_Idle(void);
+void EnGe3_Init(void);
+void EnGe3_OverrideLimbDraw(void);
+void EnGe3_PostLimbDraw(void);
+void EnGe3_ThrowPlayerOut(void);
+void EnGe3_Update(void);
+void EnGe3_ValidatePictograph(void);
+void EnGeg_Destroy(void);
+void EnGeg_Draw(void);
+void EnGeg_Init(void);
+void EnGeg_OverrideLimbDraw(void);
+void EnGeg_PostLimbDraw(void);
+void EnGeg_TransformLimbDraw(void);
+void EnGeg_Update(void);
+void EnGg2_Destroy(void);
+void EnGg2_Draw(void);
+void EnGg2_Init(void);
+void EnGg2_OverrideLimbDraw(void);
+void EnGg2_PostLimbDraw(void);
+void EnGg2_Update(void);
+void EnGg_Destroy(void);
+void EnGg_Draw(void);
+void EnGg_Init(void);
+void EnGg_OverrideLimbDraw(void);
+void EnGg_PostLimbDraw(void);
+void EnGg_Update(void);
+void EnGiant_Destroy(void);
+void EnGiant_Draw(void);
+void EnGiant_Init(void);
+void EnGiant_PerformClockTowerSuccessActions(void);
+void EnGiant_PerformCutsceneActions(void);
+void EnGiant_PlayClockTowerFailureAnimation(void);
+void EnGiant_PostLimbDrawOpa(void);
+void EnGiant_PostLimbDrawXlu(void);
+void EnGiant_Update(void);
+void EnGinkoMan_BankAward(void);
+void EnGinkoMan_BankAward2(void);
+void EnGinkoMan_Destroy(void);
+void EnGinkoMan_Dialogue(void);
+void EnGinkoMan_Draw(void);
+void EnGinkoMan_Idle(void);
+void EnGinkoMan_Init(void);
+void EnGinkoMan_OverrideLimbDraw(void);
+void EnGinkoMan_PostLimbDraw(void);
+void EnGinkoMan_Stamp(void);
+void EnGinkoMan_Update(void);
+void EnGk_Destroy(void);
+void EnGk_Draw(void);
+void EnGk_Init(void);
+void EnGk_OverrideLimbDraw(void);
+void EnGk_PostLimbDraw(void);
+void EnGk_TransformLimbDraw(void);
+void EnGk_Update(void);
+void EnGm_Destroy(void);
+void EnGm_Draw(void);
+void EnGm_Init(void);
+void EnGm_OverrideLimbDraw(void);
+void EnGm_PostLimbDraw(void);
+void EnGm_TransformLimbDraw(void);
+void EnGm_Update(void);
+void EnGo_AwaitThaw(void);
+void EnGo_Destroy(void);
+void EnGo_Draw(void);
+void EnGo_Frozen(void);
+void EnGo_HandleGivePowderKegCutscene(void);
+void EnGo_HandleOpenShrineCutscene(void);
+void EnGo_HandleSpringArrivalCutscene(void);
+void EnGo_Idle(void);
+void EnGo_Init(void);
+void EnGo_OverrideLimbDraw(void);
+void EnGo_SetupInitialAction(void);
+void EnGo_Sleep(void);
+void EnGo_Snowball(void);
+void EnGo_Talk(void);
+void EnGo_Thaw(void);
+void EnGo_TransfromLimbDraw(void);
+void EnGo_Update(void);
+void EnGo_UpdateShiverSurprisedAnimation(void);
+void EnGrasshopper_ApproachPlayer(void);
+void EnGrasshopper_Attack(void);
+void EnGrasshopper_Bank(void);
+void EnGrasshopper_Bounced(void);
+void EnGrasshopper_Damaged(void);
+void EnGrasshopper_Dead(void);
+void EnGrasshopper_DecideAction(void);
+void EnGrasshopper_Destroy(void);
+void EnGrasshopper_Draw(void);
+void EnGrasshopper_Fall(void);
+void EnGrasshopper_Fly(void);
+void EnGrasshopper_Init(void);
+void EnGrasshopper_PostLimbDraw(void);
+void EnGrasshopper_RoamInCircles(void);
+void EnGrasshopper_Update(void);
+void EnGrasshopper_WaitAfterAttack(void);
+void EnGuardNuts_Destroy(void);
+void EnGuardNuts_Draw(void);
+void EnGuardNuts_Init(void);
+void EnGuardNuts_OverrideLimbDraw(void);
+void EnGuardNuts_Reset(void);
+void EnGuardNuts_SetupUnburrow(void);
+void EnGuardNuts_Unburrow(void);
+void EnGuardNuts_Update(void);
+void EnGuardNuts_Wait(void);
+void EnGuruguru_Destroy(void);
+void EnGuruguru_DoNothing(void);
+void EnGuruguru_Draw(void);
+void EnGuruguru_Init(void);
+void EnGuruguru_OverrideLimbDraw(void);
+void EnGuruguru_Update(void);
+void EnHeishi_Destroy(void);
+void EnHeishi_Draw(void);
+void EnHeishi_Idle(void);
+void EnHeishi_Init(void);
+void EnHeishi_OverrideLimbDraw(void);
+void EnHeishi_Update(void);
+void EnHgo_DefaultDialogueHandler(void);
+void EnHgo_Destroy(void);
+void EnHgo_DoNothing(void);
+void EnHgo_Draw(void);
+void EnHgo_Init(void);
+void EnHgo_OverrideLimbDraw(void);
+void EnHgo_PostLimbDraw(void);
+void EnHgo_Talk(void);
+void EnHgo_Update(void);
+void EnHgo_UpdateCollision(void);
+void EnHintSkb_Destroy(void);
+void EnHintSkb_Draw(void);
+void EnHintSkb_Init(void);
+void EnHintSkb_OverrideLimbDraw(void);
+void EnHintSkb_PostLimbDraw(void);
+void EnHintSkb_Update(void);
+void EnHs2_Destroy(void);
+void EnHs2_DoNothing(void);
+void EnHs2_Draw(void);
+void EnHs2_Init(void);
+void EnHs2_Update(void);
+void EnHs_Destroy(void);
+void EnHs_DoNothing(void);
+void EnHs_Draw(void);
+void EnHs_Init(void);
+void EnHs_OverrideLimbDraw(void);
+void EnHs_PostLimbDraw(void);
+void EnHs_SceneTransitToBunnyHoodDialogue(void);
+void EnHs_Update(void);
+void EnIg_Destroy(void);
+void EnIg_Draw(void);
+void EnIg_Init(void);
+void EnIg_OverrideLimbDraw(void);
+void EnIg_PostLimbDraw(void);
+void EnIg_TransformLimbDraw(void);
+void EnIg_Update(void);
+void EnIk_Block(void);
+void EnIk_Destroy(void);
+void EnIk_Die(void);
+void EnIk_Draw(void);
+void EnIk_EndHorizontalAttack(void);
+void EnIk_Frozen(void);
+void EnIk_HorizontalDoubleAttack(void);
+void EnIk_Idle(void);
+void EnIk_Init(void);
+void EnIk_OverrideLimbDraw(void);
+void EnIk_PlayCutscene(void);
+void EnIk_PostLimbDraw(void);
+void EnIk_ReactToAttack(void);
+void EnIk_RunTowardsPlayer(void);
+void EnIk_SingleHorizontalAttack(void);
+void EnIk_TakeOutAxe(void);
+void EnIk_Update(void);
+void EnIk_VerticalAttack(void);
+void EnIk_WalkTowardsPlayer(void);
+void EnIn_Destroy(void);
+void EnIn_DoNothing(void);
+void EnIn_Draw(void);
+void EnIn_Init(void);
+void EnIn_OverrideLimbDraw(void);
+void EnIn_PostLimbDraw(void);
+void EnIn_Update(void);
+void EnInvisibleRuppe_Destroy(void);
+void EnInvisibleRuppe_Init(void);
+void EnInvisibleRuppe_Update(void);
+void EnIshi_CutsceneExplode(void);
+void EnIshi_Destroy(void);
+void EnIshi_DrawGameplayKeepBoulder(void);
+void EnIshi_DrawGameplayKeepObject(void);
+void EnIshi_DrawGameplayKeepSmallRock(void);
+void EnIshi_DrawIshiObject(void);
+void EnIshi_HeldByPlayer(void);
+void EnIshi_Idle(void);
+void EnIshi_Init(void);
+void EnIshi_Kill(void);
+void EnIshi_SpawnDebrisBoulder(void);
+void EnIshi_SpawnDebrisSmallRock(void);
+void EnIshi_SpawnDustBoulder(void);
+void EnIshi_SpawnDustSmallRock(void);
+void EnIshi_Thrown(void);
+void EnIshi_Update(void);
+void EnIshi_WaitForObject(void);
+void EnJa_Destroy(void);
+void EnJa_Draw(void);
+void EnJa_Init(void);
+void EnJa_OverrideLimbDraw(void);
+void EnJa_PostLimbDraw(void);
+void EnJa_TransformLimbDraw(void);
+void EnJa_Update(void);
+void EnJg_AlternateTalkOrWalkInPlace(void);
+void EnJg_Destroy(void);
+void EnJg_Draw(void);
+void EnJg_EndFrozenInteraction(void);
+void EnJg_Freeze(void);
+void EnJg_FrozenIdle(void);
+void EnJg_GoronShrineCheer(void);
+void EnJg_GoronShrineIdle(void);
+void EnJg_GoronShrineTalk(void);
+void EnJg_Idle(void);
+void EnJg_Init(void);
+void EnJg_LullabyIntroCutsceneAction(void);
+void EnJg_OverrideLimbDraw(void);
+void EnJg_PostLimbDraw(void);
+void EnJg_SetupTalk(void);
+void EnJg_SetupWalk(void);
+void EnJg_Talk(void);
+void EnJg_TeachLullabyIntro(void);
+void EnJg_Update(void);
+void EnJg_Walk(void);
+void EnJgameTsn_Destroy(void);
+void EnJgameTsn_Draw(void);
+void EnJgameTsn_Init(void);
+void EnJgameTsn_Update(void);
+void EnJgamesTsn_OverrideLimbDraw(void);
+void EnJgamesTsn_PostLimbDraw(void);
+void EnJs_Destroy(void);
+void EnJs_Draw(void);
+void EnJs_Init(void);
+void EnJs_PostLimbDraw(void);
+void EnJs_Update(void);
+void EnJso2_Appear(void);
+void EnJso2_BlowUp(void);
+void EnJso2_CirclePlayer(void);
+void EnJso2_Damaged(void);
+void EnJso2_DashAttack(void);
+void EnJso2_Dead(void);
+void EnJso2_DeathCutscene(void);
+void EnJso2_Destroy(void);
+void EnJso2_Draw(void);
+void EnJso2_FadeAway(void);
+void EnJso2_FallFromTeleport(void);
+void EnJso2_Guard(void);
+void EnJso2_Init(void);
+void EnJso2_IntroCutscene(void);
+void EnJso2_JumpBack(void);
+void EnJso2_OverrideLimbDraw(void);
+void EnJso2_PostLimbDraw(void);
+void EnJso2_Slash(void);
+void EnJso2_SpinAttack(void);
+void EnJso2_SpinBeforeAttack(void);
+void EnJso2_Stunned(void);
+void EnJso2_Teleport(void);
+void EnJso2_Update(void);
+void EnJso2_WaitAfterSlash(void);
+void EnJso_BurstIntoFlames(void);
+void EnJso_CirclePlayer(void);
+void EnJso_Cower(void);
+void EnJso_Damaged(void);
+void EnJso_DashAttack(void);
+void EnJso_Dead(void);
+void EnJso_Destroy(void);
+void EnJso_Draw(void);
+void EnJso_FallDownAndTalk(void);
+void EnJso_Guard(void);
+void EnJso_Init(void);
+void EnJso_IntroCutscene(void);
+void EnJso_JumpBack(void);
+void EnJso_KnockedBack(void);
+void EnJso_OverrideLimbDraw(void);
+void EnJso_PostLimbDraw(void);
+void EnJso_Reappear(void);
+void EnJso_Slash(void);
+void EnJso_SpinBeforeAttack(void);
+void EnJso_Stunned(void);
+void EnJso_TellHint(void);
+void EnJso_Update(void);
+void EnJso_WaitAfterSlash(void);
+void EnKaizoku_Advance(void);
+void EnKaizoku_Block(void);
+void EnKaizoku_Circle(void);
+void EnKaizoku_Damaged(void);
+void EnKaizoku_DefeatKnockdown(void);
+void EnKaizoku_Destroy(void);
+void EnKaizoku_Draw(void);
+void EnKaizoku_Init(void);
+void EnKaizoku_Jump(void);
+void EnKaizoku_OverrideLimbDraw(void);
+void EnKaizoku_Pivot(void);
+void EnKaizoku_PlayerLoss(void);
+void EnKaizoku_PlayerWinCutscene(void);
+void EnKaizoku_PostLimbDraw(void);
+void EnKaizoku_Ready(void);
+void EnKaizoku_RollBack(void);
+void EnKaizoku_RollForward(void);
+void EnKaizoku_SetupPlayerLoss(void);
+void EnKaizoku_Slash(void);
+void EnKaizoku_SpinAttack(void);
+void EnKaizoku_SpinDodge(void);
+void EnKaizoku_Stunned(void);
+void EnKaizoku_TransformLimbDraw(void);
+void EnKaizoku_Update(void);
+void EnKaizoku_ValidatePictograph(void);
+void EnKaizoku_WaitForApproach(void);
+void EnKakasi_DancingNightAway(void);
+void EnKakasi_DancingRemark(void);
+void EnKakasi_Destroy(void);
+void EnKakasi_DiggingAway(void);
+void EnKakasi_DoNothing(void);
+void EnKakasi_Draw(void);
+void EnKakasi_IdleRisen(void);
+void EnKakasi_IdleStanding(void);
+void EnKakasi_IdleUnderground(void);
+void EnKakasi_Init(void);
+void EnKakasi_OcarinaRemark(void);
+void EnKakasi_PostLimbDraw(void);
+void EnKakasi_PostSongLearnDialogue(void);
+void EnKakasi_PostSongLearnTwirl(void);
+void EnKakasi_RegularDialogue(void);
+void EnKakasi_RisenDialogue(void);
+void EnKakasi_RisingOutOfGround(void);
+void EnKakasi_SetupRiseOutOfGround(void);
+void EnKakasi_TeachingSong(void);
+void EnKakasi_TimeSkipDialogue(void);
+void EnKakasi_Update(void);
+void EnKakasi_ValidatePictograph(void);
+void EnKame_Attack(void);
+void EnKame_BurstIntoFlames(void);
+void EnKame_Damaged(void);
+void EnKame_Dead(void);
+void EnKame_Destroy(void);
+void EnKame_Draw(void);
+void EnKame_DrawSpikedSnapper(void);
+void EnKame_EmergeFromShell(void);
+void EnKame_Flip(void);
+void EnKame_FlipUpright(void);
+void EnKame_Idle(void);
+void EnKame_Init(void);
+void EnKame_OverrideLimbDraw(void);
+void EnKame_PostLimbDraw(void);
+void EnKame_PrepareToAttack(void);
+void EnKame_RetreatIntoShell(void);
+void EnKame_SpikedSnapperOverrideLimbDraw(void);
+void EnKame_Struggle(void);
+void EnKame_Stunned(void);
+void EnKame_Update(void);
+void EnKame_Walk(void);
+void EnKarebaba_Awaken(void);
+void EnKarebaba_Dead(void);
+void EnKarebaba_DeadItemDrop(void);
+void EnKarebaba_Destroy(void);
+void EnKarebaba_Draw(void);
+void EnKarebaba_Dying(void);
+void EnKarebaba_Grow(void);
+void EnKarebaba_Idle(void);
+void EnKarebaba_Init(void);
+void EnKarebaba_Regrow(void);
+void EnKarebaba_Retract(void);
+void EnKarebaba_ShrinkDie(void);
+void EnKarebaba_Spin(void);
+void EnKarebaba_Update(void);
+void EnKarebaba_Upright(void);
+void EnKbt_Destroy(void);
+void EnKbt_Draw(void);
+void EnKbt_Init(void);
+void EnKbt_OverrideLimbDraw(void);
+void EnKbt_PostLimbDraw(void);
+void EnKbt_Reset(void);
+void EnKbt_Update(void);
+void EnKendoJs_AwaitFinalMessage(void);
+void EnKendoJs_AwaitTalk(void);
+void EnKendoJs_AwardPrize(void);
+void EnKendoJs_Destroy(void);
+void EnKendoJs_Draw(void);
+void EnKendoJs_ExpertCourse(void);
+void EnKendoJs_HandleMessageState(void);
+void EnKendoJs_Init(void);
+void EnKendoJs_MovePlayerToStartExpertCourse(void);
+void EnKendoJs_MovePlayerToStartNoviceCourse(void);
+void EnKendoJs_NoviceCourse(void);
+void EnKendoJs_OverrideLimbDraw(void);
+void EnKendoJs_PostLimbDraw(void);
+void EnKendoJs_Update(void);
+void EnKgy_Destroy(void);
+void EnKgy_Draw(void);
+void EnKgy_Init(void);
+void EnKgy_OverrideLimbDraw(void);
+void EnKgy_PostLimbDraw(void);
+void EnKgy_Update(void);
+void EnKitan_Appear(void);
+void EnKitan_Destroy(void);
+void EnKitan_Draw(void);
+void EnKitan_Init(void);
+void EnKitan_Leave(void);
+void EnKitan_OfferPrize(void);
+void EnKitan_OverrideLimbDraw(void);
+void EnKitan_PostLimbDraw(void);
+void EnKitan_Talk(void);
+void EnKitan_TalkAfterGivingPrize(void);
+void EnKitan_Update(void);
+void EnKitan_WaitForPlayer(void);
+void EnKitan_WaitForPrizeTextboxClosed(void);
+void EnKitan_WaitToAppear(void);
+void EnKnight_ApproachPlayer(void);
+void EnKnight_BasicSwing(void);
+void EnKnight_Blocking(void);
+void EnKnight_BreathAttack(void);
+void EnKnight_CaptainsHatCS(void);
+void EnKnight_Dead(void);
+void EnKnight_Destroy(void);
+void EnKnight_DetachHead(void);
+void EnKnight_Die(void);
+void EnKnight_Draw(void);
+void EnKnight_DrawAfterImage(void);
+void EnKnight_FallOver(void);
+void EnKnight_FlyingHead(void);
+void EnKnight_FlyingHeadAttack(void);
+void EnKnight_FlyingHeadDone(void);
+void EnKnight_GetBackUp(void);
+void EnKnight_HeavyAttack(void);
+void EnKnight_IgosReactToCurtains(void);
+void EnKnight_IgosSitting(void);
+void EnKnight_IgosStandCS(void);
+void EnKnight_Init(void);
+void EnKnight_IntroCutscene(void);
+void EnKnight_JumpAttack(void);
+void EnKnight_JumpBackwards(void);
+void EnKnight_KnightCaptainsHatCS(void);
+void EnKnight_LookAtOther(void);
+void EnKnight_LowSwing(void);
+void EnKnight_LowSwingEnd(void);
+void EnKnight_March(void);
+void EnKnight_OverrideLimbDraw(void);
+void EnKnight_OverrideLimbDrawAfterImage(void);
+void EnKnight_OverrideLimbDrawHead(void);
+void EnKnight_PostLimbDraw(void);
+void EnKnight_PostLimbDrawHead(void);
+void EnKnight_RecoilFromDamage(void);
+void EnKnight_Retreat(void);
+void EnKnight_Strafe(void);
+void EnKnight_Stunned(void);
+void EnKnight_TelegraphHeavyAttack(void);
+void EnKnight_TransformLimbDraw(void);
+void EnKnight_TurnToPlayer(void);
+void EnKnight_Update(void);
+void EnKnight_UpdateAfterImage(void);
+void EnKnight_Wait(void);
+void EnKnight_WaitIntroCutscene(void);
+void EnKujiya_Destroy(void);
+void EnKujiya_Draw(void);
+void EnKujiya_FinishGivePrize(void);
+void EnKujiya_GivePrize(void);
+void EnKujiya_Init(void);
+void EnKujiya_Talk(void);
+void EnKujiya_TurnToClosed(void);
+void EnKujiya_TurnToOpen(void);
+void EnKujiya_Update(void);
+void EnKujiya_Wait(void);
+void EnKusa_CutWaitRegrow(void);
+void EnKusa_Destroy(void);
+void EnKusa_DoNothing(void);
+void EnKusa_DrawBush(void);
+void EnKusa_DrawGrass(void);
+void EnKusa_Fall(void);
+void EnKusa_Init(void);
+void EnKusa_LiftedUp(void);
+void EnKusa_Regrow(void);
+void EnKusa_Update(void);
+void EnKusa_UprootedWaitRegrow(void);
+void EnKusa_WaitForInteract(void);
+void EnKusa_WaitObject(void);
+void EnLiftNuts_Burrow(void);
+void EnLiftNuts_Destroy(void);
+void EnLiftNuts_Draw(void);
+void EnLiftNuts_EndGame(void);
+void EnLiftNuts_GiveReward(void);
+void EnLiftNuts_HandleConversation(void);
+void EnLiftNuts_Hide(void);
+void EnLiftNuts_Idle(void);
+void EnLiftNuts_IdleHidden(void);
+void EnLiftNuts_Init(void);
+void EnLiftNuts_Move(void);
+void EnLiftNuts_MovePlayerToActor(void);
+void EnLiftNuts_OverrideLimbDraw(void);
+void EnLiftNuts_PostLimbDraw(void);
+void EnLiftNuts_Reset(void);
+void EnLiftNuts_ResumeConversation(void);
+void EnLiftNuts_RiseUp(void);
+void EnLiftNuts_RunGame(void);
+void EnLiftNuts_StartConversation(void);
+void EnLiftNuts_StartGame(void);
+void EnLiftNuts_StartGameImmediately(void);
+void EnLiftNuts_StartHiding(void);
+void EnLiftNuts_Update(void);
+void EnLookNuts_Destroy(void);
+void EnLookNuts_Draw(void);
+void EnLookNuts_Init(void);
+void EnLookNuts_Patrol(void);
+void EnLookNuts_Reset(void);
+void EnLookNuts_RunToPlayer(void);
+void EnLookNuts_SendPlayerToSpawn(void);
+void EnLookNuts_StandAndWait(void);
+void EnLookNuts_Update(void);
+void EnMa4_BeginDescribeThemCs(void);
+void EnMa4_BeginEponasSongCs(void);
+void EnMa4_BeginHorsebackGame(void);
+void EnMa4_Destroy(void);
+void EnMa4_DialogueHandler(void);
+void EnMa4_Draw(void);
+void EnMa4_EndEponasSongCs(void);
+void EnMa4_EponasSongCs(void);
+void EnMa4_HorsebackGameEnd(void);
+void EnMa4_HorsebackGameTalking(void);
+void EnMa4_HorsebackGameWait(void);
+void EnMa4_Init(void);
+void EnMa4_OverrideLimbDraw(void);
+void EnMa4_PostLimbDraw(void);
+void EnMa4_SetupHorsebackGameWait(void);
+void EnMa4_Update(void);
+void EnMa4_Wait(void);
+void EnMaYto_AfterMilkRunDialogueHandler(void);
+void EnMaYto_AfterMilkRunInit(void);
+void EnMaYto_BarnDialogueHandler(void);
+void EnMaYto_BarnWait(void);
+void EnMaYto_BeginWarmFuzzyFeelingCs(void);
+void EnMaYto_DefaultDialogueHandler(void);
+void EnMaYto_DefaultWait(void);
+void EnMaYto_Destroy(void);
+void EnMaYto_DinnerDialogueHandler(void);
+void EnMaYto_DinnerWait(void);
+void EnMaYto_Draw(void);
+void EnMaYto_Init(void);
+void EnMaYto_KeepLookingForRomani(void);
+void EnMaYto_OverrideLimbDraw(void);
+void EnMaYto_PostLimbDraw(void);
+void EnMaYto_PostMilkRunEnd(void);
+void EnMaYto_PostMilkRunExplainReward(void);
+void EnMaYto_PostMilkRunGiveReward(void);
+void EnMaYto_PostMilkRunWaitDialogueEnd(void);
+void EnMaYto_Update(void);
+void EnMaYto_WarmFuzzyFeelingCs(void);
+void EnMaYts_Destroy(void);
+void EnMaYts_DialogueHandler(void);
+void EnMaYts_DoNothing(void);
+void EnMaYts_Draw(void);
+void EnMaYts_DrawSleeping(void);
+void EnMaYts_EndCreditsHandler(void);
+void EnMaYts_Init(void);
+void EnMaYts_OverrideLimbDraw(void);
+void EnMaYts_PostLimbDraw(void);
+void EnMaYts_StartDialogue(void);
+void EnMaYts_Update(void);
+void EnMinideath_CrowdParent(void);
+void EnMinideath_Dead(void);
+void EnMinideath_Death1(void);
+void EnMinideath_Destroy(void);
+void EnMinideath_Die(void);
+void EnMinideath_Init(void);
+void EnMinideath_Intro1(void);
+void EnMinideath_Intro2(void);
+void EnMinideath_Intro3(void);
+void EnMinideath_PreBattle(void);
+void EnMinideath_Return(void);
+void EnMinideath_Scatter(void);
+void EnMinideath_StartSwarm(void);
+void EnMinideath_SwarmFollower(void);
+void EnMinideath_SwarmLeader(void);
+void EnMinideath_Update(void);
+void EnMinifrog_BeginChoirCutscene(void);
+void EnMinifrog_ContinueChoirCutscene(void);
+void EnMinifrog_Destroy(void);
+void EnMinifrog_Draw(void);
+void EnMinifrog_EndChoir(void);
+void EnMinifrog_GetFrogHP(void);
+void EnMinifrog_Idle(void);
+void EnMinifrog_Init(void);
+void EnMinifrog_NextFrogMissing(void);
+void EnMinifrog_NextFrogReturned(void);
+void EnMinifrog_OverrideLimbDraw(void);
+void EnMinifrog_PostLimbDraw(void);
+void EnMinifrog_ReturnFrogCutscene(void);
+void EnMinifrog_SetupNextFrogChoir(void);
+void EnMinifrog_SetupNextFrogInit(void);
+void EnMinifrog_SetupYellowFrogDialog(void);
+void EnMinifrog_SpawnGrowAndShrink(void);
+void EnMinifrog_Update(void);
+void EnMinifrog_UpdateMissingFrog(void);
+void EnMinifrog_YellowFrogDialog(void);
+void EnMinislime_Bounce(void);
+void EnMinislime_BreakFromBigslime(void);
+void EnMinislime_DefeatIdle(void);
+void EnMinislime_DefeatMelt(void);
+void EnMinislime_Despawn(void);
+void EnMinislime_Destroy(void);
+void EnMinislime_Disappear(void);
+void EnMinislime_Fall(void);
+void EnMinislime_FireArrowDamage(void);
+void EnMinislime_GekkoThrow(void);
+void EnMinislime_GrowAndShrink(void);
+void EnMinislime_IceArrowDamage(void);
+void EnMinislime_Idle(void);
+void EnMinislime_Init(void);
+void EnMinislime_Knockback(void);
+void EnMinislime_MoveToBigslime(void);
+void EnMinislime_MoveToGekko(void);
+void EnMinislime_Update(void);
+void EnMk_Destroy(void);
+void EnMk_Draw(void);
+void EnMk_Init(void);
+void EnMk_OverrideLimbDraw(void);
+void EnMk_PostLimbDraw(void);
+void EnMk_Update(void);
+void EnMm3_Destroy(void);
+void EnMm3_Draw(void);
+void EnMm3_Init(void);
+void EnMm3_OverrideLimbDraw(void);
+void EnMm3_PostLimbDraw(void);
+void EnMm3_Update(void);
+void EnMnk_Destroy(void);
+void EnMnk_DoNothing(void);
+void EnMnk_Draw(void);
+void EnMnk_Init(void);
+void EnMnk_MonkeyHanging_Draw(void);
+void EnMnk_MonkeyHanging_Dunk(void);
+void EnMnk_MonkeyHanging_Dunk2(void);
+void EnMnk_MonkeyHanging_PauseDuringDunk(void);
+void EnMnk_MonkeyHanging_PauseDuringDunk2(void);
+void EnMnk_MonkeyHanging_Plead(void);
+void EnMnk_MonkeyHanging_PropOverrideLimbDraw(void);
+void EnMnk_MonkeyHanging_PropPostLimbDraw(void);
+void EnMnk_MonkeyHanging_RaiseFromDunk(void);
+void EnMnk_MonkeyHanging_RaiseFromDunk2(void);
+void EnMnk_MonkeyHanging_StruggleBeforeDunk(void);
+void EnMnk_MonkeyHanging_WaitAfterDunk(void);
+void EnMnk_MonkeyHanging_WaitForTextboxAfterDunk(void);
+void EnMnk_MonkeyTiedUp_Draw(void);
+void EnMnk_MonkeyTiedUp_PropOverrideLimbDraw(void);
+void EnMnk_MonkeyTiedUp_PropPostLimbDraw(void);
+void EnMnk_MonkeyTiedUp_ReactToWrongInstrument(void);
+void EnMnk_MonkeyTiedUp_TalkAfterCutRope(void);
+void EnMnk_MonkeyTiedUp_TalkUnused(void);
+void EnMnk_MonkeyTiedUp_TeachSong(void);
+void EnMnk_MonkeyTiedUp_TransitionAfterTalk(void);
+void EnMnk_MonkeyTiedUp_Wait(void);
+void EnMnk_MonkeyTiedUp_WaitForCutRope(void);
+void EnMnk_MonkeyTiedUp_WaitForInstrument(void);
+void EnMnk_MonkeyTiedUp_WaitUnused(void);
+void EnMnk_Monkey_ApproachPlayer(void);
+void EnMnk_Monkey_Drop(void);
+void EnMnk_Monkey_FollowPathAndWait(void);
+void EnMnk_Monkey_GuideThroughWoods(void);
+void EnMnk_Monkey_OverrideLimbDraw(void);
+void EnMnk_Monkey_PostLimbDraw(void);
+void EnMnk_Monkey_Run(void);
+void EnMnk_Monkey_RunAndWaitAtEachPoint(void);
+void EnMnk_Monkey_TalkAfterApproach(void);
+void EnMnk_Monkey_TalkAfterRun(void);
+void EnMnk_Monkey_TalkAfterSaved(void);
+void EnMnk_Monkey_TalkBeforeGuideThroughWoods(void);
+void EnMnk_Monkey_UnapproachPlayer(void);
+void EnMnk_Monkey_WaitForPlayerApproach(void);
+void EnMnk_Monkey_WaitOutsideChamber(void);
+void EnMnk_Monkey_WaitOutsideWoods(void);
+void EnMnk_Monkey_WaitToFollowPath(void);
+void EnMnk_Monkey_WaitToGuideThroughWoods(void);
+void EnMnk_Monkey_WaitToRun(void);
+void EnMnk_Monkey_WaitToRunAndWaitAtEachPoint(void);
+void EnMnk_Monkey_WaitToTalkAfterApproach(void);
+void EnMnk_Monkey_WaitToTalkAfterRun(void);
+void EnMnk_Monkey_WaitToTalkAfterSaved(void);
+void EnMnk_Update(void);
+void EnMnk_ValidatePictograph(void);
+void EnMs_Destroy(void);
+void EnMs_Draw(void);
+void EnMs_Init(void);
+void EnMs_Sell(void);
+void EnMs_Talk(void);
+void EnMs_TalkAfterPurchase(void);
+void EnMs_Update(void);
+void EnMs_Wait(void);
+void EnMuto_Destroy(void);
+void EnMuto_Draw(void);
+void EnMuto_Idle(void);
+void EnMuto_InDialogue(void);
+void EnMuto_Init(void);
+void EnMuto_OverrideLimbDraw(void);
+void EnMuto_Update(void);
+void EnNb_Destroy(void);
+void EnNb_Draw(void);
+void EnNb_FollowSchedule(void);
+void EnNb_Init(void);
+void EnNb_OverrideLimbDraw(void);
+void EnNb_PostLimbDraw(void);
+void EnNb_TransformLimbDraw(void);
+void EnNb_Update(void);
+void EnNeoReeba_Bounce(void);
+void EnNeoReeba_ChooseAction(void);
+void EnNeoReeba_DamageAnim(void);
+void EnNeoReeba_Destroy(void);
+void EnNeoReeba_Draw(void);
+void EnNeoReeba_Frozen(void);
+void EnNeoReeba_Init(void);
+void EnNeoReeba_Move(void);
+void EnNeoReeba_OverrideLimbDraw(void);
+void EnNeoReeba_PlayDeathEffects(void);
+void EnNeoReeba_ReturnHome(void);
+void EnNeoReeba_RiseOutOfGround(void);
+void EnNeoReeba_Sink(void);
+void EnNeoReeba_Stunned(void);
+void EnNeoReeba_Update(void);
+void EnNeoReeba_WaitUnderground(void);
+void EnNiw_CuccoStorm(void);
+void EnNiw_Destroy(void);
+void EnNiw_Draw(void);
+void EnNiw_Held(void);
+void EnNiw_Idle(void);
+void EnNiw_Init(void);
+void EnNiw_LandBeforeIdle(void);
+void EnNiw_OverrideLimbDraw(void);
+void EnNiw_Reset(void);
+void EnNiw_RunAway(void);
+void EnNiw_SetupCuccoStorm(void);
+void EnNiw_Swimming(void);
+void EnNiw_Thrown(void);
+void EnNiw_Trigger(void);
+void EnNiw_Update(void);
+void EnNiw_Upset(void);
+void EnOkuta_Appear(void);
+void EnOkuta_Damaged(void);
+void EnOkuta_Destroy(void);
+void EnOkuta_Die(void);
+void EnOkuta_Draw(void);
+void EnOkuta_Float(void);
+void EnOkuta_Frozen(void);
+void EnOkuta_FrozenInIceBlock(void);
+void EnOkuta_Hide(void);
+void EnOkuta_Init(void);
+void EnOkuta_OverrideLimbDraw(void);
+void EnOkuta_PostLimbDraw(void);
+void EnOkuta_Projectile_Fly(void);
+void EnOkuta_Projectile_Update(void);
+void EnOkuta_Shoot(void);
+void EnOkuta_Spin(void);
+void EnOkuta_Update(void);
+void EnOkuta_WaitToAppear(void);
+void EnOnpuman_Destroy(void);
+void EnOnpuman_Init(void);
+void EnOnpuman_Update(void);
+void EnOsk_Destroy(void);
+void EnOsk_Draw(void);
+void EnOsk_Init(void);
+void EnOsk_PostLimbDraw(void);
+void EnOsk_Update(void);
+void EnOsn_Destroy(void);
+void EnOsn_DoNothing(void);
+void EnOsn_Draw(void);
+void EnOsn_HandleCutscene(void);
+void EnOsn_Idle(void);
+void EnOsn_Init(void);
+void EnOsn_OverrideLimbDraw(void);
+void EnOsn_PostLimbDraw(void);
+void EnOsn_StartCutscene(void);
+void EnOsn_Talk(void);
+void EnOsn_Update(void);
+void EnOssan_BeginInteraction(void);
+void EnOssan_Blink(void);
+void EnOssan_BrowseLeftShelf(void);
+void EnOssan_BrowseRightShelf(void);
+void EnOssan_BuyItemWithFanfare(void);
+void EnOssan_CanBuy(void);
+void EnOssan_CannotBuy(void);
+void EnOssan_ContinueShopping(void);
+void EnOssan_CuriosityShopMan_Draw(void);
+void EnOssan_CuriosityShopMan_Init(void);
+void EnOssan_CuriosityShopMan_OverrideLimbDraw(void);
+void EnOssan_CuriosityShopMan_PostLimbDraw(void);
+void EnOssan_Destroy(void);
+void EnOssan_FaceShopkeeper(void);
+void EnOssan_Hello(void);
+void EnOssan_Idle(void);
+void EnOssan_Init(void);
+void EnOssan_InitShop(void);
+void EnOssan_ItemPurchased(void);
+void EnOssan_LookToLeftShelf(void);
+void EnOssan_LookToRightShelf(void);
+void EnOssan_LookToShopkeeperFromShelf(void);
+void EnOssan_PartTimer_Draw(void);
+void EnOssan_PartTimer_Init(void);
+void EnOssan_PartTimer_OverrideLimbDraw(void);
+void EnOssan_PartTimer_PostLimbDraw(void);
+void EnOssan_SelectItem(void);
+void EnOssan_SetupItemPurchased(void);
+void EnOssan_TalkToShopkeeper(void);
+void EnOssan_Update(void);
+void EnOssan_WaitForBlink(void);
+void EnOt_ActorPathing_Move(void);
+void EnOt_ActorPathing_UpdateActorInfo(void);
+void EnOt_Destroy(void);
+void EnOt_Draw(void);
+void EnOt_Init(void);
+void EnOt_PostLimbDraw(void);
+void EnOt_Reset(void);
+void EnOt_Update(void);
+void EnOwl_Destroy(void);
+void EnOwl_Draw(void);
+void EnOwl_Init(void);
+void EnOwl_OverrideLimbDraw(void);
+void EnOwl_PostLimbDraw(void);
+void EnOwl_Update(void);
+void EnPamera_Destroy(void);
+void EnPamera_Draw(void);
+void EnPamera_HandleDialogue(void);
+void EnPamera_Init(void);
+void EnPamera_OverrideLimbDraw(void);
+void EnPamera_PostLimbDraw(void);
+void EnPamera_Update(void);
+void EnPametfrog_CallSnapper(void);
+void EnPametfrog_ClimbDownWall(void);
+void EnPametfrog_Damage(void);
+void EnPametfrog_DefeatGekko(void);
+void EnPametfrog_DefeatSnapper(void);
+void EnPametfrog_Destroy(void);
+void EnPametfrog_Draw(void);
+void EnPametfrog_FallInAir(void);
+void EnPametfrog_FallOffSnapper(void);
+void EnPametfrog_FallOnGround(void);
+void EnPametfrog_Init(void);
+void EnPametfrog_JumpOnSnapper(void);
+void EnPametfrog_JumpToLink(void);
+void EnPametfrog_JumpToWall(void);
+void EnPametfrog_LandOnSnapper(void);
+void EnPametfrog_LookAround(void);
+void EnPametfrog_MeleeAttack(void);
+void EnPametfrog_PlayCutscene(void);
+void EnPametfrog_PostLimbDraw(void);
+void EnPametfrog_RearOnSnapper(void);
+void EnPametfrog_RearOnSnapperRise(void);
+void EnPametfrog_RearOnSnapperWave(void);
+void EnPametfrog_RunToSnapper(void);
+void EnPametfrog_SnapperSpawn(void);
+void EnPametfrog_SpawnFrog(void);
+void EnPametfrog_Stun(void);
+void EnPametfrog_TransitionGekkoSnapper(void);
+void EnPametfrog_Update(void);
+void EnPametfrog_WallCrawl(void);
+void EnPametfrog_WallPause(void);
+void EnPeehat_Destroy(void);
+void EnPeehat_Draw(void);
+void EnPeehat_Init(void);
+void EnPeehat_OverrideLimbDraw(void);
+void EnPeehat_PostLimbDraw(void);
+void EnPeehat_Update(void);
+void EnPm_Destroy(void);
+void EnPm_Draw(void);
+void EnPm_Init(void);
+void EnPm_OverrideLimbDraw(void);
+void EnPm_PostLimbDraw(void);
+void EnPm_TransformLimbDraw(void);
+void EnPm_Update(void);
+void EnPoSisters_AimlessIdleFlying(void);
+void EnPoSisters_AimlessIdleFlying2(void);
+void EnPoSisters_AttackConnectDrift(void);
+void EnPoSisters_DamageFlinch(void);
+void EnPoSisters_DeathStage1(void);
+void EnPoSisters_DeathStage2(void);
+void EnPoSisters_Destroy(void);
+void EnPoSisters_Draw(void);
+void EnPoSisters_Flee(void);
+void EnPoSisters_Init(void);
+void EnPoSisters_Investigating(void);
+void EnPoSisters_MegCloneWaitForSpinBack(void);
+void EnPoSisters_MegSurroundPlayer(void);
+void EnPoSisters_ObserverIdle(void);
+void EnPoSisters_OverrideLimbDraw(void);
+void EnPoSisters_PoeSpawn(void);
+void EnPoSisters_PostLimbDraw(void);
+void EnPoSisters_SpinAttack(void);
+void EnPoSisters_SpinBackToVisible(void);
+void EnPoSisters_SpinToInvis(void);
+void EnPoSisters_SpinUp(void);
+void EnPoSisters_Update(void);
+void EnRacedog_Destroy(void);
+void EnRacedog_Draw(void);
+void EnRacedog_Init(void);
+void EnRacedog_OverrideLimbDraw(void);
+void EnRacedog_PostLimbDraw(void);
+void EnRacedog_Race(void);
+void EnRacedog_RaceStart(void);
+void EnRacedog_Reset(void);
+void EnRacedog_Update(void);
+void EnRat_Bounced(void);
+void EnRat_ChasePlayer(void);
+void EnRat_Destroy(void);
+void EnRat_Draw(void);
+void EnRat_Idle(void);
+void EnRat_Init(void);
+void EnRat_OverrideLimbDraw(void);
+void EnRat_PostDetonation(void);
+void EnRat_PostLimbDraw(void);
+void EnRat_Revive(void);
+void EnRat_SpottedPlayer(void);
+void EnRat_Update(void);
+void EnRecepgirl_Destroy(void);
+void EnRecepgirl_Draw(void);
+void EnRecepgirl_Init(void);
+void EnRecepgirl_OverrideLimbDraw(void);
+void EnRecepgirl_Talk(void);
+void EnRecepgirl_TransformLimbDraw(void);
+void EnRecepgirl_Update(void);
+void EnRecepgirl_Wait(void);
+void EnRg_Destroy(void);
+void EnRg_Draw(void);
+void EnRg_Init(void);
+void EnRg_OverrideLimbDraw(void);
+void EnRg_Update(void);
+void EnRsn_Destroy(void);
+void EnRsn_DoNothing(void);
+void EnRsn_Draw(void);
+void EnRsn_Init(void);
+void EnRsn_OverrideLimbDraw(void);
+void EnRsn_PostLimbDraw(void);
+void EnRsn_Update(void);
+void EnRu_Destroy(void);
+void EnRu_DoNothing(void);
+void EnRu_Draw(void);
+void EnRu_Init(void);
+void EnRu_OverrideLimbDraw(void);
+void EnRu_PostLimbDraw(void);
+void EnRu_Update(void);
+void EnRz_ActorShadowFunc(void);
+void EnRz_Destroy(void);
+void EnRz_Draw(void);
+void EnRz_Init(void);
+void EnRz_PostLimbDraw(void);
+void EnRz_Update(void);
+void EnRz_Walk(void);
+void EnSGoro_Destroy(void);
+void EnSGoro_Draw(void);
+void EnSGoro_Init(void);
+void EnSGoro_OverrideLimbDraw(void);
+void EnSGoro_SetupAction(void);
+void EnSGoro_ShopGoron_FinishTransaction(void);
+void EnSGoro_ShopGoron_FinishUnroll(void);
+void EnSGoro_ShopGoron_Idle(void);
+void EnSGoro_ShopGoron_TakePayment(void);
+void EnSGoro_ShopGoron_Talk(void);
+void EnSGoro_Sleep(void);
+void EnSGoro_SleepTalk(void);
+void EnSGoro_SpringShrineGoron_Idle(void);
+void EnSGoro_SpringShrineGoron_Talk(void);
+void EnSGoro_TransformLimbDraw(void);
+void EnSGoro_Update(void);
+void EnSGoro_WinterShrineGoron_Idle(void);
+void EnSGoro_WinterShrineGoron_Talk(void);
+void EnSb_Bounce(void);
+void EnSb_Destroy(void);
+void EnSb_Draw(void);
+void EnSb_Idle(void);
+void EnSb_Init(void);
+void EnSb_Lunge(void);
+void EnSb_Open(void);
+void EnSb_PostLimbDraw(void);
+void EnSb_ReturnToIdle(void);
+void EnSb_TurnAround(void);
+void EnSb_Update(void);
+void EnSb_WaitOpen(void);
+void EnScRuppe_Destroy(void);
+void EnScRuppe_Draw(void);
+void EnScRuppe_Init(void);
+void EnScRuppe_Update(void);
+void EnScopecoin_CheckCollectible(void);
+void EnScopecoin_Destroy(void);
+void EnScopecoin_Draw(void);
+void EnScopecoin_Init(void);
+void EnScopecoin_Spin(void);
+void EnScopecoin_Update(void);
+void EnScopecrow_Destroy(void);
+void EnScopecrow_Draw(void);
+void EnScopecrow_Init(void);
+void EnScopecrow_Update(void);
+void EnScopenuts_Destroy(void);
+void EnScopenuts_Draw(void);
+void EnScopenuts_Init(void);
+void EnScopenuts_OverrideLimbDraw(void);
+void EnScopenuts_PostLimbDraw(void);
+void EnScopenuts_TransformLimbDraw(void);
+void EnScopenuts_Update(void);
+void EnSellnuts_Destroy(void);
+void EnSellnuts_Draw(void);
+void EnSellnuts_Init(void);
+void EnSellnuts_OverrideLimbDraw(void);
+void EnSellnuts_PostLimbDraw(void);
+void EnSellnuts_TransformLimbDraw(void);
+void EnSellnuts_Update(void);
+void EnShn_Destroy(void);
+void EnShn_Draw(void);
+void EnShn_Init(void);
+void EnShn_OverrideLimbDraw(void);
+void EnShn_PostLimbDraw(void);
+void EnShn_TransformLimbDraw(void);
+void EnShn_Update(void);
+void EnSkb_Destroy(void);
+void EnSkb_Draw(void);
+void EnSkb_Init(void);
+void EnSkb_OverrideLimbDraw(void);
+void EnSkb_PostLimbDraw(void);
+void EnSkb_Update(void);
+void EnSlime_Damaged(void);
+void EnSlime_Dead(void);
+void EnSlime_Destroy(void);
+void EnSlime_Draw(void);
+void EnSlime_IceBlock(void);
+void EnSlime_IceBlockThaw(void);
+void EnSlime_Idle(void);
+void EnSlime_Init(void);
+void EnSlime_InitializeIdle(void);
+void EnSlime_Jump(void);
+void EnSlime_Land(void);
+void EnSlime_MoveInDirection(void);
+void EnSlime_MoveToHome(void);
+void EnSlime_ReactToBluntHit(void);
+void EnSlime_Revive(void);
+void EnSlime_SpawnIceBlock(void);
+void EnSlime_Stun(void);
+void EnSlime_TurnToPlayer(void);
+void EnSlime_Update(void);
+void EnSlime_WaitForRevive(void);
+void EnSob1_Blink(void);
+void EnSob1_BombShopkeeper_Draw(void);
+void EnSob1_BombShopkeeper_Init(void);
+void EnSob1_BombShopkeeper_OverrideLimbDraw(void);
+void EnSob1_BombShopkeeper_PostLimbDraw(void);
+void EnSob1_BrowseShelf(void);
+void EnSob1_BuyItemWithFanfare(void);
+void EnSob1_CanBuy(void);
+void EnSob1_CannotBuy(void);
+void EnSob1_ChangeObject(void);
+void EnSob1_ContinueShopping(void);
+void EnSob1_Destroy(void);
+void EnSob1_EndWalk(void);
+void EnSob1_EndingInteraction(void);
+void EnSob1_FaceShopkeeper(void);
+void EnSob1_GoronShopkeeper_Draw(void);
+void EnSob1_GoronShopkeeper_Init(void);
+void EnSob1_GoronShopkeeper_OverrideLimbDraw(void);
+void EnSob1_Hello(void);
+void EnSob1_Idle(void);
+void EnSob1_Init(void);
+void EnSob1_InitShop(void);
+void EnSob1_ItemPurchased(void);
+void EnSob1_LookToShelf(void);
+void EnSob1_LookToShopkeeperFromShelf(void);
+void EnSob1_Reset(void);
+void EnSob1_SelectItem(void);
+void EnSob1_SetupIdle(void);
+void EnSob1_SetupItemPurchased(void);
+void EnSob1_SetupWalk(void);
+void EnSob1_TalkingToShopkeeper(void);
+void EnSob1_Update(void);
+void EnSob1_WaitForBlink(void);
+void EnSob1_Walk(void);
+void EnSob1_ZoraShopkeeper_Draw(void);
+void EnSob1_ZoraShopkeeper_Init(void);
+void EnSob1_ZoraShopkeeper_OverrideLimbDraw(void);
+void EnSsh_Destroy(void);
+void EnSsh_Draw(void);
+void EnSsh_Drop(void);
+void EnSsh_Idle(void);
+void EnSsh_Init(void);
+void EnSsh_Land(void);
+void EnSsh_OverrideLimbDraw(void);
+void EnSsh_PostLimbDraw(void);
+void EnSsh_Return(void);
+void EnSsh_Start(void);
+void EnSsh_Talk(void);
+void EnSsh_Update(void);
+void EnSsh_Wait(void);
+void EnSt_Destroy(void);
+void EnSt_Init(void);
+void EnSt_OverrideLimbDraw(void);
+void EnSt_Update(void);
+void EnSth2_Destroy(void);
+void EnSth2_Draw(void);
+void EnSth2_Init(void);
+void EnSth2_OverrideLimbDraw(void);
+void EnSth2_PostLimbDraw(void);
+void EnSth2_Update(void);
+void EnSth2_UpdateActionFunc(void);
+void EnSth2_UpdateSkelAnime(void);
+void EnSth_DefaultIdle(void);
+void EnSth_Destroy(void);
+void EnSth_Draw(void);
+void EnSth_GiveOceansideSpiderHouseReward(void);
+void EnSth_HandleMoonLookingConversation(void);
+void EnSth_HandleOceansideSpiderHouseConversation(void);
+void EnSth_HandlePanicConversation(void);
+void EnSth_HandleSwampSpiderHouseConversation(void);
+void EnSth_Init(void);
+void EnSth_MoonLookingIdle(void);
+void EnSth_OceansideSpiderHouseIdle(void);
+void EnSth_OverrideLimbDraw(void);
+void EnSth_PanicIdle(void);
+void EnSth_PostLimbDraw(void);
+void EnSth_PostOceanspiderhouseReward(void);
+void EnSth_SwampSpiderHouseGiveMask(void);
+void EnSth_SwampSpiderHouseIdle(void);
+void EnSth_TalkAfterSwampSpiderHouseGiveMask(void);
+void EnSth_Update(void);
+void EnSth_UpdateOceansideSpiderHouseWaitForTokens(void);
+void EnSth_UpdateWaitForObject(void);
+void EnStoneheishi_CheckGivenItem(void);
+void EnStoneheishi_Destroy(void);
+void EnStoneheishi_Draw(void);
+void EnStoneheishi_DrinkBottleProcess(void);
+void EnStoneheishi_Init(void);
+void EnStoneheishi_OverrideLimbDraw(void);
+void EnStoneheishi_PostLimbDraw(void);
+void EnStoneheishi_Update(void);
+void EnStopheishi_Destroy(void);
+void EnStopheishi_Draw(void);
+void EnStopheishi_Init(void);
+void EnStopheishi_OverrideLimbDraw(void);
+void EnStopheishi_PostLimbDraw(void);
+void EnStopheishi_Update(void);
+void EnSuttari_Destroy(void);
+void EnSuttari_Draw(void);
+void EnSuttari_Init(void);
+void EnSuttari_OverrideLimbDraw(void);
+void EnSuttari_PostLimbDraw(void);
+void EnSuttari_TransformLimbDraw(void);
+void EnSuttari_Update(void);
+void EnSw_Destroy(void);
+void EnSw_Draw(void);
+void EnSw_Init(void);
+void EnSw_OverrideLimbDraw(void);
+void EnSw_Update(void);
+void EnSyatekiMan_Destroy(void);
+void EnSyatekiMan_Draw(void);
+void EnSyatekiMan_Init(void);
+void EnSyatekiMan_OverrideLimbDraw(void);
+void EnSyatekiMan_PostLimbDraw(void);
+void EnSyatekiMan_SetupIdle(void);
+void EnSyatekiMan_Swamp_AddBonusPoints(void);
+void EnSyatekiMan_Swamp_EndGame(void);
+void EnSyatekiMan_Swamp_GiveReward(void);
+void EnSyatekiMan_Swamp_Idle(void);
+void EnSyatekiMan_Swamp_MovePlayerAndExplainRules(void);
+void EnSyatekiMan_Swamp_RunGame(void);
+void EnSyatekiMan_Swamp_SetupGiveReward(void);
+void EnSyatekiMan_Swamp_StartGame(void);
+void EnSyatekiMan_Swamp_Talk(void);
+void EnSyatekiMan_Town_EndGame(void);
+void EnSyatekiMan_Town_GiveReward(void);
+void EnSyatekiMan_Town_Idle(void);
+void EnSyatekiMan_Town_MovePlayerAndSayHighScore(void);
+void EnSyatekiMan_Town_RunGame(void);
+void EnSyatekiMan_Town_SetupGiveReward(void);
+void EnSyatekiMan_Town_StartGame(void);
+void EnSyatekiMan_Town_Talk(void);
+void EnSyatekiMan_Update(void);
+void EnTab_Destroy(void);
+void EnTab_Draw(void);
+void EnTab_Init(void);
+void EnTab_OverrideLimbDraw(void);
+void EnTab_PostLimbDraw(void);
+void EnTab_TransformLimbDraw(void);
+void EnTab_Update(void);
+void EnTakaraya_Destroy(void);
+void EnTakaraya_Draw(void);
+void EnTakaraya_Init(void);
+void EnTakaraya_OverrideLimbDraw(void);
+void EnTakaraya_Talk(void);
+void EnTakaraya_TransformLimbDraw(void);
+void EnTakaraya_Update(void);
+void EnTakaraya_Wait(void);
+void EnTg_Destroy(void);
+void EnTg_Draw(void);
+void EnTg_Idle(void);
+void EnTg_Init(void);
+void EnTg_OverrideLimbDraw(void);
+void EnTg_PostLimbDraw(void);
+void EnTg_Update(void);
+void EnTite_Destroy(void);
+void EnTite_Draw(void);
+void EnTite_Init(void);
+void EnTite_OverrideLimbDraw(void);
+void EnTite_PostLimbDraw(void);
+void EnTite_Update(void);
+void EnTk_Destroy(void);
+void EnTk_Draw(void);
+void EnTk_Init(void);
+void EnTk_OverrideLimbDraw(void);
+void EnTk_PostLimbDraw(void);
+void EnTk_Reset(void);
+void EnTk_Update(void);
+void EnToto_Destroy(void);
+void EnToto_Draw(void);
+void EnToto_Init(void);
+void EnToto_Update(void);
+void EnTrt2_Destroy(void);
+void EnTrt2_Init(void);
+void EnTrt2_OverrideLimbDraw(void);
+void EnTrt2_PostLimbDraw(void);
+void EnTrt2_TransformLimbDraw(void);
+void EnTrt2_Update(void);
+void EnTrt_BeginInteraction(void);
+void EnTrt_Blink(void);
+void EnTrt_BrowseShelf(void);
+void EnTrt_BuyItemWithFanfare(void);
+void EnTrt_CanBuy(void);
+void EnTrt_CannotBuy(void);
+void EnTrt_ContinueShopping(void);
+void EnTrt_Destroy(void);
+void EnTrt_Draw(void);
+void EnTrt_EndConversation(void);
+void EnTrt_EyesClosed(void);
+void EnTrt_FaceShopkeeper(void);
+void EnTrt_GetMushroom(void);
+void EnTrt_GiveRedPotionForKoume(void);
+void EnTrt_GivenRedPotionForKoume(void);
+void EnTrt_Goodbye(void);
+void EnTrt_Hello(void);
+void EnTrt_IdleAwake(void);
+void EnTrt_IdleSleeping(void);
+void EnTrt_Init(void);
+void EnTrt_ItemGiven(void);
+void EnTrt_LookToShelf(void);
+void EnTrt_LookToShopkeeperFromShelf(void);
+void EnTrt_NodOff(void);
+void EnTrt_OpenEyes2(void);
+void EnTrt_OpenEyesThenSetToBlink(void);
+void EnTrt_OpenThenCloseEyes(void);
+void EnTrt_OverrideLimbDraw(void);
+void EnTrt_PayForMushroom(void);
+void EnTrt_PostLimbDraw(void);
+void EnTrt_SelectItem(void);
+void EnTrt_SetupEndInteraction(void);
+void EnTrt_SetupItemGiven(void);
+void EnTrt_ShopkeeperGone(void);
+void EnTrt_StartRedPotionConversation(void);
+void EnTrt_Surprised(void);
+void EnTrt_TalkToShopkeeper(void);
+void EnTrt_TransformLimbDraw(void);
+void EnTrt_TryToGiveRedPotion(void);
+void EnTrt_TryToGiveRedPotionAfterSurprised(void);
+void EnTrt_Update(void);
+void EnTruMt_Destroy(void);
+void EnTruMt_Draw(void);
+void EnTruMt_Init(void);
+void EnTruMt_OverrideLimbDraw(void);
+void EnTruMt_PostLimbDraw(void);
+void EnTruMt_TransformLimbDraw(void);
+void EnTruMt_Update(void);
+void EnTru_Destroy(void);
+void EnTru_Draw(void);
+void EnTru_Init(void);
+void EnTru_OverrideLimbDraw(void);
+void EnTru_PostLimbDraw(void);
+void EnTru_TransformLimbDraw(void);
+void EnTru_Update(void);
+void EnTsn_Destroy(void);
+void EnTsn_Draw(void);
+void EnTsn_Init(void);
+void EnTsn_OverrideLimbDraw(void);
+void EnTsn_PostLimbDraw(void);
+void EnTsn_Update(void);
+void EnVm_Destroy(void);
+void EnVm_Draw(void);
+void EnVm_Init(void);
+void EnVm_OverrideLimbDraw(void);
+void EnVm_PostLimbDraw(void);
+void EnVm_Update(void);
+void EnWf_Destroy(void);
+void EnWf_Draw(void);
+void EnWf_Init(void);
+void EnWf_OverrideLimbDraw(void);
+void EnWf_PostLimbDraw(void);
+void EnWf_Update(void);
+void EnWiz_Appear(void);
+void EnWiz_Attack(void);
+void EnWiz_Damaged(void);
+void EnWiz_Dance(void);
+void EnWiz_Dead(void);
+void EnWiz_Destroy(void);
+void EnWiz_Disappear(void);
+void EnWiz_Draw(void);
+void EnWiz_Init(void);
+void EnWiz_PostLimbDrawOpa(void);
+void EnWiz_PostLimbDrawXlu(void);
+void EnWiz_SecondPhaseCutscene(void);
+void EnWiz_SetupAppear(void);
+void EnWiz_SetupSecondPhaseCutscene(void);
+void EnWiz_StartIntroCutscene(void);
+void EnWiz_Update(void);
+void EnWiz_WindUp(void);
+void EnYb_ActorShadowFunc(void);
+void EnYb_Destroy(void);
+void EnYb_Disappear(void);
+void EnYb_Draw(void);
+void EnYb_Idle(void);
+void EnYb_Init(void);
+void EnYb_PostLimbDrawOpa(void);
+void EnYb_PostLimbDrawXlu(void);
+void EnYb_ReceiveMask(void);
+void EnYb_SetupLeaving(void);
+void EnYb_Talk(void);
+void EnYb_TeachingDance(void);
+void EnYb_TeachingDanceFinish(void);
+void EnYb_Update(void);
+void EnYb_WaitForMidnight(void);
+void EnZl1_Destroy(void);
+void EnZl1_Draw(void);
+void EnZl1_Init(void);
+void EnZl1_Update(void);
+void EnZo_Destroy(void);
+void EnZo_DoNothing(void);
+void EnZo_Draw(void);
+void EnZo_FollowPath(void);
+void EnZo_Init(void);
+void EnZo_OverrideLimbDraw(void);
+void EnZo_PostLimbDraw(void);
+void EnZo_TreadWater(void);
+void EnZo_Update(void);
+void EnZo_Walk(void);
+void EnZob_Destroy(void);
+void EnZob_Draw(void);
+void EnZob_Init(void);
+void EnZob_OverrideLimbDraw(void);
+void EnZob_PostLimbDraw(void);
+void EnZob_Update(void);
+void EnZod_Destroy(void);
+void EnZod_DoNothing(void);
+void EnZod_Draw(void);
+void EnZod_Init(void);
+void EnZod_OverrideLimbDraw(void);
+void EnZod_PlayDrumsSequence(void);
+void EnZod_PostLimbDraw(void);
+void EnZod_Rehearse(void);
+void EnZod_SetupRehearse(void);
+void EnZod_Update(void);
+void EnZog_Destroy(void);
+void EnZog_Draw(void);
+void EnZog_Init(void);
+void EnZog_PostLimbDraw(void);
+void EnZog_PostLimbDrawOpa(void);
+void EnZog_Update(void);
+void EnZos_Destroy(void);
+void EnZos_Draw(void);
+void EnZos_Init(void);
+void EnZos_OverrideLimbDraw(void);
+void EnZos_PostLimbDraw(void);
+void EnZos_Update(void);
+void EnZot_Destroy(void);
+void EnZot_Draw(void);
+void EnZot_Init(void);
+void EnZot_OverrideLimbDraw(void);
+void EnZot_PostLimbDraw(void);
+void EnZot_Update(void);
+void EnZov_Destroy(void);
+void EnZov_Draw(void);
+void EnZov_Init(void);
+void EnZov_OverrideLimbDraw(void);
+void EnZov_PostLimbDraw(void);
+void EnZov_Update(void);
+void EnZov_ValidatePictograph(void);
+void EnZow_Destroy(void);
+void EnZow_Draw(void);
+void EnZow_Init(void);
+void EnZow_PostLimbDraw(void);
+void EnZow_PostLimbDrawOpa(void);
+void EnZow_Update(void);
+void ItemInbox_Destroy(void);
+void ItemInbox_Draw(void);
+void ItemInbox_Idle(void);
+void ItemInbox_Init(void);
+void ItemInbox_Update(void);
+void ObjDora_Destroy(void);
+void ObjDora_Draw(void);
+void ObjDora_Init(void);
+void ObjDora_MoveGong(void);
+void ObjDora_Update(void);
+void ObjDora_Wait(void);
+void ObjFlowerpot_Destroy(void);
+void ObjFlowerpot_Draw(void);
+void ObjFlowerpot_Init(void);
+void ObjFlowerpot_Update(void);
+void ObjHamishi_Destroy(void);
+void ObjHamishi_Draw(void);
+void ObjHamishi_Init(void);
+void ObjHamishi_Update(void);
+void ObjKendoKanban_Destroy(void);
+void ObjKendoKanban_DoNothing(void);
+void ObjKendoKanban_Draw(void);
+void ObjKendoKanban_Init(void);
+void ObjKendoKanban_Settled(void);
+void ObjKendoKanban_Tumble(void);
+void ObjKendoKanban_Update(void);
+void ObjKibako_Destroy(void);
+void ObjKibako_Draw(void);
+void ObjKibako_Held(void);
+void ObjKibako_Idle(void);
+void ObjKibako_Init(void);
+void ObjKibako_Thrown(void);
+void ObjKibako_Update(void);
+void ObjSnowball2_Destroy(void);
+void ObjSnowball2_Draw(void);
+void ObjSnowball2_Init(void);
+void ObjSnowball2_Update(void);
+void ObjTsubo_Destroy(void);
+void ObjTsubo_Draw(void);
+void ObjTsubo_Init(void);
+void ObjTsubo_MagicPotBreak1(void);
+void ObjTsubo_MagicPotBreak2(void);
+void ObjTsubo_MagicPotBreak3(void);
+void ObjTsubo_PotBreak1(void);
+void ObjTsubo_PotBreak2(void);
+void ObjTsubo_PotBreak3(void);
+void ObjTsubo_Update(void);
+void ObjUm_Destroy(void);
+void ObjUm_Draw(void);
+void ObjUm_Init(void);
+void ObjUm_OverrideLimbDraw(void);
+void ObjUm_PostLimbDraw(void);
+void ObjUm_PostMilkRunStartCs(void);
+void ObjUm_PostMilkRunWaitPathFinished(void);
+void ObjUm_PreMilkRunStartCs(void);
+void ObjUm_RanchStartCs(void);
+void ObjUm_RanchWait(void);
+void ObjUm_RanchWaitPathFinished(void);
+void ObjUm_RunMinigame(void);
+void ObjUm_StartCs(void);
+void ObjUm_TerminaFieldIdle(void);
+void ObjUm_Update(void);
+void PlayerAnimation_Loop(void);
+void PlayerAnimation_Morph(void);
+void PlayerAnimation_Once(void);
+void SkelAnime_LoopFull(void);
+void SkelAnime_LoopPartial(void);
+void SkelAnime_Morph(void);
+void SkelAnime_MorphTaper(void);
+void SkelAnime_Once(void);
+void func_80877424(void);
+void func_80877500(void);
+void func_8087784C(void);
+void func_80877D90(void);
+void func_80877E60(void);
+void func_80878424(void);
+void func_808785B0(void);
+void func_808786C8(void);
+void func_808787B0(void);
+void func_80893F30(void);
+void func_80894024(void);
+void func_808942B4(void);
+void func_80894454(void);
+void func_808945B4(void);
+void func_80894638(void);
+void func_80894910(void);
+void func_80894BC8(void);
+void func_80894E0C(void);
+void func_808951B8(void);
+void func_80895424(void);
+void func_80895640(void);
+void func_80895738(void);
+void func_80895AC0(void);
+void func_80895D08(void);
+void func_80895E28(void);
+void func_80897520(void);
+void func_808976DC(void);
+void func_80897910(void);
+void func_80897A94(void);
+void func_80897D48(void);
+void func_80897F44(void);
+void func_80898144(void);
+void func_80898338(void);
+void func_80898454(void);
+void func_80898594(void);
+void func_808986A4(void);
+void func_808A6A78(void);
+void func_808A6C04(void);
+void func_808A6D84(void);
+void func_808A6E24(void);
+void func_808A701C(void);
+void func_808A7478(void);
+void func_808B03C0(void);
+void func_808B04A8(void);
+void func_808B0508(void);
+void func_808B05C8(void);
+void func_808B066C(void);
+void func_808B07A8(void);
+void func_808B0894(void);
+void func_808B0B4C(void);
+void func_808BD49C(void);
+void func_808BD7D4(void);
+void func_808BD8D8(void);
+void func_808BDA4C(void);
+void func_808BDD54(void);
+void func_808BDEF8(void);
+void func_808BDFB8(void);
+void func_808BE22C(void);
+void func_808BE358(void);
+void func_808BE3FC(void);
+void func_808BE4D4(void);
+void func_808BE6C4(void);
+void func_808CC490(void);
+void func_808CC610(void);
+void func_808CC820(void);
+void func_808CCAA4(void);
+void func_808CCB50(void);
+void func_808CCCF0(void);
+void func_808DA350(void);
+void func_808DA3F4(void);
+void func_808DA578(void);
+void func_808DA6FC(void);
+void func_808DA89C(void);
+void func_808DAA60(void);
+void func_808DACF4(void);
+void func_808DAEB4(void);
+void func_808DB100(void);
+void func_808DB25C(void);
+void func_808DB2E0(void);
+void func_808F3618(void);
+void func_808F3690(void);
+void func_808F374C(void);
+void func_808F395C(void);
+void func_808F39DC(void);
+void func_808F3AD4(void);
+void func_808F3B40(void);
+void func_808F3BD4(void);
+void func_808F3C40(void);
+void func_808F3CD4(void);
+void func_808F3D40(void);
+void func_808F5A34(void);
+void func_808F5A94(void);
+void func_808F5B58(void);
+void func_808F5C98(void);
+void func_80918D64(void);
+void func_80918FE4(void);
+void func_80919230(void);
+void func_80919768(void);
+void func_809199FC(void);
+void func_80926B54(void);
+void func_80928928(void);
+void func_809289E4(void);
+void func_80928D80(void);
+void func_80928F18(void);
+void func_8092926C(void);
+void func_8092CCEC(void);
+void func_8092D1B8(void);
+void func_8092D330(void);
+void func_8092D4D8(void);
+void func_809438F8(void);
+void func_80943BDC(void);
+void func_8094E52C(void);
+void func_8094E69C(void);
+void func_8094EA34(void);
+void func_8094EB1C(void);
+void func_80950CDC(void);
+void func_80950DB8(void);
+void func_80952FE0(void);
+void func_80953098(void);
+void func_80953180(void);
+void func_80953354(void);
+void func_8095345C(void);
+void func_809596A0(void);
+void func_80959774(void);
+void func_80959A24(void);
+void func_80959C94(void);
+void func_80959D28(void);
+void func_80959E18(void);
+void func_8095AB1C(void);
+void func_8095ABF0(void);
+void func_8095AD54(void);
+void func_8095AE00(void);
+void func_8095AE60(void);
+void func_8095AEC0(void);
+void func_8095AF2C(void);
+void func_8095AFEC(void);
+void func_8095B1E4(void);
+void func_8095B254(void);
+void func_8095B2F8(void);
+void func_8095B3DC(void);
+void func_8095B574(void);
+void func_8095B650(void);
+void func_8095B6C8(void);
+void func_8095B76C(void);
+void func_8095B960(void);
+void func_8095B9FC(void);
+void func_8095BA84(void);
+void func_8095BE0C(void);
+void func_8095BF20(void);
+void func_8095BF58(void);
+void func_8095BF78(void);
+void func_8095C09C(void);
+void func_8095C1C8(void);
+void func_8095C258(void);
+void func_8095C328(void);
+void func_8095C408(void);
+void func_8095C484(void);
+void func_8095CCF4(void);
+void func_8095D074(void);
+void func_80962340(void);
+void func_809628D0(void);
+void func_80962A10(void);
+void func_80962BCC(void);
+void func_80962D60(void);
+void func_80962F4C(void);
+void func_8096326C(void);
+void func_80963350(void);
+void func_80963560(void);
+void func_80963630(void);
+void func_8096971C(void);
+void func_80969748(void);
+void func_80969898(void);
+void func_80969B5C(void);
+void func_80969C54(void);
+void func_80969DA4(void);
+void func_8096A104(void);
+void func_8096A1E8(void);
+void func_8096A2C0(void);
+void func_8096A38C(void);
+void func_8096A6F4(void);
+void func_80990F50(void);
+void func_80991040(void);
+void func_80991174(void);
+void func_80991280(void);
+void func_8099149C(void);
+void func_8099177C(void);
+void func_809919F4(void);
+void func_80991C80(void);
+void func_80992068(void);
+void func_809922B4(void);
+void func_809923E4(void);
+void func_809924EC(void);
+void func_80992784(void);
+void func_809928CC(void);
+void func_80992B8C(void);
+void func_80992E0C(void);
+void func_80993018(void);
+void func_80993194(void);
+void func_809933A0(void);
+void func_8099357C(void);
+void func_80994E94(void);
+void func_80995068(void);
+void func_80995190(void);
+void func_80995244(void);
+void func_8099533C(void);
+void func_8099544C(void);
+void func_8099556C(void);
+void func_80995818(void);
+void func_8099599C(void);
+void func_80995A8C(void);
+void func_80995C84(void);
+void func_80995DC4(void);
+void func_80995E64(void);
+void func_809960AC(void);
+void func_80996284(void);
+void func_8099630C(void);
+void func_809963D8(void);
+void func_809964A0(void);
+void func_809C4DA4(void);
+void func_809C51B4(void);
+void func_809C5310(void);
+void func_809C5408(void);
+void func_809C5598(void);
+void func_809C5738(void);
+void func_809C59F0(void);
+void func_809C5AA4(void);
+void func_809C5B1C(void);
+void func_809C5BF4(void);
+void func_809CCEE8(void);
+void func_809CD70C(void);
+void func_809CD77C(void);
+void func_809EC568(void);
+void func_809ECD18(void);
+void func_809ECF58(void);
+void func_809ED2A0(void);
+void func_80A1C838(void);
+void func_80A1CC0C(void);
+void func_80A1CEF4(void);
+void func_80A281DC(void);
+void func_80A282C8(void);
+void func_80A283A0(void);
+void func_80A2844C(void);
+void func_80A2855C(void);
+void func_80A2866C(void);
+void func_80A28708(void);
+void func_80A287E8(void);
+void func_80A289C8(void);
+void func_80A28A98(void);
+void func_80A28D0C(void);
+void func_80A28DC0(void);
+void func_80A28E98(void);
+void func_80A28EE8(void);
+void func_80A2966C(void);
+void func_80A50D40(void);
+void func_80A50F38(void);
+void func_80A52DC8(void);
+void func_80A52FB8(void);
+void func_80A6F2C8(void);
+void func_80A6F9DC(void);
+void func_80A6FBFC(void);
+void func_80A6FE30(void);
+void func_80A6FEEC(void);
+void func_80A71B04(void);
+void func_80A71B68(void);
+void func_80A71C3C(void);
+void func_80A71F18(void);
+void func_80A72438(void);
+void func_80A724B8(void);
+void func_80A72598(void);
+void func_80A725F8(void);
+void func_80A72B3C(void);
+void func_80A72BA4(void);
+void func_80A730A0(void);
+void func_80A732C8(void);
+void func_80A875AC(void);
+void func_80A8777C(void);
+void func_80A87880(void);
+void func_80A87B48(void);
+void func_80A87DC0(void);
+void func_80A87FD0(void);
+void func_80A881E0(void);
+void func_80A94A90(void);
+void func_80A95B34(void);
+void func_80A95CEC(void);
+void func_80A95E88(void);
+void func_80A95FE8(void);
+void func_80A979F4(void);
+void func_80A97A40(void);
+void func_80A97AB4(void);
+void func_80A97C24(void);
+void func_80A97C4C(void);
+void func_80A97E48(void);
+void func_80A97F9C(void);
+void func_80A982E0(void);
+void func_80AB60FC(void);
+void func_80AB61E8(void);
+void func_80AB6304(void);
+void func_80AB63CC(void);
+void func_80AB64B8(void);
+void func_80AB9084(void);
+void func_80AB92CC(void);
+void func_80ABB590(void);
+void func_80AD3530(void);
+void func_80AD3664(void);
+void func_80AD36EC(void);
+void func_80AD381C(void);
+void func_80AD38B8(void);
+void func_80AD3A24(void);
+void func_80AD3AE4(void);
+void func_80AD3B6C(void);
+void func_80AD3BE4(void);
+void func_80AD3C94(void);
+void func_80AD3CEC(void);
+void func_80AD3E34(void);
+void func_80AD3EF0(void);
+void func_80AD3FF4(void);
+void func_80AD40AC(void);
+void func_80AD4110(void);
+void func_80AD417C(void);
+void func_80AD4298(void);
+void func_80AD431C(void);
+void func_80AD434C(void);
+void func_80AD4550(void);
+void func_80AD4608(void);
+void func_80AD4DB4(void);
+void func_80AD4FE4(void);
+void func_80AD56E8(void);
+void func_80ADB0D8(void);
+void func_80ADB254(void);
+void func_80ADB4F4(void);
+void func_80ADB544(void);
+void func_80ADB924(void);
+void func_80ADBAB8(void);
+void func_80ADBBEC(void);
+void func_80ADBC60(void);
+void func_80ADBCE4(void);
+void func_80ADBD64(void);
+void func_80ADBE80(void);
+void func_80ADBFA0(void);
+void func_80ADC034(void);
+void func_80ADC118(void);
+void func_80ADC2CC(void);
+void func_80ADC37C(void);
+void func_80ADC580(void);
+void func_80ADC5A4(void);
+void func_80ADC6D0(void);
+void func_80ADC7B4(void);
+void func_80ADC8C4(void);
+void func_80ADCA64(void);
+void func_80ADCC04(void);
+void func_80ADCD3C(void);
+void func_80ADF338(void);
+void func_80ADF520(void);
+void func_80ADF654(void);
+void func_80ADF730(void);
+void func_80ADF7CC(void);
+void func_80AE0010(void);
+void func_80AE0304(void);
+void func_80AE0418(void);
+void func_80AE0460(void);
+void func_80AE04C4(void);
+void func_80AE04FC(void);
+void func_80AE0704(void);
+void func_80AE0C88(void);
+void func_80AE0D10(void);
+void func_80AE0D78(void);
+void func_80AE0F84(void);
+void func_80AE6704(void);
+void func_80AE69E8(void);
+void func_80AE6A64(void);
+void func_80AE7F34(void);
+void func_80AE85C4(void);
+void func_80AECA90(void);
+void func_80AECB6C(void);
+void func_80AED610(void);
+void func_80AED940(void);
+void func_80AEDC4C(void);
+void func_80AEDD4C(void);
+void func_80AEDF5C(void);
+void func_80AEE2C0(void);
+void func_80AEE300(void);
+void func_80AEE414(void);
+void func_80AEE4D0(void);
+void func_80AEE6B8(void);
+void func_80AEE9B0(void);
+void func_80AEED38(void);
+void func_80AEF094(void);
+void func_80AEF1B4(void);
+void func_80AEF210(void);
+void func_80AEF278(void);
+void func_80AEF2C8(void);
+void func_80AEF2D8(void);
+void func_80AEF5F4(void);
+void func_80AF81E8(void);
+void func_80AF8348(void);
+void func_80AF8478(void);
+void func_80AFA4D0(void);
+void func_80AFA5FC(void);
+void func_80B0FEBC(void);
+void func_80B0FFA8(void);
+void func_80B10240(void);
+void func_80B10344(void);
+void func_80B10584(void);
+void func_80B10634(void);
+void func_80B10868(void);
+void func_80B10924(void);
+void func_80B109DC(void);
+void func_80B10A48(void);
+void func_80B10B5C(void);
+void func_80B10DAC(void);
+void func_80B10E98(void);
+void func_80B11048(void);
+void func_80B110F8(void);
+void func_80B111AC(void);
+void func_80B11268(void);
+void func_80B11344(void);
+void func_80B11F78(void);
+void func_80B1202C(void);
+void func_80B1217C(void);
+void func_80B121D8(void);
+void func_80B34314(void);
+void func_80B34598(void);
+void func_80B352A4(void);
+void func_80B35450(void);
+void func_80B3556C(void);
+void func_80B35B44(void);
+void func_80B35C84(void);
+void func_80B3610C(void);
+void func_80B39C9C(void);
+void func_80B39FA8(void);
+void func_80B3A13C(void);
+void func_80B3A500(void);
+void func_80B3AE60(void);
+void func_80B3AFB0(void);
+void func_80B3B05C(void);
+void func_80B3B0A0(void);
+void func_80B3B120(void);
+void func_80B3B21C(void);
+void func_80B3B294(void);
+void func_80B3B5D4(void);
+void func_80B3D11C(void);
+void func_80B3D2D4(void);
+void func_80B3D338(void);
+void func_80B3D3F8(void);
+void func_80B3D47C(void);
+void func_80B3D558(void);
+void func_80B3EE8C(void);
+void func_80B3EEDC(void);
+void func_80B3EF90(void);
+void func_80B3F00C(void);
+void func_80B417B8(void);
+void func_80B41858(void);
+void func_80B418C4(void);
+void func_80B419B0(void);
+void func_80B41A48(void);
+void func_80B41ACC(void);
+void func_80B41C30(void);
+void func_80B41C54(void);
+void func_80B41CBC(void);
+void func_80B41D64(void);
+void func_80B41E18(void);
+void func_80B42508(void);
+void func_80B425A0(void);
+void func_80B42660(void);
+void func_80B42714(void);
+void func_80B427C8(void);
+void func_80B4296C(void);
+void func_80B42A8C(void);
+void func_80B42D28(void);
+void func_80B51698(void);
+void func_80B51760(void);
+void func_80B51970(void);
+void func_80B51B40(void);
+void func_80B51D9C(void);
+void func_80B51EA4(void);
+void func_80B51FD0(void);
+void func_80B5202C(void);
+void func_80B5216C(void);
+void func_80B521E8(void);
+void func_80B5227C(void);
+void func_80B52340(void);
+void func_80B52430(void);
+void func_80B5253C(void);
+void func_80B525E0(void);
+void func_80B52654(void);
+void func_80B5BE04(void);
+void func_80B5BED4(void);
+void func_80B5BFB8(void);
+void func_80B5C1CC(void);
+void func_80B5C25C(void);
+void func_80B5C3D8(void);
+void func_80B5C64C(void);
+void func_80B5C6DC(void);
+void func_80B5C950(void);
+void func_80B5C9C0(void);
+void func_80B5CA30(void);
+void func_80B5CB0C(void);
+void func_80B5CBEC(void);
+void func_80B5CCA0(void);
+void func_80B5CD40(void);
+void func_80B5CEC8(void);
+void func_80B5D160(void);
+void func_80B5D750(void);
+void func_80B5DAEC(void);
+void func_80B5DB6C(void);
+void func_80B76A64(void);
+void func_80B76BB8(void);
+void func_80B76C38(void);
+void func_80B7A070(void);
+void func_80B7A0E0(void);
+void func_80B7A144(void);
+void func_80B7A240(void);
+void func_80B7A2AC(void);
+void func_80B7A394(void);
+void func_80B7A614(void);
+void func_80B7A7AC(void);
+void func_80B7AB78(void);
+void func_80B7ABE4(void);
+void func_80B93310(void);
+void func_80B943A0(void);
+void func_80B943C0(void);
+void func_80B94470(void);
+void func_80B9451C(void);
+void func_80B9461C(void);
+void func_80B946B4(void);
+void func_80B946FC(void);
+void func_80B948A8(void);
+void func_80B94A00(void);
+void func_80B94C5C(void);
+void func_80B94D0C(void);
+void func_80B94E34(void);
+void func_80B95128(void);
+void func_80B95240(void);
+void func_80B97100(void);
+void func_80B97194(void);
+void func_80B97240(void);
+void func_80B973BC(void);
+void func_80B975F8(void);
+void func_80B9765C(void);
+void func_80B97708(void);
+void func_80B979DC(void);
+void func_80B97A44(void);
+void func_80B97B5C(void);
+void func_80B97C40(void);
+void func_80B97CC8(void);
+void func_80B97D6C(void);
+void func_80B97E0C(void);
+void func_80B97E4C(void);
+void func_80B97FD0(void);
+void func_80B980FC(void);
+void func_80B9849C(void);
+void func_80B9854C(void);
+void func_80B985EC(void);
+void func_80B98728(void);
+void func_80B98998(void);
+void func_80B98AD0(void);
+void func_80B98BF4(void);
+void func_80B98CA8(void);
+void func_80B98F30(void);
+void func_80B98F94(void);
+void func_80B990A4(void);
+void func_80B991E4(void);
+void func_80B992C0(void);
+void func_80B99384(void);
+void func_80B9FD24(void);
+void func_80B9FDDC(void);
+void func_80B9FE1C(void);
+void func_80B9FE5C(void);
+void func_80B9FF20(void);
+void func_80B9FF80(void);
+void func_80BA005C(void);
+void func_80BA00BC(void);
+void func_80BA0318(void);
+void func_80BA0374(void);
+void func_80BA0610(void);
+void func_80BA06BC(void);
+void func_80BA0728(void);
+void func_80BA09E0(void);
+void func_80BA0A04(void);
+void func_80BA0AD8(void);
+void func_80BA0BB4(void);
+void func_80BA0C14(void);
+void func_80BA0CF4(void);
+void func_80BA3930(void);
+void func_80BA39C8(void);
+void func_80BA3BFC(void);
+void func_80BA3CC4(void);
+void func_80BA3D38(void);
+void func_80BA3DBC(void);
+void func_80BA3EC0(void);
+void func_80BA3ED4(void);
+void func_80BA3EE8(void);
+void func_80BA3F2C(void);
+void func_80BA3FB0(void);
+void func_80BA3FCC(void);
+void func_80BA402C(void);
+void func_80BA407C(void);
+void func_80BA40D4(void);
+void func_80BA4128(void);
+void func_80BA415C(void);
+void func_80BA4204(void);
+void func_80BA42BC(void);
+void func_80BA43F4(void);
+void func_80BA445C(void);
+void func_80BA44A0(void);
+void func_80BA4530(void);
+void func_80BA46D8(void);
+void func_80BA4740(void);
+void func_80BA47E0(void);
+void func_80BA49A4(void);
+void func_80BA4A00(void);
+void func_80BA4B24(void);
+void func_80BAC6E8(void);
+void func_80BACA14(void);
+void func_80BACBB0(void);
+void func_80BACD2C(void);
+void func_80BACE4C(void);
+void func_80BACEE0(void);
+void func_80BAD004(void);
+void func_80BAD130(void);
+void func_80BAD230(void);
+void func_80BAD2B4(void);
+void func_80BAD380(void);
+void func_80BAD5F8(void);
+void func_80BAD7F8(void);
+void func_80BADA08(void);
+void func_80BADA9C(void);
+void func_80BADD0C(void);
+void func_80BADDB4(void);
+void func_80BADE14(void);
+void func_80BADE8C(void);
+void func_80BADF3C(void);
+void func_80BAF7CC(void);
+void func_80BAFADC(void);
+void func_80BAFB84(void);
+void func_80BAFDB4(void);
+void func_80BAFE34(void);
+void func_80BAFF14(void);
+void func_80BB217C(void);
+void func_80BB221C(void);
+void func_80BB2520(void);
+void func_80BB26EC(void);
+void func_80BB27D4(void);
+void func_80BB2944(void);
+void func_80BB2A54(void);
+void func_80BB2B1C(void);
+void func_80BB2E00(void);
+void func_80BB2F7C(void);
+void func_80BB30B4(void);
+void func_80BB31B8(void);
+void func_80BB32AC(void);
+void func_80BB3318(void);
+void func_80BB347C(void);
+void func_80BBB2C4(void);
+void func_80BBB354(void);
+void func_80BBB4CC(void);
+void func_80BBB574(void);
+void func_80BBB718(void);
+void func_80BBB8AC(void);
+void func_80BBBB84(void);
+void func_80BBBCBC(void);
+void func_80BBBD5C(void);
+void func_80BBBDE0(void);
+void func_80BBC070(void);
+void func_80BBC14C(void);
+void func_80BBC22C(void);
+void func_80BBC24C(void);
+void func_80BBC298(void);
+void func_80BBC37C(void);
+void func_80BC00AC(void);
+void func_80BC01DC(void);
+void func_80BC08E0(void);
+void func_80BC0978(void);
+void func_80BC0EAC(void);
+void func_80BC21A8(void);
+void func_80BC22F4(void);
+void func_80BC6F14(void);
+void func_80BC7068(void);
+void func_80BC7440(void);
+void func_80BC7520(void);
+void func_80BC9560(void);
+void func_80BC9680(void);
+void func_80BC9D28(void);
+void func_80BC9E50(void);
+void func_80BCAFA8(void);
+void func_80BCB078(void);
+void func_80BCB1C8(void);
+void func_80BCB230(void);
+void func_80BCB4DC(void);
+void func_80BCB52C(void);
+void func_80BCB6D0(void);
+void func_80BCB90C(void);
+void func_80BCB980(void);
+void func_80BCBA00(void);
+void func_80BCBC60(void);
+void func_80BCBD28(void);
+void func_80BCBF0C(void);
+void func_80BCBFFC(void);
+void func_80BCC288(void);
+void func_80BCD590(void);
+void func_80BCD640(void);
+void func_80BD187C(void);
+void func_80BD19FC(void);
+void func_80BD1BF0(void);
+void func_80BD1C38(void);
+void func_80BD1C84(void);
+void func_80BD1D94(void);
+void func_80BD1DB8(void);
+void func_80BD1F1C(void);
+void func_80BD3118(void);
+void func_80BD36B8(void);
+void func_80BD3768(void);
+void func_80BD6A8C(void);
+void func_80BD6B18(void);
+void func_80BD8758(void);
+void func_80BD8964(void);
+void func_80BD8A7C(void);
+void func_80BD8B70(void);
+void func_80BD8D1C(void);
+void func_80BD8DB0(void);
+void func_80BD8F60(void);
+void func_80BD909C(void);
+void func_80BD9928(void);
+void func_80BD994C(void);
+void func_80BD9E78(void);
+void func_80BD9ED0(void);
+void func_80BD9F3C(void);
+void func_80BDA090(void);
+void func_80BDA0FC(void);
+void func_80BDA1C8(void);
+void func_80BDA2E0(void);
+void func_80BDA344(void);
+void func_80BDD350(void);
+void func_80BDD570(void);
+void func_80BDD634(void);
+void func_80BDD6BC(void);
+void func_80BDD79C(void);
+void func_80BDE7FC(void);
+void func_80BDE92C(void);
+void func_80BDEA14(void);
+void func_80BDEF3C(void);
+void func_80BDEFE4(void);
+void func_80BDF5E8(void);
+void func_80BDF6C4(void);
+void func_80BE0D38(void);
+void func_80BE0D60(void);
+void func_80BE127C(void);
+void func_80BE1348(void);
+void func_80BE66E4(void);
+void func_80BE6BC0(void);
+void func_80BE6D40(void);
+void func_80BE6EF0(void);
+void func_80BE71D8(void);
+void func_80BE87B0(void);
+void func_80BE887C(void);
+void func_80BE89D8(void);
+void func_80BE8AAC(void);
+void func_80BED3BC(void);
+void func_80BED680(void);
+void func_80BED8A4(void);
+void func_80BEDB88(void);
+void func_80BEDDAC(void);
+void func_80BEE070(void);
+void func_80BEE274(void);
+void func_80BEE530(void);
+void func_80BEEB20(void);
+void func_80BEEDC0(void);
+void func_80BEEE10(void);
+void func_80BEEFA8(void);
+void func_80BEF18C(void);
+void func_80BEF20C(void);
+void func_80BEF360(void);
+void func_80BEF450(void);
+void func_80BEF4B8(void);
+void func_80BEF518(void);
+void func_80BEF770(void);
+void func_80BEF83C(void);
+void func_80BEF9F0(void);
+void func_80BEFAF0(void);
+void func_80BEFD74(void);
+void func_80BF17BC(void);
+void func_80BF1A60(void);
+void func_80BF2AF8(void);
+void func_80BF2BD4(void);
+void func_80BF4EBC(void);
+void func_80BF4FC4(void);
+void func_80BF5F60(void);
+void func_80BF61EC(void);
+void func_80BF656C(void);
+void func_80BF6A20(void);
+void func_80BFC058(void);
+void func_80BFC078(void);
+void func_80BFC19C(void);
+void func_80BFC214(void);
+void func_80BFC270(void);
+void func_80BFC2F4(void);
+void func_80BFC36C(void);
+void func_80BFC3F8(void);
+void func_80BFC608(void);
+void func_80BFC674(void);
+void func_80BFC728(void);
+void func_80BFC7E0(void);
+void func_80BFEA94(void);
+void func_80BFEB64(void);
+void func_80BFF03C(void);
+void func_80BFF174(void);
+void func_80BFF430(void);
+void func_80BFF52C(void);
+void func_80BFF6CC(void);
+void func_80BFF754(void);
+void func_80BFF9B0(void);
+void func_80BFFB40(void);
+void func_80BFFBC4(void);
+void func_80BFFD48(void);
+void func_80BFFE48(void);
+void func_80BFFF54(void);
+void func_80C00168(void);
+void func_80C00284(void);
+void func_80C014E4(void);
+void func_80C01A24(void);
+void func_80C01B74(void);
+void func_80C01CD0(void);
+void func_80C0201C(void);
+void func_80C0217C(void);
+void func_80C02570(void);
+void func_80C02704(void);
+void func_80C02A14(void);
+void func_80C02BCC(void);
+void func_80C02DAC(void);
+void func_80C0BFE8(void);
+void func_80C0C238(void);
+void func_80C0C364(void);
+void func_80C0C484(void);
+void func_80C0C6A8(void);
+void func_80C0C8EC(void);
+void func_80C0CB3C(void);
+void func_80C0CD04(void);
+void func_80C0CDE4(void);
+void func_80C0CFDC(void);
+void func_80C0D10C(void);
+void func_80C0D27C(void);
+void func_80C0D384(void);
+void func_80C0D51C(void);
+void func_80C0D9B4(void);
+void func_80C0DB18(void);
+void func_80C0E1C0(void);
+void func_80C0E480(void);
+void func_80C0E4FC(void);
+void func_80C13BB8(void);
+void func_80C13E90(void);
+void func_80C13F9C(void);
+void func_80C14044(void);
+void func_80C1418C(void);
+void func_80C14230(void);
+void func_80C144F8(void);
+void func_80C14554(void);
+void func_80C14610(void);
+void func_80C1FE20(void);
+void func_80C1FE80(void);
+void func_80C1FF88(void);
+void func_80C200B8(void);
+void func_80C2016C(void);
+void func_80C20334(void);
+void func_80C204F0(void);
+void func_80C20590(void);
+void func_80C2069C(void);
+void func_80C2077C(void);
+void func_80C208D0(void);
+void func_80C2590C(void);
+void func_80C259E8(void);
+extern const unsigned char sAnjuMsgScript_80B58944[];
+extern const unsigned char sAnjuMsgScript_80B5894C[];
+extern const unsigned char sAnjuMsgScript_80B58980[];
+extern const unsigned char sAnjuMsgScript_80B58994[];
+extern const unsigned char sAnjuMsgScript_80B589FC[];
+extern const unsigned char sAnjuMsgScript_80B58A44[];
+extern const unsigned char sAnjuMsgScript_80B58ABC[];
+extern const unsigned char sAnjuMsgScript_80B58AC4[];
+extern const unsigned char sAnjuMsgScript_80B58B7C[];
+extern const unsigned char sAnjuMsgScript_80B58B88[];
+extern const unsigned char sAnjuMsgScript_DekuDefault[];
+extern const unsigned char sAnjuMsgScript_InnCloseTime[];
+extern const unsigned char sAnjuMsgScript_Receptionist[];
+extern const unsigned char sAnjuMsgScript_ReceptionistDay1[];
+extern const unsigned char sAnjuMsgScript_SchAttendGoron[];
+extern const unsigned char sAnjuMsgScript_SchCooking[];
+extern const unsigned char sAnjuMsgScript_SchGiveLunchToGranny[];
+extern const unsigned char sAnjuMsgScript_SchLaundryPoolDefault[];
+extern const unsigned char sAnjuMsgScript_SchLaundryPoolDeku[];
+extern const unsigned char sAnjuMsgScript_SchLaundryPoolKafeiMask[];
+extern const unsigned char sAnjuMsgScript_SchMidnightMeeting[];
+extern const unsigned char sAnjuMsgScript_SchRanch[];
+extern const unsigned char sAnjuMsgScript_SchReceiveLetterFromPostman[];
+extern const unsigned char sAnjuMsgScript_SchSweeping[];
+extern const unsigned char sAnjuMsgScript_SchWaitingForKafei[];
+extern const unsigned char sAnjuMsgScript_SchWithKafei[];
+extern const unsigned char sEnBjtMsgScript[];
+extern const unsigned char sEnDaiMsgScript[];
+extern const unsigned char sEnDnpMsgScript[];
+extern const unsigned char sMsgScriptGoronAsideEldersRoom[];
+extern const unsigned char sMsgScriptGoronAsideEldersSon[];
+extern const unsigned char sMsgScriptGoronAsideStore[];
+extern const unsigned char sMsgScriptGoronAthleticA[];
+extern const unsigned char sMsgScriptGoronAthleticB[];
+extern const unsigned char sMsgScriptGoronAthleticC[];
+extern const unsigned char sMsgScriptGoronAthleticD[];
+extern const unsigned char sMsgScriptGoronAthleticHamstring[];
+extern const unsigned char sMsgScriptGoronFrozen[];
+extern const unsigned char sMsgScriptGoronGatekeeper[];
+extern const unsigned char sMsgScriptGoronGravemaker[];
+extern const unsigned char sMsgScriptGoronMedigoron[];
+extern const unsigned char sMsgScriptGoronSleeping[];
+
+#define CODE(name, group) { #name, (const void*)(name), group }
+
+const SharedCode gSharedCode[] = {
+    CODE(ActorShadow_DrawCircle, 0),
+    CODE(ActorShadow_DrawFeet, 0),
+    CODE(ActorShadow_DrawSquare, 0),
+    CODE(Actor_Noop, 0),
+    CODE(Boss01_Afterimage_Draw, 1),
+    CODE(Boss01_Afterimage_WaitToDespawn, 1),
+    CODE(Boss01_Bug_Crawl, 1),
+    CODE(Boss01_Bug_Damaged, 1),
+    CODE(Boss01_Bug_Dead, 1),
+    CODE(Boss01_Bug_Draw, 1),
+    CODE(Boss01_Bug_OverrideLimbDraw, 1),
+    CODE(Boss01_Bug_Stunned, 1),
+    CODE(Boss01_Bug_Update, 1),
+    CODE(Boss01_Damaged, 1),
+    CODE(Boss01_DanceBeforeAttack, 1),
+    CODE(Boss01_Dazed, 1),
+    CODE(Boss01_DeathCutscene, 1),
+    CODE(Boss01_Destroy, 1),
+    CODE(Boss01_Draw, 1),
+    CODE(Boss01_Guard, 1),
+    CODE(Boss01_HorizontalSlash, 1),
+    CODE(Boss01_Init, 1),
+    CODE(Boss01_IntroCutscene, 1),
+    CODE(Boss01_Jump, 1),
+    CODE(Boss01_JumpLand, 1),
+    CODE(Boss01_JumpSquat, 1),
+    CODE(Boss01_Kick, 1),
+    CODE(Boss01_OverrideLimbDraw, 1),
+    CODE(Boss01_PostLimbDraw, 1),
+    CODE(Boss01_Reset, 1),
+    CODE(Boss01_Run, 1),
+    CODE(Boss01_ShieldBash, 1),
+    CODE(Boss01_SpinAttack, 1),
+    CODE(Boss01_Stunned, 1),
+    CODE(Boss01_SummonBugsCutscene, 1),
+    CODE(Boss01_SummonMoths, 1),
+    CODE(Boss01_Update, 1),
+    CODE(Boss01_VerticalSlash, 1),
+    CODE(Boss01_Wait, 1),
+    CODE(Boss04_Destroy, 2),
+    CODE(Boss04_Draw, 2),
+    CODE(Boss04_Init, 2),
+    CODE(Boss04_OverrideLimbDraw, 2),
+    CODE(Boss04_PostLimbDraw, 2),
+    CODE(Boss04_Reset, 2),
+    CODE(Boss04_Update, 2),
+    CODE(D_8092DCB0, 59),
+    CODE(D_8092DCC0, 59),
+    CODE(D_8092DCD0, 59),
+    CODE(D_8092DCE0, 59),
+    CODE(D_8092DCF0, 59),
+    CODE(D_8092DD00, 59),
+    CODE(D_80951A88, 85),
+    CODE(D_80951A90, 85),
+    CODE(D_80951A98, 85),
+    CODE(D_80951AD8, 85),
+    CODE(D_80951B98, 85),
+    CODE(D_80951BE8, 85),
+    CODE(D_80951C2C, 85),
+    CODE(D_80951C34, 85),
+    CODE(D_80A51250, 54),
+    CODE(D_80A51384, 54),
+    CODE(D_80A5138C, 54),
+    CODE(D_80A53400, 58),
+    CODE(D_80A53420, 58),
+    CODE(D_80A53438, 58),
+    CODE(D_80A88910, 180),
+    CODE(D_80A88918, 180),
+    CODE(D_80A88924, 180),
+    CODE(D_80A8892C, 180),
+    CODE(D_80A88984, 180),
+    CODE(D_80A889A4, 180),
+    CODE(D_80AE6F00, 159),
+    CODE(D_80AE70B0, 159),
+    CODE(D_80AE70B8, 159),
+    CODE(D_80AE71C4, 159),
+    CODE(D_80AFB5A0, 143),
+    CODE(D_80AFB60C, 143),
+    CODE(D_80AFB614, 143),
+    CODE(D_80AFB61C, 143),
+    CODE(D_80AFB624, 143),
+    CODE(D_80AFB62C, 143),
+    CODE(D_80AFB634, 143),
+    CODE(D_80AFB63C, 143),
+    CODE(D_80AFB644, 143),
+    CODE(D_80AFB650, 143),
+    CODE(D_80AFB658, 143),
+    CODE(D_80AFB6BC, 143),
+    CODE(D_80AFB710, 143),
+    CODE(D_80AFB744, 143),
+    CODE(D_80AFB74C, 143),
+    CODE(D_80AFB764, 143),
+    CODE(D_80BA502C, 177),
+    CODE(D_80BA502C + 12, 177),
+    CODE(D_80BA502C + 16, 177),
+    CODE(D_80BA502C + 20, 177),
+    CODE(D_80BA502C + 24, 177),
+    CODE(D_80BA502C + 28, 177),
+    CODE(D_80BA502C + 32, 177),
+    CODE(D_80BA502C + 36, 177),
+    CODE(D_80BA502C + 4, 177),
+    CODE(D_80BA502C + 40, 177),
+    CODE(D_80BA502C + 44, 177),
+    CODE(D_80BA502C + 48, 177),
+    CODE(D_80BA502C + 52, 177),
+    CODE(D_80BA502C + 56, 177),
+    CODE(D_80BA502C + 60, 177),
+    CODE(D_80BA502C + 64, 177),
+    CODE(D_80BA502C + 68, 177),
+    CODE(D_80BA502C + 72, 177),
+    CODE(D_80BA502C + 8, 177),
+    CODE(D_80BA5088, 177),
+    CODE(D_80BA5088 + 12, 177),
+    CODE(D_80BA5088 + 16, 177),
+    CODE(D_80BA5088 + 20, 177),
+    CODE(D_80BA5088 + 24, 177),
+    CODE(D_80BA5088 + 28, 177),
+    CODE(D_80BA5088 + 32, 177),
+    CODE(D_80BA5088 + 36, 177),
+    CODE(D_80BA5088 + 4, 177),
+    CODE(D_80BA5088 + 40, 177),
+    CODE(D_80BA5088 + 44, 177),
+    CODE(D_80BA5088 + 48, 177),
+    CODE(D_80BA5088 + 52, 177),
+    CODE(D_80BA5088 + 56, 177),
+    CODE(D_80BA5088 + 60, 177),
+    CODE(D_80BA5088 + 64, 177),
+    CODE(D_80BA5088 + 68, 177),
+    CODE(D_80BA5088 + 72, 177),
+    CODE(D_80BA5088 + 76, 177),
+    CODE(D_80BA5088 + 8, 177),
+    CODE(D_80BA5088 + 80, 177),
+    CODE(D_80BC1464, 130),
+    CODE(D_80BC1574, 130),
+    CODE(D_80BC15C8, 130),
+    CODE(D_80BC360C, 100),
+    CODE(D_80BC362C, 100),
+    CODE(D_80BC364C, 100),
+    CODE(D_80BC366C, 100),
+    CODE(D_80BD3DE8, 10),
+    CODE(D_80BD3DF0, 10),
+    CODE(D_80BD3DF8, 10),
+    CODE(D_80BD3E08, 10),
+    CODE(D_80BDFCBC, 12),
+    CODE(D_80BDFD14, 12),
+    CODE(D_80BDFDD0, 12),
+    CODE(D_80BDFDE8, 12),
+    CODE(D_80BDFDF8, 12),
+    CODE(D_80BDFE7C, 12),
+    CODE(D_80BDFE84, 12),
+    CODE(D_80BDFE8C, 12),
+    CODE(D_80BDFED4, 12),
+    CODE(D_80BDFF24, 12),
+    CODE(D_80BE1914, 172),
+    CODE(D_80BE1940, 172),
+    CODE(D_80BE1970, 172),
+    CODE(D_80BE1984, 172),
+    CODE(D_80BE1998, 172),
+    CODE(D_80BE19A0, 172),
+    CODE(D_80BE1A0C, 172),
+    CODE(D_80BF3354, 95),
+    CODE(D_80BF335C, 95),
+    CODE(D_80BF33E0, 95),
+    CODE(D_80BF33E8, 95),
+    CODE(D_80BF33F0, 95),
+    CODE(DmAh_Destroy, 3),
+    CODE(DmAh_DoNothing, 3),
+    CODE(DmAh_Draw, 3),
+    CODE(DmAh_HandleCutscene, 3),
+    CODE(DmAh_Init, 3),
+    CODE(DmAh_PostLimbDraw, 3),
+    CODE(DmAh_TransformLimbDraw, 3),
+    CODE(DmAh_Update, 3),
+    CODE(DmAl_Destroy, 4),
+    CODE(DmAl_Draw, 4),
+    CODE(DmAl_HandleCutscene, 4),
+    CODE(DmAl_Init, 4),
+    CODE(DmAl_OverrideLimbDraw, 4),
+    CODE(DmAl_PostLimbDraw, 4),
+    CODE(DmAl_TransformLimbDraw, 4),
+    CODE(DmAl_Update, 4),
+    CODE(DmAn_Destroy, 5),
+    CODE(DmAn_DoNothing, 5),
+    CODE(DmAn_Draw, 5),
+    CODE(DmAn_HandleCouplesMaskCs, 5),
+    CODE(DmAn_Init, 5),
+    CODE(DmAn_PostLimbDraw, 5),
+    CODE(DmAn_TransformLimbDraw, 5),
+    CODE(DmAn_Update, 5),
+    CODE(DmAn_WaitForObject, 5),
+    CODE(DmBal_Destroy, 6),
+    CODE(DmBal_DoNothing, 6),
+    CODE(DmBal_Draw, 6),
+    CODE(DmBal_Init, 6),
+    CODE(DmBal_OverrideLimbDraw, 6),
+    CODE(DmBal_PostLimbDraw, 6),
+    CODE(DmBal_Update, 6),
+    CODE(DmGm_Destroy, 7),
+    CODE(DmGm_DoNothing, 7),
+    CODE(DmGm_Draw, 7),
+    CODE(DmGm_HandleCouplesMaskCs, 7),
+    CODE(DmGm_Init, 7),
+    CODE(DmGm_PostLimbDraw, 7),
+    CODE(DmGm_TransformLimbDraw, 7),
+    CODE(DmGm_Update, 7),
+    CODE(DmGm_WaitForObject, 7),
+    CODE(DmNb_Destroy, 8),
+    CODE(DmNb_Draw, 8),
+    CODE(DmNb_HandleCutscene, 8),
+    CODE(DmNb_Init, 8),
+    CODE(DmNb_TransformLimbDraw, 8),
+    CODE(DmNb_Update, 8),
+    CODE(EffDust_Destroy, 9),
+    CODE(EffDust_Draw, 9),
+    CODE(EffDust_Init, 9),
+    CODE(EffDust_Update, 9),
+    CODE(EnAh_Destroy, 10),
+    CODE(EnAh_Draw, 10),
+    CODE(EnAh_Init, 10),
+    CODE(EnAh_PostLimbDraw, 10),
+    CODE(EnAh_TransformLimbDraw, 10),
+    CODE(EnAh_Update, 10),
+    CODE(EnAkindonuts_Destroy, 11),
+    CODE(EnAkindonuts_Draw, 11),
+    CODE(EnAkindonuts_Init, 11),
+    CODE(EnAkindonuts_OverrideLimbDraw, 11),
+    CODE(EnAkindonuts_PostLimbDraw, 11),
+    CODE(EnAkindonuts_TransformLimbDraw, 11),
+    CODE(EnAkindonuts_Update, 11),
+    CODE(EnAl_Destroy, 12),
+    CODE(EnAl_Draw, 12),
+    CODE(EnAl_Init, 12),
+    CODE(EnAl_OverrideLimbDraw, 12),
+    CODE(EnAl_PostLimbDraw, 12),
+    CODE(EnAl_TransformLimbDraw, 12),
+    CODE(EnAl_Update, 12),
+    CODE(EnAm_ApplyEnemyTexture, 13),
+    CODE(EnAm_Destroy, 13),
+    CODE(EnAm_Draw, 13),
+    CODE(EnAm_Init, 13),
+    CODE(EnAm_PostLimbDraw, 13),
+    CODE(EnAm_RemoveEnemyTexture, 13),
+    CODE(EnAm_Update, 13),
+    CODE(EnAn_Destroy, 14),
+    CODE(EnAn_DialogueFunc_80B556F8, 14),
+    CODE(EnAn_DialogueFunc_80B557AC, 14),
+    CODE(EnAn_DialogueFunc_80B55860, 14),
+    CODE(EnAn_Draw, 14),
+    CODE(EnAn_FinishInit, 14),
+    CODE(EnAn_FollowSchedule, 14),
+    CODE(EnAn_Init, 14),
+    CODE(EnAn_MsgEvent_AttendGoron, 14),
+    CODE(EnAn_MsgEvent_Cooking, 14),
+    CODE(EnAn_MsgEvent_GiveLunchToGranny, 14),
+    CODE(EnAn_MsgEvent_LaundryPool, 14),
+    CODE(EnAn_MsgEvent_MidnightMeeting, 14),
+    CODE(EnAn_MsgEvent_ReceiveLetterFromPostman, 14),
+    CODE(EnAn_PostLimbDraw, 14),
+    CODE(EnAn_Talk, 14),
+    CODE(EnAn_TransformLimbDraw, 14),
+    CODE(EnAn_Update, 14),
+    CODE(EnAnd_Destroy, 15),
+    CODE(EnAnd_Draw, 15),
+    CODE(EnAnd_HandleCutscene, 15),
+    CODE(EnAnd_Init, 15),
+    CODE(EnAnd_TransformLimbDraw, 15),
+    CODE(EnAnd_Update, 15),
+    CODE(EnAni_DefaultBlink, 16),
+    CODE(EnAni_Destroy, 16),
+    CODE(EnAni_Draw, 16),
+    CODE(EnAni_FallOverInPain, 16),
+    CODE(EnAni_FallToGround, 16),
+    CODE(EnAni_HangInTree, 16),
+    CODE(EnAni_IdleInPain, 16),
+    CODE(EnAni_IdleStanding, 16),
+    CODE(EnAni_Init, 16),
+    CODE(EnAni_LandOnFoot, 16),
+    CODE(EnAni_LoseBalance, 16),
+    CODE(EnAni_OverrideLimbDraw, 16),
+    CODE(EnAni_PostLimbDraw, 16),
+    CODE(EnAni_Talk, 16),
+    CODE(EnAni_Update, 16),
+    CODE(EnAni_WaitForEyeClose, 16),
+    CODE(EnAni_WaitForEyeOpen, 16),
+    CODE(EnAob01_AfterRace_AfterGivingReward, 17),
+    CODE(EnAob01_AfterRace_AskToPlayAgain, 17),
+    CODE(EnAob01_AfterRace_GiveRaceResult, 17),
+    CODE(EnAob01_AfterRace_GiveReward, 17),
+    CODE(EnAob01_AfterRace_Talk, 17),
+    CODE(EnAob01_BeforeRace_Idle, 17),
+    CODE(EnAob01_BeforeRace_RespondToPlayAgainQuestion, 17),
+    CODE(EnAob01_BeforeRace_StartRace, 17),
+    CODE(EnAob01_BeforeRace_Talk, 17),
+    CODE(EnAob01_Destroy, 17),
+    CODE(EnAob01_Draw, 17),
+    CODE(EnAob01_Init, 17),
+    CODE(EnAob01_OverrideLimbDraw, 17),
+    CODE(EnAob01_PostLimbDraw, 17),
+    CODE(EnAob01_Race_HandleRaceCutscene, 17),
+    CODE(EnAob01_Race_HandleRaceEndCutscene, 17),
+    CODE(EnAob01_Race_SkipNonRaceCutscene, 17),
+    CODE(EnAob01_Race_StartCutscene, 17),
+    CODE(EnAob01_TransformLimbDraw, 17),
+    CODE(EnAob01_Update, 17),
+    CODE(EnAz_Destroy, 18),
+    CODE(EnAz_Draw, 18),
+    CODE(EnAz_Init, 18),
+    CODE(EnAz_OverrideLimbDraw, 18),
+    CODE(EnAz_PostLimbDraw, 18),
+    CODE(EnAz_Update, 18),
+    CODE(EnBaba_Destroy, 19),
+    CODE(EnBaba_DoNothing, 19),
+    CODE(EnBaba_Draw, 19),
+    CODE(EnBaba_FaceForward, 19),
+    CODE(EnBaba_FinishInit, 19),
+    CODE(EnBaba_FollowSchedule, 19),
+    CODE(EnBaba_FollowSchedule_Talk, 19),
+    CODE(EnBaba_GaveBlastMask, 19),
+    CODE(EnBaba_GiveBlastMask, 19),
+    CODE(EnBaba_Idle, 19),
+    CODE(EnBaba_Init, 19),
+    CODE(EnBaba_KnockedOver, 19),
+    CODE(EnBaba_OverrideLimbDraw, 19),
+    CODE(EnBaba_PostLimbDraw, 19),
+    CODE(EnBaba_Talk, 19),
+    CODE(EnBaba_TransformLimbDraw, 19),
+    CODE(EnBaba_Update, 19),
+    CODE(EnBaba_Walk, 19),
+    CODE(EnBaguo_Destroy, 20),
+    CODE(EnBaguo_DrawBody, 20),
+    CODE(EnBaguo_EmergeFromUnderground, 20),
+    CODE(EnBaguo_Idle, 20),
+    CODE(EnBaguo_Init, 20),
+    CODE(EnBaguo_PostDetonation, 20),
+    CODE(EnBaguo_PostLimbDraw, 20),
+    CODE(EnBaguo_RetreatUnderground, 20),
+    CODE(EnBaguo_Roll, 20),
+    CODE(EnBaguo_UndergroundIdle, 20),
+    CODE(EnBaguo_Update, 20),
+    CODE(EnBaisen_Destroy, 21),
+    CODE(EnBaisen_Draw, 21),
+    CODE(EnBaisen_Init, 21),
+    CODE(EnBaisen_OverrideLimbDraw, 21),
+    CODE(EnBaisen_Update, 21),
+    CODE(EnBal_Destroy, 22),
+    CODE(EnBal_Draw, 22),
+    CODE(EnBal_Fall, 22),
+    CODE(EnBal_FloatIdle, 22),
+    CODE(EnBal_FloatUp, 22),
+    CODE(EnBal_GroundIdle, 22),
+    CODE(EnBal_InflateBalloon, 22),
+    CODE(EnBal_Init, 22),
+    CODE(EnBal_OfferGetItem, 22),
+    CODE(EnBal_OverrideLimbDraw, 22),
+    CODE(EnBal_PopBalloon, 22),
+    CODE(EnBal_PostLimbDraw, 22),
+    CODE(EnBal_Talk, 22),
+    CODE(EnBal_ThankYou, 22),
+    CODE(EnBal_Update, 22),
+    CODE(EnBal_ValidatePictograph, 22),
+    CODE(EnBat_Destroy, 23),
+    CODE(EnBat_Die, 23),
+    CODE(EnBat_DiveAttack, 23),
+    CODE(EnBat_Draw, 23),
+    CODE(EnBat_FlyIdle, 23),
+    CODE(EnBat_Init, 23),
+    CODE(EnBat_Perch, 23),
+    CODE(EnBat_Reset, 23),
+    CODE(EnBat_Stunned, 23),
+    CODE(EnBat_Update, 23),
+    CODE(EnBb_Attack, 24),
+    CODE(EnBb_Damage, 24),
+    CODE(EnBb_Dead, 24),
+    CODE(EnBb_Destroy, 24),
+    CODE(EnBb_Down, 24),
+    CODE(EnBb_Draw, 24),
+    CODE(EnBb_FlyIdle, 24),
+    CODE(EnBb_Frozen, 24),
+    CODE(EnBb_Init, 24),
+    CODE(EnBb_OverrideLimbDraw, 24),
+    CODE(EnBb_PostLimbDraw, 24),
+    CODE(EnBb_Revive, 24),
+    CODE(EnBb_Update, 24),
+    CODE(EnBb_WaitForRevive, 24),
+    CODE(EnBba01_Destroy, 25),
+    CODE(EnBba01_Draw, 25),
+    CODE(EnBba01_FaceFoward, 25),
+    CODE(EnBba01_FinishInit, 25),
+    CODE(EnBba01_Init, 25),
+    CODE(EnBba01_OverrideLimbDraw, 25),
+    CODE(EnBba01_PostLimbDraw, 25),
+    CODE(EnBba01_Talk, 25),
+    CODE(EnBba01_TransformLimbDraw, 25),
+    CODE(EnBba01_Update, 25),
+    CODE(EnBba01_Walk, 25),
+    CODE(EnBee_Attack, 26),
+    CODE(EnBee_Destroy, 26),
+    CODE(EnBee_Draw, 26),
+    CODE(EnBee_FlyIdle, 26),
+    CODE(EnBee_Init, 26),
+    CODE(EnBee_Update, 26),
+    CODE(EnBigpamet_Destroy, 27),
+    CODE(EnBigpamet_Draw, 27),
+    CODE(EnBigpamet_Init, 27),
+    CODE(EnBigpamet_OverrideLimbDraw1, 27),
+    CODE(EnBigpamet_OverrideLimbDraw2, 27),
+    CODE(EnBigpamet_PostLimbDraw1, 27),
+    CODE(EnBigpamet_PostLimbDraw2, 27),
+    CODE(EnBigpamet_Update, 27),
+    CODE(EnBigpo_BurnAwayDeath, 28),
+    CODE(EnBigpo_CheckHealth, 28),
+    CODE(EnBigpo_Destroy, 28),
+    CODE(EnBigpo_Die, 28),
+    CODE(EnBigpo_DoNothing, 28),
+    CODE(EnBigpo_DrawCircleFlames, 28),
+    CODE(EnBigpo_DrawLantern, 28),
+    CODE(EnBigpo_DrawMainBigpo, 28),
+    CODE(EnBigpo_DrawScoopSoul, 28),
+    CODE(EnBigpo_FireCounting, 28),
+    CODE(EnBigpo_FlameCircleCutscene, 28),
+    CODE(EnBigpo_IdleFlying, 28),
+    CODE(EnBigpo_Init, 28),
+    CODE(EnBigpo_LanternFalling, 28),
+    CODE(EnBigpo_OverrideLimbDraw, 28),
+    CODE(EnBigpo_PostLimbDraw, 28),
+    CODE(EnBigpo_RevealedFire, 28),
+    CODE(EnBigpo_RevealedFireGrowing, 28),
+    CODE(EnBigpo_RevealedFireIdle, 28),
+    CODE(EnBigpo_ScoopSoulAppearing, 28),
+    CODE(EnBigpo_ScoopSoulFadingAway, 28),
+    CODE(EnBigpo_ScoopSoulIdle, 28),
+    CODE(EnBigpo_SelectRandomFireLocations, 28),
+    CODE(EnBigpo_SpawnCutsceneStage2, 28),
+    CODE(EnBigpo_SpawnCutsceneStage4, 28),
+    CODE(EnBigpo_SpawnCutsceneStage6, 28),
+    CODE(EnBigpo_SpawnCutsceneStage8, 28),
+    CODE(EnBigpo_SpinAttack, 28),
+    CODE(EnBigpo_SpinningDown, 28),
+    CODE(EnBigpo_SpinningUp, 28),
+    CODE(EnBigpo_Update, 28),
+    CODE(EnBigpo_UpdateFire, 28),
+    CODE(EnBigpo_WaitCutsceneQueue, 28),
+    CODE(EnBigpo_WaitingForDampe, 28),
+    CODE(EnBigpo_WarpingIn, 28),
+    CODE(EnBigpo_WarpingOut, 28),
+    CODE(EnBigpo_WellWaitForProximity, 28),
+    CODE(EnBigslime_AttackPlayerInBigslime, 29),
+    CODE(EnBigslime_CallMinislime, 29),
+    CODE(EnBigslime_CutsceneDefeat, 29),
+    CODE(EnBigslime_CutsceneFormBigslime, 29),
+    CODE(EnBigslime_CutsceneGrabPlayer, 29),
+    CODE(EnBigslime_CutsceneNoticePlayer, 29),
+    CODE(EnBigslime_CutsceneStartBattle, 29),
+    CODE(EnBigslime_DamageGekko, 29),
+    CODE(EnBigslime_Despawn, 29),
+    CODE(EnBigslime_Destroy, 29),
+    CODE(EnBigslime_DrawBigslime, 29),
+    CODE(EnBigslime_DrawGekko, 29),
+    CODE(EnBigslime_Drop, 29),
+    CODE(EnBigslime_FormBigslime, 29),
+    CODE(EnBigslime_Freeze, 29),
+    CODE(EnBigslime_FrogSpawn, 29),
+    CODE(EnBigslime_FrozenFall, 29),
+    CODE(EnBigslime_FrozenGround, 29),
+    CODE(EnBigslime_GekkoDespawn, 29),
+    CODE(EnBigslime_HoldOther, 29),
+    CODE(EnBigslime_IdleLookAround, 29),
+    CODE(EnBigslime_IdleNoticePlayer, 29),
+    CODE(EnBigslime_Init, 29),
+    CODE(EnBigslime_InitEntrance, 29),
+    CODE(EnBigslime_JumpGekko, 29),
+    CODE(EnBigslime_Melt, 29),
+    CODE(EnBigslime_MoveOnCeiling, 29),
+    CODE(EnBigslime_PlayCutscene, 29),
+    CODE(EnBigslime_PostLimbDraw, 29),
+    CODE(EnBigslime_Rise, 29),
+    CODE(EnBigslime_SetDynamicVtxThrowPlayer, 29),
+    CODE(EnBigslime_SquishFlat, 29),
+    CODE(EnBigslime_StunGekko, 29),
+    CODE(EnBigslime_ThrowMinislime, 29),
+    CODE(EnBigslime_UpdateBigslime, 29),
+    CODE(EnBigslime_UpdateGekko, 29),
+    CODE(EnBigslime_WindupThrowPlayer, 29),
+    CODE(EnBji01_Destroy, 30),
+    CODE(EnBji01_DialogueHandler, 30),
+    CODE(EnBji01_DoNothing, 30),
+    CODE(EnBji01_Draw, 30),
+    CODE(EnBji01_Init, 30),
+    CODE(EnBji01_OverrideLimbDraw, 30),
+    CODE(EnBji01_PostLimbDraw, 30),
+    CODE(EnBji01_Update, 30),
+    CODE(EnBjt_ChooseBehaviour, 31),
+    CODE(EnBjt_Destroy, 31),
+    CODE(EnBjt_Draw, 31),
+    CODE(EnBjt_FollowSchedule, 31),
+    CODE(EnBjt_Init, 31),
+    CODE(EnBjt_Talk, 31),
+    CODE(EnBjt_Update, 31),
+    CODE(EnBoj01_Destroy, 32),
+    CODE(EnBoj01_Draw, 32),
+    CODE(EnBoj01_Init, 32),
+    CODE(EnBoj01_Update, 32),
+    CODE(EnBoj02_Destroy, 33),
+    CODE(EnBoj02_Draw, 33),
+    CODE(EnBoj02_Init, 33),
+    CODE(EnBoj02_Update, 33),
+    CODE(EnBoj03_Destroy, 34),
+    CODE(EnBoj03_Draw, 34),
+    CODE(EnBoj03_Init, 34),
+    CODE(EnBoj03_Update, 34),
+    CODE(EnBoj04_Destroy, 35),
+    CODE(EnBoj04_Draw, 35),
+    CODE(EnBoj04_Init, 35),
+    CODE(EnBoj04_Update, 35),
+    CODE(EnBoj05_Destroy, 36),
+    CODE(EnBoj05_Draw, 36),
+    CODE(EnBoj05_Init, 36),
+    CODE(EnBoj05_Update, 36),
+    CODE(EnBomBowlMan_Destroy, 37),
+    CODE(EnBomBowlMan_Draw, 37),
+    CODE(EnBomBowlMan_Init, 37),
+    CODE(EnBomBowlMan_OverrideLimbDraw, 37),
+    CODE(EnBomBowlMan_Update, 37),
+    CODE(EnBombers2_AwaitTalk, 39),
+    CODE(EnBombers2_Destroy, 39),
+    CODE(EnBombers2_Draw, 39),
+    CODE(EnBombers2_Init, 39),
+    CODE(EnBombers2_OverrideLimbDraw, 39),
+    CODE(EnBombers2_Talking, 39),
+    CODE(EnBombers2_Update, 39),
+    CODE(EnBombers2_Walking, 39),
+    CODE(EnBombers_Destroy, 38),
+    CODE(EnBombers_Draw, 38),
+    CODE(EnBombers_Init, 38),
+    CODE(EnBombers_NpcBehavior, 38),
+    CODE(EnBombers_OverrideLimbDraw, 38),
+    CODE(EnBombers_Sitting, 38),
+    CODE(EnBombers_TalkWhileSitting, 38),
+    CODE(EnBombers_Update, 38),
+    CODE(EnBombers_UpdateTalk, 38),
+    CODE(EnBomjima_Destroy, 40),
+    CODE(EnBomjima_Draw, 40),
+    CODE(EnBomjima_Init, 40),
+    CODE(EnBomjima_OverrideLimbDraw, 40),
+    CODE(EnBomjima_Update, 40),
+    CODE(EnBomjimb_Destroy, 41),
+    CODE(EnBomjimb_Draw, 41),
+    CODE(EnBomjimb_Init, 41),
+    CODE(EnBomjimb_OverrideLimbDraw, 41),
+    CODE(EnBomjimb_Update, 41),
+    CODE(EnBsb_Destroy, 42),
+    CODE(EnBsb_Draw, 42),
+    CODE(EnBsb_Init, 42),
+    CODE(EnBsb_OverrideLimbDrawOpa, 42),
+    CODE(EnBsb_OverrideLimbDrawXlu, 42),
+    CODE(EnBsb_PostLimbDrawOpa, 42),
+    CODE(EnBsb_Update, 42),
+    CODE(EnCne01_Destroy, 43),
+    CODE(EnCne01_Draw, 43),
+    CODE(EnCne01_FaceForward, 43),
+    CODE(EnCne01_FinishInit, 43),
+    CODE(EnCne01_Init, 43),
+    CODE(EnCne01_OverrideLimbDraw, 43),
+    CODE(EnCne01_PostLimbDraw, 43),
+    CODE(EnCne01_Talk, 43),
+    CODE(EnCne01_TransformLimbDraw, 43),
+    CODE(EnCne01_Update, 43),
+    CODE(EnCne01_Walk, 43),
+    CODE(EnCow_CheckForEmptyBottle, 44),
+    CODE(EnCow_Destroy, 44),
+    CODE(EnCow_DoTail, 44),
+    CODE(EnCow_Draw, 44),
+    CODE(EnCow_DrawTail, 44),
+    CODE(EnCow_GiveMilk, 44),
+    CODE(EnCow_GiveMilkEnd, 44),
+    CODE(EnCow_GiveMilkWait, 44),
+    CODE(EnCow_Idle, 44),
+    CODE(EnCow_Init, 44),
+    CODE(EnCow_OverrideLimbDraw, 44),
+    CODE(EnCow_PostLimbDraw, 44),
+    CODE(EnCow_Talk, 44),
+    CODE(EnCow_TalkEnd, 44),
+    CODE(EnCow_Update, 44),
+    CODE(EnCow_UpdateTail, 44),
+    CODE(EnCrow_Damaged, 45),
+    CODE(EnCrow_Destroy, 45),
+    CODE(EnCrow_Die, 45),
+    CODE(EnCrow_DiveAttack, 45),
+    CODE(EnCrow_Draw, 45),
+    CODE(EnCrow_FlyIdle, 45),
+    CODE(EnCrow_Init, 45),
+    CODE(EnCrow_OverrideLimbDraw, 45),
+    CODE(EnCrow_PostLimbDraw, 45),
+    CODE(EnCrow_Respawn, 45),
+    CODE(EnCrow_TurnAway, 45),
+    CODE(EnCrow_Update, 45),
+    CODE(EnDai_Destroy, 46),
+    CODE(EnDai_Draw, 46),
+    CODE(EnDai_Init, 46),
+    CODE(EnDai_OverrideLimbDraw, 46),
+    CODE(EnDai_PostLimbDraw, 46),
+    CODE(EnDai_TransformLimbDraw, 46),
+    CODE(EnDai_Update, 46),
+    CODE(EnDaiku2_Destroy, 48),
+    CODE(EnDaiku2_Draw, 48),
+    CODE(EnDaiku2_Init, 48),
+    CODE(EnDaiku2_PostLimbDraw, 48),
+    CODE(EnDaiku2_Update, 48),
+    CODE(EnDaiku_Destroy, 47),
+    CODE(EnDaiku_Draw, 47),
+    CODE(EnDaiku_Init, 47),
+    CODE(EnDaiku_OverrideLimbDraw, 47),
+    CODE(EnDaiku_PostLimbDraw, 47),
+    CODE(EnDaiku_Update, 47),
+    CODE(EnDeath_ApproachPlayer, 49),
+    CODE(EnDeath_BatSwarm, 49),
+    CODE(EnDeath_BeginWithoutCutscene, 49),
+    CODE(EnDeath_BlockProjectile, 49),
+    CODE(EnDeath_Damaged, 49),
+    CODE(EnDeath_Dead, 49),
+    CODE(EnDeath_DeathCutscenePart1, 49),
+    CODE(EnDeath_DeathCutscenePart2, 49),
+    CODE(EnDeath_DeathCutscenePart3, 49),
+    CODE(EnDeath_DeathCutscenePart4, 49),
+    CODE(EnDeath_Destroy, 49),
+    CODE(EnDeath_Draw, 49),
+    CODE(EnDeath_EndSwingAttack, 49),
+    CODE(EnDeath_Init, 49),
+    CODE(EnDeath_IntroCutscenePart1, 49),
+    CODE(EnDeath_IntroCutscenePart2, 49),
+    CODE(EnDeath_IntroCutscenePart3, 49),
+    CODE(EnDeath_IntroCutscenePart4, 49),
+    CODE(EnDeath_IntroCutscenePart5, 49),
+    CODE(EnDeath_OverrideLimbDraw, 49),
+    CODE(EnDeath_PlayCutscene, 49),
+    CODE(EnDeath_PostLimbDraw, 49),
+    CODE(EnDeath_SpinAttack, 49),
+    CODE(EnDeath_StartBatSwarm, 49),
+    CODE(EnDeath_SwingAttack, 49),
+    CODE(EnDeath_Update, 49),
+    CODE(EnDekubaba_DeadStickDrop, 50),
+    CODE(EnDekubaba_DecideLunge, 50),
+    CODE(EnDekubaba_Destroy, 50),
+    CODE(EnDekubaba_Draw, 50),
+    CODE(EnDekubaba_Frozen, 50),
+    CODE(EnDekubaba_Grow, 50),
+    CODE(EnDekubaba_Hit, 50),
+    CODE(EnDekubaba_Init, 50),
+    CODE(EnDekubaba_Lunge, 50),
+    CODE(EnDekubaba_PostLimbDraw, 50),
+    CODE(EnDekubaba_PrepareLunge, 50),
+    CODE(EnDekubaba_PrunedSomersaultDie, 50),
+    CODE(EnDekubaba_PullBack, 50),
+    CODE(EnDekubaba_Recover, 50),
+    CODE(EnDekubaba_Retract, 50),
+    CODE(EnDekubaba_ShrinkDie, 50),
+    CODE(EnDekubaba_StunnedVertical, 50),
+    CODE(EnDekubaba_Sway, 50),
+    CODE(EnDekubaba_Update, 50),
+    CODE(EnDekubaba_Wait, 50),
+    CODE(EnDekunuts_Destroy, 51),
+    CODE(EnDekunuts_Draw, 51),
+    CODE(EnDekunuts_Init, 51),
+    CODE(EnDekunuts_OverrideLimbDraw, 51),
+    CODE(EnDekunuts_PostLimbDraw, 51),
+    CODE(EnDekunuts_Update, 51),
+    CODE(EnDemoheishi_Destroy, 52),
+    CODE(EnDemoheishi_Draw, 52),
+    CODE(EnDemoheishi_Idle, 52),
+    CODE(EnDemoheishi_Init, 52),
+    CODE(EnDemoheishi_OverrideLimbDraw, 52),
+    CODE(EnDemoheishi_Talk, 52),
+    CODE(EnDemoheishi_Update, 52),
+    CODE(EnDinofos_BreatheFire, 53),
+    CODE(EnDinofos_ChooseJump, 53),
+    CODE(EnDinofos_CircleAroundPlayer, 53),
+    CODE(EnDinofos_Damaged, 53),
+    CODE(EnDinofos_Destroy, 53),
+    CODE(EnDinofos_Die, 53),
+    CODE(EnDinofos_DodgeProjectile, 53),
+    CODE(EnDinofos_Draw, 53),
+    CODE(EnDinofos_EndBreatheFire, 53),
+    CODE(EnDinofos_Idle, 53),
+    CODE(EnDinofos_Init, 53),
+    CODE(EnDinofos_IntroCutsceneBeforeFall, 53),
+    CODE(EnDinofos_IntroCutsceneFall, 53),
+    CODE(EnDinofos_IntroCutsceneLandAndBreatheFire, 53),
+    CODE(EnDinofos_IntroCutsceneYell, 53),
+    CODE(EnDinofos_Jump, 53),
+    CODE(EnDinofos_JumpSlash, 53),
+    CODE(EnDinofos_Land, 53),
+    CODE(EnDinofos_OverrideLimbDraw, 53),
+    CODE(EnDinofos_PlayCutscene, 53),
+    CODE(EnDinofos_PostLimbDraw, 53),
+    CODE(EnDinofos_Recoil, 53),
+    CODE(EnDinofos_Reset, 53),
+    CODE(EnDinofos_Slash, 53),
+    CODE(EnDinofos_StartBreatheFire, 53),
+    CODE(EnDinofos_Stunned, 53),
+    CODE(EnDinofos_TurnToPlayer, 53),
+    CODE(EnDinofos_Update, 53),
+    CODE(EnDinofos_Walk, 53),
+    CODE(EnDnh_Destroy, 54),
+    CODE(EnDnh_DoNothing, 54),
+    CODE(EnDnh_Draw, 54),
+    CODE(EnDnh_Init, 54),
+    CODE(EnDnh_OverrideLimbDraw, 54),
+    CODE(EnDnh_Update, 54),
+    CODE(EnDnk_Destroy, 55),
+    CODE(EnDnk_DoNothing, 55),
+    CODE(EnDnk_Draw, 55),
+    CODE(EnDnk_Guard_OverrideLimbDraw, 55),
+    CODE(EnDnk_Guard_PostLimbDraw, 55),
+    CODE(EnDnk_HandleCutscene, 55),
+    CODE(EnDnk_Init, 55),
+    CODE(EnDnk_Nuts_OverrideLimbDraw, 55),
+    CODE(EnDnk_Nuts_PostLimbDraw, 55),
+    CODE(EnDnk_Reset, 55),
+    CODE(EnDnk_Update, 55),
+    CODE(EnDnk_WaitForObject, 55),
+    CODE(EnDno_ActorPathing_Move, 56),
+    CODE(EnDno_ActorPathing_UpdateActorInfo, 56),
+    CODE(EnDno_Destroy, 56),
+    CODE(EnDno_DoNothing, 56),
+    CODE(EnDno_Draw, 56),
+    CODE(EnDno_Init, 56),
+    CODE(EnDno_OverrideLimbDraw, 56),
+    CODE(EnDno_PostLimbDraw, 56),
+    CODE(EnDno_Update, 56),
+    CODE(EnDnp_Destroy, 57),
+    CODE(EnDnp_Draw, 57),
+    CODE(EnDnp_Init, 57),
+    CODE(EnDnp_PostLimbDraw, 57),
+    CODE(EnDnp_TransformLimbDraw, 57),
+    CODE(EnDnp_Update, 57),
+    CODE(EnDnq_Destroy, 58),
+    CODE(EnDnq_Draw, 58),
+    CODE(EnDnq_Init, 58),
+    CODE(EnDnq_Update, 58),
+    CODE(EnDnq_ValidatePictograph, 58),
+    CODE(EnDns_Destroy, 59),
+    CODE(EnDns_DoNothing, 59),
+    CODE(EnDns_Draw, 59),
+    CODE(EnDns_Init, 59),
+    CODE(EnDns_OverrideLimbDraw, 59),
+    CODE(EnDns_PostLimbDraw, 59),
+    CODE(EnDns_Update, 59),
+    CODE(EnDodongo_Destroy, 60),
+    CODE(EnDodongo_Draw, 60),
+    CODE(EnDodongo_Init, 60),
+    CODE(EnDodongo_OverrideLimbDraw, 60),
+    CODE(EnDodongo_PostLimbDraw, 60),
+    CODE(EnDodongo_Update, 60),
+    CODE(EnDs2n_Destroy, 61),
+    CODE(EnDs2n_Draw, 61),
+    CODE(EnDs2n_Idle, 61),
+    CODE(EnDs2n_Init, 61),
+    CODE(EnDs2n_OverrideLimbDraw, 61),
+    CODE(EnDs2n_PostLimbDraw, 61),
+    CODE(EnDs2n_Update, 61),
+    CODE(EnDt_Destroy, 62),
+    CODE(EnDt_Draw, 62),
+    CODE(EnDt_FinishMeetingCutscene, 62),
+    CODE(EnDt_Init, 62),
+    CODE(EnDt_OfferFinalNightTalk, 62),
+    CODE(EnDt_OfferRegularTalk, 62),
+    CODE(EnDt_OverrideLimbDraw, 62),
+    CODE(EnDt_SetupCutsceneNpcs, 62),
+    CODE(EnDt_TriggerFinalNightTalkEvent, 62),
+    CODE(EnDt_TriggerMeetingNotebookEvent, 62),
+    CODE(EnDt_TriggerMeetingRewardEvent, 62),
+    CODE(EnDt_Update, 62),
+    CODE(EnDt_UpdateMeetingCutscene, 62),
+    CODE(EnEgol_Damaged, 63),
+    CODE(EnEgol_Death, 63),
+    CODE(EnEgol_Destroy, 63),
+    CODE(EnEgol_Draw, 63),
+    CODE(EnEgol_Init, 63),
+    CODE(EnEgol_Laser, 63),
+    CODE(EnEgol_OverrideLimbDraw, 63),
+    CODE(EnEgol_PostLimbDraw, 63),
+    CODE(EnEgol_Punch, 63),
+    CODE(EnEgol_Retreat, 63),
+    CODE(EnEgol_Slam, 63),
+    CODE(EnEgol_SlamEnd, 63),
+    CODE(EnEgol_SlamWait, 63),
+    CODE(EnEgol_Stand, 63),
+    CODE(EnEgol_StartDeathCutscene, 63),
+    CODE(EnEgol_Stop, 63),
+    CODE(EnEgol_StunEnd, 63),
+    CODE(EnEgol_Stunned, 63),
+    CODE(EnEgol_Update, 63),
+    CODE(EnEgol_Wait, 63),
+    CODE(EnEgol_Walk, 63),
+    CODE(EnEndingHero1_Idle, 64),
+    CODE(EnEndingHero2_Destroy, 65),
+    CODE(EnEndingHero2_Draw, 65),
+    CODE(EnEndingHero2_Idle, 65),
+    CODE(EnEndingHero2_Init, 65),
+    CODE(EnEndingHero2_Update, 65),
+    CODE(EnEndingHero3_Destroy, 66),
+    CODE(EnEndingHero3_Draw, 66),
+    CODE(EnEndingHero3_Idle, 66),
+    CODE(EnEndingHero3_Init, 66),
+    CODE(EnEndingHero3_Update, 66),
+    CODE(EnEndingHero4_Destroy, 67),
+    CODE(EnEndingHero4_Draw, 67),
+    CODE(EnEndingHero4_Idle, 67),
+    CODE(EnEndingHero4_Init, 67),
+    CODE(EnEndingHero4_Update, 67),
+    CODE(EnEndingHero5_Destroy, 68),
+    CODE(EnEndingHero5_Draw, 68),
+    CODE(EnEndingHero5_Idle, 68),
+    CODE(EnEndingHero5_Init, 68),
+    CODE(EnEndingHero5_PostLimbDraw, 68),
+    CODE(EnEndingHero5_Update, 68),
+    CODE(EnEndingHero6_Destroy, 69),
+    CODE(EnEndingHero6_Draw, 69),
+    CODE(EnEndingHero6_Idle, 69),
+    CODE(EnEndingHero6_Init, 69),
+    CODE(EnEndingHero6_PostLimbDraw, 69),
+    CODE(EnEndingHero6_Update, 69),
+    CODE(EnEndingHero_Destroy, 64),
+    CODE(EnEndingHero_Draw, 64),
+    CODE(EnEndingHero_Init, 64),
+    CODE(EnEndingHero_Update, 64),
+    CODE(EnFg_Destroy, 70),
+    CODE(EnFg_DoNothing, 70),
+    CODE(EnFg_Draw, 70),
+    CODE(EnFg_Idle, 70),
+    CODE(EnFg_Init, 70),
+    CODE(EnFg_Jump, 70),
+    CODE(EnFg_Knockback, 70),
+    CODE(EnFg_OverrideLimbDraw, 70),
+    CODE(EnFg_PostLimbDraw, 70),
+    CODE(EnFg_Update, 70),
+    CODE(EnFirefly_Destroy, 71),
+    CODE(EnFirefly_Die, 71),
+    CODE(EnFirefly_DisturbDiveAttack, 71),
+    CODE(EnFirefly_DiveAttack, 71),
+    CODE(EnFirefly_Draw, 71),
+    CODE(EnFirefly_Fall, 71),
+    CODE(EnFirefly_FlyAway, 71),
+    CODE(EnFirefly_FlyIdle, 71),
+    CODE(EnFirefly_Init, 71),
+    CODE(EnFirefly_OverrideLimbDraw, 71),
+    CODE(EnFirefly_Perch, 71),
+    CODE(EnFirefly_PostLimbDraw, 71),
+    CODE(EnFirefly_Rebound, 71),
+    CODE(EnFirefly_Stunned, 71),
+    CODE(EnFirefly_Update, 71),
+    CODE(EnFishing_BassOverrideLimbDraw, 72),
+    CODE(EnFishing_BassPostLimbDraw, 72),
+    CODE(EnFishing_Destroy, 72),
+    CODE(EnFishing_DrawFish, 72),
+    CODE(EnFishing_DrawOwner, 72),
+    CODE(EnFishing_Init, 72),
+    CODE(EnFishing_LoachOverrideLimbDraw, 72),
+    CODE(EnFishing_LoachPostLimbDraw, 72),
+    CODE(EnFishing_OwnerOverrideLimbDraw, 72),
+    CODE(EnFishing_OwnerPostLimbDraw, 72),
+    CODE(EnFishing_UpdateFish, 72),
+    CODE(EnFishing_UpdateOwner, 72),
+    CODE(EnFsn_AskBuyOrSell, 73),
+    CODE(EnFsn_AskCanBuyAterRunningOutOfItems, 73),
+    CODE(EnFsn_AskCanBuyMore, 73),
+    CODE(EnFsn_BeginInteraction, 73),
+    CODE(EnFsn_BrowseShelf, 73),
+    CODE(EnFsn_ConverseBackroom, 73),
+    CODE(EnFsn_Destroy, 73),
+    CODE(EnFsn_DeterminePrice, 73),
+    CODE(EnFsn_Draw, 73),
+    CODE(EnFsn_FaceShopkeeperSelling, 73),
+    CODE(EnFsn_GiveItem, 73),
+    CODE(EnFsn_Haggle, 73),
+    CODE(EnFsn_Idle, 73),
+    CODE(EnFsn_IdleBackroom, 73),
+    CODE(EnFsn_Init, 73),
+    CODE(EnFsn_LookToShelf, 73),
+    CODE(EnFsn_LookToShopkeeperFromShelf, 73),
+    CODE(EnFsn_MakeOffer, 73),
+    CODE(EnFsn_OverrideLimbDraw, 73),
+    CODE(EnFsn_PlayerCannotBuy, 73),
+    CODE(EnFsn_PostLimbDraw, 73),
+    CODE(EnFsn_ResumeInteraction, 73),
+    CODE(EnFsn_ResumeShoppingInteraction, 73),
+    CODE(EnFsn_SelectItem, 73),
+    CODE(EnFsn_SetupDeterminePrice, 73),
+    CODE(EnFsn_SetupEndInteraction, 73),
+    CODE(EnFsn_SetupEndInteractionImmediately, 73),
+    CODE(EnFsn_SetupResumeInteraction, 73),
+    CODE(EnFsn_StartBuying, 73),
+    CODE(EnFsn_Update, 73),
+    CODE(EnFu_Destroy, 74),
+    CODE(EnFu_Draw, 74),
+    CODE(EnFu_Init, 74),
+    CODE(EnFu_OverrideLimbDraw, 74),
+    CODE(EnFu_PostLimbDraw, 74),
+    CODE(EnFu_Update, 74),
+    CODE(EnGb2_Destroy, 75),
+    CODE(EnGb2_Draw, 75),
+    CODE(EnGb2_Init, 75),
+    CODE(EnGb2_OverrideLimbDraw, 75),
+    CODE(EnGb2_PostLimbDraw, 75),
+    CODE(EnGb2_Update, 75),
+    CODE(EnGe1_Destroy, 76),
+    CODE(EnGe1_Draw, 76),
+    CODE(EnGe1_Init, 76),
+    CODE(EnGe1_OverrideLimbDraw, 76),
+    CODE(EnGe1_PerformCutsceneActions, 76),
+    CODE(EnGe1_PostLimbDraw, 76),
+    CODE(EnGe1_ShadowDraw, 76),
+    CODE(EnGe1_Update, 76),
+    CODE(EnGe1_ValidatePictograph, 76),
+    CODE(EnGe1_Wait, 76),
+    CODE(EnGe2_CapturePlayer, 77),
+    CODE(EnGe2_Charge, 77),
+    CODE(EnGe2_Destroy, 77),
+    CODE(EnGe2_Draw, 77),
+    CODE(EnGe2_GuardStationary, 77),
+    CODE(EnGe2_Init, 77),
+    CODE(EnGe2_KnockedOut, 77),
+    CODE(EnGe2_LookAround, 77),
+    CODE(EnGe2_OverrideLimbDraw, 77),
+    CODE(EnGe2_PerformCutsceneActions, 77),
+    CODE(EnGe2_PostLimbDraw, 77),
+    CODE(EnGe2_SetupCharge, 77),
+    CODE(EnGe2_Stunned, 77),
+    CODE(EnGe2_TurnToPlayerFast, 77),
+    CODE(EnGe2_Update, 77),
+    CODE(EnGe2_ValidatePictograph, 77),
+    CODE(EnGe2_Walk, 77),
+    CODE(EnGe3_AveilsChamberIdle, 78),
+    CODE(EnGe3_Destroy, 78),
+    CODE(EnGe3_Draw, 78),
+    CODE(EnGe3_Idle, 78),
+    CODE(EnGe3_Init, 78),
+    CODE(EnGe3_OverrideLimbDraw, 78),
+    CODE(EnGe3_PostLimbDraw, 78),
+    CODE(EnGe3_ThrowPlayerOut, 78),
+    CODE(EnGe3_Update, 78),
+    CODE(EnGe3_ValidatePictograph, 78),
+    CODE(EnGeg_Destroy, 79),
+    CODE(EnGeg_Draw, 79),
+    CODE(EnGeg_Init, 79),
+    CODE(EnGeg_OverrideLimbDraw, 79),
+    CODE(EnGeg_PostLimbDraw, 79),
+    CODE(EnGeg_TransformLimbDraw, 79),
+    CODE(EnGeg_Update, 79),
+    CODE(EnGg2_Destroy, 81),
+    CODE(EnGg2_Draw, 81),
+    CODE(EnGg2_Init, 81),
+    CODE(EnGg2_OverrideLimbDraw, 81),
+    CODE(EnGg2_PostLimbDraw, 81),
+    CODE(EnGg2_Update, 81),
+    CODE(EnGg_Destroy, 80),
+    CODE(EnGg_Draw, 80),
+    CODE(EnGg_Init, 80),
+    CODE(EnGg_OverrideLimbDraw, 80),
+    CODE(EnGg_PostLimbDraw, 80),
+    CODE(EnGg_Update, 80),
+    CODE(EnGiant_Destroy, 82),
+    CODE(EnGiant_Draw, 82),
+    CODE(EnGiant_Init, 82),
+    CODE(EnGiant_PerformClockTowerSuccessActions, 82),
+    CODE(EnGiant_PerformCutsceneActions, 82),
+    CODE(EnGiant_PlayClockTowerFailureAnimation, 82),
+    CODE(EnGiant_PostLimbDrawOpa, 82),
+    CODE(EnGiant_PostLimbDrawXlu, 82),
+    CODE(EnGiant_Update, 82),
+    CODE(EnGinkoMan_BankAward, 83),
+    CODE(EnGinkoMan_BankAward2, 83),
+    CODE(EnGinkoMan_Destroy, 83),
+    CODE(EnGinkoMan_Dialogue, 83),
+    CODE(EnGinkoMan_Draw, 83),
+    CODE(EnGinkoMan_Idle, 83),
+    CODE(EnGinkoMan_Init, 83),
+    CODE(EnGinkoMan_OverrideLimbDraw, 83),
+    CODE(EnGinkoMan_PostLimbDraw, 83),
+    CODE(EnGinkoMan_Stamp, 83),
+    CODE(EnGinkoMan_Update, 83),
+    CODE(EnGk_Destroy, 84),
+    CODE(EnGk_Draw, 84),
+    CODE(EnGk_Init, 84),
+    CODE(EnGk_OverrideLimbDraw, 84),
+    CODE(EnGk_PostLimbDraw, 84),
+    CODE(EnGk_TransformLimbDraw, 84),
+    CODE(EnGk_Update, 84),
+    CODE(EnGm_Destroy, 85),
+    CODE(EnGm_Draw, 85),
+    CODE(EnGm_Init, 85),
+    CODE(EnGm_OverrideLimbDraw, 85),
+    CODE(EnGm_PostLimbDraw, 85),
+    CODE(EnGm_TransformLimbDraw, 85),
+    CODE(EnGm_Update, 85),
+    CODE(EnGo_AwaitThaw, 86),
+    CODE(EnGo_Destroy, 86),
+    CODE(EnGo_Draw, 86),
+    CODE(EnGo_Frozen, 86),
+    CODE(EnGo_HandleGivePowderKegCutscene, 86),
+    CODE(EnGo_HandleOpenShrineCutscene, 86),
+    CODE(EnGo_HandleSpringArrivalCutscene, 86),
+    CODE(EnGo_Idle, 86),
+    CODE(EnGo_Init, 86),
+    CODE(EnGo_OverrideLimbDraw, 86),
+    CODE(EnGo_SetupInitialAction, 86),
+    CODE(EnGo_Sleep, 86),
+    CODE(EnGo_Snowball, 86),
+    CODE(EnGo_Talk, 86),
+    CODE(EnGo_Thaw, 86),
+    CODE(EnGo_TransfromLimbDraw, 86),
+    CODE(EnGo_Update, 86),
+    CODE(EnGo_UpdateShiverSurprisedAnimation, 86),
+    CODE(EnGrasshopper_ApproachPlayer, 87),
+    CODE(EnGrasshopper_Attack, 87),
+    CODE(EnGrasshopper_Bank, 87),
+    CODE(EnGrasshopper_Bounced, 87),
+    CODE(EnGrasshopper_Damaged, 87),
+    CODE(EnGrasshopper_Dead, 87),
+    CODE(EnGrasshopper_DecideAction, 87),
+    CODE(EnGrasshopper_Destroy, 87),
+    CODE(EnGrasshopper_Draw, 87),
+    CODE(EnGrasshopper_Fall, 87),
+    CODE(EnGrasshopper_Fly, 87),
+    CODE(EnGrasshopper_Init, 87),
+    CODE(EnGrasshopper_PostLimbDraw, 87),
+    CODE(EnGrasshopper_RoamInCircles, 87),
+    CODE(EnGrasshopper_Update, 87),
+    CODE(EnGrasshopper_WaitAfterAttack, 87),
+    CODE(EnGuardNuts_Destroy, 88),
+    CODE(EnGuardNuts_Draw, 88),
+    CODE(EnGuardNuts_Init, 88),
+    CODE(EnGuardNuts_OverrideLimbDraw, 88),
+    CODE(EnGuardNuts_Reset, 88),
+    CODE(EnGuardNuts_SetupUnburrow, 88),
+    CODE(EnGuardNuts_Unburrow, 88),
+    CODE(EnGuardNuts_Update, 88),
+    CODE(EnGuardNuts_Wait, 88),
+    CODE(EnGuruguru_Destroy, 89),
+    CODE(EnGuruguru_DoNothing, 89),
+    CODE(EnGuruguru_Draw, 89),
+    CODE(EnGuruguru_Init, 89),
+    CODE(EnGuruguru_OverrideLimbDraw, 89),
+    CODE(EnGuruguru_Update, 89),
+    CODE(EnHeishi_Destroy, 90),
+    CODE(EnHeishi_Draw, 90),
+    CODE(EnHeishi_Idle, 90),
+    CODE(EnHeishi_Init, 90),
+    CODE(EnHeishi_OverrideLimbDraw, 90),
+    CODE(EnHeishi_Update, 90),
+    CODE(EnHgo_DefaultDialogueHandler, 91),
+    CODE(EnHgo_Destroy, 91),
+    CODE(EnHgo_DoNothing, 91),
+    CODE(EnHgo_Draw, 91),
+    CODE(EnHgo_Init, 91),
+    CODE(EnHgo_OverrideLimbDraw, 91),
+    CODE(EnHgo_PostLimbDraw, 91),
+    CODE(EnHgo_Talk, 91),
+    CODE(EnHgo_Update, 91),
+    CODE(EnHgo_UpdateCollision, 91),
+    CODE(EnHintSkb_Destroy, 92),
+    CODE(EnHintSkb_Draw, 92),
+    CODE(EnHintSkb_Init, 92),
+    CODE(EnHintSkb_OverrideLimbDraw, 92),
+    CODE(EnHintSkb_PostLimbDraw, 92),
+    CODE(EnHintSkb_Update, 92),
+    CODE(EnHs2_Destroy, 94),
+    CODE(EnHs2_DoNothing, 94),
+    CODE(EnHs2_Draw, 94),
+    CODE(EnHs2_Init, 94),
+    CODE(EnHs2_Update, 94),
+    CODE(EnHs_Destroy, 93),
+    CODE(EnHs_DoNothing, 93),
+    CODE(EnHs_Draw, 93),
+    CODE(EnHs_Init, 93),
+    CODE(EnHs_OverrideLimbDraw, 93),
+    CODE(EnHs_PostLimbDraw, 93),
+    CODE(EnHs_SceneTransitToBunnyHoodDialogue, 93),
+    CODE(EnHs_Update, 93),
+    CODE(EnIg_Destroy, 95),
+    CODE(EnIg_Draw, 95),
+    CODE(EnIg_Init, 95),
+    CODE(EnIg_OverrideLimbDraw, 95),
+    CODE(EnIg_PostLimbDraw, 95),
+    CODE(EnIg_TransformLimbDraw, 95),
+    CODE(EnIg_Update, 95),
+    CODE(EnIk_Block, 96),
+    CODE(EnIk_Destroy, 96),
+    CODE(EnIk_Die, 96),
+    CODE(EnIk_Draw, 96),
+    CODE(EnIk_EndHorizontalAttack, 96),
+    CODE(EnIk_Frozen, 96),
+    CODE(EnIk_HorizontalDoubleAttack, 96),
+    CODE(EnIk_Idle, 96),
+    CODE(EnIk_Init, 96),
+    CODE(EnIk_OverrideLimbDraw, 96),
+    CODE(EnIk_PlayCutscene, 96),
+    CODE(EnIk_PostLimbDraw, 96),
+    CODE(EnIk_ReactToAttack, 96),
+    CODE(EnIk_RunTowardsPlayer, 96),
+    CODE(EnIk_SingleHorizontalAttack, 96),
+    CODE(EnIk_TakeOutAxe, 96),
+    CODE(EnIk_Update, 96),
+    CODE(EnIk_VerticalAttack, 96),
+    CODE(EnIk_WalkTowardsPlayer, 96),
+    CODE(EnIn_Destroy, 97),
+    CODE(EnIn_DoNothing, 97),
+    CODE(EnIn_Draw, 97),
+    CODE(EnIn_Init, 97),
+    CODE(EnIn_OverrideLimbDraw, 97),
+    CODE(EnIn_PostLimbDraw, 97),
+    CODE(EnIn_Update, 97),
+    CODE(EnInvisibleRuppe_Destroy, 98),
+    CODE(EnInvisibleRuppe_Init, 98),
+    CODE(EnInvisibleRuppe_Update, 98),
+    CODE(EnIshi_CutsceneExplode, 99),
+    CODE(EnIshi_Destroy, 99),
+    CODE(EnIshi_DrawGameplayKeepBoulder, 99),
+    CODE(EnIshi_DrawGameplayKeepObject, 99),
+    CODE(EnIshi_DrawGameplayKeepSmallRock, 99),
+    CODE(EnIshi_DrawIshiObject, 99),
+    CODE(EnIshi_HeldByPlayer, 99),
+    CODE(EnIshi_Idle, 99),
+    CODE(EnIshi_Init, 99),
+    CODE(EnIshi_Kill, 99),
+    CODE(EnIshi_SpawnDebrisBoulder, 99),
+    CODE(EnIshi_SpawnDebrisSmallRock, 99),
+    CODE(EnIshi_SpawnDustBoulder, 99),
+    CODE(EnIshi_SpawnDustSmallRock, 99),
+    CODE(EnIshi_Thrown, 99),
+    CODE(EnIshi_Update, 99),
+    CODE(EnIshi_WaitForObject, 99),
+    CODE(EnJa_Destroy, 100),
+    CODE(EnJa_Draw, 100),
+    CODE(EnJa_Init, 100),
+    CODE(EnJa_OverrideLimbDraw, 100),
+    CODE(EnJa_PostLimbDraw, 100),
+    CODE(EnJa_TransformLimbDraw, 100),
+    CODE(EnJa_Update, 100),
+    CODE(EnJg_AlternateTalkOrWalkInPlace, 101),
+    CODE(EnJg_Destroy, 101),
+    CODE(EnJg_Draw, 101),
+    CODE(EnJg_EndFrozenInteraction, 101),
+    CODE(EnJg_Freeze, 101),
+    CODE(EnJg_FrozenIdle, 101),
+    CODE(EnJg_GoronShrineCheer, 101),
+    CODE(EnJg_GoronShrineIdle, 101),
+    CODE(EnJg_GoronShrineTalk, 101),
+    CODE(EnJg_Idle, 101),
+    CODE(EnJg_Init, 101),
+    CODE(EnJg_LullabyIntroCutsceneAction, 101),
+    CODE(EnJg_OverrideLimbDraw, 101),
+    CODE(EnJg_PostLimbDraw, 101),
+    CODE(EnJg_SetupTalk, 101),
+    CODE(EnJg_SetupWalk, 101),
+    CODE(EnJg_Talk, 101),
+    CODE(EnJg_TeachLullabyIntro, 101),
+    CODE(EnJg_Update, 101),
+    CODE(EnJg_Walk, 101),
+    CODE(EnJgameTsn_Destroy, 102),
+    CODE(EnJgameTsn_Draw, 102),
+    CODE(EnJgameTsn_Init, 102),
+    CODE(EnJgameTsn_Update, 102),
+    CODE(EnJgamesTsn_OverrideLimbDraw, 102),
+    CODE(EnJgamesTsn_PostLimbDraw, 102),
+    CODE(EnJs_Destroy, 103),
+    CODE(EnJs_Draw, 103),
+    CODE(EnJs_Init, 103),
+    CODE(EnJs_PostLimbDraw, 103),
+    CODE(EnJs_Update, 103),
+    CODE(EnJso2_Appear, 105),
+    CODE(EnJso2_BlowUp, 105),
+    CODE(EnJso2_CirclePlayer, 105),
+    CODE(EnJso2_Damaged, 105),
+    CODE(EnJso2_DashAttack, 105),
+    CODE(EnJso2_Dead, 105),
+    CODE(EnJso2_DeathCutscene, 105),
+    CODE(EnJso2_Destroy, 105),
+    CODE(EnJso2_Draw, 105),
+    CODE(EnJso2_FadeAway, 105),
+    CODE(EnJso2_FallFromTeleport, 105),
+    CODE(EnJso2_Guard, 105),
+    CODE(EnJso2_Init, 105),
+    CODE(EnJso2_IntroCutscene, 105),
+    CODE(EnJso2_JumpBack, 105),
+    CODE(EnJso2_OverrideLimbDraw, 105),
+    CODE(EnJso2_PostLimbDraw, 105),
+    CODE(EnJso2_Slash, 105),
+    CODE(EnJso2_SpinAttack, 105),
+    CODE(EnJso2_SpinBeforeAttack, 105),
+    CODE(EnJso2_Stunned, 105),
+    CODE(EnJso2_Teleport, 105),
+    CODE(EnJso2_Update, 105),
+    CODE(EnJso2_WaitAfterSlash, 105),
+    CODE(EnJso_BurstIntoFlames, 104),
+    CODE(EnJso_CirclePlayer, 104),
+    CODE(EnJso_Cower, 104),
+    CODE(EnJso_Damaged, 104),
+    CODE(EnJso_DashAttack, 104),
+    CODE(EnJso_Dead, 104),
+    CODE(EnJso_Destroy, 104),
+    CODE(EnJso_Draw, 104),
+    CODE(EnJso_FallDownAndTalk, 104),
+    CODE(EnJso_Guard, 104),
+    CODE(EnJso_Init, 104),
+    CODE(EnJso_IntroCutscene, 104),
+    CODE(EnJso_JumpBack, 104),
+    CODE(EnJso_KnockedBack, 104),
+    CODE(EnJso_OverrideLimbDraw, 104),
+    CODE(EnJso_PostLimbDraw, 104),
+    CODE(EnJso_Reappear, 104),
+    CODE(EnJso_Slash, 104),
+    CODE(EnJso_SpinBeforeAttack, 104),
+    CODE(EnJso_Stunned, 104),
+    CODE(EnJso_TellHint, 104),
+    CODE(EnJso_Update, 104),
+    CODE(EnJso_WaitAfterSlash, 104),
+    CODE(EnKaizoku_Advance, 106),
+    CODE(EnKaizoku_Block, 106),
+    CODE(EnKaizoku_Circle, 106),
+    CODE(EnKaizoku_Damaged, 106),
+    CODE(EnKaizoku_DefeatKnockdown, 106),
+    CODE(EnKaizoku_Destroy, 106),
+    CODE(EnKaizoku_Draw, 106),
+    CODE(EnKaizoku_Init, 106),
+    CODE(EnKaizoku_Jump, 106),
+    CODE(EnKaizoku_OverrideLimbDraw, 106),
+    CODE(EnKaizoku_Pivot, 106),
+    CODE(EnKaizoku_PlayerLoss, 106),
+    CODE(EnKaizoku_PlayerWinCutscene, 106),
+    CODE(EnKaizoku_PostLimbDraw, 106),
+    CODE(EnKaizoku_Ready, 106),
+    CODE(EnKaizoku_RollBack, 106),
+    CODE(EnKaizoku_RollForward, 106),
+    CODE(EnKaizoku_SetupPlayerLoss, 106),
+    CODE(EnKaizoku_Slash, 106),
+    CODE(EnKaizoku_SpinAttack, 106),
+    CODE(EnKaizoku_SpinDodge, 106),
+    CODE(EnKaizoku_Stunned, 106),
+    CODE(EnKaizoku_TransformLimbDraw, 106),
+    CODE(EnKaizoku_Update, 106),
+    CODE(EnKaizoku_ValidatePictograph, 106),
+    CODE(EnKaizoku_WaitForApproach, 106),
+    CODE(EnKakasi_DancingNightAway, 107),
+    CODE(EnKakasi_DancingRemark, 107),
+    CODE(EnKakasi_Destroy, 107),
+    CODE(EnKakasi_DiggingAway, 107),
+    CODE(EnKakasi_DoNothing, 107),
+    CODE(EnKakasi_Draw, 107),
+    CODE(EnKakasi_IdleRisen, 107),
+    CODE(EnKakasi_IdleStanding, 107),
+    CODE(EnKakasi_IdleUnderground, 107),
+    CODE(EnKakasi_Init, 107),
+    CODE(EnKakasi_OcarinaRemark, 107),
+    CODE(EnKakasi_PostLimbDraw, 107),
+    CODE(EnKakasi_PostSongLearnDialogue, 107),
+    CODE(EnKakasi_PostSongLearnTwirl, 107),
+    CODE(EnKakasi_RegularDialogue, 107),
+    CODE(EnKakasi_RisenDialogue, 107),
+    CODE(EnKakasi_RisingOutOfGround, 107),
+    CODE(EnKakasi_SetupRiseOutOfGround, 107),
+    CODE(EnKakasi_TeachingSong, 107),
+    CODE(EnKakasi_TimeSkipDialogue, 107),
+    CODE(EnKakasi_Update, 107),
+    CODE(EnKakasi_ValidatePictograph, 107),
+    CODE(EnKame_Attack, 108),
+    CODE(EnKame_BurstIntoFlames, 108),
+    CODE(EnKame_Damaged, 108),
+    CODE(EnKame_Dead, 108),
+    CODE(EnKame_Destroy, 108),
+    CODE(EnKame_Draw, 108),
+    CODE(EnKame_DrawSpikedSnapper, 108),
+    CODE(EnKame_EmergeFromShell, 108),
+    CODE(EnKame_Flip, 108),
+    CODE(EnKame_FlipUpright, 108),
+    CODE(EnKame_Idle, 108),
+    CODE(EnKame_Init, 108),
+    CODE(EnKame_OverrideLimbDraw, 108),
+    CODE(EnKame_PostLimbDraw, 108),
+    CODE(EnKame_PrepareToAttack, 108),
+    CODE(EnKame_RetreatIntoShell, 108),
+    CODE(EnKame_SpikedSnapperOverrideLimbDraw, 108),
+    CODE(EnKame_Struggle, 108),
+    CODE(EnKame_Stunned, 108),
+    CODE(EnKame_Update, 108),
+    CODE(EnKame_Walk, 108),
+    CODE(EnKarebaba_Awaken, 109),
+    CODE(EnKarebaba_Dead, 109),
+    CODE(EnKarebaba_DeadItemDrop, 109),
+    CODE(EnKarebaba_Destroy, 109),
+    CODE(EnKarebaba_Draw, 109),
+    CODE(EnKarebaba_Dying, 109),
+    CODE(EnKarebaba_Grow, 109),
+    CODE(EnKarebaba_Idle, 109),
+    CODE(EnKarebaba_Init, 109),
+    CODE(EnKarebaba_Regrow, 109),
+    CODE(EnKarebaba_Retract, 109),
+    CODE(EnKarebaba_ShrinkDie, 109),
+    CODE(EnKarebaba_Spin, 109),
+    CODE(EnKarebaba_Update, 109),
+    CODE(EnKarebaba_Upright, 109),
+    CODE(EnKbt_Destroy, 110),
+    CODE(EnKbt_Draw, 110),
+    CODE(EnKbt_Init, 110),
+    CODE(EnKbt_OverrideLimbDraw, 110),
+    CODE(EnKbt_PostLimbDraw, 110),
+    CODE(EnKbt_Reset, 110),
+    CODE(EnKbt_Update, 110),
+    CODE(EnKendoJs_AwaitFinalMessage, 111),
+    CODE(EnKendoJs_AwaitTalk, 111),
+    CODE(EnKendoJs_AwardPrize, 111),
+    CODE(EnKendoJs_Destroy, 111),
+    CODE(EnKendoJs_Draw, 111),
+    CODE(EnKendoJs_ExpertCourse, 111),
+    CODE(EnKendoJs_HandleMessageState, 111),
+    CODE(EnKendoJs_Init, 111),
+    CODE(EnKendoJs_MovePlayerToStartExpertCourse, 111),
+    CODE(EnKendoJs_MovePlayerToStartNoviceCourse, 111),
+    CODE(EnKendoJs_NoviceCourse, 111),
+    CODE(EnKendoJs_OverrideLimbDraw, 111),
+    CODE(EnKendoJs_PostLimbDraw, 111),
+    CODE(EnKendoJs_Update, 111),
+    CODE(EnKgy_Destroy, 112),
+    CODE(EnKgy_Draw, 112),
+    CODE(EnKgy_Init, 112),
+    CODE(EnKgy_OverrideLimbDraw, 112),
+    CODE(EnKgy_PostLimbDraw, 112),
+    CODE(EnKgy_Update, 112),
+    CODE(EnKitan_Appear, 113),
+    CODE(EnKitan_Destroy, 113),
+    CODE(EnKitan_Draw, 113),
+    CODE(EnKitan_Init, 113),
+    CODE(EnKitan_Leave, 113),
+    CODE(EnKitan_OfferPrize, 113),
+    CODE(EnKitan_OverrideLimbDraw, 113),
+    CODE(EnKitan_PostLimbDraw, 113),
+    CODE(EnKitan_Talk, 113),
+    CODE(EnKitan_TalkAfterGivingPrize, 113),
+    CODE(EnKitan_Update, 113),
+    CODE(EnKitan_WaitForPlayer, 113),
+    CODE(EnKitan_WaitForPrizeTextboxClosed, 113),
+    CODE(EnKitan_WaitToAppear, 113),
+    CODE(EnKnight_ApproachPlayer, 114),
+    CODE(EnKnight_BasicSwing, 114),
+    CODE(EnKnight_Blocking, 114),
+    CODE(EnKnight_BreathAttack, 114),
+    CODE(EnKnight_CaptainsHatCS, 114),
+    CODE(EnKnight_Dead, 114),
+    CODE(EnKnight_Destroy, 114),
+    CODE(EnKnight_DetachHead, 114),
+    CODE(EnKnight_Die, 114),
+    CODE(EnKnight_Draw, 114),
+    CODE(EnKnight_DrawAfterImage, 114),
+    CODE(EnKnight_FallOver, 114),
+    CODE(EnKnight_FlyingHead, 114),
+    CODE(EnKnight_FlyingHeadAttack, 114),
+    CODE(EnKnight_FlyingHeadDone, 114),
+    CODE(EnKnight_GetBackUp, 114),
+    CODE(EnKnight_HeavyAttack, 114),
+    CODE(EnKnight_IgosReactToCurtains, 114),
+    CODE(EnKnight_IgosSitting, 114),
+    CODE(EnKnight_IgosStandCS, 114),
+    CODE(EnKnight_Init, 114),
+    CODE(EnKnight_IntroCutscene, 114),
+    CODE(EnKnight_JumpAttack, 114),
+    CODE(EnKnight_JumpBackwards, 114),
+    CODE(EnKnight_KnightCaptainsHatCS, 114),
+    CODE(EnKnight_LookAtOther, 114),
+    CODE(EnKnight_LowSwing, 114),
+    CODE(EnKnight_LowSwingEnd, 114),
+    CODE(EnKnight_March, 114),
+    CODE(EnKnight_OverrideLimbDraw, 114),
+    CODE(EnKnight_OverrideLimbDrawAfterImage, 114),
+    CODE(EnKnight_OverrideLimbDrawHead, 114),
+    CODE(EnKnight_PostLimbDraw, 114),
+    CODE(EnKnight_PostLimbDrawHead, 114),
+    CODE(EnKnight_RecoilFromDamage, 114),
+    CODE(EnKnight_Retreat, 114),
+    CODE(EnKnight_Strafe, 114),
+    CODE(EnKnight_Stunned, 114),
+    CODE(EnKnight_TelegraphHeavyAttack, 114),
+    CODE(EnKnight_TransformLimbDraw, 114),
+    CODE(EnKnight_TurnToPlayer, 114),
+    CODE(EnKnight_Update, 114),
+    CODE(EnKnight_UpdateAfterImage, 114),
+    CODE(EnKnight_Wait, 114),
+    CODE(EnKnight_WaitIntroCutscene, 114),
+    CODE(EnKujiya_Destroy, 115),
+    CODE(EnKujiya_Draw, 115),
+    CODE(EnKujiya_FinishGivePrize, 115),
+    CODE(EnKujiya_GivePrize, 115),
+    CODE(EnKujiya_Init, 115),
+    CODE(EnKujiya_Talk, 115),
+    CODE(EnKujiya_TurnToClosed, 115),
+    CODE(EnKujiya_TurnToOpen, 115),
+    CODE(EnKujiya_Update, 115),
+    CODE(EnKujiya_Wait, 115),
+    CODE(EnKusa_CutWaitRegrow, 116),
+    CODE(EnKusa_Destroy, 116),
+    CODE(EnKusa_DoNothing, 116),
+    CODE(EnKusa_DrawBush, 116),
+    CODE(EnKusa_DrawGrass, 116),
+    CODE(EnKusa_Fall, 116),
+    CODE(EnKusa_Init, 116),
+    CODE(EnKusa_LiftedUp, 116),
+    CODE(EnKusa_Regrow, 116),
+    CODE(EnKusa_Update, 116),
+    CODE(EnKusa_UprootedWaitRegrow, 116),
+    CODE(EnKusa_WaitForInteract, 116),
+    CODE(EnKusa_WaitObject, 116),
+    CODE(EnLiftNuts_Burrow, 117),
+    CODE(EnLiftNuts_Destroy, 117),
+    CODE(EnLiftNuts_Draw, 117),
+    CODE(EnLiftNuts_EndGame, 117),
+    CODE(EnLiftNuts_GiveReward, 117),
+    CODE(EnLiftNuts_HandleConversation, 117),
+    CODE(EnLiftNuts_Hide, 117),
+    CODE(EnLiftNuts_Idle, 117),
+    CODE(EnLiftNuts_IdleHidden, 117),
+    CODE(EnLiftNuts_Init, 117),
+    CODE(EnLiftNuts_Move, 117),
+    CODE(EnLiftNuts_MovePlayerToActor, 117),
+    CODE(EnLiftNuts_OverrideLimbDraw, 117),
+    CODE(EnLiftNuts_PostLimbDraw, 117),
+    CODE(EnLiftNuts_Reset, 117),
+    CODE(EnLiftNuts_ResumeConversation, 117),
+    CODE(EnLiftNuts_RiseUp, 117),
+    CODE(EnLiftNuts_RunGame, 117),
+    CODE(EnLiftNuts_StartConversation, 117),
+    CODE(EnLiftNuts_StartGame, 117),
+    CODE(EnLiftNuts_StartGameImmediately, 117),
+    CODE(EnLiftNuts_StartHiding, 117),
+    CODE(EnLiftNuts_Update, 117),
+    CODE(EnLookNuts_Destroy, 118),
+    CODE(EnLookNuts_Draw, 118),
+    CODE(EnLookNuts_Init, 118),
+    CODE(EnLookNuts_Patrol, 118),
+    CODE(EnLookNuts_Reset, 118),
+    CODE(EnLookNuts_RunToPlayer, 118),
+    CODE(EnLookNuts_SendPlayerToSpawn, 118),
+    CODE(EnLookNuts_StandAndWait, 118),
+    CODE(EnLookNuts_Update, 118),
+    CODE(EnMa4_BeginDescribeThemCs, 119),
+    CODE(EnMa4_BeginEponasSongCs, 119),
+    CODE(EnMa4_BeginHorsebackGame, 119),
+    CODE(EnMa4_Destroy, 119),
+    CODE(EnMa4_DialogueHandler, 119),
+    CODE(EnMa4_Draw, 119),
+    CODE(EnMa4_EndEponasSongCs, 119),
+    CODE(EnMa4_EponasSongCs, 119),
+    CODE(EnMa4_HorsebackGameEnd, 119),
+    CODE(EnMa4_HorsebackGameTalking, 119),
+    CODE(EnMa4_HorsebackGameWait, 119),
+    CODE(EnMa4_Init, 119),
+    CODE(EnMa4_OverrideLimbDraw, 119),
+    CODE(EnMa4_PostLimbDraw, 119),
+    CODE(EnMa4_SetupHorsebackGameWait, 119),
+    CODE(EnMa4_Update, 119),
+    CODE(EnMa4_Wait, 119),
+    CODE(EnMaYto_AfterMilkRunDialogueHandler, 120),
+    CODE(EnMaYto_AfterMilkRunInit, 120),
+    CODE(EnMaYto_BarnDialogueHandler, 120),
+    CODE(EnMaYto_BarnWait, 120),
+    CODE(EnMaYto_BeginWarmFuzzyFeelingCs, 120),
+    CODE(EnMaYto_DefaultDialogueHandler, 120),
+    CODE(EnMaYto_DefaultWait, 120),
+    CODE(EnMaYto_Destroy, 120),
+    CODE(EnMaYto_DinnerDialogueHandler, 120),
+    CODE(EnMaYto_DinnerWait, 120),
+    CODE(EnMaYto_Draw, 120),
+    CODE(EnMaYto_Init, 120),
+    CODE(EnMaYto_KeepLookingForRomani, 120),
+    CODE(EnMaYto_OverrideLimbDraw, 120),
+    CODE(EnMaYto_PostLimbDraw, 120),
+    CODE(EnMaYto_PostMilkRunEnd, 120),
+    CODE(EnMaYto_PostMilkRunExplainReward, 120),
+    CODE(EnMaYto_PostMilkRunGiveReward, 120),
+    CODE(EnMaYto_PostMilkRunWaitDialogueEnd, 120),
+    CODE(EnMaYto_Update, 120),
+    CODE(EnMaYto_WarmFuzzyFeelingCs, 120),
+    CODE(EnMaYts_Destroy, 121),
+    CODE(EnMaYts_DialogueHandler, 121),
+    CODE(EnMaYts_DoNothing, 121),
+    CODE(EnMaYts_Draw, 121),
+    CODE(EnMaYts_DrawSleeping, 121),
+    CODE(EnMaYts_EndCreditsHandler, 121),
+    CODE(EnMaYts_Init, 121),
+    CODE(EnMaYts_OverrideLimbDraw, 121),
+    CODE(EnMaYts_PostLimbDraw, 121),
+    CODE(EnMaYts_StartDialogue, 121),
+    CODE(EnMaYts_Update, 121),
+    CODE(EnMinideath_CrowdParent, 122),
+    CODE(EnMinideath_Dead, 122),
+    CODE(EnMinideath_Death1, 122),
+    CODE(EnMinideath_Destroy, 122),
+    CODE(EnMinideath_Die, 122),
+    CODE(EnMinideath_Init, 122),
+    CODE(EnMinideath_Intro1, 122),
+    CODE(EnMinideath_Intro2, 122),
+    CODE(EnMinideath_Intro3, 122),
+    CODE(EnMinideath_PreBattle, 122),
+    CODE(EnMinideath_Return, 122),
+    CODE(EnMinideath_Scatter, 122),
+    CODE(EnMinideath_StartSwarm, 122),
+    CODE(EnMinideath_SwarmFollower, 122),
+    CODE(EnMinideath_SwarmLeader, 122),
+    CODE(EnMinideath_Update, 122),
+    CODE(EnMinifrog_BeginChoirCutscene, 123),
+    CODE(EnMinifrog_ContinueChoirCutscene, 123),
+    CODE(EnMinifrog_Destroy, 123),
+    CODE(EnMinifrog_Draw, 123),
+    CODE(EnMinifrog_EndChoir, 123),
+    CODE(EnMinifrog_GetFrogHP, 123),
+    CODE(EnMinifrog_Idle, 123),
+    CODE(EnMinifrog_Init, 123),
+    CODE(EnMinifrog_NextFrogMissing, 123),
+    CODE(EnMinifrog_NextFrogReturned, 123),
+    CODE(EnMinifrog_OverrideLimbDraw, 123),
+    CODE(EnMinifrog_PostLimbDraw, 123),
+    CODE(EnMinifrog_ReturnFrogCutscene, 123),
+    CODE(EnMinifrog_SetupNextFrogChoir, 123),
+    CODE(EnMinifrog_SetupNextFrogInit, 123),
+    CODE(EnMinifrog_SetupYellowFrogDialog, 123),
+    CODE(EnMinifrog_SpawnGrowAndShrink, 123),
+    CODE(EnMinifrog_Update, 123),
+    CODE(EnMinifrog_UpdateMissingFrog, 123),
+    CODE(EnMinifrog_YellowFrogDialog, 123),
+    CODE(EnMinislime_Bounce, 124),
+    CODE(EnMinislime_BreakFromBigslime, 124),
+    CODE(EnMinislime_DefeatIdle, 124),
+    CODE(EnMinislime_DefeatMelt, 124),
+    CODE(EnMinislime_Despawn, 124),
+    CODE(EnMinislime_Destroy, 124),
+    CODE(EnMinislime_Disappear, 124),
+    CODE(EnMinislime_Fall, 124),
+    CODE(EnMinislime_FireArrowDamage, 124),
+    CODE(EnMinislime_GekkoThrow, 124),
+    CODE(EnMinislime_GrowAndShrink, 124),
+    CODE(EnMinislime_IceArrowDamage, 124),
+    CODE(EnMinislime_Idle, 124),
+    CODE(EnMinislime_Init, 124),
+    CODE(EnMinislime_Knockback, 124),
+    CODE(EnMinislime_MoveToBigslime, 124),
+    CODE(EnMinislime_MoveToGekko, 124),
+    CODE(EnMinislime_Update, 124),
+    CODE(EnMk_Destroy, 125),
+    CODE(EnMk_Draw, 125),
+    CODE(EnMk_Init, 125),
+    CODE(EnMk_OverrideLimbDraw, 125),
+    CODE(EnMk_PostLimbDraw, 125),
+    CODE(EnMk_Update, 125),
+    CODE(EnMm3_Destroy, 126),
+    CODE(EnMm3_Draw, 126),
+    CODE(EnMm3_Init, 126),
+    CODE(EnMm3_OverrideLimbDraw, 126),
+    CODE(EnMm3_PostLimbDraw, 126),
+    CODE(EnMm3_Update, 126),
+    CODE(EnMnk_Destroy, 127),
+    CODE(EnMnk_DoNothing, 127),
+    CODE(EnMnk_Draw, 127),
+    CODE(EnMnk_Init, 127),
+    CODE(EnMnk_MonkeyHanging_Draw, 127),
+    CODE(EnMnk_MonkeyHanging_Dunk, 127),
+    CODE(EnMnk_MonkeyHanging_Dunk2, 127),
+    CODE(EnMnk_MonkeyHanging_PauseDuringDunk, 127),
+    CODE(EnMnk_MonkeyHanging_PauseDuringDunk2, 127),
+    CODE(EnMnk_MonkeyHanging_Plead, 127),
+    CODE(EnMnk_MonkeyHanging_PropOverrideLimbDraw, 127),
+    CODE(EnMnk_MonkeyHanging_PropPostLimbDraw, 127),
+    CODE(EnMnk_MonkeyHanging_RaiseFromDunk, 127),
+    CODE(EnMnk_MonkeyHanging_RaiseFromDunk2, 127),
+    CODE(EnMnk_MonkeyHanging_StruggleBeforeDunk, 127),
+    CODE(EnMnk_MonkeyHanging_WaitAfterDunk, 127),
+    CODE(EnMnk_MonkeyHanging_WaitForTextboxAfterDunk, 127),
+    CODE(EnMnk_MonkeyTiedUp_Draw, 127),
+    CODE(EnMnk_MonkeyTiedUp_PropOverrideLimbDraw, 127),
+    CODE(EnMnk_MonkeyTiedUp_PropPostLimbDraw, 127),
+    CODE(EnMnk_MonkeyTiedUp_ReactToWrongInstrument, 127),
+    CODE(EnMnk_MonkeyTiedUp_TalkAfterCutRope, 127),
+    CODE(EnMnk_MonkeyTiedUp_TalkUnused, 127),
+    CODE(EnMnk_MonkeyTiedUp_TeachSong, 127),
+    CODE(EnMnk_MonkeyTiedUp_TransitionAfterTalk, 127),
+    CODE(EnMnk_MonkeyTiedUp_Wait, 127),
+    CODE(EnMnk_MonkeyTiedUp_WaitForCutRope, 127),
+    CODE(EnMnk_MonkeyTiedUp_WaitForInstrument, 127),
+    CODE(EnMnk_MonkeyTiedUp_WaitUnused, 127),
+    CODE(EnMnk_Monkey_ApproachPlayer, 127),
+    CODE(EnMnk_Monkey_Drop, 127),
+    CODE(EnMnk_Monkey_FollowPathAndWait, 127),
+    CODE(EnMnk_Monkey_GuideThroughWoods, 127),
+    CODE(EnMnk_Monkey_OverrideLimbDraw, 127),
+    CODE(EnMnk_Monkey_PostLimbDraw, 127),
+    CODE(EnMnk_Monkey_Run, 127),
+    CODE(EnMnk_Monkey_RunAndWaitAtEachPoint, 127),
+    CODE(EnMnk_Monkey_TalkAfterApproach, 127),
+    CODE(EnMnk_Monkey_TalkAfterRun, 127),
+    CODE(EnMnk_Monkey_TalkAfterSaved, 127),
+    CODE(EnMnk_Monkey_TalkBeforeGuideThroughWoods, 127),
+    CODE(EnMnk_Monkey_UnapproachPlayer, 127),
+    CODE(EnMnk_Monkey_WaitForPlayerApproach, 127),
+    CODE(EnMnk_Monkey_WaitOutsideChamber, 127),
+    CODE(EnMnk_Monkey_WaitOutsideWoods, 127),
+    CODE(EnMnk_Monkey_WaitToFollowPath, 127),
+    CODE(EnMnk_Monkey_WaitToGuideThroughWoods, 127),
+    CODE(EnMnk_Monkey_WaitToRun, 127),
+    CODE(EnMnk_Monkey_WaitToRunAndWaitAtEachPoint, 127),
+    CODE(EnMnk_Monkey_WaitToTalkAfterApproach, 127),
+    CODE(EnMnk_Monkey_WaitToTalkAfterRun, 127),
+    CODE(EnMnk_Monkey_WaitToTalkAfterSaved, 127),
+    CODE(EnMnk_Update, 127),
+    CODE(EnMnk_ValidatePictograph, 127),
+    CODE(EnMs_Destroy, 128),
+    CODE(EnMs_Draw, 128),
+    CODE(EnMs_Init, 128),
+    CODE(EnMs_Sell, 128),
+    CODE(EnMs_Talk, 128),
+    CODE(EnMs_TalkAfterPurchase, 128),
+    CODE(EnMs_Update, 128),
+    CODE(EnMs_Wait, 128),
+    CODE(EnMuto_Destroy, 129),
+    CODE(EnMuto_Draw, 129),
+    CODE(EnMuto_Idle, 129),
+    CODE(EnMuto_InDialogue, 129),
+    CODE(EnMuto_Init, 129),
+    CODE(EnMuto_OverrideLimbDraw, 129),
+    CODE(EnMuto_Update, 129),
+    CODE(EnNb_Destroy, 130),
+    CODE(EnNb_Draw, 130),
+    CODE(EnNb_FollowSchedule, 130),
+    CODE(EnNb_Init, 130),
+    CODE(EnNb_OverrideLimbDraw, 130),
+    CODE(EnNb_PostLimbDraw, 130),
+    CODE(EnNb_TransformLimbDraw, 130),
+    CODE(EnNb_Update, 130),
+    CODE(EnNeoReeba_Bounce, 131),
+    CODE(EnNeoReeba_ChooseAction, 131),
+    CODE(EnNeoReeba_DamageAnim, 131),
+    CODE(EnNeoReeba_Destroy, 131),
+    CODE(EnNeoReeba_Draw, 131),
+    CODE(EnNeoReeba_Frozen, 131),
+    CODE(EnNeoReeba_Init, 131),
+    CODE(EnNeoReeba_Move, 131),
+    CODE(EnNeoReeba_OverrideLimbDraw, 131),
+    CODE(EnNeoReeba_PlayDeathEffects, 131),
+    CODE(EnNeoReeba_ReturnHome, 131),
+    CODE(EnNeoReeba_RiseOutOfGround, 131),
+    CODE(EnNeoReeba_Sink, 131),
+    CODE(EnNeoReeba_Stunned, 131),
+    CODE(EnNeoReeba_Update, 131),
+    CODE(EnNeoReeba_WaitUnderground, 131),
+    CODE(EnNiw_CuccoStorm, 132),
+    CODE(EnNiw_Destroy, 132),
+    CODE(EnNiw_Draw, 132),
+    CODE(EnNiw_Held, 132),
+    CODE(EnNiw_Idle, 132),
+    CODE(EnNiw_Init, 132),
+    CODE(EnNiw_LandBeforeIdle, 132),
+    CODE(EnNiw_OverrideLimbDraw, 132),
+    CODE(EnNiw_Reset, 132),
+    CODE(EnNiw_RunAway, 132),
+    CODE(EnNiw_SetupCuccoStorm, 132),
+    CODE(EnNiw_Swimming, 132),
+    CODE(EnNiw_Thrown, 132),
+    CODE(EnNiw_Trigger, 132),
+    CODE(EnNiw_Update, 132),
+    CODE(EnNiw_Upset, 132),
+    CODE(EnOkuta_Appear, 133),
+    CODE(EnOkuta_Damaged, 133),
+    CODE(EnOkuta_Destroy, 133),
+    CODE(EnOkuta_Die, 133),
+    CODE(EnOkuta_Draw, 133),
+    CODE(EnOkuta_Float, 133),
+    CODE(EnOkuta_Frozen, 133),
+    CODE(EnOkuta_FrozenInIceBlock, 133),
+    CODE(EnOkuta_Hide, 133),
+    CODE(EnOkuta_Init, 133),
+    CODE(EnOkuta_OverrideLimbDraw, 133),
+    CODE(EnOkuta_PostLimbDraw, 133),
+    CODE(EnOkuta_Projectile_Fly, 133),
+    CODE(EnOkuta_Projectile_Update, 133),
+    CODE(EnOkuta_Shoot, 133),
+    CODE(EnOkuta_Spin, 133),
+    CODE(EnOkuta_Update, 133),
+    CODE(EnOkuta_WaitToAppear, 133),
+    CODE(EnOnpuman_Destroy, 134),
+    CODE(EnOnpuman_Init, 134),
+    CODE(EnOnpuman_Update, 134),
+    CODE(EnOsk_Destroy, 135),
+    CODE(EnOsk_Draw, 135),
+    CODE(EnOsk_Init, 135),
+    CODE(EnOsk_PostLimbDraw, 135),
+    CODE(EnOsk_Update, 135),
+    CODE(EnOsn_Destroy, 136),
+    CODE(EnOsn_DoNothing, 136),
+    CODE(EnOsn_Draw, 136),
+    CODE(EnOsn_HandleCutscene, 136),
+    CODE(EnOsn_Idle, 136),
+    CODE(EnOsn_Init, 136),
+    CODE(EnOsn_OverrideLimbDraw, 136),
+    CODE(EnOsn_PostLimbDraw, 136),
+    CODE(EnOsn_StartCutscene, 136),
+    CODE(EnOsn_Talk, 136),
+    CODE(EnOsn_Update, 136),
+    CODE(EnOssan_BeginInteraction, 137),
+    CODE(EnOssan_Blink, 137),
+    CODE(EnOssan_BrowseLeftShelf, 137),
+    CODE(EnOssan_BrowseRightShelf, 137),
+    CODE(EnOssan_BuyItemWithFanfare, 137),
+    CODE(EnOssan_CanBuy, 137),
+    CODE(EnOssan_CannotBuy, 137),
+    CODE(EnOssan_ContinueShopping, 137),
+    CODE(EnOssan_CuriosityShopMan_Draw, 137),
+    CODE(EnOssan_CuriosityShopMan_Init, 137),
+    CODE(EnOssan_CuriosityShopMan_OverrideLimbDraw, 137),
+    CODE(EnOssan_CuriosityShopMan_PostLimbDraw, 137),
+    CODE(EnOssan_Destroy, 137),
+    CODE(EnOssan_FaceShopkeeper, 137),
+    CODE(EnOssan_Hello, 137),
+    CODE(EnOssan_Idle, 137),
+    CODE(EnOssan_Init, 137),
+    CODE(EnOssan_InitShop, 137),
+    CODE(EnOssan_ItemPurchased, 137),
+    CODE(EnOssan_LookToLeftShelf, 137),
+    CODE(EnOssan_LookToRightShelf, 137),
+    CODE(EnOssan_LookToShopkeeperFromShelf, 137),
+    CODE(EnOssan_PartTimer_Draw, 137),
+    CODE(EnOssan_PartTimer_Init, 137),
+    CODE(EnOssan_PartTimer_OverrideLimbDraw, 137),
+    CODE(EnOssan_PartTimer_PostLimbDraw, 137),
+    CODE(EnOssan_SelectItem, 137),
+    CODE(EnOssan_SetupItemPurchased, 137),
+    CODE(EnOssan_TalkToShopkeeper, 137),
+    CODE(EnOssan_Update, 137),
+    CODE(EnOssan_WaitForBlink, 137),
+    CODE(EnOt_ActorPathing_Move, 138),
+    CODE(EnOt_ActorPathing_UpdateActorInfo, 138),
+    CODE(EnOt_Destroy, 138),
+    CODE(EnOt_Draw, 138),
+    CODE(EnOt_Init, 138),
+    CODE(EnOt_PostLimbDraw, 138),
+    CODE(EnOt_Reset, 138),
+    CODE(EnOt_Update, 138),
+    CODE(EnOwl_Destroy, 139),
+    CODE(EnOwl_Draw, 139),
+    CODE(EnOwl_Init, 139),
+    CODE(EnOwl_OverrideLimbDraw, 139),
+    CODE(EnOwl_PostLimbDraw, 139),
+    CODE(EnOwl_Update, 139),
+    CODE(EnPamera_Destroy, 140),
+    CODE(EnPamera_Draw, 140),
+    CODE(EnPamera_HandleDialogue, 140),
+    CODE(EnPamera_Init, 140),
+    CODE(EnPamera_OverrideLimbDraw, 140),
+    CODE(EnPamera_PostLimbDraw, 140),
+    CODE(EnPamera_Update, 140),
+    CODE(EnPametfrog_CallSnapper, 141),
+    CODE(EnPametfrog_ClimbDownWall, 141),
+    CODE(EnPametfrog_Damage, 141),
+    CODE(EnPametfrog_DefeatGekko, 141),
+    CODE(EnPametfrog_DefeatSnapper, 141),
+    CODE(EnPametfrog_Destroy, 141),
+    CODE(EnPametfrog_Draw, 141),
+    CODE(EnPametfrog_FallInAir, 141),
+    CODE(EnPametfrog_FallOffSnapper, 141),
+    CODE(EnPametfrog_FallOnGround, 141),
+    CODE(EnPametfrog_Init, 141),
+    CODE(EnPametfrog_JumpOnSnapper, 141),
+    CODE(EnPametfrog_JumpToLink, 141),
+    CODE(EnPametfrog_JumpToWall, 141),
+    CODE(EnPametfrog_LandOnSnapper, 141),
+    CODE(EnPametfrog_LookAround, 141),
+    CODE(EnPametfrog_MeleeAttack, 141),
+    CODE(EnPametfrog_PlayCutscene, 141),
+    CODE(EnPametfrog_PostLimbDraw, 141),
+    CODE(EnPametfrog_RearOnSnapper, 141),
+    CODE(EnPametfrog_RearOnSnapperRise, 141),
+    CODE(EnPametfrog_RearOnSnapperWave, 141),
+    CODE(EnPametfrog_RunToSnapper, 141),
+    CODE(EnPametfrog_SnapperSpawn, 141),
+    CODE(EnPametfrog_SpawnFrog, 141),
+    CODE(EnPametfrog_Stun, 141),
+    CODE(EnPametfrog_TransitionGekkoSnapper, 141),
+    CODE(EnPametfrog_Update, 141),
+    CODE(EnPametfrog_WallCrawl, 141),
+    CODE(EnPametfrog_WallPause, 141),
+    CODE(EnPeehat_Destroy, 142),
+    CODE(EnPeehat_Draw, 142),
+    CODE(EnPeehat_Init, 142),
+    CODE(EnPeehat_OverrideLimbDraw, 142),
+    CODE(EnPeehat_PostLimbDraw, 142),
+    CODE(EnPeehat_Update, 142),
+    CODE(EnPm_Destroy, 143),
+    CODE(EnPm_Draw, 143),
+    CODE(EnPm_Init, 143),
+    CODE(EnPm_OverrideLimbDraw, 143),
+    CODE(EnPm_PostLimbDraw, 143),
+    CODE(EnPm_TransformLimbDraw, 143),
+    CODE(EnPm_Update, 143),
+    CODE(EnPoSisters_AimlessIdleFlying, 144),
+    CODE(EnPoSisters_AimlessIdleFlying2, 144),
+    CODE(EnPoSisters_AttackConnectDrift, 144),
+    CODE(EnPoSisters_DamageFlinch, 144),
+    CODE(EnPoSisters_DeathStage1, 144),
+    CODE(EnPoSisters_DeathStage2, 144),
+    CODE(EnPoSisters_Destroy, 144),
+    CODE(EnPoSisters_Draw, 144),
+    CODE(EnPoSisters_Flee, 144),
+    CODE(EnPoSisters_Init, 144),
+    CODE(EnPoSisters_Investigating, 144),
+    CODE(EnPoSisters_MegCloneWaitForSpinBack, 144),
+    CODE(EnPoSisters_MegSurroundPlayer, 144),
+    CODE(EnPoSisters_ObserverIdle, 144),
+    CODE(EnPoSisters_OverrideLimbDraw, 144),
+    CODE(EnPoSisters_PoeSpawn, 144),
+    CODE(EnPoSisters_PostLimbDraw, 144),
+    CODE(EnPoSisters_SpinAttack, 144),
+    CODE(EnPoSisters_SpinBackToVisible, 144),
+    CODE(EnPoSisters_SpinToInvis, 144),
+    CODE(EnPoSisters_SpinUp, 144),
+    CODE(EnPoSisters_Update, 144),
+    CODE(EnRacedog_Destroy, 145),
+    CODE(EnRacedog_Draw, 145),
+    CODE(EnRacedog_Init, 145),
+    CODE(EnRacedog_OverrideLimbDraw, 145),
+    CODE(EnRacedog_PostLimbDraw, 145),
+    CODE(EnRacedog_Race, 145),
+    CODE(EnRacedog_RaceStart, 145),
+    CODE(EnRacedog_Reset, 145),
+    CODE(EnRacedog_Update, 145),
+    CODE(EnRat_Bounced, 146),
+    CODE(EnRat_ChasePlayer, 146),
+    CODE(EnRat_Destroy, 146),
+    CODE(EnRat_Draw, 146),
+    CODE(EnRat_Idle, 146),
+    CODE(EnRat_Init, 146),
+    CODE(EnRat_OverrideLimbDraw, 146),
+    CODE(EnRat_PostDetonation, 146),
+    CODE(EnRat_PostLimbDraw, 146),
+    CODE(EnRat_Revive, 146),
+    CODE(EnRat_SpottedPlayer, 146),
+    CODE(EnRat_Update, 146),
+    CODE(EnRecepgirl_Destroy, 147),
+    CODE(EnRecepgirl_Draw, 147),
+    CODE(EnRecepgirl_Init, 147),
+    CODE(EnRecepgirl_OverrideLimbDraw, 147),
+    CODE(EnRecepgirl_Talk, 147),
+    CODE(EnRecepgirl_TransformLimbDraw, 147),
+    CODE(EnRecepgirl_Update, 147),
+    CODE(EnRecepgirl_Wait, 147),
+    CODE(EnRg_Destroy, 148),
+    CODE(EnRg_Draw, 148),
+    CODE(EnRg_Init, 148),
+    CODE(EnRg_OverrideLimbDraw, 148),
+    CODE(EnRg_Update, 148),
+    CODE(EnRsn_Destroy, 149),
+    CODE(EnRsn_DoNothing, 149),
+    CODE(EnRsn_Draw, 149),
+    CODE(EnRsn_Init, 149),
+    CODE(EnRsn_OverrideLimbDraw, 149),
+    CODE(EnRsn_PostLimbDraw, 149),
+    CODE(EnRsn_Update, 149),
+    CODE(EnRu_Destroy, 150),
+    CODE(EnRu_DoNothing, 150),
+    CODE(EnRu_Draw, 150),
+    CODE(EnRu_Init, 150),
+    CODE(EnRu_OverrideLimbDraw, 150),
+    CODE(EnRu_PostLimbDraw, 150),
+    CODE(EnRu_Update, 150),
+    CODE(EnRz_ActorShadowFunc, 151),
+    CODE(EnRz_Destroy, 151),
+    CODE(EnRz_Draw, 151),
+    CODE(EnRz_Init, 151),
+    CODE(EnRz_PostLimbDraw, 151),
+    CODE(EnRz_Update, 151),
+    CODE(EnRz_Walk, 151),
+    CODE(EnSGoro_Destroy, 152),
+    CODE(EnSGoro_Draw, 152),
+    CODE(EnSGoro_Init, 152),
+    CODE(EnSGoro_OverrideLimbDraw, 152),
+    CODE(EnSGoro_SetupAction, 152),
+    CODE(EnSGoro_ShopGoron_FinishTransaction, 152),
+    CODE(EnSGoro_ShopGoron_FinishUnroll, 152),
+    CODE(EnSGoro_ShopGoron_Idle, 152),
+    CODE(EnSGoro_ShopGoron_TakePayment, 152),
+    CODE(EnSGoro_ShopGoron_Talk, 152),
+    CODE(EnSGoro_Sleep, 152),
+    CODE(EnSGoro_SleepTalk, 152),
+    CODE(EnSGoro_SpringShrineGoron_Idle, 152),
+    CODE(EnSGoro_SpringShrineGoron_Talk, 152),
+    CODE(EnSGoro_TransformLimbDraw, 152),
+    CODE(EnSGoro_Update, 152),
+    CODE(EnSGoro_WinterShrineGoron_Idle, 152),
+    CODE(EnSGoro_WinterShrineGoron_Talk, 152),
+    CODE(EnSb_Bounce, 153),
+    CODE(EnSb_Destroy, 153),
+    CODE(EnSb_Draw, 153),
+    CODE(EnSb_Idle, 153),
+    CODE(EnSb_Init, 153),
+    CODE(EnSb_Lunge, 153),
+    CODE(EnSb_Open, 153),
+    CODE(EnSb_PostLimbDraw, 153),
+    CODE(EnSb_ReturnToIdle, 153),
+    CODE(EnSb_TurnAround, 153),
+    CODE(EnSb_Update, 153),
+    CODE(EnSb_WaitOpen, 153),
+    CODE(EnScRuppe_Destroy, 154),
+    CODE(EnScRuppe_Draw, 154),
+    CODE(EnScRuppe_Init, 154),
+    CODE(EnScRuppe_Update, 154),
+    CODE(EnScopecoin_CheckCollectible, 155),
+    CODE(EnScopecoin_Destroy, 155),
+    CODE(EnScopecoin_Draw, 155),
+    CODE(EnScopecoin_Init, 155),
+    CODE(EnScopecoin_Spin, 155),
+    CODE(EnScopecoin_Update, 155),
+    CODE(EnScopecrow_Destroy, 156),
+    CODE(EnScopecrow_Draw, 156),
+    CODE(EnScopecrow_Init, 156),
+    CODE(EnScopecrow_Update, 156),
+    CODE(EnScopenuts_Destroy, 157),
+    CODE(EnScopenuts_Draw, 157),
+    CODE(EnScopenuts_Init, 157),
+    CODE(EnScopenuts_OverrideLimbDraw, 157),
+    CODE(EnScopenuts_PostLimbDraw, 157),
+    CODE(EnScopenuts_TransformLimbDraw, 157),
+    CODE(EnScopenuts_Update, 157),
+    CODE(EnSellnuts_Destroy, 158),
+    CODE(EnSellnuts_Draw, 158),
+    CODE(EnSellnuts_Init, 158),
+    CODE(EnSellnuts_OverrideLimbDraw, 158),
+    CODE(EnSellnuts_PostLimbDraw, 158),
+    CODE(EnSellnuts_TransformLimbDraw, 158),
+    CODE(EnSellnuts_Update, 158),
+    CODE(EnShn_Destroy, 159),
+    CODE(EnShn_Draw, 159),
+    CODE(EnShn_Init, 159),
+    CODE(EnShn_OverrideLimbDraw, 159),
+    CODE(EnShn_PostLimbDraw, 159),
+    CODE(EnShn_TransformLimbDraw, 159),
+    CODE(EnShn_Update, 159),
+    CODE(EnSkb_Destroy, 160),
+    CODE(EnSkb_Draw, 160),
+    CODE(EnSkb_Init, 160),
+    CODE(EnSkb_OverrideLimbDraw, 160),
+    CODE(EnSkb_PostLimbDraw, 160),
+    CODE(EnSkb_Update, 160),
+    CODE(EnSlime_Damaged, 161),
+    CODE(EnSlime_Dead, 161),
+    CODE(EnSlime_Destroy, 161),
+    CODE(EnSlime_Draw, 161),
+    CODE(EnSlime_IceBlock, 161),
+    CODE(EnSlime_IceBlockThaw, 161),
+    CODE(EnSlime_Idle, 161),
+    CODE(EnSlime_Init, 161),
+    CODE(EnSlime_InitializeIdle, 161),
+    CODE(EnSlime_Jump, 161),
+    CODE(EnSlime_Land, 161),
+    CODE(EnSlime_MoveInDirection, 161),
+    CODE(EnSlime_MoveToHome, 161),
+    CODE(EnSlime_ReactToBluntHit, 161),
+    CODE(EnSlime_Revive, 161),
+    CODE(EnSlime_SpawnIceBlock, 161),
+    CODE(EnSlime_Stun, 161),
+    CODE(EnSlime_TurnToPlayer, 161),
+    CODE(EnSlime_Update, 161),
+    CODE(EnSlime_WaitForRevive, 161),
+    CODE(EnSob1_Blink, 162),
+    CODE(EnSob1_BombShopkeeper_Draw, 162),
+    CODE(EnSob1_BombShopkeeper_Init, 162),
+    CODE(EnSob1_BombShopkeeper_OverrideLimbDraw, 162),
+    CODE(EnSob1_BombShopkeeper_PostLimbDraw, 162),
+    CODE(EnSob1_BrowseShelf, 162),
+    CODE(EnSob1_BuyItemWithFanfare, 162),
+    CODE(EnSob1_CanBuy, 162),
+    CODE(EnSob1_CannotBuy, 162),
+    CODE(EnSob1_ChangeObject, 162),
+    CODE(EnSob1_ContinueShopping, 162),
+    CODE(EnSob1_Destroy, 162),
+    CODE(EnSob1_EndWalk, 162),
+    CODE(EnSob1_EndingInteraction, 162),
+    CODE(EnSob1_FaceShopkeeper, 162),
+    CODE(EnSob1_GoronShopkeeper_Draw, 162),
+    CODE(EnSob1_GoronShopkeeper_Init, 162),
+    CODE(EnSob1_GoronShopkeeper_OverrideLimbDraw, 162),
+    CODE(EnSob1_Hello, 162),
+    CODE(EnSob1_Idle, 162),
+    CODE(EnSob1_Init, 162),
+    CODE(EnSob1_InitShop, 162),
+    CODE(EnSob1_ItemPurchased, 162),
+    CODE(EnSob1_LookToShelf, 162),
+    CODE(EnSob1_LookToShopkeeperFromShelf, 162),
+    CODE(EnSob1_Reset, 162),
+    CODE(EnSob1_SelectItem, 162),
+    CODE(EnSob1_SetupIdle, 162),
+    CODE(EnSob1_SetupItemPurchased, 162),
+    CODE(EnSob1_SetupWalk, 162),
+    CODE(EnSob1_TalkingToShopkeeper, 162),
+    CODE(EnSob1_Update, 162),
+    CODE(EnSob1_WaitForBlink, 162),
+    CODE(EnSob1_Walk, 162),
+    CODE(EnSob1_ZoraShopkeeper_Draw, 162),
+    CODE(EnSob1_ZoraShopkeeper_Init, 162),
+    CODE(EnSob1_ZoraShopkeeper_OverrideLimbDraw, 162),
+    CODE(EnSsh_Destroy, 163),
+    CODE(EnSsh_Draw, 163),
+    CODE(EnSsh_Drop, 163),
+    CODE(EnSsh_Idle, 163),
+    CODE(EnSsh_Init, 163),
+    CODE(EnSsh_Land, 163),
+    CODE(EnSsh_OverrideLimbDraw, 163),
+    CODE(EnSsh_PostLimbDraw, 163),
+    CODE(EnSsh_Return, 163),
+    CODE(EnSsh_Start, 163),
+    CODE(EnSsh_Talk, 163),
+    CODE(EnSsh_Update, 163),
+    CODE(EnSsh_Wait, 163),
+    CODE(EnSt_Destroy, 164),
+    CODE(EnSt_Init, 164),
+    CODE(EnSt_OverrideLimbDraw, 164),
+    CODE(EnSt_Update, 164),
+    CODE(EnSth2_Destroy, 166),
+    CODE(EnSth2_Draw, 166),
+    CODE(EnSth2_Init, 166),
+    CODE(EnSth2_OverrideLimbDraw, 166),
+    CODE(EnSth2_PostLimbDraw, 166),
+    CODE(EnSth2_Update, 166),
+    CODE(EnSth2_UpdateActionFunc, 166),
+    CODE(EnSth2_UpdateSkelAnime, 166),
+    CODE(EnSth_DefaultIdle, 165),
+    CODE(EnSth_Destroy, 165),
+    CODE(EnSth_Draw, 165),
+    CODE(EnSth_GiveOceansideSpiderHouseReward, 165),
+    CODE(EnSth_HandleMoonLookingConversation, 165),
+    CODE(EnSth_HandleOceansideSpiderHouseConversation, 165),
+    CODE(EnSth_HandlePanicConversation, 165),
+    CODE(EnSth_HandleSwampSpiderHouseConversation, 165),
+    CODE(EnSth_Init, 165),
+    CODE(EnSth_MoonLookingIdle, 165),
+    CODE(EnSth_OceansideSpiderHouseIdle, 165),
+    CODE(EnSth_OverrideLimbDraw, 165),
+    CODE(EnSth_PanicIdle, 165),
+    CODE(EnSth_PostLimbDraw, 165),
+    CODE(EnSth_PostOceanspiderhouseReward, 165),
+    CODE(EnSth_SwampSpiderHouseGiveMask, 165),
+    CODE(EnSth_SwampSpiderHouseIdle, 165),
+    CODE(EnSth_TalkAfterSwampSpiderHouseGiveMask, 165),
+    CODE(EnSth_Update, 165),
+    CODE(EnSth_UpdateOceansideSpiderHouseWaitForTokens, 165),
+    CODE(EnSth_UpdateWaitForObject, 165),
+    CODE(EnStoneheishi_CheckGivenItem, 167),
+    CODE(EnStoneheishi_Destroy, 167),
+    CODE(EnStoneheishi_Draw, 167),
+    CODE(EnStoneheishi_DrinkBottleProcess, 167),
+    CODE(EnStoneheishi_Init, 167),
+    CODE(EnStoneheishi_OverrideLimbDraw, 167),
+    CODE(EnStoneheishi_PostLimbDraw, 167),
+    CODE(EnStoneheishi_Update, 167),
+    CODE(EnStopheishi_Destroy, 168),
+    CODE(EnStopheishi_Draw, 168),
+    CODE(EnStopheishi_Init, 168),
+    CODE(EnStopheishi_OverrideLimbDraw, 168),
+    CODE(EnStopheishi_PostLimbDraw, 168),
+    CODE(EnStopheishi_Update, 168),
+    CODE(EnSuttari_Destroy, 169),
+    CODE(EnSuttari_Draw, 169),
+    CODE(EnSuttari_Init, 169),
+    CODE(EnSuttari_OverrideLimbDraw, 169),
+    CODE(EnSuttari_PostLimbDraw, 169),
+    CODE(EnSuttari_TransformLimbDraw, 169),
+    CODE(EnSuttari_Update, 169),
+    CODE(EnSw_Destroy, 170),
+    CODE(EnSw_Draw, 170),
+    CODE(EnSw_Init, 170),
+    CODE(EnSw_OverrideLimbDraw, 170),
+    CODE(EnSw_Update, 170),
+    CODE(EnSyatekiMan_Destroy, 171),
+    CODE(EnSyatekiMan_Draw, 171),
+    CODE(EnSyatekiMan_Init, 171),
+    CODE(EnSyatekiMan_OverrideLimbDraw, 171),
+    CODE(EnSyatekiMan_PostLimbDraw, 171),
+    CODE(EnSyatekiMan_SetupIdle, 171),
+    CODE(EnSyatekiMan_Swamp_AddBonusPoints, 171),
+    CODE(EnSyatekiMan_Swamp_EndGame, 171),
+    CODE(EnSyatekiMan_Swamp_GiveReward, 171),
+    CODE(EnSyatekiMan_Swamp_Idle, 171),
+    CODE(EnSyatekiMan_Swamp_MovePlayerAndExplainRules, 171),
+    CODE(EnSyatekiMan_Swamp_RunGame, 171),
+    CODE(EnSyatekiMan_Swamp_SetupGiveReward, 171),
+    CODE(EnSyatekiMan_Swamp_StartGame, 171),
+    CODE(EnSyatekiMan_Swamp_Talk, 171),
+    CODE(EnSyatekiMan_Town_EndGame, 171),
+    CODE(EnSyatekiMan_Town_GiveReward, 171),
+    CODE(EnSyatekiMan_Town_Idle, 171),
+    CODE(EnSyatekiMan_Town_MovePlayerAndSayHighScore, 171),
+    CODE(EnSyatekiMan_Town_RunGame, 171),
+    CODE(EnSyatekiMan_Town_SetupGiveReward, 171),
+    CODE(EnSyatekiMan_Town_StartGame, 171),
+    CODE(EnSyatekiMan_Town_Talk, 171),
+    CODE(EnSyatekiMan_Update, 171),
+    CODE(EnTab_Destroy, 172),
+    CODE(EnTab_Draw, 172),
+    CODE(EnTab_Init, 172),
+    CODE(EnTab_OverrideLimbDraw, 172),
+    CODE(EnTab_PostLimbDraw, 172),
+    CODE(EnTab_TransformLimbDraw, 172),
+    CODE(EnTab_Update, 172),
+    CODE(EnTakaraya_Destroy, 173),
+    CODE(EnTakaraya_Draw, 173),
+    CODE(EnTakaraya_Init, 173),
+    CODE(EnTakaraya_OverrideLimbDraw, 173),
+    CODE(EnTakaraya_Talk, 173),
+    CODE(EnTakaraya_TransformLimbDraw, 173),
+    CODE(EnTakaraya_Update, 173),
+    CODE(EnTakaraya_Wait, 173),
+    CODE(EnTg_Destroy, 174),
+    CODE(EnTg_Draw, 174),
+    CODE(EnTg_Idle, 174),
+    CODE(EnTg_Init, 174),
+    CODE(EnTg_OverrideLimbDraw, 174),
+    CODE(EnTg_PostLimbDraw, 174),
+    CODE(EnTg_Update, 174),
+    CODE(EnTite_Destroy, 175),
+    CODE(EnTite_Draw, 175),
+    CODE(EnTite_Init, 175),
+    CODE(EnTite_OverrideLimbDraw, 175),
+    CODE(EnTite_PostLimbDraw, 175),
+    CODE(EnTite_Update, 175),
+    CODE(EnTk_Destroy, 176),
+    CODE(EnTk_Draw, 176),
+    CODE(EnTk_Init, 176),
+    CODE(EnTk_OverrideLimbDraw, 176),
+    CODE(EnTk_PostLimbDraw, 176),
+    CODE(EnTk_Reset, 176),
+    CODE(EnTk_Update, 176),
+    CODE(EnToto_Destroy, 177),
+    CODE(EnToto_Draw, 177),
+    CODE(EnToto_Init, 177),
+    CODE(EnToto_Update, 177),
+    CODE(EnTrt2_Destroy, 179),
+    CODE(EnTrt2_Init, 179),
+    CODE(EnTrt2_OverrideLimbDraw, 179),
+    CODE(EnTrt2_PostLimbDraw, 179),
+    CODE(EnTrt2_TransformLimbDraw, 179),
+    CODE(EnTrt2_Update, 179),
+    CODE(EnTrt_BeginInteraction, 178),
+    CODE(EnTrt_Blink, 178),
+    CODE(EnTrt_BrowseShelf, 178),
+    CODE(EnTrt_BuyItemWithFanfare, 178),
+    CODE(EnTrt_CanBuy, 178),
+    CODE(EnTrt_CannotBuy, 178),
+    CODE(EnTrt_ContinueShopping, 178),
+    CODE(EnTrt_Destroy, 178),
+    CODE(EnTrt_Draw, 178),
+    CODE(EnTrt_EndConversation, 178),
+    CODE(EnTrt_EyesClosed, 178),
+    CODE(EnTrt_FaceShopkeeper, 178),
+    CODE(EnTrt_GetMushroom, 178),
+    CODE(EnTrt_GiveRedPotionForKoume, 178),
+    CODE(EnTrt_GivenRedPotionForKoume, 178),
+    CODE(EnTrt_Goodbye, 178),
+    CODE(EnTrt_Hello, 178),
+    CODE(EnTrt_IdleAwake, 178),
+    CODE(EnTrt_IdleSleeping, 178),
+    CODE(EnTrt_Init, 178),
+    CODE(EnTrt_ItemGiven, 178),
+    CODE(EnTrt_LookToShelf, 178),
+    CODE(EnTrt_LookToShopkeeperFromShelf, 178),
+    CODE(EnTrt_NodOff, 178),
+    CODE(EnTrt_OpenEyes2, 178),
+    CODE(EnTrt_OpenEyesThenSetToBlink, 178),
+    CODE(EnTrt_OpenThenCloseEyes, 178),
+    CODE(EnTrt_OverrideLimbDraw, 178),
+    CODE(EnTrt_PayForMushroom, 178),
+    CODE(EnTrt_PostLimbDraw, 178),
+    CODE(EnTrt_SelectItem, 178),
+    CODE(EnTrt_SetupEndInteraction, 178),
+    CODE(EnTrt_SetupItemGiven, 178),
+    CODE(EnTrt_ShopkeeperGone, 178),
+    CODE(EnTrt_StartRedPotionConversation, 178),
+    CODE(EnTrt_Surprised, 178),
+    CODE(EnTrt_TalkToShopkeeper, 178),
+    CODE(EnTrt_TransformLimbDraw, 178),
+    CODE(EnTrt_TryToGiveRedPotion, 178),
+    CODE(EnTrt_TryToGiveRedPotionAfterSurprised, 178),
+    CODE(EnTrt_Update, 178),
+    CODE(EnTruMt_Destroy, 181),
+    CODE(EnTruMt_Draw, 181),
+    CODE(EnTruMt_Init, 181),
+    CODE(EnTruMt_OverrideLimbDraw, 181),
+    CODE(EnTruMt_PostLimbDraw, 181),
+    CODE(EnTruMt_TransformLimbDraw, 181),
+    CODE(EnTruMt_Update, 181),
+    CODE(EnTru_Destroy, 180),
+    CODE(EnTru_Draw, 180),
+    CODE(EnTru_Init, 180),
+    CODE(EnTru_OverrideLimbDraw, 180),
+    CODE(EnTru_PostLimbDraw, 180),
+    CODE(EnTru_TransformLimbDraw, 180),
+    CODE(EnTru_Update, 180),
+    CODE(EnTsn_Destroy, 182),
+    CODE(EnTsn_Draw, 182),
+    CODE(EnTsn_Init, 182),
+    CODE(EnTsn_OverrideLimbDraw, 182),
+    CODE(EnTsn_PostLimbDraw, 182),
+    CODE(EnTsn_Update, 182),
+    CODE(EnVm_Destroy, 183),
+    CODE(EnVm_Draw, 183),
+    CODE(EnVm_Init, 183),
+    CODE(EnVm_OverrideLimbDraw, 183),
+    CODE(EnVm_PostLimbDraw, 183),
+    CODE(EnVm_Update, 183),
+    CODE(EnWf_Destroy, 184),
+    CODE(EnWf_Draw, 184),
+    CODE(EnWf_Init, 184),
+    CODE(EnWf_OverrideLimbDraw, 184),
+    CODE(EnWf_PostLimbDraw, 184),
+    CODE(EnWf_Update, 184),
+    CODE(EnWiz_Appear, 185),
+    CODE(EnWiz_Attack, 185),
+    CODE(EnWiz_Damaged, 185),
+    CODE(EnWiz_Dance, 185),
+    CODE(EnWiz_Dead, 185),
+    CODE(EnWiz_Destroy, 185),
+    CODE(EnWiz_Disappear, 185),
+    CODE(EnWiz_Draw, 185),
+    CODE(EnWiz_Init, 185),
+    CODE(EnWiz_PostLimbDrawOpa, 185),
+    CODE(EnWiz_PostLimbDrawXlu, 185),
+    CODE(EnWiz_SecondPhaseCutscene, 185),
+    CODE(EnWiz_SetupAppear, 185),
+    CODE(EnWiz_SetupSecondPhaseCutscene, 185),
+    CODE(EnWiz_StartIntroCutscene, 185),
+    CODE(EnWiz_Update, 185),
+    CODE(EnWiz_WindUp, 185),
+    CODE(EnYb_ActorShadowFunc, 186),
+    CODE(EnYb_Destroy, 186),
+    CODE(EnYb_Disappear, 186),
+    CODE(EnYb_Draw, 186),
+    CODE(EnYb_Idle, 186),
+    CODE(EnYb_Init, 186),
+    CODE(EnYb_PostLimbDrawOpa, 186),
+    CODE(EnYb_PostLimbDrawXlu, 186),
+    CODE(EnYb_ReceiveMask, 186),
+    CODE(EnYb_SetupLeaving, 186),
+    CODE(EnYb_Talk, 186),
+    CODE(EnYb_TeachingDance, 186),
+    CODE(EnYb_TeachingDanceFinish, 186),
+    CODE(EnYb_Update, 186),
+    CODE(EnYb_WaitForMidnight, 186),
+    CODE(EnZl1_Destroy, 187),
+    CODE(EnZl1_Draw, 187),
+    CODE(EnZl1_Init, 187),
+    CODE(EnZl1_Update, 187),
+    CODE(EnZo_Destroy, 188),
+    CODE(EnZo_DoNothing, 188),
+    CODE(EnZo_Draw, 188),
+    CODE(EnZo_FollowPath, 188),
+    CODE(EnZo_Init, 188),
+    CODE(EnZo_OverrideLimbDraw, 188),
+    CODE(EnZo_PostLimbDraw, 188),
+    CODE(EnZo_TreadWater, 188),
+    CODE(EnZo_Update, 188),
+    CODE(EnZo_Walk, 188),
+    CODE(EnZob_Destroy, 189),
+    CODE(EnZob_Draw, 189),
+    CODE(EnZob_Init, 189),
+    CODE(EnZob_OverrideLimbDraw, 189),
+    CODE(EnZob_PostLimbDraw, 189),
+    CODE(EnZob_Update, 189),
+    CODE(EnZod_Destroy, 190),
+    CODE(EnZod_DoNothing, 190),
+    CODE(EnZod_Draw, 190),
+    CODE(EnZod_Init, 190),
+    CODE(EnZod_OverrideLimbDraw, 190),
+    CODE(EnZod_PlayDrumsSequence, 190),
+    CODE(EnZod_PostLimbDraw, 190),
+    CODE(EnZod_Rehearse, 190),
+    CODE(EnZod_SetupRehearse, 190),
+    CODE(EnZod_Update, 190),
+    CODE(EnZog_Destroy, 191),
+    CODE(EnZog_Draw, 191),
+    CODE(EnZog_Init, 191),
+    CODE(EnZog_PostLimbDraw, 191),
+    CODE(EnZog_PostLimbDrawOpa, 191),
+    CODE(EnZog_Update, 191),
+    CODE(EnZos_Destroy, 192),
+    CODE(EnZos_Draw, 192),
+    CODE(EnZos_Init, 192),
+    CODE(EnZos_OverrideLimbDraw, 192),
+    CODE(EnZos_PostLimbDraw, 192),
+    CODE(EnZos_Update, 192),
+    CODE(EnZot_Destroy, 193),
+    CODE(EnZot_Draw, 193),
+    CODE(EnZot_Init, 193),
+    CODE(EnZot_OverrideLimbDraw, 193),
+    CODE(EnZot_PostLimbDraw, 193),
+    CODE(EnZot_Update, 193),
+    CODE(EnZov_Destroy, 194),
+    CODE(EnZov_Draw, 194),
+    CODE(EnZov_Init, 194),
+    CODE(EnZov_OverrideLimbDraw, 194),
+    CODE(EnZov_PostLimbDraw, 194),
+    CODE(EnZov_Update, 194),
+    CODE(EnZov_ValidatePictograph, 194),
+    CODE(EnZow_Destroy, 195),
+    CODE(EnZow_Draw, 195),
+    CODE(EnZow_Init, 195),
+    CODE(EnZow_PostLimbDraw, 195),
+    CODE(EnZow_PostLimbDrawOpa, 195),
+    CODE(EnZow_Update, 195),
+    CODE(ItemInbox_Destroy, 196),
+    CODE(ItemInbox_Draw, 196),
+    CODE(ItemInbox_Idle, 196),
+    CODE(ItemInbox_Init, 196),
+    CODE(ItemInbox_Update, 196),
+    CODE(ObjDora_Destroy, 197),
+    CODE(ObjDora_Draw, 197),
+    CODE(ObjDora_Init, 197),
+    CODE(ObjDora_MoveGong, 197),
+    CODE(ObjDora_Update, 197),
+    CODE(ObjDora_Wait, 197),
+    CODE(ObjFlowerpot_Destroy, 198),
+    CODE(ObjFlowerpot_Draw, 198),
+    CODE(ObjFlowerpot_Init, 198),
+    CODE(ObjFlowerpot_Update, 198),
+    CODE(ObjHamishi_Destroy, 199),
+    CODE(ObjHamishi_Draw, 199),
+    CODE(ObjHamishi_Init, 199),
+    CODE(ObjHamishi_Update, 199),
+    CODE(ObjKendoKanban_Destroy, 200),
+    CODE(ObjKendoKanban_DoNothing, 200),
+    CODE(ObjKendoKanban_Draw, 200),
+    CODE(ObjKendoKanban_Init, 200),
+    CODE(ObjKendoKanban_Settled, 200),
+    CODE(ObjKendoKanban_Tumble, 200),
+    CODE(ObjKendoKanban_Update, 200),
+    CODE(ObjKibako_Destroy, 201),
+    CODE(ObjKibako_Draw, 201),
+    CODE(ObjKibako_Held, 201),
+    CODE(ObjKibako_Idle, 201),
+    CODE(ObjKibako_Init, 201),
+    CODE(ObjKibako_Thrown, 201),
+    CODE(ObjKibako_Update, 201),
+    CODE(ObjSnowball2_Destroy, 202),
+    CODE(ObjSnowball2_Draw, 202),
+    CODE(ObjSnowball2_Init, 202),
+    CODE(ObjSnowball2_Update, 202),
+    CODE(ObjTsubo_Destroy, 203),
+    CODE(ObjTsubo_Draw, 203),
+    CODE(ObjTsubo_Init, 203),
+    CODE(ObjTsubo_MagicPotBreak1, 203),
+    CODE(ObjTsubo_MagicPotBreak2, 203),
+    CODE(ObjTsubo_MagicPotBreak3, 203),
+    CODE(ObjTsubo_PotBreak1, 203),
+    CODE(ObjTsubo_PotBreak2, 203),
+    CODE(ObjTsubo_PotBreak3, 203),
+    CODE(ObjTsubo_Update, 203),
+    CODE(ObjUm_Destroy, 204),
+    CODE(ObjUm_Draw, 204),
+    CODE(ObjUm_Init, 204),
+    CODE(ObjUm_OverrideLimbDraw, 204),
+    CODE(ObjUm_PostLimbDraw, 204),
+    CODE(ObjUm_PostMilkRunStartCs, 204),
+    CODE(ObjUm_PostMilkRunWaitPathFinished, 204),
+    CODE(ObjUm_PreMilkRunStartCs, 204),
+    CODE(ObjUm_RanchStartCs, 204),
+    CODE(ObjUm_RanchWait, 204),
+    CODE(ObjUm_RanchWaitPathFinished, 204),
+    CODE(ObjUm_RunMinigame, 204),
+    CODE(ObjUm_StartCs, 204),
+    CODE(ObjUm_TerminaFieldIdle, 204),
+    CODE(ObjUm_Update, 204),
+    CODE(PlayerAnimation_Loop, 0),
+    CODE(PlayerAnimation_Morph, 0),
+    CODE(PlayerAnimation_Once, 0),
+    CODE(SkelAnime_LoopFull, 0),
+    CODE(SkelAnime_LoopPartial, 0),
+    CODE(SkelAnime_Morph, 0),
+    CODE(SkelAnime_MorphTaper, 0),
+    CODE(SkelAnime_Once, 0),
+    CODE(SubS_ActorPathing_ComputePointInfo, 0),
+    CODE(SubS_ActorPathing_MoveWithGravity, 0),
+    CODE(SubS_ActorPathing_MoveWithoutGravityReverse, 0),
+    CODE(SubS_ActorPathing_SetNextPoint, 0),
+    CODE(func_80877424, 60),
+    CODE(func_80877500, 60),
+    CODE(func_8087784C, 60),
+    CODE(func_80877D90, 60),
+    CODE(func_80877E60, 60),
+    CODE(func_80878424, 60),
+    CODE(func_808785B0, 60),
+    CODE(func_808786C8, 60),
+    CODE(func_808787B0, 60),
+    CODE(func_80893F30, 175),
+    CODE(func_80894024, 175),
+    CODE(func_808942B4, 175),
+    CODE(func_80894454, 175),
+    CODE(func_808945B4, 175),
+    CODE(func_80894638, 175),
+    CODE(func_80894910, 175),
+    CODE(func_80894BC8, 175),
+    CODE(func_80894E0C, 175),
+    CODE(func_808951B8, 175),
+    CODE(func_80895424, 175),
+    CODE(func_80895640, 175),
+    CODE(func_80895738, 175),
+    CODE(func_80895AC0, 175),
+    CODE(func_80895D08, 175),
+    CODE(func_80895E28, 175),
+    CODE(func_80897520, 142),
+    CODE(func_808976DC, 142),
+    CODE(func_80897910, 142),
+    CODE(func_80897A94, 142),
+    CODE(func_80897D48, 142),
+    CODE(func_80897F44, 142),
+    CODE(func_80898144, 142),
+    CODE(func_80898338, 142),
+    CODE(func_80898454, 142),
+    CODE(func_80898594, 142),
+    CODE(func_808986A4, 142),
+    CODE(func_808A6A78, 164),
+    CODE(func_808A6C04, 164),
+    CODE(func_808A6D84, 164),
+    CODE(func_808A6E24, 164),
+    CODE(func_808A701C, 164),
+    CODE(func_808A7478, 164),
+    CODE(func_808B03C0, 13),
+    CODE(func_808B04A8, 13),
+    CODE(func_808B0508, 13),
+    CODE(func_808B05C8, 13),
+    CODE(func_808B066C, 13),
+    CODE(func_808B07A8, 13),
+    CODE(func_808B0894, 13),
+    CODE(func_808B0B4C, 13),
+    CODE(func_808BD49C, 51),
+    CODE(func_808BD7D4, 51),
+    CODE(func_808BD8D8, 51),
+    CODE(func_808BDA4C, 51),
+    CODE(func_808BDD54, 51),
+    CODE(func_808BDEF8, 51),
+    CODE(func_808BDFB8, 51),
+    CODE(func_808BE22C, 51),
+    CODE(func_808BE358, 51),
+    CODE(func_808BE3FC, 51),
+    CODE(func_808BE4D4, 51),
+    CODE(func_808BE6C4, 51),
+    CODE(func_808CC490, 183),
+    CODE(func_808CC610, 183),
+    CODE(func_808CC820, 183),
+    CODE(func_808CCAA4, 183),
+    CODE(func_808CCB50, 183),
+    CODE(func_808CCCF0, 183),
+    CODE(func_808DA350, 170),
+    CODE(func_808DA3F4, 170),
+    CODE(func_808DA578, 170),
+    CODE(func_808DA6FC, 170),
+    CODE(func_808DA89C, 170),
+    CODE(func_808DAA60, 170),
+    CODE(func_808DACF4, 170),
+    CODE(func_808DAEB4, 170),
+    CODE(func_808DB100, 170),
+    CODE(func_808DB25C, 170),
+    CODE(func_808DB2E0, 170),
+    CODE(func_808F3618, 97),
+    CODE(func_808F3690, 97),
+    CODE(func_808F374C, 97),
+    CODE(func_808F395C, 97),
+    CODE(func_808F39DC, 97),
+    CODE(func_808F3AD4, 97),
+    CODE(func_808F3B40, 97),
+    CODE(func_808F3BD4, 97),
+    CODE(func_808F3C40, 97),
+    CODE(func_808F3CD4, 97),
+    CODE(func_808F3D40, 97),
+    CODE(func_808F5A34, 97),
+    CODE(func_808F5A94, 97),
+    CODE(func_808F5B58, 97),
+    CODE(func_808F5C98, 97),
+    CODE(func_80918D64, 9),
+    CODE(func_80918FE4, 9),
+    CODE(func_80919230, 9),
+    CODE(func_80919768, 9),
+    CODE(func_809199FC, 9),
+    CODE(func_80926B54, 201),
+    CODE(func_80928928, 203),
+    CODE(func_809289E4, 203),
+    CODE(func_80928D80, 203),
+    CODE(func_80928F18, 203),
+    CODE(func_8092926C, 203),
+    CODE(func_8092CCEC, 59),
+    CODE(func_8092D1B8, 59),
+    CODE(func_8092D330, 59),
+    CODE(func_8092D4D8, 59),
+    CODE(func_809438F8, 47),
+    CODE(func_80943BDC, 47),
+    CODE(func_8094E52C, 85),
+    CODE(func_8094E69C, 85),
+    CODE(func_8094EA34, 85),
+    CODE(func_8094EB1C, 85),
+    CODE(func_80950CDC, 85),
+    CODE(func_80950DB8, 85),
+    CODE(func_80952FE0, 93),
+    CODE(func_80953098, 93),
+    CODE(func_80953180, 93),
+    CODE(func_80953354, 93),
+    CODE(func_8095345C, 93),
+    CODE(func_809596A0, 125),
+    CODE(func_80959774, 125),
+    CODE(func_80959A24, 125),
+    CODE(func_80959C94, 125),
+    CODE(func_80959D28, 125),
+    CODE(func_80959E18, 125),
+    CODE(func_8095AB1C, 139),
+    CODE(func_8095ABF0, 139),
+    CODE(func_8095AD54, 139),
+    CODE(func_8095AE00, 139),
+    CODE(func_8095AE60, 139),
+    CODE(func_8095AEC0, 139),
+    CODE(func_8095AF2C, 139),
+    CODE(func_8095AFEC, 139),
+    CODE(func_8095B1E4, 139),
+    CODE(func_8095B254, 139),
+    CODE(func_8095B2F8, 139),
+    CODE(func_8095B3DC, 139),
+    CODE(func_8095B574, 139),
+    CODE(func_8095B650, 139),
+    CODE(func_8095B6C8, 139),
+    CODE(func_8095B76C, 139),
+    CODE(func_8095B960, 139),
+    CODE(func_8095B9FC, 139),
+    CODE(func_8095BA84, 139),
+    CODE(func_8095BE0C, 139),
+    CODE(func_8095BF20, 139),
+    CODE(func_8095BF58, 139),
+    CODE(func_8095BF78, 139),
+    CODE(func_8095C09C, 139),
+    CODE(func_8095C1C8, 139),
+    CODE(func_8095C258, 139),
+    CODE(func_8095C328, 139),
+    CODE(func_8095C408, 139),
+    CODE(func_8095C484, 139),
+    CODE(func_8095CCF4, 139),
+    CODE(func_8095D074, 139),
+    CODE(func_80962340, 74),
+    CODE(func_809628D0, 74),
+    CODE(func_80962A10, 74),
+    CODE(func_80962BCC, 74),
+    CODE(func_80962D60, 74),
+    CODE(func_80962F4C, 74),
+    CODE(func_8096326C, 74),
+    CODE(func_80963350, 74),
+    CODE(func_80963560, 74),
+    CODE(func_80963630, 74),
+    CODE(func_8096971C, 103),
+    CODE(func_80969748, 103),
+    CODE(func_80969898, 103),
+    CODE(func_80969B5C, 103),
+    CODE(func_80969C54, 103),
+    CODE(func_80969DA4, 103),
+    CODE(func_8096A104, 103),
+    CODE(func_8096A1E8, 103),
+    CODE(func_8096A2C0, 103),
+    CODE(func_8096A38C, 103),
+    CODE(func_8096A6F4, 103),
+    CODE(func_80990F50, 184),
+    CODE(func_80991040, 184),
+    CODE(func_80991174, 184),
+    CODE(func_80991280, 184),
+    CODE(func_8099149C, 184),
+    CODE(func_8099177C, 184),
+    CODE(func_809919F4, 184),
+    CODE(func_80991C80, 184),
+    CODE(func_80992068, 184),
+    CODE(func_809922B4, 184),
+    CODE(func_809923E4, 184),
+    CODE(func_809924EC, 184),
+    CODE(func_80992784, 184),
+    CODE(func_809928CC, 184),
+    CODE(func_80992B8C, 184),
+    CODE(func_80992E0C, 184),
+    CODE(func_80993018, 184),
+    CODE(func_80993194, 184),
+    CODE(func_809933A0, 184),
+    CODE(func_8099357C, 184),
+    CODE(func_80994E94, 160),
+    CODE(func_80995068, 160),
+    CODE(func_80995190, 160),
+    CODE(func_80995244, 160),
+    CODE(func_8099533C, 160),
+    CODE(func_8099544C, 160),
+    CODE(func_8099556C, 160),
+    CODE(func_80995818, 160),
+    CODE(func_8099599C, 160),
+    CODE(func_80995A8C, 160),
+    CODE(func_80995C84, 160),
+    CODE(func_80995DC4, 160),
+    CODE(func_80995E64, 160),
+    CODE(func_809960AC, 160),
+    CODE(func_80996284, 160),
+    CODE(func_8099630C, 160),
+    CODE(func_809963D8, 160),
+    CODE(func_809964A0, 160),
+    CODE(func_809C4DA4, 37),
+    CODE(func_809C51B4, 37),
+    CODE(func_809C5310, 37),
+    CODE(func_809C5408, 37),
+    CODE(func_809C5598, 37),
+    CODE(func_809C5738, 37),
+    CODE(func_809C59F0, 37),
+    CODE(func_809C5AA4, 37),
+    CODE(func_809C5B1C, 37),
+    CODE(func_809C5BF4, 37),
+    CODE(func_809CCEE8, 30),
+    CODE(func_809CD70C, 30),
+    CODE(func_809CD77C, 30),
+    CODE(func_809EC568, 2),
+    CODE(func_809ECD18, 2),
+    CODE(func_809ECF58, 2),
+    CODE(func_809ED2A0, 2),
+    CODE(func_80A1C838, 198),
+    CODE(func_80A1CC0C, 198),
+    CODE(func_80A1CEF4, 198),
+    CODE(func_80A281DC, 27),
+    CODE(func_80A282C8, 27),
+    CODE(func_80A283A0, 27),
+    CODE(func_80A2844C, 27),
+    CODE(func_80A2855C, 27),
+    CODE(func_80A2866C, 27),
+    CODE(func_80A28708, 27),
+    CODE(func_80A287E8, 27),
+    CODE(func_80A289C8, 27),
+    CODE(func_80A28A98, 27),
+    CODE(func_80A28D0C, 27),
+    CODE(func_80A28DC0, 27),
+    CODE(func_80A28E98, 27),
+    CODE(func_80A28EE8, 27),
+    CODE(func_80A2966C, 27),
+    CODE(func_80A50D40, 54),
+    CODE(func_80A50F38, 54),
+    CODE(func_80A52DC8, 58),
+    CODE(func_80A52FB8, 58),
+    CODE(func_80A6F2C8, 126),
+    CODE(func_80A6F9DC, 126),
+    CODE(func_80A6FBFC, 126),
+    CODE(func_80A6FE30, 126),
+    CODE(func_80A6FEEC, 126),
+    CODE(func_80A71B04, 56),
+    CODE(func_80A71B68, 56),
+    CODE(func_80A71C3C, 56),
+    CODE(func_80A71F18, 56),
+    CODE(func_80A72438, 56),
+    CODE(func_80A724B8, 56),
+    CODE(func_80A72598, 56),
+    CODE(func_80A725F8, 56),
+    CODE(func_80A72B3C, 56),
+    CODE(func_80A72BA4, 56),
+    CODE(func_80A730A0, 56),
+    CODE(func_80A732C8, 56),
+    CODE(func_80A875AC, 180),
+    CODE(func_80A8777C, 180),
+    CODE(func_80A87880, 180),
+    CODE(func_80A87B48, 180),
+    CODE(func_80A87DC0, 180),
+    CODE(func_80A87FD0, 180),
+    CODE(func_80A881E0, 180),
+    CODE(func_80A94A90, 18),
+    CODE(func_80A95B34, 18),
+    CODE(func_80A95CEC, 18),
+    CODE(func_80A95E88, 18),
+    CODE(func_80A95FE8, 18),
+    CODE(func_80A979F4, 18),
+    CODE(func_80A97A40, 18),
+    CODE(func_80A97AB4, 18),
+    CODE(func_80A97C24, 18),
+    CODE(func_80A97C4C, 18),
+    CODE(func_80A97E48, 18),
+    CODE(func_80A97F9C, 18),
+    CODE(func_80A982E0, 18),
+    CODE(func_80AB60FC, 127),
+    CODE(func_80AB61E8, 127),
+    CODE(func_80AB6304, 127),
+    CODE(func_80AB63CC, 127),
+    CODE(func_80AB64B8, 127),
+    CODE(func_80AB9084, 127),
+    CODE(func_80AB92CC, 127),
+    CODE(func_80ABB590, 88),
+    CODE(func_80AD3530, 179),
+    CODE(func_80AD3664, 179),
+    CODE(func_80AD36EC, 179),
+    CODE(func_80AD381C, 179),
+    CODE(func_80AD38B8, 179),
+    CODE(func_80AD3A24, 179),
+    CODE(func_80AD3AE4, 179),
+    CODE(func_80AD3B6C, 179),
+    CODE(func_80AD3BE4, 179),
+    CODE(func_80AD3C94, 179),
+    CODE(func_80AD3CEC, 179),
+    CODE(func_80AD3E34, 179),
+    CODE(func_80AD3EF0, 179),
+    CODE(func_80AD3FF4, 179),
+    CODE(func_80AD40AC, 179),
+    CODE(func_80AD4110, 179),
+    CODE(func_80AD417C, 179),
+    CODE(func_80AD4298, 179),
+    CODE(func_80AD431C, 179),
+    CODE(func_80AD434C, 179),
+    CODE(func_80AD4550, 179),
+    CODE(func_80AD4608, 179),
+    CODE(func_80AD4DB4, 179),
+    CODE(func_80AD4FE4, 179),
+    CODE(func_80AD56E8, 179),
+    CODE(func_80ADB0D8, 158),
+    CODE(func_80ADB254, 158),
+    CODE(func_80ADB4F4, 158),
+    CODE(func_80ADB544, 158),
+    CODE(func_80ADB924, 158),
+    CODE(func_80ADBAB8, 158),
+    CODE(func_80ADBBEC, 158),
+    CODE(func_80ADBC60, 158),
+    CODE(func_80ADBCE4, 158),
+    CODE(func_80ADBD64, 158),
+    CODE(func_80ADBE80, 158),
+    CODE(func_80ADBFA0, 158),
+    CODE(func_80ADC034, 158),
+    CODE(func_80ADC118, 158),
+    CODE(func_80ADC2CC, 158),
+    CODE(func_80ADC37C, 158),
+    CODE(func_80ADC580, 158),
+    CODE(func_80ADC5A4, 158),
+    CODE(func_80ADC6D0, 158),
+    CODE(func_80ADC7B4, 158),
+    CODE(func_80ADC8C4, 158),
+    CODE(func_80ADCA64, 158),
+    CODE(func_80ADCC04, 158),
+    CODE(func_80ADCD3C, 158),
+    CODE(func_80ADF338, 173),
+    CODE(func_80ADF520, 173),
+    CODE(func_80ADF654, 173),
+    CODE(func_80ADF730, 173),
+    CODE(func_80ADF7CC, 173),
+    CODE(func_80AE0010, 182),
+    CODE(func_80AE0304, 182),
+    CODE(func_80AE0418, 182),
+    CODE(func_80AE0460, 182),
+    CODE(func_80AE04C4, 182),
+    CODE(func_80AE04FC, 182),
+    CODE(func_80AE0704, 182),
+    CODE(func_80AE0C88, 182),
+    CODE(func_80AE0D10, 182),
+    CODE(func_80AE0D78, 182),
+    CODE(func_80AE0F84, 182),
+    CODE(func_80AE6704, 159),
+    CODE(func_80AE69E8, 159),
+    CODE(func_80AE6A64, 159),
+    CODE(func_80AE7F34, 168),
+    CODE(func_80AE85C4, 168),
+    CODE(func_80AECA90, 176),
+    CODE(func_80AECB6C, 176),
+    CODE(func_80AED610, 176),
+    CODE(func_80AED940, 176),
+    CODE(func_80AEDC4C, 176),
+    CODE(func_80AEDD4C, 176),
+    CODE(func_80AEDF5C, 176),
+    CODE(func_80AEE2C0, 176),
+    CODE(func_80AEE300, 176),
+    CODE(func_80AEE414, 176),
+    CODE(func_80AEE4D0, 176),
+    CODE(func_80AEE6B8, 176),
+    CODE(func_80AEE9B0, 176),
+    CODE(func_80AEED38, 176),
+    CODE(func_80AEF094, 176),
+    CODE(func_80AEF1B4, 176),
+    CODE(func_80AEF210, 176),
+    CODE(func_80AEF278, 176),
+    CODE(func_80AEF2C8, 176),
+    CODE(func_80AEF2D8, 176),
+    CODE(func_80AEF5F4, 176),
+    CODE(func_80AF81E8, 143),
+    CODE(func_80AF8348, 143),
+    CODE(func_80AF8478, 143),
+    CODE(func_80AFA4D0, 143),
+    CODE(func_80AFA5FC, 143),
+    CODE(func_80B0FEBC, 75),
+    CODE(func_80B0FFA8, 75),
+    CODE(func_80B10240, 75),
+    CODE(func_80B10344, 75),
+    CODE(func_80B10584, 75),
+    CODE(func_80B10634, 75),
+    CODE(func_80B10868, 75),
+    CODE(func_80B10924, 75),
+    CODE(func_80B109DC, 75),
+    CODE(func_80B10A48, 75),
+    CODE(func_80B10B5C, 75),
+    CODE(func_80B10DAC, 75),
+    CODE(func_80B10E98, 75),
+    CODE(func_80B11048, 75),
+    CODE(func_80B110F8, 75),
+    CODE(func_80B111AC, 75),
+    CODE(func_80B11268, 75),
+    CODE(func_80B11344, 75),
+    CODE(func_80B11F78, 134),
+    CODE(func_80B1202C, 134),
+    CODE(func_80B1217C, 134),
+    CODE(func_80B121D8, 134),
+    CODE(func_80B34314, 110),
+    CODE(func_80B34598, 110),
+    CODE(func_80B352A4, 80),
+    CODE(func_80B35450, 80),
+    CODE(func_80B3556C, 80),
+    CODE(func_80B35B44, 80),
+    CODE(func_80B35C84, 80),
+    CODE(func_80B3610C, 80),
+    CODE(func_80B39C9C, 202),
+    CODE(func_80B39FA8, 202),
+    CODE(func_80B3A13C, 202),
+    CODE(func_80B3A500, 202),
+    CODE(func_80B3AE60, 81),
+    CODE(func_80B3AFB0, 81),
+    CODE(func_80B3B05C, 81),
+    CODE(func_80B3B0A0, 81),
+    CODE(func_80B3B120, 81),
+    CODE(func_80B3B21C, 81),
+    CODE(func_80B3B294, 81),
+    CODE(func_80B3B5D4, 81),
+    CODE(func_80B3D11C, 57),
+    CODE(func_80B3D2D4, 57),
+    CODE(func_80B3D338, 57),
+    CODE(func_80B3D3F8, 57),
+    CODE(func_80B3D47C, 57),
+    CODE(func_80B3D558, 57),
+    CODE(func_80B3EE8C, 46),
+    CODE(func_80B3EEDC, 46),
+    CODE(func_80B3EF90, 46),
+    CODE(func_80B3F00C, 46),
+    CODE(func_80B417B8, 112),
+    CODE(func_80B41858, 112),
+    CODE(func_80B418C4, 112),
+    CODE(func_80B419B0, 112),
+    CODE(func_80B41A48, 112),
+    CODE(func_80B41ACC, 112),
+    CODE(func_80B41C30, 112),
+    CODE(func_80B41C54, 112),
+    CODE(func_80B41CBC, 112),
+    CODE(func_80B41D64, 112),
+    CODE(func_80B41E18, 112),
+    CODE(func_80B42508, 112),
+    CODE(func_80B425A0, 112),
+    CODE(func_80B42660, 112),
+    CODE(func_80B42714, 112),
+    CODE(func_80B427C8, 112),
+    CODE(func_80B4296C, 112),
+    CODE(func_80B42A8C, 112),
+    CODE(func_80B42D28, 112),
+    CODE(func_80B51698, 84),
+    CODE(func_80B51760, 84),
+    CODE(func_80B51970, 84),
+    CODE(func_80B51B40, 84),
+    CODE(func_80B51D9C, 84),
+    CODE(func_80B51EA4, 84),
+    CODE(func_80B51FD0, 84),
+    CODE(func_80B5202C, 84),
+    CODE(func_80B5216C, 84),
+    CODE(func_80B521E8, 84),
+    CODE(func_80B5227C, 84),
+    CODE(func_80B52340, 84),
+    CODE(func_80B52430, 84),
+    CODE(func_80B5253C, 84),
+    CODE(func_80B525E0, 84),
+    CODE(func_80B52654, 84),
+    CODE(func_80B5BE04, 138),
+    CODE(func_80B5BED4, 138),
+    CODE(func_80B5BFB8, 138),
+    CODE(func_80B5C1CC, 138),
+    CODE(func_80B5C25C, 138),
+    CODE(func_80B5C3D8, 138),
+    CODE(func_80B5C64C, 138),
+    CODE(func_80B5C6DC, 138),
+    CODE(func_80B5C950, 138),
+    CODE(func_80B5C9C0, 138),
+    CODE(func_80B5CA30, 138),
+    CODE(func_80B5CB0C, 138),
+    CODE(func_80B5CBEC, 138),
+    CODE(func_80B5CCA0, 138),
+    CODE(func_80B5CD40, 138),
+    CODE(func_80B5CEC8, 138),
+    CODE(func_80B5D160, 138),
+    CODE(func_80B5D750, 138),
+    CODE(func_80B5DAEC, 138),
+    CODE(func_80B5DB6C, 138),
+    CODE(func_80B76A64, 181),
+    CODE(func_80B76BB8, 181),
+    CODE(func_80B76C38, 181),
+    CODE(func_80B7A070, 204),
+    CODE(func_80B7A0E0, 204),
+    CODE(func_80B7A144, 204),
+    CODE(func_80B7A240, 204),
+    CODE(func_80B7A2AC, 204),
+    CODE(func_80B7A394, 204),
+    CODE(func_80B7A614, 204),
+    CODE(func_80B7A7AC, 204),
+    CODE(func_80B7AB78, 204),
+    CODE(func_80B7ABE4, 204),
+    CODE(func_80B93310, 191),
+    CODE(func_80B943A0, 191),
+    CODE(func_80B943C0, 191),
+    CODE(func_80B94470, 191),
+    CODE(func_80B9451C, 191),
+    CODE(func_80B9461C, 191),
+    CODE(func_80B946B4, 191),
+    CODE(func_80B946FC, 191),
+    CODE(func_80B948A8, 191),
+    CODE(func_80B94A00, 191),
+    CODE(func_80B94C5C, 191),
+    CODE(func_80B94D0C, 191),
+    CODE(func_80B94E34, 191),
+    CODE(func_80B95128, 191),
+    CODE(func_80B95240, 191),
+    CODE(func_80B97100, 193),
+    CODE(func_80B97194, 193),
+    CODE(func_80B97240, 193),
+    CODE(func_80B973BC, 193),
+    CODE(func_80B975F8, 193),
+    CODE(func_80B9765C, 193),
+    CODE(func_80B97708, 193),
+    CODE(func_80B979DC, 193),
+    CODE(func_80B97A44, 193),
+    CODE(func_80B97B5C, 193),
+    CODE(func_80B97C40, 193),
+    CODE(func_80B97CC8, 193),
+    CODE(func_80B97D6C, 193),
+    CODE(func_80B97E0C, 193),
+    CODE(func_80B97E4C, 193),
+    CODE(func_80B97FD0, 193),
+    CODE(func_80B980FC, 193),
+    CODE(func_80B9849C, 193),
+    CODE(func_80B9854C, 193),
+    CODE(func_80B985EC, 193),
+    CODE(func_80B98728, 193),
+    CODE(func_80B98998, 193),
+    CODE(func_80B98AD0, 193),
+    CODE(func_80B98BF4, 193),
+    CODE(func_80B98CA8, 193),
+    CODE(func_80B98F30, 193),
+    CODE(func_80B98F94, 193),
+    CODE(func_80B990A4, 193),
+    CODE(func_80B991E4, 193),
+    CODE(func_80B992C0, 193),
+    CODE(func_80B99384, 193),
+    CODE(func_80B9FD24, 189),
+    CODE(func_80B9FDDC, 189),
+    CODE(func_80B9FE1C, 189),
+    CODE(func_80B9FE5C, 189),
+    CODE(func_80B9FF20, 189),
+    CODE(func_80B9FF80, 189),
+    CODE(func_80BA005C, 189),
+    CODE(func_80BA00BC, 189),
+    CODE(func_80BA0318, 189),
+    CODE(func_80BA0374, 189),
+    CODE(func_80BA0610, 189),
+    CODE(func_80BA06BC, 189),
+    CODE(func_80BA0728, 189),
+    CODE(func_80BA09E0, 189),
+    CODE(func_80BA0A04, 189),
+    CODE(func_80BA0AD8, 189),
+    CODE(func_80BA0BB4, 189),
+    CODE(func_80BA0C14, 189),
+    CODE(func_80BA0CF4, 189),
+    CODE(func_80BA3930, 177),
+    CODE(func_80BA39C8, 177),
+    CODE(func_80BA3BFC, 177),
+    CODE(func_80BA3CC4, 177),
+    CODE(func_80BA3D38, 177),
+    CODE(func_80BA3DBC, 177),
+    CODE(func_80BA3EC0, 177),
+    CODE(func_80BA3ED4, 177),
+    CODE(func_80BA3EE8, 177),
+    CODE(func_80BA3F2C, 177),
+    CODE(func_80BA3FB0, 177),
+    CODE(func_80BA3FCC, 177),
+    CODE(func_80BA402C, 177),
+    CODE(func_80BA407C, 177),
+    CODE(func_80BA40D4, 177),
+    CODE(func_80BA4128, 177),
+    CODE(func_80BA415C, 177),
+    CODE(func_80BA4204, 177),
+    CODE(func_80BA42BC, 177),
+    CODE(func_80BA43F4, 177),
+    CODE(func_80BA445C, 177),
+    CODE(func_80BA44A0, 177),
+    CODE(func_80BA4530, 177),
+    CODE(func_80BA46D8, 177),
+    CODE(func_80BA4740, 177),
+    CODE(func_80BA47E0, 177),
+    CODE(func_80BA49A4, 177),
+    CODE(func_80BA4A00, 177),
+    CODE(func_80BA4B24, 177),
+    CODE(func_80BAC6E8, 169),
+    CODE(func_80BACA14, 169),
+    CODE(func_80BACBB0, 169),
+    CODE(func_80BACD2C, 169),
+    CODE(func_80BACE4C, 169),
+    CODE(func_80BACEE0, 169),
+    CODE(func_80BAD004, 169),
+    CODE(func_80BAD130, 169),
+    CODE(func_80BAD230, 169),
+    CODE(func_80BAD2B4, 169),
+    CODE(func_80BAD380, 169),
+    CODE(func_80BAD5F8, 169),
+    CODE(func_80BAD7F8, 169),
+    CODE(func_80BADA08, 169),
+    CODE(func_80BADA9C, 169),
+    CODE(func_80BADD0C, 169),
+    CODE(func_80BADDB4, 169),
+    CODE(func_80BADE14, 169),
+    CODE(func_80BADE8C, 169),
+    CODE(func_80BADF3C, 169),
+    CODE(func_80BAF7CC, 190),
+    CODE(func_80BAFADC, 190),
+    CODE(func_80BAFB84, 190),
+    CODE(func_80BAFDB4, 190),
+    CODE(func_80BAFE34, 190),
+    CODE(func_80BAFF14, 190),
+    CODE(func_80BB217C, 79),
+    CODE(func_80BB221C, 79),
+    CODE(func_80BB2520, 79),
+    CODE(func_80BB26EC, 79),
+    CODE(func_80BB27D4, 79),
+    CODE(func_80BB2944, 79),
+    CODE(func_80BB2A54, 79),
+    CODE(func_80BB2B1C, 79),
+    CODE(func_80BB2E00, 79),
+    CODE(func_80BB2F7C, 79),
+    CODE(func_80BB30B4, 79),
+    CODE(func_80BB31B8, 79),
+    CODE(func_80BB32AC, 79),
+    CODE(func_80BB3318, 79),
+    CODE(func_80BB347C, 79),
+    CODE(func_80BBB2C4, 192),
+    CODE(func_80BBB354, 192),
+    CODE(func_80BBB4CC, 192),
+    CODE(func_80BBB574, 192),
+    CODE(func_80BBB718, 192),
+    CODE(func_80BBB8AC, 192),
+    CODE(func_80BBBB84, 192),
+    CODE(func_80BBBCBC, 192),
+    CODE(func_80BBBD5C, 192),
+    CODE(func_80BBBDE0, 192),
+    CODE(func_80BBC070, 192),
+    CODE(func_80BBC14C, 192),
+    CODE(func_80BBC22C, 192),
+    CODE(func_80BBC24C, 192),
+    CODE(func_80BBC298, 192),
+    CODE(func_80BBC37C, 192),
+    CODE(func_80BC00AC, 130),
+    CODE(func_80BC01DC, 130),
+    CODE(func_80BC08E0, 130),
+    CODE(func_80BC0978, 130),
+    CODE(func_80BC0EAC, 130),
+    CODE(func_80BC21A8, 100),
+    CODE(func_80BC22F4, 100),
+    CODE(func_80BC6F14, 89),
+    CODE(func_80BC7068, 89),
+    CODE(func_80BC7440, 89),
+    CODE(func_80BC7520, 89),
+    CODE(func_80BC9560, 167),
+    CODE(func_80BC9680, 167),
+    CODE(func_80BC9D28, 167),
+    CODE(func_80BC9E50, 167),
+    CODE(func_80BCAFA8, 157),
+    CODE(func_80BCB078, 157),
+    CODE(func_80BCB1C8, 157),
+    CODE(func_80BCB230, 157),
+    CODE(func_80BCB4DC, 157),
+    CODE(func_80BCB52C, 157),
+    CODE(func_80BCB6D0, 157),
+    CODE(func_80BCB90C, 157),
+    CODE(func_80BCB980, 157),
+    CODE(func_80BCBA00, 157),
+    CODE(func_80BCBC60, 157),
+    CODE(func_80BCBD28, 157),
+    CODE(func_80BCBF0C, 157),
+    CODE(func_80BCBFFC, 157),
+    CODE(func_80BCC288, 157),
+    CODE(func_80BCD590, 156),
+    CODE(func_80BCD640, 156),
+    CODE(func_80BD187C, 194),
+    CODE(func_80BD19FC, 194),
+    CODE(func_80BD1BF0, 194),
+    CODE(func_80BD1C38, 194),
+    CODE(func_80BD1C84, 194),
+    CODE(func_80BD1D94, 194),
+    CODE(func_80BD1DB8, 194),
+    CODE(func_80BD1F1C, 194),
+    CODE(func_80BD3118, 10),
+    CODE(func_80BD36B8, 10),
+    CODE(func_80BD3768, 10),
+    CODE(func_80BD6A8C, 154),
+    CODE(func_80BD6B18, 154),
+    CODE(func_80BD8758, 140),
+    CODE(func_80BD8964, 140),
+    CODE(func_80BD8A7C, 140),
+    CODE(func_80BD8B70, 140),
+    CODE(func_80BD8D1C, 140),
+    CODE(func_80BD8DB0, 140),
+    CODE(func_80BD8F60, 140),
+    CODE(func_80BD909C, 140),
+    CODE(func_80BD9928, 140),
+    CODE(func_80BD994C, 140),
+    CODE(func_80BD9E78, 140),
+    CODE(func_80BD9ED0, 140),
+    CODE(func_80BD9F3C, 140),
+    CODE(func_80BDA090, 140),
+    CODE(func_80BDA0FC, 140),
+    CODE(func_80BDA1C8, 140),
+    CODE(func_80BDA2E0, 140),
+    CODE(func_80BDA344, 140),
+    CODE(func_80BDD350, 195),
+    CODE(func_80BDD570, 195),
+    CODE(func_80BDD634, 195),
+    CODE(func_80BDD6BC, 195),
+    CODE(func_80BDD79C, 195),
+    CODE(func_80BDE7FC, 12),
+    CODE(func_80BDE92C, 12),
+    CODE(func_80BDEA14, 12),
+    CODE(func_80BDEF3C, 12),
+    CODE(func_80BDEFE4, 12),
+    CODE(func_80BDF5E8, 12),
+    CODE(func_80BDF6C4, 12),
+    CODE(func_80BE0D38, 172),
+    CODE(func_80BE0D60, 172),
+    CODE(func_80BE127C, 172),
+    CODE(func_80BE1348, 172),
+    CODE(func_80BE66E4, 48),
+    CODE(func_80BE6BC0, 48),
+    CODE(func_80BE6D40, 48),
+    CODE(func_80BE6EF0, 48),
+    CODE(func_80BE71D8, 48),
+    CODE(func_80BE87B0, 21),
+    CODE(func_80BE887C, 21),
+    CODE(func_80BE89D8, 21),
+    CODE(func_80BE8AAC, 21),
+    CODE(func_80BED3BC, 11),
+    CODE(func_80BED680, 11),
+    CODE(func_80BED8A4, 11),
+    CODE(func_80BEDB88, 11),
+    CODE(func_80BEDDAC, 11),
+    CODE(func_80BEE070, 11),
+    CODE(func_80BEE274, 11),
+    CODE(func_80BEE530, 11),
+    CODE(func_80BEEB20, 11),
+    CODE(func_80BEEDC0, 11),
+    CODE(func_80BEEE10, 11),
+    CODE(func_80BEEFA8, 11),
+    CODE(func_80BEF18C, 11),
+    CODE(func_80BEF20C, 11),
+    CODE(func_80BEF360, 11),
+    CODE(func_80BEF450, 11),
+    CODE(func_80BEF4B8, 11),
+    CODE(func_80BEF518, 11),
+    CODE(func_80BEF770, 11),
+    CODE(func_80BEF83C, 11),
+    CODE(func_80BEF9F0, 11),
+    CODE(func_80BEFAF0, 11),
+    CODE(func_80BEFD74, 11),
+    CODE(func_80BF17BC, 95),
+    CODE(func_80BF1A60, 95),
+    CODE(func_80BF2AF8, 95),
+    CODE(func_80BF2BD4, 95),
+    CODE(func_80BF4EBC, 148),
+    CODE(func_80BF4FC4, 148),
+    CODE(func_80BF5F60, 135),
+    CODE(func_80BF61EC, 135),
+    CODE(func_80BF656C, 135),
+    CODE(func_80BF6A20, 135),
+    CODE(func_80BFC058, 151),
+    CODE(func_80BFC078, 151),
+    CODE(func_80BFC19C, 151),
+    CODE(func_80BFC214, 151),
+    CODE(func_80BFC270, 151),
+    CODE(func_80BFC2F4, 151),
+    CODE(func_80BFC36C, 151),
+    CODE(func_80BFC3F8, 151),
+    CODE(func_80BFC608, 151),
+    CODE(func_80BFC674, 151),
+    CODE(func_80BFC728, 151),
+    CODE(func_80BFC7E0, 151),
+    CODE(func_80BFEA94, 40),
+    CODE(func_80BFEB64, 40),
+    CODE(func_80BFF03C, 40),
+    CODE(func_80BFF174, 40),
+    CODE(func_80BFF430, 40),
+    CODE(func_80BFF52C, 40),
+    CODE(func_80BFF6CC, 40),
+    CODE(func_80BFF754, 40),
+    CODE(func_80BFF9B0, 40),
+    CODE(func_80BFFB40, 40),
+    CODE(func_80BFFBC4, 40),
+    CODE(func_80BFFD48, 40),
+    CODE(func_80BFFE48, 40),
+    CODE(func_80BFFF54, 40),
+    CODE(func_80C00168, 40),
+    CODE(func_80C00284, 40),
+    CODE(func_80C014E4, 41),
+    CODE(func_80C01A24, 41),
+    CODE(func_80C01B74, 41),
+    CODE(func_80C01CD0, 41),
+    CODE(func_80C0201C, 41),
+    CODE(func_80C0217C, 41),
+    CODE(func_80C02570, 41),
+    CODE(func_80C02704, 41),
+    CODE(func_80C02A14, 41),
+    CODE(func_80C02BCC, 41),
+    CODE(func_80C02DAC, 41),
+    CODE(func_80C0BFE8, 42),
+    CODE(func_80C0C238, 42),
+    CODE(func_80C0C364, 42),
+    CODE(func_80C0C484, 42),
+    CODE(func_80C0C6A8, 42),
+    CODE(func_80C0C8EC, 42),
+    CODE(func_80C0CB3C, 42),
+    CODE(func_80C0CD04, 42),
+    CODE(func_80C0CDE4, 42),
+    CODE(func_80C0CFDC, 42),
+    CODE(func_80C0D10C, 42),
+    CODE(func_80C0D27C, 42),
+    CODE(func_80C0D384, 42),
+    CODE(func_80C0D51C, 42),
+    CODE(func_80C0D9B4, 42),
+    CODE(func_80C0DB18, 42),
+    CODE(func_80C0E1C0, 42),
+    CODE(func_80C0E480, 42),
+    CODE(func_80C0E4FC, 42),
+    CODE(func_80C13BB8, 102),
+    CODE(func_80C13E90, 102),
+    CODE(func_80C13F9C, 102),
+    CODE(func_80C14044, 102),
+    CODE(func_80C1418C, 102),
+    CODE(func_80C14230, 102),
+    CODE(func_80C144F8, 102),
+    CODE(func_80C14554, 102),
+    CODE(func_80C14610, 102),
+    CODE(func_80C1FE20, 92),
+    CODE(func_80C1FE80, 92),
+    CODE(func_80C1FF88, 92),
+    CODE(func_80C200B8, 92),
+    CODE(func_80C2016C, 92),
+    CODE(func_80C20334, 92),
+    CODE(func_80C204F0, 92),
+    CODE(func_80C20590, 92),
+    CODE(func_80C2069C, 92),
+    CODE(func_80C2077C, 92),
+    CODE(func_80C208D0, 92),
+    CODE(func_80C2590C, 98),
+    CODE(func_80C259E8, 98),
+    CODE(sAnjuMsgScript_80B58944, 14),
+    CODE(sAnjuMsgScript_80B5894C, 14),
+    CODE(sAnjuMsgScript_80B58980, 14),
+    CODE(sAnjuMsgScript_80B58994, 14),
+    CODE(sAnjuMsgScript_80B589FC, 14),
+    CODE(sAnjuMsgScript_80B58A44, 14),
+    CODE(sAnjuMsgScript_80B58ABC, 14),
+    CODE(sAnjuMsgScript_80B58AC4, 14),
+    CODE(sAnjuMsgScript_80B58B7C, 14),
+    CODE(sAnjuMsgScript_80B58B88, 14),
+    CODE(sAnjuMsgScript_DekuDefault, 14),
+    CODE(sAnjuMsgScript_InnCloseTime, 14),
+    CODE(sAnjuMsgScript_Receptionist, 14),
+    CODE(sAnjuMsgScript_ReceptionistDay1, 14),
+    CODE(sAnjuMsgScript_SchAttendGoron, 14),
+    CODE(sAnjuMsgScript_SchCooking, 14),
+    CODE(sAnjuMsgScript_SchGiveLunchToGranny, 14),
+    CODE(sAnjuMsgScript_SchLaundryPoolDefault, 14),
+    CODE(sAnjuMsgScript_SchLaundryPoolDeku, 14),
+    CODE(sAnjuMsgScript_SchLaundryPoolKafeiMask, 14),
+    CODE(sAnjuMsgScript_SchMidnightMeeting, 14),
+    CODE(sAnjuMsgScript_SchRanch, 14),
+    CODE(sAnjuMsgScript_SchReceiveLetterFromPostman, 14),
+    CODE(sAnjuMsgScript_SchSweeping, 14),
+    CODE(sAnjuMsgScript_SchWaitingForKafei, 14),
+    CODE(sAnjuMsgScript_SchWithKafei, 14),
+    CODE(sEnBjtMsgScript, 31),
+    CODE(sEnDaiMsgScript, 46),
+    CODE(sEnDnpMsgScript, 57),
+    CODE(sMsgScriptGoronAsideEldersRoom, 86),
+    CODE(sMsgScriptGoronAsideEldersSon, 86),
+    CODE(sMsgScriptGoronAsideStore, 86),
+    CODE(sMsgScriptGoronAthleticA, 86),
+    CODE(sMsgScriptGoronAthleticB, 86),
+    CODE(sMsgScriptGoronAthleticC, 86),
+    CODE(sMsgScriptGoronAthleticD, 86),
+    CODE(sMsgScriptGoronAthleticHamstring, 86),
+    CODE(sMsgScriptGoronFrozen, 86),
+    CODE(sMsgScriptGoronGatekeeper, 86),
+    CODE(sMsgScriptGoronGravemaker, 86),
+    CODE(sMsgScriptGoronMedigoron, 86),
+    CODE(sMsgScriptGoronSleeping, 86),
+};
+
+const uint32_t gSharedCodeCount = sizeof(gSharedCode) / sizeof(gSharedCode[0]);

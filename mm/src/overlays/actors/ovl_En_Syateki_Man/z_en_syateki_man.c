@@ -508,7 +508,7 @@ void EnSyatekiMan_Swamp_Talk(EnSyatekiMan* this, PlayState* play) {
             break;
     }
 
-    if (this->skelAnime.animation == &gBurlyGuyHeadScratchEndAnim) {
+    if (Animation_IsSame(this->skelAnime.animation, &gBurlyGuyHeadScratchEndAnim)) {
         if (Animation_OnFrame(&this->skelAnime, this->skelAnime.endFrame)) {
             Actor_ChangeAnimationByInfo(&this->skelAnime, sAnimationInfo, SG_MAN_ANIM_HANDS_ON_TABLE);
         }

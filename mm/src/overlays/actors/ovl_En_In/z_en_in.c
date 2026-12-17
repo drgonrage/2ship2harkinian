@@ -308,8 +308,8 @@ void func_808F374C(EnIn* this, PlayState* play) {
         &object_in_Anim_0198A8, // ENIN_ANIM2_7
     };
 
-    if ((this->skelAnime.animation == &object_in_Anim_016484) ||
-        (this->skelAnime.animation == &object_in_Anim_0170DC)) {
+    if ((Animation_IsSame(this->skelAnime.animation, &object_in_Anim_016484)) ||
+        (Animation_IsSame(this->skelAnime.animation, &object_in_Anim_0170DC))) {
         if (Animation_OnFrame(&this->skelAnime, 8.0f)) {
             Audio_PlaySfx_Randomized(&this->actor.projectedPos, NA_SE_VO_IN_LASH_0, 2);
             if (Rand_ZeroOne() < 0.3f) {
@@ -319,7 +319,8 @@ void func_808F374C(EnIn* this, PlayState* play) {
         }
     }
 
-    if ((this->skelAnime.animation == &object_in_Anim_0198A8) && Animation_OnFrame(&this->skelAnime, 20.0f)) {
+    if ((Animation_IsSame(this->skelAnime.animation, &object_in_Anim_0198A8)) &&
+        Animation_OnFrame(&this->skelAnime, 20.0f)) {
         Actor_PlaySfx(&this->actor, NA_SE_VO_IN_CRY_0);
     }
 

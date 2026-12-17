@@ -128,7 +128,8 @@ void EnGo_Snowball(EnGo* this, PlayState* play);
 void EnGo_Talk(EnGo* this, PlayState* play);
 
 // MsgEvent script for the Goron who made Darmani's grave in the mountain village.
-static MsgScript sMsgScriptGoronGravemaker[] = {
+// 2S2H [MMOnline] Not static, for SharedCodeTable.c
+MsgScript sMsgScriptGoronGravemaker[] = {
     /* 0x0000 0x05 */ MSCRIPT_CMD_CHECK_WEEK_EVENT_REG(WEEKEVENTREG_TALKED_THAWED_GRAVEYARD_GORON, 0x0045 - 0x0005),
     /* 0x0005 0x03 */ MSCRIPT_CMD_CHECK_GORON(0x002A - 0x0008),
     /* 0x0008 0x05 */ MSCRIPT_CMD_CHECK_WEEK_EVENT_REG(WEEKEVENTREG_21_02, 0x0025 - 0x000D),
@@ -185,7 +186,8 @@ static MsgScript sMsgScriptGoronGravemaker[] = {
 };
 
 // MsgEvent script for the frozen Goron aside the gravemaker in the mountain village.
-static MsgScript sMsgScriptGoronFrozen[] = {
+// 2S2H [MMOnline] Not static, for SharedCodeTable.c
+MsgScript sMsgScriptGoronFrozen[] = {
     /* 0x0000 0x05 */ MSCRIPT_CMD_CHECK_WEEK_EVENT_REG(WEEKEVENTREG_TALKED_THAWED_GRAVEYARD_GORON, 0x0083 - 0x0005),
     /* 0x0005 0x03 */ MSCRIPT_CMD_CHECK_GORON(0x0055 - 0x0008),
     /* 0x0008 0x05 */ MSCRIPT_CMD_CHECK_WEEK_EVENT_REG(WEEKEVENTREG_TALKED_GORON_GRAVEMAKER_AS_GORON, 0x0025 - 0x000D),
@@ -281,14 +283,16 @@ static MsgScript sMsgScriptGoronFrozen[] = {
 };
 
 // MsgEvent script for the shrine Goron standing aside the store.
-static MsgScript sMsgScriptGoronAsideStore[] = {
+// 2S2H [MMOnline] Not static, for SharedCodeTable.c
+MsgScript sMsgScriptGoronAsideStore[] = {
     /* 0x0000 0x03 */ MSCRIPT_CMD_BEGIN_TEXT(0x0E52),
     /* 0x0003 0x01 */ MSCRIPT_CMD_AWAIT_TEXT(),
     /* 0x0004 0x01 */ MSCRIPT_CMD_DONE(),
 };
 
 // MsgEvent script for the shrine Goron standing aside the Elder's son.
-static MsgScript sMsgScriptGoronAsideEldersSon[] = {
+// 2S2H [MMOnline] Not static, for SharedCodeTable.c
+MsgScript sMsgScriptGoronAsideEldersSon[] = {
     /* 0x0000 0x05 */ MSCRIPT_CMD_CHECK_WEEK_EVENT_REG(WEEKEVENTREG_CALMED_GORON_ELDERS_SON, 0x003D - 0x0005),
     /* 0x0005 0x03 */ MSCRIPT_CMD_CHECK_GORON(0x0018 - 0x0008),
     /* 0x0008 0x03 */ MSCRIPT_CMD_BEGIN_TEXT(0x0E43),
@@ -325,7 +329,8 @@ static MsgScript sMsgScriptGoronAsideEldersSon[] = {
 };
 
 // MsgEvent script for the shrine Goron standing aside the Elder's room.
-static MsgScript sMsgScriptGoronAsideEldersRoom[] = {
+// 2S2H [MMOnline] Not static, for SharedCodeTable.c
+MsgScript sMsgScriptGoronAsideEldersRoom[] = {
     /* 0x0000 0x05 */ MSCRIPT_CMD_CHECK_WEEK_EVENT_REG(WEEKEVENTREG_CALMED_GORON_ELDERS_SON, 0x0027 - 0x0005),
     /* 0x0005 0x03 */ MSCRIPT_CMD_CHECK_GORON(0x0011 - 0x0008),
     /* 0x0008 0x03 */ MSCRIPT_CMD_BEGIN_TEXT(0x0E4D),
@@ -352,7 +357,8 @@ static MsgScript sMsgScriptGoronAsideEldersRoom[] = {
 };
 
 // MsgEvent script for the Goron in Goron Village who sells Powder Kegs.
-static MsgScript sMsgScriptGoronMedigoron[] = {
+// 2S2H [MMOnline] Not static, for SharedCodeTable.c
+MsgScript sMsgScriptGoronMedigoron[] = {
     /* 0x0000 0x03 */ MSCRIPT_CMD_CHECK_GORON(0x0015 - 0x0003),
     /* 0x0003 0x05 */ MSCRIPT_CMD_CHECK_WEEK_EVENT_REG(WEEKEVENTREG_18_20, 0x0010 - 0x0008),
     /* 0x0008 0x03 */ MSCRIPT_CMD_BEGIN_TEXT(0x0C8E),
@@ -448,7 +454,8 @@ static MsgScript sMsgScriptGoronMedigoron[] = {
 };
 
 // MsgEvent script for the gatekeeper Goron in Goron Village who opens the shrine gate.
-static MsgScript sMsgScriptGoronGatekeeper[] = {
+// 2S2H [MMOnline] Not static, for SharedCodeTable.c
+MsgScript sMsgScriptGoronGatekeeper[] = {
     /* 0x0000 0x05 */ MSCRIPT_CMD_CHECK_WEEK_EVENT_REG(WEEKEVENTREG_GATEKEEPER_OPENED_GORON_SHRINE, 0x002E - 0x0005),
     /* 0x0005 0x03 */ MSCRIPT_CMD_CHECK_DEKU(0x0016 - 0x0008),
     /* 0x0008 0x03 */ MSCRIPT_CMD_CHECK_ZORA(0x001E - 0x000B),
@@ -503,7 +510,8 @@ static MsgScript sMsgScriptGoronGatekeeper[] = {
 };
 
 // MsgEvent script for one of the Goron stretchers at the racetrack (Initially stretching side to side while squatting).
-static MsgScript sMsgScriptGoronAthleticA[] = {
+// 2S2H [MMOnline] Not static, for SharedCodeTable.c
+MsgScript sMsgScriptGoronAthleticA[] = {
     /* 0x0000 0x03 */ MSCRIPT_CMD_CHECK_GORON(0x0009 - 0x0003),
     /* 0x0003 0x03 */ MSCRIPT_CMD_BEGIN_TEXT(0x0DFE),
     /* 0x0006 0x01 */ MSCRIPT_CMD_AWAIT_TEXT(),
@@ -517,7 +525,8 @@ static MsgScript sMsgScriptGoronAthleticA[] = {
 };
 
 // MsgEvent script for one of the Goron stretchers at the racetrack (Initially doing sidebend stretches with one arm).
-static MsgScript sMsgScriptGoronAthleticB[] = {
+// 2S2H [MMOnline] Not static, for SharedCodeTable.c
+MsgScript sMsgScriptGoronAthleticB[] = {
     /* 0x0000 0x03 */ MSCRIPT_CMD_CHECK_GORON(0x0009 - 0x0003),
     /* 0x0003 0x03 */ MSCRIPT_CMD_BEGIN_TEXT(0x0E00),
     /* 0x0006 0x01 */ MSCRIPT_CMD_AWAIT_TEXT(),
@@ -531,7 +540,8 @@ static MsgScript sMsgScriptGoronAthleticB[] = {
 };
 
 // MsgEvent script for one of the Goron stretchers at the racetrack (Initially shaking out their limbs).
-static MsgScript sMsgScriptGoronAthleticC[] = {
+// 2S2H [MMOnline] Not static, for SharedCodeTable.c
+MsgScript sMsgScriptGoronAthleticC[] = {
     /* 0x0000 0x03 */ MSCRIPT_CMD_CHECK_GORON(0x0009 - 0x0003),
     /* 0x0003 0x03 */ MSCRIPT_CMD_BEGIN_TEXT(0x0E02),
     /* 0x0006 0x01 */ MSCRIPT_CMD_AWAIT_TEXT(),
@@ -545,7 +555,8 @@ static MsgScript sMsgScriptGoronAthleticC[] = {
 };
 
 // MsgEvent script for one of the Goron stretchers (Initially doing sidebend stretches with both arms).
-static MsgScript sMsgScriptGoronAthleticD[] = {
+// 2S2H [MMOnline] Not static, for SharedCodeTable.c
+MsgScript sMsgScriptGoronAthleticD[] = {
     /* 0x0000 0x03 */ MSCRIPT_CMD_CHECK_GORON(0x0009 - 0x0003),
     /* 0x0003 0x03 */ MSCRIPT_CMD_BEGIN_TEXT(0x0E04),
     /* 0x0006 0x01 */ MSCRIPT_CMD_AWAIT_TEXT(),
@@ -559,7 +570,8 @@ static MsgScript sMsgScriptGoronAthleticD[] = {
 };
 
 // MsgEvent script for the pair of Gorons stretching one Goron's hamstrings.
-static MsgScript sMsgScriptGoronAthleticHamstring[] = {
+// 2S2H [MMOnline] Not static, for SharedCodeTable.c
+MsgScript sMsgScriptGoronAthleticHamstring[] = {
     /* 0x0000 0x03 */ MSCRIPT_CMD_CHECK_GORON(0x0009 - 0x0003),
     /* 0x0003 0x03 */ MSCRIPT_CMD_BEGIN_TEXT(0x0E06),
     /* 0x0006 0x01 */ MSCRIPT_CMD_AWAIT_TEXT(),
@@ -573,7 +585,8 @@ static MsgScript sMsgScriptGoronAthleticHamstring[] = {
 };
 
 // MsgEvent script for any sleeping Goron.
-static MsgScript sMsgScriptGoronSleeping[] = {
+// 2S2H [MMOnline] Not static, for SharedCodeTable.c
+MsgScript sMsgScriptGoronSleeping[] = {
     /* 0x0000 0x03 */ MSCRIPT_CMD_BEGIN_TEXT(0x023A),
     /* 0x0003 0x01 */ MSCRIPT_CMD_AWAIT_TEXT(),
     /* 0x0004 0x01 */ MSCRIPT_CMD_CLOSE_TEXT(),

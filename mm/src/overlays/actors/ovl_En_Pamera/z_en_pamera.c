@@ -514,11 +514,11 @@ void func_80BD93CC(EnPamera* this, s16 arg1, s16 arg2) {
 void func_80BD93F4(EnPamera* this, PlayState* play) {
     if ((this->actionFunc == func_80BD8B70) || (this->actionFunc == func_80BD8DB0) ||
         (this->actionFunc == func_80BD8964) || (this->actionFunc == func_80BD8A7C)) {
-        if (this->skelAnime.animation == &object_pamera_Anim_008AE0) {
+        if (Animation_IsSame(this->skelAnime.animation, &object_pamera_Anim_008AE0)) {
             if (Animation_OnFrame(&this->skelAnime, 9.0f) || Animation_OnFrame(&this->skelAnime, 18.0f)) {
                 Actor_PlaySfx(&this->actor, NA_SE_EV_PAMERA_WALK);
             }
-        } else if ((this->skelAnime.animation == &object_pamera_Anim_008E38) &&
+        } else if ((Animation_IsSame(this->skelAnime.animation, &object_pamera_Anim_008E38)) &&
                    (Animation_OnFrame(&this->skelAnime, 2.0f) || Animation_OnFrame(&this->skelAnime, 6.0f))) {
             Actor_PlaySfx(&this->actor, NA_SE_EV_PAMERA_WALK);
         }

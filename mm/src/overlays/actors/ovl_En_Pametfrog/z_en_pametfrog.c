@@ -887,7 +887,7 @@ void EnPametfrog_SetupFallOnGround(EnPametfrog* this, PlayState* play) {
 
 void EnPametfrog_FallOnGround(EnPametfrog* this, PlayState* play) {
     if (SkelAnime_Update(&this->skelAnime)) {
-        if (this->skelAnime.animation == &gGekkoFallOnGroundAnim) {
+        if (Animation_IsSame(this->skelAnime.animation, &gGekkoFallOnGroundAnim)) {
             if (this->actor.colChkInfo.health == 0) {
                 this->timer--;
                 if (this->timer == 0) {
@@ -1100,12 +1100,15 @@ void EnPametfrog_MeleeAttack(EnPametfrog* this, PlayState* play) {
         }
     }
 
-    if (((this->skelAnime.animation == &gGekkoJabPunchAnim) && Animation_OnFrame(&this->skelAnime, 2.0f)) ||
-        ((this->skelAnime.animation == &gGekkoHookPunchAnim) && Animation_OnFrame(&this->skelAnime, 9.0f)) ||
-        ((this->skelAnime.animation == &gGekkoKickAnim) && Animation_OnFrame(&this->skelAnime, 2.0f)) ||
-        ((this->skelAnime.animation == &gGekkoWindupPunchAnim) && Animation_OnFrame(&this->skelAnime, 27.0f))) {
+    if (((Animation_IsSame(this->skelAnime.animation, &gGekkoJabPunchAnim)) &&
+         Animation_OnFrame(&this->skelAnime, 2.0f)) ||
+        ((Animation_IsSame(this->skelAnime.animation, &gGekkoHookPunchAnim)) &&
+         Animation_OnFrame(&this->skelAnime, 9.0f)) ||
+        ((Animation_IsSame(this->skelAnime.animation, &gGekkoKickAnim)) && Animation_OnFrame(&this->skelAnime, 2.0f)) ||
+        ((Animation_IsSame(this->skelAnime.animation, &gGekkoWindupPunchAnim)) &&
+         Animation_OnFrame(&this->skelAnime, 27.0f))) {
         this->collider.base.atFlags |= AT_ON;
-        if (this->skelAnime.animation == &gGekkoKickAnim) {
+        if (Animation_IsSame(this->skelAnime.animation, &gGekkoKickAnim)) {
             Actor_PlaySfx(&this->actor, NA_SE_EN_FROG_KICK);
         } else {
             Actor_PlaySfx(&this->actor, NA_SE_EN_FROG_PUNCH1);
@@ -1142,7 +1145,7 @@ void EnPametfrog_Damage(EnPametfrog* this, PlayState* play) {
 }
 
 void EnPametfrog_SetupStun(EnPametfrog* this) {
-    if (this->skelAnime.animation == &gGekkoJumpForwardAnim) {
+    if (Animation_IsSame(this->skelAnime.animation, &gGekkoJumpForwardAnim)) {
         this->skelAnime.curFrame = 0.0f;
         SkelAnime_Update(&this->skelAnime);
     }

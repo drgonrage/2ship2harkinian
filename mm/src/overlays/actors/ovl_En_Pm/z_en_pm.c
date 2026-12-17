@@ -386,7 +386,8 @@ static s32 D_80AFB430[] = {
     2,  1, 0, 6,  7,  9, 8, -1, 0,  1,  10, 3, 1, 0, 11, 12, 8, 2, 2,  3, 0,  1,  1,  0, 6, 9, 1, 2, 12, 13,
 };
 
-static MsgScript D_80AFB5A0[] = {
+// 2S2H [MMOnline] Not static, for SharedCodeTable.c
+MsgScript D_80AFB5A0[] = {
     /* 0x0000 0x05 */ MSCRIPT_CMD_CHECK_WEEK_EVENT_REG(WEEKEVENTREG_LISTENED_ANJU_POSTMAN_CONVERSATION,
                                                        0x004A - 0x0005),
     /* 0x0005 0x03 */ MSCRIPT_CMD_CHECK_CALLBACK(0x0),
@@ -441,56 +442,64 @@ static MsgScript D_80AFB5A0[] = {
     /* 0x006B 0x01 */ MSCRIPT_CMD_DONE(),
 };
 
-static MsgScript D_80AFB60C[] = {
+// 2S2H [MMOnline] Not static, for SharedCodeTable.c
+MsgScript D_80AFB60C[] = {
     /* 0x0000 0x03 */ MSCRIPT_CMD_BEGIN_TEXT(0x2774),
     /* 0x0003 0x03 */ MSCRIPT_CMD_NOTEBOOK_EVENT(BOMBERS_NOTEBOOK_EVENT_MET_POSTMAN),
     /* 0x0006 0x01 */ MSCRIPT_CMD_AWAIT_TEXT(),
     /* 0x0007 0x01 */ MSCRIPT_CMD_DONE(),
 };
 
-static MsgScript D_80AFB614[] = {
+// 2S2H [MMOnline] Not static, for SharedCodeTable.c
+MsgScript D_80AFB614[] = {
     /* 0x0000 0x03 */ MSCRIPT_CMD_BEGIN_TEXT(0x2775),
     /* 0x0003 0x03 */ MSCRIPT_CMD_NOTEBOOK_EVENT(BOMBERS_NOTEBOOK_EVENT_MET_POSTMAN),
     /* 0x0006 0x01 */ MSCRIPT_CMD_AWAIT_TEXT(),
     /* 0x0007 0x01 */ MSCRIPT_CMD_DONE(),
 };
 
-static MsgScript D_80AFB61C[] = {
+// 2S2H [MMOnline] Not static, for SharedCodeTable.c
+MsgScript D_80AFB61C[] = {
     /* 0x0000 0x03 */ MSCRIPT_CMD_BEGIN_TEXT(0x2777),
     /* 0x0003 0x03 */ MSCRIPT_CMD_NOTEBOOK_EVENT(BOMBERS_NOTEBOOK_EVENT_MET_POSTMAN),
     /* 0x0006 0x01 */ MSCRIPT_CMD_AWAIT_TEXT(),
     /* 0x0007 0x01 */ MSCRIPT_CMD_DONE(),
 };
 
-static MsgScript D_80AFB624[] = {
+// 2S2H [MMOnline] Not static, for SharedCodeTable.c
+MsgScript D_80AFB624[] = {
     /* 0x0000 0x03 */ MSCRIPT_CMD_BEGIN_TEXT(0x2778),
     /* 0x0003 0x03 */ MSCRIPT_CMD_NOTEBOOK_EVENT(BOMBERS_NOTEBOOK_EVENT_MET_POSTMAN),
     /* 0x0006 0x01 */ MSCRIPT_CMD_AWAIT_TEXT(),
     /* 0x0007 0x01 */ MSCRIPT_CMD_DONE(),
 };
 
-static MsgScript D_80AFB62C[] = {
+// 2S2H [MMOnline] Not static, for SharedCodeTable.c
+MsgScript D_80AFB62C[] = {
     /* 0x0000 0x03 */ MSCRIPT_CMD_BEGIN_TEXT(0x2779),
     /* 0x0003 0x03 */ MSCRIPT_CMD_NOTEBOOK_EVENT(BOMBERS_NOTEBOOK_EVENT_MET_POSTMAN),
     /* 0x0006 0x01 */ MSCRIPT_CMD_AWAIT_TEXT(),
     /* 0x0007 0x01 */ MSCRIPT_CMD_DONE(),
 };
 
-static MsgScript D_80AFB634[] = {
+// 2S2H [MMOnline] Not static, for SharedCodeTable.c
+MsgScript D_80AFB634[] = {
     /* 0x0000 0x03 */ MSCRIPT_CMD_BEGIN_TEXT(0x2781),
     /* 0x0003 0x03 */ MSCRIPT_CMD_NOTEBOOK_EVENT(BOMBERS_NOTEBOOK_EVENT_MET_POSTMAN),
     /* 0x0006 0x01 */ MSCRIPT_CMD_AWAIT_TEXT(),
     /* 0x0007 0x01 */ MSCRIPT_CMD_DONE(),
 };
 
-static MsgScript D_80AFB63C[] = {
+// 2S2H [MMOnline] Not static, for SharedCodeTable.c
+MsgScript D_80AFB63C[] = {
     /* 0x0000 0x03 */ MSCRIPT_CMD_BEGIN_TEXT(0x277A),
     /* 0x0003 0x03 */ MSCRIPT_CMD_NOTEBOOK_EVENT(BOMBERS_NOTEBOOK_EVENT_MET_POSTMAN),
     /* 0x0006 0x01 */ MSCRIPT_CMD_AWAIT_TEXT(),
     /* 0x0007 0x01 */ MSCRIPT_CMD_DONE(),
 };
 
-static MsgScript D_80AFB644[] = {
+// 2S2H [MMOnline] Not static, for SharedCodeTable.c
+MsgScript D_80AFB644[] = {
     /* 0x0000 0x03 */ MSCRIPT_CMD_BEGIN_TEXT(0x2782),
     /* 0x0003 0x03 */ MSCRIPT_CMD_NOTEBOOK_EVENT(BOMBERS_NOTEBOOK_EVENT_MET_POSTMAN),
     /* 0x0006 0x01 */ MSCRIPT_CMD_AWAIT_TEXT(),
@@ -498,14 +507,16 @@ static MsgScript D_80AFB644[] = {
     /* 0x000A 0x01 */ MSCRIPT_CMD_DONE(),
 };
 
-static MsgScript D_80AFB650[] = {
+// 2S2H [MMOnline] Not static, for SharedCodeTable.c
+MsgScript D_80AFB650[] = {
     /* 0x0000 0x03 */ MSCRIPT_CMD_BEGIN_TEXT(0x2783),
     /* 0x0003 0x03 */ MSCRIPT_CMD_NOTEBOOK_EVENT(BOMBERS_NOTEBOOK_EVENT_MET_POSTMAN),
     /* 0x0006 0x01 */ MSCRIPT_CMD_AWAIT_TEXT(),
     /* 0x0007 0x01 */ MSCRIPT_CMD_DONE(),
 };
 
-static MsgScript D_80AFB658[] = {
+// 2S2H [MMOnline] Not static, for SharedCodeTable.c
+MsgScript D_80AFB658[] = {
     /* 0x0000 0x05 */ MSCRIPT_CMD_CHECK_ITEM(ITEM_LETTER_MAMA, 0x001F - 0x0005),
     /* 0x0005 0x05 */ MSCRIPT_CMD_CHECK_WEEK_EVENT_REG(WEEKEVENTREG_82_80, 0x0016 - 0x000A),
     /* 0x000A 0x03 */ MSCRIPT_CMD_BEGIN_TEXT(0x277C),
@@ -553,7 +564,8 @@ static MsgScript D_80AFB658[] = {
     /* 0x0062 0x01 */ MSCRIPT_CMD_DONE(),
 };
 
-static MsgScript D_80AFB6BC[] = {
+// 2S2H [MMOnline] Not static, for SharedCodeTable.c
+MsgScript D_80AFB6BC[] = {
     /* 0x0000 0x03 */ MSCRIPT_CMD_CHECK_CALLBACK(0x0),
     /* 0x0003 0x03 */ MSCRIPT_CMD_BEGIN_TEXT(0x27A5),
     /* 0x0006 0x01 */ MSCRIPT_CMD_AWAIT_TEXT(),
@@ -596,7 +608,8 @@ static MsgScript D_80AFB6BC[] = {
     /* 0x0053 0x01 */ MSCRIPT_CMD_DONE(),
 };
 
-static MsgScript D_80AFB710[] = {
+// 2S2H [MMOnline] Not static, for SharedCodeTable.c
+MsgScript D_80AFB710[] = {
     /* 0x0000 0x05 */ MSCRIPT_CMD_CHECK_ITEM(ITEM_MASK_POSTMAN, 0x0028 - 0x0005),
     /* 0x0005 0x03 */ MSCRIPT_CMD_BEGIN_TEXT(0x2780),
     /* 0x0008 0x01 */ MSCRIPT_CMD_AWAIT_TEXT(),
@@ -622,14 +635,16 @@ static MsgScript D_80AFB710[] = {
     /* 0x0033 0x01 */ MSCRIPT_CMD_DONE(),
 };
 
-static MsgScript D_80AFB744[] = {
+// 2S2H [MMOnline] Not static, for SharedCodeTable.c
+MsgScript D_80AFB744[] = {
     /* 0x0000 0x03 */ MSCRIPT_CMD_BEGIN_TEXT(0x2369),
     /* 0x0003 0x03 */ MSCRIPT_CMD_NOTEBOOK_EVENT(BOMBERS_NOTEBOOK_EVENT_MET_POSTMAN),
     /* 0x0006 0x01 */ MSCRIPT_CMD_AWAIT_TEXT(),
     /* 0x0007 0x01 */ MSCRIPT_CMD_DONE(),
 };
 
-static MsgScript D_80AFB74C[] = {
+// 2S2H [MMOnline] Not static, for SharedCodeTable.c
+MsgScript D_80AFB74C[] = {
     /* 0x0000 0x03 */ MSCRIPT_CMD_PLAYER_TALK(0xFFFF),
     /* 0x0003 0x03 */ MSCRIPT_CMD_CHECK_CALLBACK(0x0),
     /* 0x0006 0x03 */ MSCRIPT_CMD_BEGIN_TEXT(0x277E),
@@ -642,7 +657,8 @@ static MsgScript D_80AFB74C[] = {
     /* 0x0017 0x01 */ MSCRIPT_CMD_DONE(),
 };
 
-static MsgScript D_80AFB764[] = {
+// 2S2H [MMOnline] Not static, for SharedCodeTable.c
+MsgScript D_80AFB764[] = {
     /* 0x0000 0x03 */ MSCRIPT_CMD_PLAYER_TALK(0x277D),
     /* 0x0003 0x03 */ MSCRIPT_CMD_NOTEBOOK_EVENT(BOMBERS_NOTEBOOK_EVENT_MET_POSTMAN),
     /* 0x0006 0x01 */ MSCRIPT_CMD_AWAIT_TEXT(),

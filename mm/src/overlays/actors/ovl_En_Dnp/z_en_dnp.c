@@ -124,7 +124,8 @@ static AnimationInfoS sAnimationInfo[DEKU_PRINCESS_ANIM_MAX] = {
     { &gDekuPrincessGlareLoopAnim, 1.0f, 0, -1, ANIMMODE_LOOP, -4 },         // DEKU_PRINCESS_ANIM_GLARE_LOOP
 };
 
-static MsgScript sMsgScript[] = {
+// 2S2H [MMOnline] Not static, for SharedCodeTable.c
+MsgScript sEnDnpMsgScript[] = {
     /* 0x0000 0x05 */ MSCRIPT_CMD_CHECK_WEEK_EVENT_REG(WEEKEVENTREG_23_20, 0x0012 - 0x0005),
     /* 0x0005 0x03 */ MSCRIPT_CMD_CHECK_HUMAN(0x000D - 0x0008),
     /* 0x0008 0x03 */ MSCRIPT_CMD_BEGIN_TEXT(0x0967),
@@ -379,7 +380,7 @@ void func_80B3D338(EnDnp* this, PlayState* play) {
 }
 
 void func_80B3D3F8(EnDnp* this, PlayState* play) {
-    if (MsgEvent_RunScript(&this->actor, play, sMsgScript, NULL, &this->msgScriptPos)) {
+    if (MsgEvent_RunScript(&this->actor, play, sEnDnpMsgScript, NULL, &this->msgScriptPos)) {
         SubS_SetOfferMode(&this->unk_322, SUBS_OFFER_MODE_ONSCREEN, SUBS_OFFER_MODE_MASK);
         this->unk_322 &= ~8;
         this->actionFunc = func_80B3D2D4;

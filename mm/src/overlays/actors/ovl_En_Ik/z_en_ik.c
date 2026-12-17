@@ -524,7 +524,7 @@ void EnIk_SetupTakeOutAxe(EnIk* this) {
 
 void EnIk_TakeOutAxe(EnIk* this, PlayState* play) {
     if (SkelAnime_Update(&this->skelAnime)) {
-        if (this->skelAnime.animation == &gIronKnuckleRecoverVerticalAttackAnim) {
+        if (Animation_IsSame(this->skelAnime.animation, &gIronKnuckleRecoverVerticalAttackAnim)) {
             EnIk_CheckActions(this, play);
         } else {
             Animation_Change(

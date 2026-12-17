@@ -347,7 +347,7 @@ if(MSVC)
         >
         $<$<CONFIG:Release>:
             /OPT:REF;
-            /OPT:ICF;
+            /OPT:NOICF;
             /INCREMENTAL:NO;
             /FORCE:MULTIPLE
         >

@@ -288,7 +288,7 @@ void EnBal_FloatIdle(EnBal* this, PlayState* play) {
 
     this->picto.actor.world.pos.y = (Math_SinS(this->skyFloatPhase) * 50.0f) + this->picto.actor.home.pos.y;
     if (this->forceEyesShut == true) {
-        if (this->skelAnime.animation != &gTingleFloatHideFaceAnim) {
+        if (!Animation_IsSame(this->skelAnime.animation, &gTingleFloatHideFaceAnim)) {
             Actor_ChangeAnimationByInfo(&this->skelAnime, sAnimationInfo, TINGLE_ANIM_HIDE_FACE);
         } else if (Animation_OnFrame(&this->skelAnime, this->skelAnime.endFrame)) {
             if (this->idleAnimStage != TINGLE_IDLESTAGE_ACTIVITY) {
@@ -1057,7 +1057,8 @@ void EnBal_UpdateHead(EnBal* this, PlayState* play) {
     Player* player;
 
     if (this->watchTarget == TINGLE_WATCH_TARGET_PLAYER) {
-        if ((this->skelAnime.animation != &gTingleIdleAnim) && (this->skelAnime.animation != &gTingleSpinAnim)) {
+        if ((!Animation_IsSame(this->skelAnime.animation, &gTingleIdleAnim)) &&
+            (!Animation_IsSame(this->skelAnime.animation, &gTingleSpinAnim))) {
             Actor_TrackPlayer(play, &this->picto.actor, &this->headRot, &this->torsoRot, this->picto.actor.focus.pos);
         } else {
             Actor_TrackNone(&this->headRot, &this->torsoRot);

@@ -845,7 +845,7 @@ void EnDeath_DeathCutscenePart1(EnDeath* this, PlayState* play) {
     if (SkelAnime_Update(&this->skelAnime)) {
         this->actor.shape.rot.y += 0x2000;
         Animation_PlayLoop(&this->skelAnime, &gGomessDeathAnim);
-    } else if (this->skelAnime.animation == &gGomessBeginDeathAnim) {
+    } else if (Animation_IsSame(this->skelAnime.animation, &gGomessBeginDeathAnim)) {
         this->actor.shape.rot.y += 0x2000;
         if (this->skelAnime.curFrame > 3.0f) {
             Matrix_Put(&this->scytheMtxF);

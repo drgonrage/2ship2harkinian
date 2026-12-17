@@ -182,7 +182,7 @@ void EnCow_UpdateAnimation(EnCow* this, PlayState* play) {
     if (this->actor.xzDistToPlayer < 150.0f) {
         if (!(this->flags & EN_COW_FLAG_PLAYER_HAS_APPROACHED)) {
             this->flags |= EN_COW_FLAG_PLAYER_HAS_APPROACHED;
-            if (this->skelAnime.animation == &gCowChewAnim) {
+            if (Animation_IsSame(this->skelAnime.animation, &gCowChewAnim)) {
                 this->animTimer = 0;
             }
         }
@@ -330,7 +330,7 @@ void EnCow_DoTail(EnCow* this, PlayState* play) {
         (ABS_ALT((s16)(this->actor.yawTowardsPlayer - this->actor.shape.rot.y)) > 0x61A8)) {
         if (!(this->flags & EN_COW_FLAG_PLAYER_HAS_APPROACHED)) {
             this->flags |= EN_COW_FLAG_PLAYER_HAS_APPROACHED;
-            if (this->skelAnime.animation == &gCowTailIdleAnim) {
+            if (Animation_IsSame(this->skelAnime.animation, &gCowTailIdleAnim)) {
                 this->animTimer = 0;
             }
         }
@@ -352,7 +352,7 @@ void EnCow_Update(Actor* thisx, PlayState* play2) {
     Actor_UpdateBgCheckInfo(play, &this->actor, 0.0f, 0.0f, 0.0f, UPDBGCHECKINFO_FLAG_4);
 
     if (SkelAnime_Update(&this->skelAnime)) {
-        if (this->skelAnime.animation == &gCowChewAnim) {
+        if (Animation_IsSame(this->skelAnime.animation, &gCowChewAnim)) {
             Actor_PlaySfx(&this->actor, NA_SE_EV_COW_CRY);
             Animation_Change(&this->skelAnime, &gCowMooAnim, 1.0f, 0.0f, Animation_GetLastFrame(&gCowMooAnim),
                              ANIMMODE_ONCE, 1.0f);
@@ -393,7 +393,7 @@ void EnCow_UpdateTail(Actor* thisx, PlayState* play) {
     EnCow* this = (EnCow*)thisx;
 
     if (SkelAnime_Update(&this->skelAnime)) {
-        if (this->skelAnime.animation == &gCowTailIdleAnim) {
+        if (Animation_IsSame(this->skelAnime.animation, &gCowTailIdleAnim)) {
             Animation_Change(&this->skelAnime, &gCowTailSwishAnim, 1.0f, 0.0f,
                              Animation_GetLastFrame(&gCowTailSwishAnim), ANIMMODE_ONCE, 1.0f);
         } else {

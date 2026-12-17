@@ -699,7 +699,8 @@ bool ReadItem(const nlohmann::json& payload, SharedItem& item) {
 bool IsNearby(const SharedItem& item) {
     constexpr f32 NEAR_DIST = 600.0f;
     Vec3f pos = GET_PLAYER(gPlayState)->actor.world.pos;
-    return item.scene == gPlayState->sceneId && Math_Vec3f_DistXYZ(&pos, &item.pos) < NEAR_DIST;
+    Vec3f itemPos = item.pos;
+    return item.scene == gPlayState->sceneId && Math_Vec3f_DistXYZ(&pos, &itemPos) < NEAR_DIST;
 }
 
 // Another player took this item, so it cannot lie here any more.

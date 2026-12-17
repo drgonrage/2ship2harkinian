@@ -902,7 +902,7 @@ void EnDinofos_JumpSlash(EnDinofos* this, PlayState* play) {
     this->attackTimer++;
     Math_ScaledStepToS(&this->actor.shape.rot.y, this->actor.yawTowardsPlayer, 0x1800);
 
-    if ((this->actor.velocity.y < 0.0f) && (this->skelAnime.animation == &gDinolfosJumpAnim)) {
+    if ((this->actor.velocity.y < 0.0f) && (Animation_IsSame(this->skelAnime.animation, &gDinolfosJumpAnim))) {
         this->knifeCollider.base.atFlags |= AT_ON;
         this->bodyAndFireCollider.base.acFlags |= AC_ON;
         Animation_Change(&this->skelAnime, &gDinolfosAttackAnim, 1.0f, 7.0f, 13.0f, ANIMMODE_ONCE, -2.0f);

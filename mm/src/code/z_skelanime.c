@@ -1625,6 +1625,12 @@ s32 PlayerAnimation_OnFrame(SkelAnime* skelAnime, f32 frame) {
     return Animation_OnFrameImpl(skelAnime, frame, updateRate);
 }
 
+// 2S2H [MMOnline]
+s32 Animation_IsSame(const void* a, const void* b) {
+    return (a == b) || (ResourceMgr_OTRSigCheck((char*)a) && ResourceMgr_OTRSigCheck((char*)b) &&
+                        (strcmp((const char*)a, (const char*)b) == 0));
+}
+
 // 2S2H [MMOnline] Remembers where an actor keeps its skeletons, for the pose sync.
 void MMOnline_RegisterSkelAnime(SkelAnime* skelAnime);
 

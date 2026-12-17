@@ -86,7 +86,7 @@ void EnRecepgirl_UpdateEyes(EnRecepgirl* this) {
 }
 
 void EnRecepgirl_SetupWait(EnRecepgirl* this) {
-    if (this->skelAnime.animation == &object_bg_Anim_001384) {
+    if (Animation_IsSame(this->skelAnime.animation, &object_bg_Anim_001384)) {
         Animation_MorphToPlayOnce(&this->skelAnime, &object_bg_Anim_00AD98, 5.0f);
     }
     this->actionFunc = EnRecepgirl_Wait;
@@ -94,7 +94,7 @@ void EnRecepgirl_SetupWait(EnRecepgirl* this) {
 
 void EnRecepgirl_Wait(EnRecepgirl* this, PlayState* play) {
     if (SkelAnime_Update(&this->skelAnime)) {
-        if (this->skelAnime.animation == &object_bg_Anim_00A280) {
+        if (Animation_IsSame(this->skelAnime.animation, &object_bg_Anim_00A280)) {
             Animation_MorphToPlayOnce(&this->skelAnime, &object_bg_Anim_00AD98, 5.0f);
         } else {
             Animation_MorphToLoop(&this->skelAnime, &object_bg_Anim_009890, -4.0f);
@@ -124,9 +124,9 @@ void EnRecepgirl_Talk(EnRecepgirl* this, PlayState* play) {
     u8 talkState;
 
     if (SkelAnime_Update(&this->skelAnime)) {
-        if (this->skelAnime.animation == &object_bg_Anim_00A280) {
+        if (Animation_IsSame(this->skelAnime.animation, &object_bg_Anim_00A280)) {
             Animation_PlayLoop(&this->skelAnime, &object_bg_Anim_001384);
-        } else if (this->skelAnime.animation == &object_bg_Anim_00AD98) {
+        } else if (Animation_IsSame(this->skelAnime.animation, &object_bg_Anim_00AD98)) {
             if (this->actor.textId == 0x2ADA) { // Mayor's office is on the left (meeting ongoing)
                 Animation_MorphToPlayOnce(&this->skelAnime, &object_bg_Anim_000968, 10.0f);
             } else {

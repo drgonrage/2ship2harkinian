@@ -551,7 +551,7 @@ void EnKendoJs_NoviceCourse(EnKendoJs* this, PlayState* play) {
         if (this->curTextId == 0x2729) {
             EnKendoJs_NoviceCourseTryAgain(this, play);
         } else if (!EnKendoJs_HasMoreAdviceToTryAgain(this, play)) {
-            if (this->skelAnime.animation == &gSwordmasterFlailingAnim) {
+            if (Animation_IsSame(this->skelAnime.animation, &gSwordmasterFlailingAnim)) {
                 Actor_ChangeAnimationByInfo(&this->skelAnime, sAnimationInfo, ENKENDOJS_ANIM_STOP_FLAILING);
             }
             this->courseState = ENKENDOJS_COURSE_RETRY;
@@ -590,7 +590,7 @@ void EnKendoJs_NoviceCourse(EnKendoJs* this, PlayState* play) {
                 break;
         }
 
-        if ((this->skelAnime.animation == &gSwordmasterStopFlailingAnim) &&
+        if ((Animation_IsSame(this->skelAnime.animation, &gSwordmasterStopFlailingAnim)) &&
             Animation_OnFrame(&this->skelAnime, this->skelAnime.endFrame)) {
             Actor_ChangeAnimationByInfo(&this->skelAnime, sAnimationInfo, ENKENDOJS_ANIM_DEFAULT);
         }

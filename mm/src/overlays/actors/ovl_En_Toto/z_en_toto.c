@@ -90,7 +90,8 @@ static InitChainEntry sInitChain[] = {
     ICHAIN_U8(attentionRangeType, ATTENTION_RANGE_1, ICHAIN_STOP),
 };
 
-static EnTotoText D_80BA502C[] = {
+// 2S2H [MMOnline] Not static, for SharedCodeTable.c
+EnTotoText D_80BA502C[] = {
     { 0, 0, 0x2B21 }, { 3, 2, 0 },      { 0, 0, 0x2B23 },  { 2, 1, 0x2B24 }, { 4, 0, 0x2B25 },
     { 3, 2, 0 },      { 4, 0, 0x2B25 }, { 16, 0, 0x2A94 }, { 0, 0, 0x2A95 }, { 4, 0, 0x2A96 },
     { 4, 0, 0x2A97 }, { 0, 0, 0x2A98 }, { 0, 0, 0x2A99 },  { 4, 0, 0x2A9A }, { 4, 0, 0x2A9B },
@@ -112,7 +113,8 @@ static AnimationHeader* sAnimations[ENTOTO_ANIM_MAX] = {
     &object_zm_Anim_00BC08, // ENTOTO_ANIM_3
 };
 
-static EnTotoText D_80BA5088[] = {
+// 2S2H [MMOnline] Not static, for SharedCodeTable.c
+EnTotoText D_80BA5088[] = {
     { 5, 0, 0 },  { 6, 20, 0 }, { 7, 0, 0 },  { 8, 9, 0 },  { 9, 10, 0 },       { 1, 0, 0 },  { 10, 0, 0 },
     { 11, 0, 0 }, { 12, 0, 0 }, { 13, 0, 0 }, { 15, 0, 0 }, { 17, 1, 0 },       { 17, 0, 0 }, { 5, 0, 0 },
     { 6, 20, 0 }, { 8, 5, 0 },  { 12, 0, 0 }, { 13, 0, 0 }, { 14, 20, 0x2B22 }, { 1, 0, 0 },  { 17, 0, 0 },
@@ -191,7 +193,7 @@ void EnToto_Destroy(Actor* thisx, PlayState* play) {
 
 void func_80BA383C(EnToto* this, PlayState* play) {
     if (SkelAnime_Update(&this->skelAnime) && (this->actionFuncIndex == 1) &&
-        (this->skelAnime.animation != &object_zm_Anim_000C80)) {
+        (!Animation_IsSame(this->skelAnime.animation, &object_zm_Anim_000C80))) {
         if ((play->msgCtx.currentTextId != 0x2A98) && (play->msgCtx.currentTextId != 0x2A99)) {
             if ((this->animIndex & 1) || (Rand_ZeroOne() > 0.5f)) {
                 this->animIndex = (this->animIndex + 1) & 3;

@@ -276,7 +276,7 @@ void func_80C2016C(EnHintSkb* this, PlayState* play) {
         if (this->actor.colChkInfo.health == 0) {
             SoundSource_PlaySfxAtFixedWorldPos(play, &this->actor.world.pos, 40, NA_SE_EN_STALKID_DEAD);
             func_80C20484(this);
-        } else if (this->skelAnime.animation == &gStalchildSitLaughAnim) {
+        } else if (Animation_IsSame(this->skelAnime.animation, &gStalchildSitLaughAnim)) {
             func_80C1FE0C(this);
         } else if (func_80C21414(this)) {
             func_80C1FF30(this);
@@ -287,7 +287,7 @@ void func_80C2016C(EnHintSkb* this, PlayState* play) {
 }
 
 void func_80C20274(EnHintSkb* this) {
-    if (this->skelAnime.animation == &gStalchildSitLaughAnim) {
+    if (Animation_IsSame(this->skelAnime.animation, &gStalchildSitLaughAnim)) {
         this->actor.world.rot.y = this->actor.yawTowardsPlayer;
         Actor_ChangeAnimationByInfo(&this->skelAnime, sAnimationInfo, STALCHILD_HINT_ANIM_STAND_UP_MORPH_8);
         this->actor.gravity = -1.0f;
@@ -415,7 +415,7 @@ void func_80C2077C(EnHintSkb* this, PlayState* play) {
             this->unk_3DC = 1;
             Message_StartTextbox(play, 0x1147, &this->actor);
             this->unk_3E6 = 0x1147;
-            if (this->skelAnime.animation == &gStalchildSitLaughAnim) {
+            if (Animation_IsSame(this->skelAnime.animation, &gStalchildSitLaughAnim)) {
                 play->msgCtx.msgMode = MSGMODE_PAUSED;
                 this->actor.speed = 2.4f;
                 this->actor.gravity = -1.0f;
@@ -479,7 +479,7 @@ void func_80C208D0(EnHintSkb* this, PlayState* play) {
             }
         }
 
-        if ((this->skelAnime.animation == &gStalchildStandUpAnim) &&
+        if ((Animation_IsSame(this->skelAnime.animation, &gStalchildStandUpAnim)) &&
             Animation_OnFrame(&this->skelAnime, this->skelAnime.endFrame)) {
             Message_StartTextbox(play, 0x1147, &this->actor);
             this->unk_3E6 = 0x1147;
@@ -619,7 +619,7 @@ void func_80C20D64(EnHintSkb* this, PlayState* play) {
             this->actor.flags |= (ACTOR_FLAG_ATTENTION_ENABLED | ACTOR_FLAG_HOSTILE);
             this->actor.hintId = TATL_HINT_ID_STALCHILD;
             this->actor.textId = 0;
-            if (this->skelAnime.animation == &gStalchildSitLaughAnim) {
+            if (Animation_IsSame(this->skelAnime.animation, &gStalchildSitLaughAnim)) {
                 func_80C1FE0C(this);
             } else {
                 func_80C1FE30(this);

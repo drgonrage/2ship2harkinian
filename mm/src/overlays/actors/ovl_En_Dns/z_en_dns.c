@@ -17,7 +17,8 @@ void func_8092D330(EnDns* this, PlayState* play);
 void EnDns_DoNothing(EnDns* this, PlayState* play);
 void func_8092D4D8(EnDns* this, PlayState* play);
 
-static MsgScript D_8092DCB0[] = {
+// 2S2H [MMOnline] Not static, for SharedCodeTable.c
+MsgScript D_8092DCB0[] = {
     /* 0x0000 0x05 */ MSCRIPT_CMD_CHECK_WEEK_EVENT_REG(WEEKEVENTREG_23_20, 0x000A - 0x0005),
     /* 0x0005 0x03 */ MSCRIPT_CMD_BEGIN_TEXT(0x082F),
     /* 0x0008 0x01 */ MSCRIPT_CMD_AWAIT_TEXT(),
@@ -28,7 +29,8 @@ static MsgScript D_8092DCB0[] = {
     /* 0x000E 0x01 */ MSCRIPT_CMD_DONE(),
 };
 
-static MsgScript D_8092DCC0[] = {
+// 2S2H [MMOnline] Not static, for SharedCodeTable.c
+MsgScript D_8092DCC0[] = {
     /* 0x0000 0x05 */ MSCRIPT_CMD_CHECK_WEEK_EVENT_REG(WEEKEVENTREG_23_20, 0x000A - 0x0005),
     /* 0x0005 0x03 */ MSCRIPT_CMD_BEGIN_TEXT(0x0830),
     /* 0x0008 0x01 */ MSCRIPT_CMD_AWAIT_TEXT(),
@@ -39,7 +41,8 @@ static MsgScript D_8092DCC0[] = {
     /* 0x000E 0x01 */ MSCRIPT_CMD_DONE(),
 };
 
-static MsgScript D_8092DCD0[] = {
+// 2S2H [MMOnline] Not static, for SharedCodeTable.c
+MsgScript D_8092DCD0[] = {
     /* 0x0000 0x05 */ MSCRIPT_CMD_CHECK_WEEK_EVENT_REG(WEEKEVENTREG_23_20, 0x000A - 0x0005),
     /* 0x0005 0x03 */ MSCRIPT_CMD_BEGIN_TEXT(0x0831),
     /* 0x0008 0x01 */ MSCRIPT_CMD_AWAIT_TEXT(),
@@ -50,7 +53,8 @@ static MsgScript D_8092DCD0[] = {
     /* 0x000E 0x01 */ MSCRIPT_CMD_DONE(),
 };
 
-static MsgScript D_8092DCE0[] = {
+// 2S2H [MMOnline] Not static, for SharedCodeTable.c
+MsgScript D_8092DCE0[] = {
     /* 0x0000 0x05 */ MSCRIPT_CMD_CHECK_WEEK_EVENT_REG(WEEKEVENTREG_23_20, 0x000A - 0x0005),
     /* 0x0005 0x03 */ MSCRIPT_CMD_BEGIN_TEXT(0x0832),
     /* 0x0008 0x01 */ MSCRIPT_CMD_AWAIT_TEXT(),
@@ -61,7 +65,8 @@ static MsgScript D_8092DCE0[] = {
     /* 0x000E 0x01 */ MSCRIPT_CMD_DONE(),
 };
 
-static MsgScript D_8092DCF0[] = {
+// 2S2H [MMOnline] Not static, for SharedCodeTable.c
+MsgScript D_8092DCF0[] = {
     /* 0x0000 0x03 */ MSCRIPT_CMD_BEGIN_TEXT(0x0833),
     /* 0x0003 0x01 */ MSCRIPT_CMD_AWAIT_TEXT(),
     /* 0x0004 0x03 */ MSCRIPT_CMD_CHECK_CALLBACK(0x0),
@@ -71,7 +76,8 @@ static MsgScript D_8092DCF0[] = {
     /* 0x000C 0x01 */ MSCRIPT_CMD_DONE(),
 };
 
-static MsgScript D_8092DD00[] = {
+// 2S2H [MMOnline] Not static, for SharedCodeTable.c
+MsgScript D_8092DD00[] = {
     /* 0x0000 0x03 */ MSCRIPT_CMD_BEGIN_TEXT(0x082E),
     /* 0x0003 0x01 */ MSCRIPT_CMD_AWAIT_TEXT(),
     /* 0x0004 0x01 */ MSCRIPT_CMD_DONE(),

@@ -23,14 +23,16 @@ s32 func_80A87B48(Actor* thisx, PlayState* play);
 s32 func_80A87DC0(Actor* thisx, PlayState* play);
 void func_80A881E0(EnTru* this, PlayState* play);
 
-static MsgScript D_80A88910[] = {
+// 2S2H [MMOnline] Not static, for SharedCodeTable.c
+MsgScript D_80A88910[] = {
     /* 0x0000 0x03 */ MSCRIPT_CMD_BEGIN_TEXT(0x0852),
     /* 0x0003 0x01 */ MSCRIPT_CMD_AWAIT_TEXT(),
     /* 0x0004 0x01 */ MSCRIPT_CMD_UNSET_AUTOTALK(),
     /* 0x0005 0x01 */ MSCRIPT_CMD_DONE(),
 };
 
-static MsgScript D_80A88918[] = {
+// 2S2H [MMOnline] Not static, for SharedCodeTable.c
+MsgScript D_80A88918[] = {
     /* 0x0000 0x03 */ MSCRIPT_CMD_CHECK_CALLBACK(0x0),
     /* 0x0003 0x03 */ MSCRIPT_CMD_BEGIN_TEXT(0x0863),
     /* 0x0006 0x01 */ MSCRIPT_CMD_AWAIT_TEXT(),
@@ -39,13 +41,15 @@ static MsgScript D_80A88918[] = {
     /* 0x0009 0x01 */ MSCRIPT_CMD_DONE(),
 };
 
-static MsgScript D_80A88924[] = {
+// 2S2H [MMOnline] Not static, for SharedCodeTable.c
+MsgScript D_80A88924[] = {
     /* 0x0000 0x03 */ MSCRIPT_CMD_BEGIN_TEXT(0x0866),
     /* 0x0003 0x01 */ MSCRIPT_CMD_AWAIT_TEXT(),
     /* 0x0004 0x01 */ MSCRIPT_CMD_DONE(),
 };
 
-static MsgScript D_80A8892C[] = {
+// 2S2H [MMOnline] Not static, for SharedCodeTable.c
+MsgScript D_80A8892C[] = {
     /* 0x0000 0x03 */ MSCRIPT_CMD_CHECK_CALLBACK(0x0),
     /* 0x0003 0x03 */ MSCRIPT_CMD_CHECK_HUMAN(0x000B - 0x0006),
     /* 0x0006 0x03 */ MSCRIPT_CMD_BEGIN_TEXT(0x0865),
@@ -91,7 +95,8 @@ static MsgScript D_80A8892C[] = {
     /* 0x0057 0x01 */ MSCRIPT_CMD_DONE(),
 };
 
-static MsgScript D_80A88984[] = {
+// 2S2H [MMOnline] Not static, for SharedCodeTable.c
+MsgScript D_80A88984[] = {
     /* 0x0000 0x03 */ MSCRIPT_CMD_PLAYER_TALK(0xFFFF),
     /* 0x0003 0x03 */ MSCRIPT_CMD_CHECK_CALLBACK(0x0),
     /* 0x0006 0x03 */ MSCRIPT_CMD_BEGIN_TEXT(0x0864),
@@ -110,7 +115,8 @@ static MsgScript D_80A88984[] = {
     /* 0x001F 0x01 */ MSCRIPT_CMD_DONE(),
 };
 
-static MsgScript D_80A889A4[] = {
+// 2S2H [MMOnline] Not static, for SharedCodeTable.c
+MsgScript D_80A889A4[] = {
     /* 0x0000 0x03 */ MSCRIPT_CMD_PLAYER_TALK(0xFFFF),
     /* 0x0003 0x03 */ MSCRIPT_CMD_CHECK_CALLBACK(0x0),
     /* 0x0006 0x03 */ MSCRIPT_CMD_BEGIN_TEXT(0x0855),

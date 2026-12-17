@@ -1047,15 +1047,15 @@ void EnPoSisters_Update(Actor* thisx, PlayState* play) {
 }
 
 void EnPoSisters_UpdateColors(EnPoSisters* this) {
-    if (this->skelAnime.animation == &gPoeSistersAttackAnim) {
+    if (Animation_IsSame(this->skelAnime.animation, &gPoeSistersAttackAnim)) {
         this->color.r = CLAMP_MAX(this->color.r + 5, 255);
         this->color.g = CLAMP_MIN(this->color.g - 5, 50);
         this->color.b = CLAMP_MIN(this->color.b - 5, 0);
-    } else if (this->skelAnime.animation == &gPoeSistersFleeAnim) {
+    } else if (Animation_IsSame(this->skelAnime.animation, &gPoeSistersFleeAnim)) {
         this->color.r = CLAMP_MAX(this->color.r + 5, 80);
         this->color.g = CLAMP_MAX(this->color.g + 5, 255);
         this->color.b = CLAMP_MAX(this->color.b + 5, 225);
-    } else if (this->skelAnime.animation == &gPoeSistersDamagedAnim) {
+    } else if (Animation_IsSame(this->skelAnime.animation, &gPoeSistersDamagedAnim)) {
         // Flash every other frame after taking damage
         if (this->actor.colorFilterTimer & 0x2) {
             this->color.r = 0;

@@ -36,7 +36,8 @@ static u8 sScheduleScript[] = {
     /* 0x11 */ SCHEDULE_CMD_RET_NONE(),
 };
 
-static MsgScript sMsgScript[] = {
+// 2S2H [MMOnline] Not static, for SharedCodeTable.c
+MsgScript sEnBjtMsgScript[] = {
     /* 0x0000 0x03 */ MSCRIPT_CMD_BEGIN_TEXT(0x2948),
     /* 0x0003 0x01 */ MSCRIPT_CMD_AWAIT_TEXT(),
     /* 0x0004 0x03 */ MSCRIPT_CMD_BEGIN_TEXT(0x00FF),
@@ -410,7 +411,7 @@ s32 EnBjt_ChooseAnimation(EnBjt* this, PlayState* play) {
 void EnBjt_Talk(EnBjt* this, PlayState* play) {
     s16 yaw = this->actor.yawTowardsPlayer;
 
-    if (MsgEvent_RunScript(&this->actor, play, sMsgScript, this->msgScriptCallback, &this->msgScriptPos)) {
+    if (MsgEvent_RunScript(&this->actor, play, sEnBjtMsgScript, this->msgScriptCallback, &this->msgScriptPos)) {
         this->actor.flags &= ~ACTOR_FLAG_TALK;
         SubS_SetOfferMode(&this->stateFlags, SUBS_OFFER_MODE_ONSCREEN, SUBS_OFFER_MODE_MASK);
         this->stateFlags &= ~TOILET_HAND_STATE_TALKING;

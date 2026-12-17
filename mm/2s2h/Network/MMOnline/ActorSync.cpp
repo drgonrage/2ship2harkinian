@@ -5,24 +5,24 @@
 #include <set>
 #include <unordered_map>
 
-#ifdef _WIN32
-#define WIN32_LEAN_AND_MEAN
-#include <windows.h>
-#else
-#include <dlfcn.h>
-#endif
+#include <ship/Context.h>
+#include <ship/resource/ResourceManager.h>
+#include <spdlog/spdlog.h>
 
 #include "2s2h/GameInteractor/GameInteractor.h"
+#include "2s2h/resource/type/2shResourceType.h"
 #include "BossSync.h"
 #include "MMOnline.h"
 #include "EnemyStateTable.h"
 #include "NpcStateTable.h"
+#include "SharedCodeTable.h"
 
 extern "C" {
 #include "variables.h"
 #include "functions.h"
 #include "overlays/actors/ovl_En_St/z_en_st.h"
 extern PlayState* gPlayState;
+int ResourceMgr_OTRSigCheck(char* imgData);
 }
 
 namespace {
@@ -36,52 +36,136 @@ constexpr int MAX_LIMBS = 100;
 // The flags that enemy actions change. The other bits belong to one machine.
 constexpr u32 SYNCED_ACTOR_FLAGS = ACTOR_FLAG_ATTENTION_ENABLED | ACTOR_FLAG_HOSTILE | ACTOR_FLAG_LOCK_ON_DISABLED;
 
-uintptr_t CodeAnchor() {
-    return (uintptr_t)&Actor_Kill;
-}
-
-// The load address of the module that holds this address, or 0.
-uintptr_t ModuleBase(uintptr_t address) {
-#ifdef _WIN32
-    HMODULE module = nullptr;
-    if (!GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
-                            (LPCSTR)address, &module)) {
-        return 0;
-    }
-    return (uintptr_t)module;
-#else
-    Dl_info info;
-    if (dladdr((void*)address, &info) == 0) {
-        return 0;
-    }
-    return (uintptr_t)info.dli_fbase;
-#endif
-}
-
-// The address of a function or a constant of the game, as a distance that is
-// the same in every process of the same build. 0 means no address, or an
-// address outside the game.
-s64 CodeOffset(const void* pointer) {
+// The place of an address in SharedCodeTable.c, counted from 1. 0 means no address
+// and -1 an address that is not in the list.
+s64 CodeNumber(const void* pointer) {
     if (pointer == nullptr) {
         return 0;
     }
-    // The module lookup is slow and the same few addresses come back every
-    // frame, so the answers are kept.
-    static std::unordered_map<const void*, s64> sKnown;
-    auto known = sKnown.find(pointer);
-    if (known != sKnown.end()) {
-        return known->second;
+
+    static const std::unordered_map<const void*, s64> sNumbers = []() {
+        std::unordered_map<const void*, s64> numbers;
+        for (u32 i = 0; i < gSharedCodeCount; i++) {
+            auto added = numbers.emplace(gSharedCode[i].address, (s64)i + 1);
+            if (!added.second) {
+                // The linker merged two functions with equal code (/OPT:ICF).
+                SPDLOG_ERROR("[MMOnline] {} and {} have the same address", gSharedCode[i].name,
+                             gSharedCode[added.first->second - 1].name);
+            }
+        }
+        return numbers;
+    }();
+
+    auto it = sNumbers.find(pointer);
+    if (it != sNumbers.end()) {
+        return it->second;
     }
 
-    static const uintptr_t sGameModule = ModuleBase(CodeAnchor());
-    bool inGame = sGameModule != 0 && ModuleBase((uintptr_t)pointer) == sGameModule;
-    s64 offset = inGame ? (s64)((uintptr_t)pointer - CodeAnchor()) : 0;
-    sKnown[pointer] = offset;
-    return offset;
+    static std::set<const void*> sReported;
+    if (sReported.insert(pointer).second) {
+        SPDLOG_WARN("[MMOnline] Not in SharedCodeTable.c: Actor_Kill + {}",
+                    (s64)((uintptr_t)pointer - (uintptr_t)&Actor_Kill));
+    }
+    return -1;
 }
 
-template <typename T> T CodePointer(s64 offset) {
-    return (offset == 0) ? nullptr : (T)(CodeAnchor() + (uintptr_t)offset);
+const SharedCode* CodeEntry(s64 number) {
+    return (number > 0 && number <= (s64)gSharedCodeCount) ? &gSharedCode[number - 1] : nullptr;
+}
+
+// Finds the address for a number from another client. Returns false for a number
+// that is not in the list, or that belongs to another kind of actor.
+bool FindCode(const Actor* actor, s64 number, void** pointer) {
+    *pointer = nullptr;
+    if (number == 0) {
+        return true;
+    }
+    const SharedCode* entry = CodeEntry(number);
+    if (entry == nullptr) {
+        return false;
+    }
+    if (entry->group != 0) {
+        const ActorProfile* profile = actor->overlayEntry != nullptr ? actor->overlayEntry->profile : nullptr;
+        const SharedCode* own = profile != nullptr ? CodeEntry(CodeNumber((const void*)profile->init)) : nullptr;
+        if (own == nullptr || own->group != entry->group) {
+            return false;
+        }
+    }
+    *pointer = (void*)entry->address;
+    return true;
+}
+
+// An animation is the path of its asset. Empty when it is something else.
+std::string AnimationPath(const void* animation) {
+    return (animation != nullptr && ResourceMgr_OTRSigCheck((char*)animation)) ? std::string((const char*)animation)
+                                                                               : std::string();
+}
+
+// The path of an animation that this machine has too, or null. The text stays at
+// its place, because SkelAnime keeps the pointer.
+const char* FindAnimation(const std::string& path, bool isPlayerAnimation) {
+    constexpr size_t MAX_ANIMATIONS = 8192;
+    // The type of each path that came in, 0 when there is no such asset.
+    static std::unordered_map<std::string, u32> sKnown;
+
+    auto it = sKnown.find(path);
+    if (it == sKnown.end()) {
+        if (!path.starts_with("__OTR__") || sKnown.size() >= MAX_ANIMATIONS) {
+            return nullptr;
+        }
+        auto resource = Ship::Context::GetRawInstance()->GetResourceManager()->LoadResource(path);
+        it = sKnown.emplace(path, resource != nullptr ? (u32)resource->GetInitData()->Type : 0).first;
+    }
+    u32 type = (u32)(isPlayerAnimation ? SOH::ResourceType::SOH_PlayerAnimation : SOH::ResourceType::SOH_Animation);
+    return it->second == type ? it->first.c_str() : nullptr;
+}
+
+class Fingerprint {
+  public:
+    void Add(u64 value) {
+        mHash = (mHash ^ value) * 1099511628211ull;
+    }
+    void Add(const char* text) {
+        for (; *text != '\0'; text++) {
+            Add((u64)(u8)*text);
+        }
+        Add((u64)0);
+    }
+    u32 Value() const {
+        return (u32)(mHash ^ (mHash >> 32));
+    }
+
+  private:
+    u64 mHash = 14695981039346656037ull;
+};
+
+// Where the AI state lies in memory. Compilers can lay out a struct in different
+// ways, and then the bytes of the other client do not fit.
+u32 LayoutId(const EnemyStateLayout* layout) {
+    Fingerprint id;
+    id.Add((u64)layout->actorId);
+    id.Add((u64)layout->instanceSize);
+    id.Add((u64)layout->actionFunc);
+    for (u32 i = 0; i < layout->rangeCount; i++) {
+        id.Add((u64)layout->ranges[i].offset);
+        id.Add((u64)layout->ranges[i].size);
+    }
+    for (u32 i = 0; i < layout->colliderCount; i++) {
+        id.Add((u64)layout->colliders[i]);
+    }
+    return id.Value();
+}
+
+u32 LayoutId(const NpcStateLayout* layout) {
+    Fingerprint id;
+    id.Add((u64)layout->actorId);
+    id.Add((u64)layout->instanceSize);
+    for (u32 i = 0; i < layout->fieldCount; i++) {
+        id.Add((u64)layout->fields[i].kind);
+        id.Add((u64)layout->fields[i].offset);
+        id.Add((u64)layout->fields[i].size);
+    }
+    return id.Value();
 }
 
 constexpr char BASE64[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
@@ -235,11 +319,11 @@ bool ReadNpcState(Actor* actor, const NpcStateLayout* layout, std::vector<u8>& d
             case NPC_FIELD_CODE:
                 for (u32 at = 0; at < field.size; at += sizeof(void*)) {
                     const void* pointer = *(void* const*)(from + at);
-                    s64 offset = CodeOffset(pointer);
-                    if (pointer != nullptr && offset == 0) {
+                    s64 number = CodeNumber(pointer);
+                    if (number < 0) {
                         return false;
                     }
-                    Append(data, offset);
+                    Append(data, number);
                 }
                 break;
             case NPC_FIELD_PATH:
@@ -304,12 +388,13 @@ bool WriteNpcState(Actor* actor, const NpcStateLayout* layout, const std::vector
                 break;
             case NPC_FIELD_CODE:
                 for (u32 at = 0; at < field.size; at += sizeof(void*)) {
-                    s64 offset;
-                    if (!take(&offset, sizeof(offset))) {
+                    s64 number;
+                    void* pointer;
+                    if (!take(&number, sizeof(number)) || !FindCode(actor, number, &pointer)) {
                         return false;
                     }
                     if (write) {
-                        *(void**)(to + at) = CodePointer<void*>(offset);
+                        *(void**)(to + at) = pointer;
                     }
                 }
                 break;
@@ -355,25 +440,27 @@ bool WriteNpcState(Actor* actor, const NpcStateLayout* layout, const std::vector
 // The update function takes the place of the action, because some NPCs have no
 // action and some replace their update. The scene layer names the path list.
 nlohmann::json NpcBehaviorToJson(Actor* actor, const NpcStateLayout* layout) {
-    s64 update = CodeOffset((const void*)actor->update);
-    s64 draw = CodeOffset((const void*)actor->draw);
+    s64 update = CodeNumber((const void*)actor->update);
+    s64 draw = CodeNumber((const void*)actor->draw);
     std::vector<u8> data;
-    if (update == 0 || (actor->draw != nullptr && draw == 0) || !ReadNpcState(actor, layout, data)) {
+    if (update <= 0 || draw < 0 || !ReadNpcState(actor, layout, data)) {
         return nullptr;
     }
-    return nlohmann::json::array({ update, draw, (u32)(actor->flags & SYNCED_ACTOR_FLAGS), 0,
-                                   Encode(data.data(), data.size()),
-                                   nlohmann::json::array({ (u32)gSaveContext.sceneLayer }) });
+    return nlohmann::json::array(
+        { update, draw, (u32)(actor->flags & SYNCED_ACTOR_FLAGS), 0, Encode(data.data(), data.size()),
+          nlohmann::json::array({ (u32)gSaveContext.sceneLayer }), layout->instanceSize, LayoutId(layout) });
 }
 
 bool ApplyNpcBehavior(Actor* actor, const NpcStateLayout* layout, const ActorSync::Behavior& behavior) {
-    if (behavior.actionFunc != CodeOffset((const void*)actor->update) || behavior.colliderFlags.size() != 1 ||
+    void* draw;
+    if (behavior.actionFunc != CodeNumber((const void*)actor->update) || !FindCode(actor, behavior.draw, &draw) ||
+        behavior.layoutId != LayoutId(layout) || behavior.colliderFlags.size() != 1 ||
         behavior.colliderFlags[0] != (u32)gSaveContext.sceneLayer ||
         !WriteNpcState(actor, layout, behavior.data, false)) {
         return false;
     }
     WriteNpcState(actor, layout, behavior.data, true);
-    actor->draw = CodePointer<ActorFunc>(behavior.draw);
+    actor->draw = (ActorFunc)draw;
     actor->flags = (actor->flags & ~SYNCED_ACTOR_FLAGS) | (behavior.flags & SYNCED_ACTOR_FLAGS);
     return true;
 }
@@ -400,26 +487,15 @@ bool DecodeBytes(const nlohmann::json& value, void* data, size_t size) {
     return true;
 }
 
-uint32_t BuildId() {
-    static const uint32_t sBuildId = []() {
-        uint64_t hash = 14695981039346656037ull;
-        auto add = [&hash](uint64_t value) { hash = (hash ^ value) * 1099511628211ull; };
-        auto addAddress = [&add](uintptr_t address) { add(address != 0 ? address - CodeAnchor() : 0); };
-
-        for (int i = 0; i < ACTOR_ID_MAX; i++) {
-            const ActorProfile* profile = gActorOverlayTable[i].profile;
-            if (profile == nullptr) {
-                continue;
-            }
-            add((uint64_t)profile->instanceSize);
-            addAddress((uintptr_t)profile->init);
-            addAddress((uintptr_t)profile->update);
-            addAddress((uintptr_t)profile);
+uint32_t TableId() {
+    static const uint32_t sTableId = []() {
+        Fingerprint id;
+        for (u32 i = 0; i < gSharedCodeCount; i++) {
+            id.Add(gSharedCode[i].name);
         }
-        uint32_t id = (uint32_t)(hash ^ (hash >> 32));
-        return id != 0 ? id : 1u;
+        return id.Value() != 0 ? id.Value() : 1u;
     }();
-    return sBuildId;
+    return sTableId;
 }
 
 nlohmann::json SkeletonsToJson(Actor* actor, bool withPlayback) {
@@ -430,8 +506,8 @@ nlohmann::json SkeletonsToJson(Actor* actor, bool withPlayback) {
         nlohmann::json item = nlohmann::json::array({ (int)skelAnime->limbCount, Encode(skelAnime->jointTable, size) });
 
         if (withPlayback) {
-            item.push_back(CodeOffset(skelAnime->animation));
-            item.push_back(CodeOffset((const void*)skelAnime->update.normal));
+            item.push_back(AnimationPath(skelAnime->animation));
+            item.push_back(CodeNumber((const void*)skelAnime->update.normal));
             item.push_back((int)skelAnime->mode);
             item.push_back(skelAnime->startFrame);
             item.push_back(skelAnime->endFrame);
@@ -468,7 +544,7 @@ std::vector<Skeleton> SkeletonsFromJson(const nlohmann::json& list) {
         }
 
         if (!skeleton.joints.empty() && item.size() >= 13) {
-            skeleton.animation = item[2].get<s64>();
+            skeleton.animation = item[2].get<std::string>();
             skeleton.update = item[3].get<s64>();
             skeleton.mode = (u8)item[4].get<int>();
             skeleton.startFrame = item[5].get<f32>();
@@ -481,7 +557,7 @@ std::vector<Skeleton> SkeletonsFromJson(const nlohmann::json& list) {
             skeleton.morph = DecodeJoints(item[12], skeleton.limbCount);
 
             // A morph without its table cannot go on.
-            skeleton.hasPlayback = skeleton.animation != 0 && skeleton.update != 0 &&
+            skeleton.hasPlayback = !skeleton.animation.empty() && skeleton.update > 0 &&
                                    (skeleton.morphWeight == 0.0f || !skeleton.morph.empty());
         }
         out.push_back(std::move(skeleton));
@@ -506,12 +582,22 @@ bool ApplySkeletons(Actor* actor, const std::vector<Skeleton>& skeletons, bool p
 
         memcpy(skelAnime->jointTable, skeleton.joints.data(), skeleton.joints.size() * sizeof(Vec3s));
         // Without an animation, the next local update would read a null pointer.
-        if (!playback || !skeleton.hasPlayback || skeleton.animation == 0) {
+        if (!playback || !skeleton.hasPlayback) {
             continue;
         }
 
-        skelAnime->animation = CodePointer<void*>(skeleton.animation);
-        skelAnime->update.normal = CodePointer<s32 (*)(SkelAnime*)>(skeleton.update);
+        const SharedCode* update = CodeEntry(skeleton.update);
+        bool isPlayerAnimation = update != nullptr && strncmp(update->name, "PlayerAnimation_", 16) == 0;
+        if (!isPlayerAnimation && (update == nullptr || strncmp(update->name, "SkelAnime_", 10) != 0)) {
+            continue;
+        }
+        const char* animation = FindAnimation(skeleton.animation, isPlayerAnimation);
+        if (animation == nullptr) {
+            continue;
+        }
+
+        skelAnime->animation = (void*)animation;
+        skelAnime->update.normal = (s32 (*)(SkelAnime*))update->address;
         skelAnime->mode = skeleton.mode;
         skelAnime->startFrame = skeleton.startFrame;
         skelAnime->endFrame = skeleton.endFrame;
@@ -559,8 +645,9 @@ nlohmann::json BehaviorToJson(Actor* actor) {
     }
 
     const u8* base = (const u8*)actor;
-    s64 actionFunc = CodeOffset(*(void* const*)(base + layout->actionFunc));
-    if (actionFunc == 0) {
+    s64 actionFunc = CodeNumber(*(void* const*)(base + layout->actionFunc));
+    s64 draw = CodeNumber((const void*)actor->draw);
+    if (actionFunc <= 0 || draw < 0) {
         return nullptr;
     }
 
@@ -578,14 +665,31 @@ nlohmann::json BehaviorToJson(Actor* actor) {
                                   ((collider->ocFlags1 & OC1_ON) << 16)));
     }
 
-    return nlohmann::json::array({ actionFunc, CodeOffset((const void*)actor->draw),
-                                   (u32)(actor->flags & SYNCED_ACTOR_FLAGS), actor->child != nullptr ? 1 : 0,
-                                   Encode(data.data(), data.size()), colliders });
+    return nlohmann::json::array({ actionFunc, draw, (u32)(actor->flags & SYNCED_ACTOR_FLAGS),
+                                   actor->child != nullptr ? 1 : 0, Encode(data.data(), data.size()), colliders,
+                                   layout->instanceSize, LayoutId(layout) });
 }
 
-Behavior BehaviorFromJson(const nlohmann::json& value) {
+// False when this actor keeps its AI state in another way on the other client.
+static bool IsSameLayout(s16 actorId, u32 instanceSize, u32 layoutId) {
+    const EnemyStateLayout* enemy = EnemyStateTable_Find(actorId);
+    const NpcStateLayout* npc = NpcStateTable_Find(actorId, instanceSize);
+    if ((enemy != nullptr && LayoutId(enemy) == layoutId) || (npc != nullptr && LayoutId(npc) == layoutId)) {
+        return true;
+    }
+
+    static std::set<s16> sReported;
+    if (sReported.insert(actorId).second) {
+        SPDLOG_WARN(
+            "[MMOnline] The AI of actor {} is not synced: its layout is different on the other client (size {})",
+            actorId, instanceSize);
+    }
+    return false;
+}
+
+Behavior BehaviorFromJson(const nlohmann::json& value, s16 actorId) {
     Behavior behavior;
-    if (!value.is_array() || value.size() < 6 || !value[5].is_array()) {
+    if (!value.is_array() || value.size() < 8 || !value[5].is_array()) {
         return behavior;
     }
 
@@ -597,7 +701,8 @@ Behavior BehaviorFromJson(const nlohmann::json& value) {
     for (const auto& flags : value[5]) {
         behavior.colliderFlags.push_back(flags.get<u32>());
     }
-    behavior.valid = behavior.actionFunc != 0;
+    behavior.layoutId = value[7].get<u32>();
+    behavior.valid = behavior.actionFunc > 0 && IsSameLayout(actorId, value[6].get<u32>(), behavior.layoutId);
     return behavior;
 }
 
@@ -613,13 +718,19 @@ bool ApplyBehavior(Actor* actor, const Behavior& behavior) {
     }
 
     const EnemyStateLayout* layout = LayoutOf(actor);
-    if (layout == nullptr || behavior.data.size() != DataSize(layout) ||
+    if (layout == nullptr || behavior.layoutId != LayoutId(layout) || behavior.data.size() != DataSize(layout) ||
         behavior.colliderFlags.size() != layout->colliderCount) {
         return false;
     }
 
+    void* actionFunc;
+    void* draw;
+    if (!FindCode(actor, behavior.actionFunc, &actionFunc) || !FindCode(actor, behavior.draw, &draw)) {
+        return false;
+    }
+
     // Every client runs the cutscenes of a boss with its own copy.
-    if (BossSync::IsCutsceneAction(actor, CodePointer<void*>(behavior.actionFunc))) {
+    if (BossSync::IsCutsceneAction(actor, actionFunc)) {
         return false;
     }
 
@@ -640,12 +751,12 @@ bool ApplyBehavior(Actor* actor, const Behavior& behavior) {
         }
     }
 
-    if (!BossSync::BeforeState(actor, CodePointer<void*>(behavior.actionFunc), CodePointer<void*>(behavior.draw))) {
+    if (!BossSync::BeforeState(actor, actionFunc, draw)) {
         return false;
     }
 
     u8* base = (u8*)actor;
-    *(void**)(base + layout->actionFunc) = CodePointer<void*>(behavior.actionFunc);
+    *(void**)(base + layout->actionFunc) = actionFunc;
 
     const u8* from = behavior.data.data();
     for (u32 i = 0; i < layout->rangeCount; i++) {
@@ -661,7 +772,7 @@ bool ApplyBehavior(Actor* actor, const Behavior& behavior) {
         collider->ocFlags1 = (collider->ocFlags1 & ~OC1_ON) | ((flags >> 16) & OC1_ON);
     }
 
-    actor->draw = CodePointer<ActorFunc>(behavior.draw);
+    actor->draw = (ActorFunc)draw;
     actor->flags = (actor->flags & ~SYNCED_ACTOR_FLAGS) | (behavior.flags & SYNCED_ACTOR_FLAGS);
     BossSync::AfterState(actor);
     return true;

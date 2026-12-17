@@ -18,7 +18,8 @@ void EnDnq_Draw(Actor* thisx, PlayState* play);
 
 void func_80A52FB8(EnDnq* this, PlayState* play);
 
-static MsgScript D_80A53400[] = {
+// 2S2H [MMOnline] Not static, for SharedCodeTable.c
+MsgScript D_80A53400[] = {
     /* 0x0000 0x05 */ MSCRIPT_CMD_CHECK_WEEK_EVENT_REG(WEEKEVENTREG_18_01, 0x001A - 0x0005),
     /* 0x0005 0x03 */ MSCRIPT_CMD_BEGIN_TEXT(0x0899),
     /* 0x0008 0x01 */ MSCRIPT_CMD_AWAIT_TEXT(),
@@ -37,7 +38,8 @@ static MsgScript D_80A53400[] = {
     /* 0x001E 0x01 */ MSCRIPT_CMD_DONE(),
 };
 
-static MsgScript D_80A53420[] = {
+// 2S2H [MMOnline] Not static, for SharedCodeTable.c
+MsgScript D_80A53420[] = {
     /* 0x0000 0x05 */ MSCRIPT_CMD_CHECK_WEEK_EVENT_REG(WEEKEVENTREG_18_02, 0x0011 - 0x0005),
     /* 0x0005 0x03 */ MSCRIPT_CMD_BEGIN_TEXT(0x089D),
     /* 0x0008 0x01 */ MSCRIPT_CMD_AWAIT_TEXT(),
@@ -51,7 +53,8 @@ static MsgScript D_80A53420[] = {
     /* 0x0015 0x01 */ MSCRIPT_CMD_DONE(),
 };
 
-static MsgScript D_80A53438[] = {
+// 2S2H [MMOnline] Not static, for SharedCodeTable.c
+MsgScript D_80A53438[] = {
     /* 0x0000 0x03 */ MSCRIPT_CMD_BEGIN_TEXT(0x08A1),
     /* 0x0003 0x01 */ MSCRIPT_CMD_AWAIT_TEXT(),
     /* 0x0004 0x03 */ MSCRIPT_CMD_CONTINUE_TEXT(0x08A2),

@@ -28,8 +28,8 @@ struct Skeleton {
     // The rest is only sent for actors whose AI state is synced. It lets the
     // local animation go on from the same frame.
     bool hasPlayback = false;
-    s64 animation = 0; // code offsets, see CodeOffset in ActorSync.cpp
-    s64 update = 0;
+    std::string animation; // the path of the asset
+    s64 update = 0;        // a number from SharedCodeTable.c
     u8 mode = 0;
     f32 startFrame = 0.0f;
     f32 endFrame = 0.0f;
@@ -44,6 +44,8 @@ struct Skeleton {
 // The AI state of an enemy: its current action and the data of that action.
 struct Behavior {
     bool valid = false;
+    u32 layoutId = 0;
+    // Numbers from SharedCodeTable.c.
     s64 actionFunc = 0;
     s64 draw = 0;
     u32 flags = 0;
@@ -52,9 +54,10 @@ struct Behavior {
     std::vector<u32> colliderFlags;
 };
 
-// A number that is the same for two clients only when they run the same build.
-// The AI state holds code addresses, so it is used only between equal builds.
-uint32_t BuildId();
+// A number that is the same for two clients only when their SharedCodeTable.c is
+// the same. The AI state names its functions by their place in that list. The
+// compiler and the system do not matter.
+uint32_t TableId();
 
 nlohmann::json SkeletonsToJson(Actor* actor, bool withPlayback);
 std::vector<Skeleton> SkeletonsFromJson(const nlohmann::json& list);
@@ -66,7 +69,7 @@ bool HasPose(Actor* actor, const std::vector<Skeleton>& skeletons);
 
 // Null when the state of this enemy or NPC is not synced.
 nlohmann::json BehaviorToJson(Actor* actor);
-Behavior BehaviorFromJson(const nlohmann::json& value);
+Behavior BehaviorFromJson(const nlohmann::json& value, s16 actorId);
 // Changes nothing and returns false when the state does not fit this copy.
 bool ApplyBehavior(Actor* actor, const Behavior& behavior);
 // Keeps an NPC solid in a frame in which its update does not run.

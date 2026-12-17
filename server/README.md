@@ -55,7 +55,7 @@ Each JSON object has a `type` field:
 | `HEARTBEAT` | client → server | Keeps an idle client connected. |
 | `SERVER_MESSAGE` | server → client | Info or error, for example a version mismatch. |
 
-The protocol version is `MMO000003`. The server refuses other versions.
+The protocol version is `MMO000004`. The server refuses other versions.
 
 ## Tests
 
@@ -232,9 +232,14 @@ The skeletons are found at run time (`ActorSync.cpp`), so no offsets are written
 down by hand.
 
 Enemies in `EnemyStateTable.c` also get their AI state: the current action, its
-timers, the damage effect and the collider switches. The state holds code
-addresses, so it is used only when both clients run the same build. Enemies that
-grab the player, need another actor or drive a camera are left out on purpose.
+timers, the damage effect and the collider switches. The state names
+functions by their place in `SharedCodeTable.c` and animations by their asset
+path, so a Windows and a Linux client understand each other. Run
+`tools/gen_shared_code_table.py` after a synced actor gets a new action function.
+Both clients must be built from the same version of that list. When a compiler
+lays out the struct of an enemy in another way, only that enemy goes on without
+its AI state, and the log says which one it is. Enemies that grab the player,
+need another actor or drive a camera are left out on purpose.
 
 Health is shared, and the lowest health wins. A follower that hits an enemy
 sends `ENEMY_HIT` with the reaction of its copy, and the room master takes that
@@ -253,7 +258,7 @@ A conversation is visible to players nearby. While a player talks to an NPC, its
 `PLAYER_UPDATE` has a `text` field with the state of the textbox. A client in the
 same scene draws that textbox when its player is within 500 units of both the NPC
 and the player who talks, and has no text, menu or cutscene of its own. It is only
-a picture: it takes no input and starts no event. Both clients need the same build.
+a picture: it takes no input and starts no event. Both clients need the same version.
 
 A client can control a single actor in place of the authority. It then sends the
 actor in an `ENEMY_UPDATE` with `carried` set, and everybody follows that, the

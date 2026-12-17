@@ -1592,17 +1592,17 @@ void EnBigslime_AttackPlayerInBigslime(EnBigslime* this, PlayState* play) {
     }
 
     // Checks to see if it's the frame of impact
-    if (((this->skelAnime.animation == &gGekkoJabPunchAnim) &&
+    if (((Animation_IsSame(this->skelAnime.animation, &gGekkoJabPunchAnim)) &&
          Animation_OnFrame(&this->skelAnime, 2.0f)) || // Jab punch makes impact on frame 2 of animation
-        ((this->skelAnime.animation == &gGekkoHookPunchAnim) &&
+        ((Animation_IsSame(this->skelAnime.animation, &gGekkoHookPunchAnim)) &&
          Animation_OnFrame(&this->skelAnime, 9.0f)) || // Hook Punch makes impact on frames 9 of animation
-        ((this->skelAnime.animation == &gGekkoKickAnim) &&
+        ((Animation_IsSame(this->skelAnime.animation, &gGekkoKickAnim)) &&
          Animation_OnFrame(&this->skelAnime, 2.0f))) { // Kick makes impact on frame 2 of animation
         this->scaleFactor = 10;
         player->actor.world.pos.x += 20.0f * Math_SinS(this->gekkoRot.y);
         player->actor.world.pos.z += 20.0f * Math_CosS(this->gekkoRot.y);
         EnBigslime_JerkCameraPlayerHit(this, play);
-        if (this->skelAnime.animation == &gGekkoKickAnim) {
+        if (Animation_IsSame(this->skelAnime.animation, &gGekkoKickAnim)) {
             EnBigslime_GekkoSfxInsideBigslime(this, NA_SE_EN_FROG_KICK);
         } else {
             EnBigslime_GekkoSfxInsideBigslime(this, NA_SE_EN_FROG_PUNCH1);
@@ -2116,7 +2116,7 @@ void EnBigslime_IdleLookAround(EnBigslime* this, PlayState* play) {
         }
     }
 
-    if ((this->skelAnime.animation == &gGekkoNervousIdleAnim) &&
+    if ((Animation_IsSame(this->skelAnime.animation, &gGekkoNervousIdleAnim)) &&
         Math_ScaledStepToS(&this->gekkoRot.y, this->gekkoYaw, 0x400)) {
         if (BINANG_SUB(Actor_WorldYawTowardPoint(&this->actor, &this->actor.home.pos), this->gekkoRot.y) > 0) {
             this->gekkoYaw = this->gekkoRot.y + (Rand_Next() >> 20) + 0x2000;
@@ -2207,8 +2207,8 @@ void EnBigslime_DamageGekko(EnBigslime* this, PlayState* play) {
 }
 
 void EnBigslime_SetupStunGekko(EnBigslime* this) {
-    if ((this->skelAnime.animation == &gGekkoJumpForwardAnim) ||
-        (this->skelAnime.animation == &gGekkoSurpriseJumpAnim)) {
+    if ((Animation_IsSame(this->skelAnime.animation, &gGekkoJumpForwardAnim)) ||
+        (Animation_IsSame(this->skelAnime.animation, &gGekkoSurpriseJumpAnim))) {
         this->skelAnime.curFrame = 1.0f;
     }
     this->actionFunc = EnBigslime_StunGekko;
@@ -3267,7 +3267,7 @@ s32 EnBigslime_GetStage(Actor* thisx) {
 }
 
 // It has another player. It stays with them and hits them, until they are free.
-static void EnBigslime_HoldOther(EnBigslime* this, PlayState* play) {
+void EnBigslime_HoldOther(EnBigslime* this, PlayState* play) {
     Player* held = MMOnline_FindHeldPlayer(&this->actor);
     s32 i;
     s32 j;

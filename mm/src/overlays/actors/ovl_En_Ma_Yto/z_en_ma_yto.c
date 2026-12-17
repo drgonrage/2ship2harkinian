@@ -473,7 +473,7 @@ void EnMaYto_DefaultDialogueHandler(EnMaYto* this, PlayState* play) {
     }
 
     Math_SmoothStepToS(&this->actor.shape.rot.y, this->actor.yawTowardsPlayer, 5, 0x3000, 0x100);
-    if ((this->textId == 0x3395) && (this->skelAnime.animation == &gCremiaSpreadArmsStartAnim) &&
+    if ((this->textId == 0x3395) && (Animation_IsSame(this->skelAnime.animation, &gCremiaSpreadArmsStartAnim)) &&
         Animation_OnFrame(&this->skelAnime, this->skelAnime.endFrame)) {
         EnMaYto_ChangeAnim(this, CREMIA_ANIM_4);
     }
@@ -1100,7 +1100,7 @@ void EnMaYto_WarmFuzzyFeelingCs(EnMaYto* this, PlayState* play) {
         }
 
         Cutscene_ActorTranslateAndYaw(&this->actor, play, cueChannel);
-        if ((sCueId == 2) && (this->skelAnime.animation == &gCremiaHugStartAnim) &&
+        if ((sCueId == 2) && (Animation_IsSame(this->skelAnime.animation, &gCremiaHugStartAnim)) &&
             Animation_OnFrame(&this->skelAnime, this->skelAnime.endFrame)) {
             EnMaYto_ChangeAnim(this, CREMIA_ANIM_20);
         }
@@ -1491,13 +1491,14 @@ s32 EnMaYto_OverrideLimbDraw(PlayState* play, s32 limbIndex, Gfx** dList, Vec3f*
         rot->x += limbRot.y;
         rot->z += limbRot.x;
     } else if (limbIndex == CREMIA_LIMB_TORSO) {
-        if ((this->skelAnime.animation != &gCremiaSittingPetCowAnim) &&
-            (this->skelAnime.animation != &gCremiaSittingLookDownAnim)) {
+        if ((!Animation_IsSame(this->skelAnime.animation, &gCremiaSittingPetCowAnim)) &&
+            (!Animation_IsSame(this->skelAnime.animation, &gCremiaSittingLookDownAnim))) {
             limbRot = this->interactInfo.torsoRot;
 
             rot->x += limbRot.y;
-            if ((this->skelAnime.animation == &gCremiaIdleAnim) || (this->skelAnime.animation == &gCremiaSittingAnim) ||
-                (this->skelAnime.animation == &gCremiaSittingLookDownAnim)) {
+            if ((Animation_IsSame(this->skelAnime.animation, &gCremiaIdleAnim)) ||
+                (Animation_IsSame(this->skelAnime.animation, &gCremiaSittingAnim)) ||
+                (Animation_IsSame(this->skelAnime.animation, &gCremiaSittingLookDownAnim))) {
                 rot->z += limbRot.x;
             }
         }

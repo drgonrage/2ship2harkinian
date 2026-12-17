@@ -177,7 +177,8 @@ void DmBal_Update(Actor* thisx, PlayState* play) {
     DmBal* this = (DmBal*)thisx;
 
     // Throw confetti
-    if (Animation_OnFrame(&this->skelAnime, 29.0f) && (this->skelAnime.animation == &gTingleFloatThrowConfettiAnim)) {
+    if (Animation_OnFrame(&this->skelAnime, 29.0f) &&
+        (Animation_IsSame(this->skelAnime.animation, &gTingleFloatThrowConfettiAnim))) {
         Vec3f pos = this->actor.world.pos;
         Vec3f velocity = { 0.0f, 9.0f, 0.0f };
 

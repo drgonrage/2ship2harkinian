@@ -926,7 +926,8 @@ void EnOwl_Update(Actor* thisx, PlayState* play) {
         return;
     }
 
-    if ((this->skelAnimeFlying.animation == &gOwlFlyAnim) && Animation_OnFrame(&this->skelAnimeFlying, 4.0f)) {
+    if ((Animation_IsSame(this->skelAnimeFlying.animation, &gOwlFlyAnim)) &&
+        Animation_OnFrame(&this->skelAnimeFlying, 4.0f)) {
         Actor_PlaySfx(&this->actor, NA_SE_EN_OWL_FLUTTER);
     }
 

@@ -17,7 +17,8 @@ void EnShn_Draw(Actor* thisx, PlayState* play);
 
 void func_80AE6A64(EnShn* this, PlayState* play);
 
-static MsgScript D_80AE6F00[] = {
+// 2S2H [MMOnline] Not static, for SharedCodeTable.c
+MsgScript D_80AE6F00[] = {
     /* 0x0000 0x05 */ MSCRIPT_CMD_CHECK_WEEK_EVENT_REG(WEEKEVENTREG_23_08, 0x0010 - 0x0005),
     /* 0x0005 0x03 */ MSCRIPT_CMD_BEGIN_TEXT(0x09C4),
     /* 0x0008 0x01 */ MSCRIPT_CMD_AWAIT_TEXT(),
@@ -227,14 +228,16 @@ static MsgScript D_80AE6F00[] = {
     /* 0x01AD 0x03 */ MSCRIPT_CMD_JUMP(0x0019 - 0x01B0),
 };
 
-static MsgScript D_80AE70B0[] = {
+// 2S2H [MMOnline] Not static, for SharedCodeTable.c
+MsgScript D_80AE70B0[] = {
     /* 0x0000 0x03 */ MSCRIPT_CMD_BEGIN_TEXT(0x09D0),
     /* 0x0003 0x01 */ MSCRIPT_CMD_AWAIT_TEXT(),
     /* 0x0004 0x01 */ MSCRIPT_CMD_UNSET_AUTOTALK(),
     /* 0x0005 0x01 */ MSCRIPT_CMD_DONE(),
 };
 
-static MsgScript D_80AE70B8[] = {
+// 2S2H [MMOnline] Not static, for SharedCodeTable.c
+MsgScript D_80AE70B8[] = {
     /* 0x0000 0x03 */ MSCRIPT_CMD_CHECK_CALLBACK_CONTINUE(0x0015 - 0x0003),
     /* 0x0003 0x03 */ MSCRIPT_CMD_CHECK_CALLBACK_CONTINUE(0x001B - 0x0006),
     /* 0x0006 0x03 */ MSCRIPT_CMD_CHECK_CALLBACK_CONTINUE(0x0031 - 0x0009),
@@ -362,7 +365,8 @@ static MsgScript D_80AE70B8[] = {
     /* 0x0108 0x03 */ MSCRIPT_CMD_JUMP(0x00FC - 0x010B),
 };
 
-static MsgScript D_80AE71C4[] = {
+// 2S2H [MMOnline] Not static, for SharedCodeTable.c
+MsgScript D_80AE71C4[] = {
     /* 0x0000 0x05 */ MSCRIPT_CMD_CHECK_WEEK_EVENT_REG(WEEKEVENTREG_55_40, 0x0021 - 0x0005),
     /* 0x0005 0x03 */ MSCRIPT_CMD_PLAYER_TALK(0x09DB),
     /* 0x0008 0x01 */ MSCRIPT_CMD_AWAIT_TEXT(),

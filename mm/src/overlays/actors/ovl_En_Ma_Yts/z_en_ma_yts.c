@@ -545,7 +545,8 @@ s32 EnMaYts_OverrideLimbDraw(PlayState* play, s32 limbIndex, Gfx** dList, Vec3f*
     if (limbIndex == ROMANI_LIMB_HEAD) {
         limbRot = this->interactInfo.headRot;
         rot->x += limbRot.y;
-        if ((this->skelAnime.animation == &gRomaniIdleAnim) || (this->skelAnime.animation == &gRomaniSittingAnim)) {
+        if ((Animation_IsSame(this->skelAnime.animation, &gRomaniIdleAnim)) ||
+            (Animation_IsSame(this->skelAnime.animation, &gRomaniSittingAnim))) {
             rot->z += limbRot.x;
         }
     } else if (limbIndex == ROMANI_LIMB_TORSO) {

@@ -171,8 +171,9 @@ void func_80ABDD9C(EnMa4* this, PlayState* play) {
     s16 trackingMode;
 
     if ((this->interactInfo.talkState == NPC_TALK_STATE_IDLE) &&
-        ((this->skelAnime.animation == &gRomaniRunAnim) || (this->skelAnime.animation == &gRomaniLookAroundAnim) ||
-         (this->skelAnime.animation == &gRomaniShootBowAnim))) {
+        ((Animation_IsSame(this->skelAnime.animation, &gRomaniRunAnim)) ||
+         (Animation_IsSame(this->skelAnime.animation, &gRomaniLookAroundAnim)) ||
+         (Animation_IsSame(this->skelAnime.animation, &gRomaniShootBowAnim)))) {
         trackingMode = NPC_TRACKING_NONE;
     } else {
         trackingMode = ((this->type == MA4_TYPE_ALIENS_WON) && (this->actionFunc != EnMa4_DialogueHandler))
@@ -326,7 +327,7 @@ void EnMa4_RunInCircles(EnMa4* this, PlayState* play) {
 
     Actor_UpdateBgCheckInfo(play, &this->actor, 0.0f, 0.0f, 0.0f, UPDBGCHECKINFO_FLAG_4);
     Actor_MoveWithGravity(&this->actor);
-    if (this->skelAnime.animation == &gRomaniRunAnim) {
+    if (Animation_IsSame(this->skelAnime.animation, &gRomaniRunAnim)) {
         if (Animation_OnFrame(&this->skelAnime, 0.0f) || Animation_OnFrame(&this->skelAnime, 4.0f)) {
             Actor_PlaySfx(&this->actor, NA_SE_EN_ROMANI_WALK);
         }

@@ -539,7 +539,7 @@ void EnGinkoMan_Dialogue(EnGinkoMan* this, PlayState* play) {
             break;
     }
 
-    if ((this->skelAnime.animation == &object_boj_Anim_0008C0) &&
+    if ((Animation_IsSame(this->skelAnime.animation, &object_boj_Anim_0008C0)) &&
         Animation_OnFrame(&this->skelAnime, this->skelAnime.endFrame)) {
         Actor_PlaySfx(&this->actor, NA_SE_EV_BANK_MAN_HAND_HIT);
     }
@@ -645,12 +645,12 @@ void EnGinkoMan_Stamp(EnGinkoMan* this, PlayState* play) {
 void EnGinkoMan_SwitchAnimation(EnGinkoMan* this, PlayState* play) {
     if (this->actor.xzDistToPlayer > 160.0f) {
         if (this->animTimer == 0) {
-            if (this->skelAnime.animation != &object_boj_Anim_004A7C) {
+            if (!Animation_IsSame(this->skelAnime.animation, &object_boj_Anim_004A7C)) {
                 this->animTimer = 40;
                 Actor_ChangeAnimationByInfo(&this->skelAnime, sAnimationInfo, GINKO_ANIM_ADVERTISING);
             }
         }
-    } else if ((this->animTimer == 0) && (this->skelAnime.animation != &object_boj_Anim_000AC4)) {
+    } else if ((this->animTimer == 0) && (!Animation_IsSame(this->skelAnime.animation, &object_boj_Anim_000AC4))) {
         this->animTimer = 40;
         Actor_ChangeAnimationByInfo(&this->skelAnime, sAnimationInfo, GINKO_ANIM_AMAZED);
     }
@@ -660,7 +660,7 @@ void EnGinkoMan_SwitchAnimation(EnGinkoMan* this, PlayState* play) {
 
 void EnGinkoMan_FacePlayer(EnGinkoMan* this, PlayState* play) {
     SkelAnime_Update(&this->skelAnime);
-    if (this->skelAnime.animation != &object_boj_Anim_004A7C) {
+    if (!Animation_IsSame(this->skelAnime.animation, &object_boj_Anim_004A7C)) {
         Actor_TrackPlayer(play, &this->actor, &this->headRot, &this->torsoRot, this->actor.focus.pos);
     } else {
         Actor_TrackNone(&this->headRot, &this->torsoRot);

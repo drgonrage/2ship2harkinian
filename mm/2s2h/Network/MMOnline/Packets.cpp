@@ -776,8 +776,8 @@ nlohmann::json EnemyToJson(Actor* actor, const Vec3f& homePos) {
 }
 
 // Reads what EnemyToJson wrote. The AI state is only used when the sender runs
-// the same build.
-bool EnemyFromJson(const nlohmann::json& entry, bool sameBuild, MMOnlineEnemyState& enemy) {
+// the same version of the game, see ActorSync::TableId.
+bool EnemyFromJson(const nlohmann::json& entry, bool sameTable, MMOnlineEnemyState& enemy) {
     if (!entry.is_array() || entry.size() < 30) {
         return false;
     }
@@ -825,8 +825,8 @@ bool EnemyFromJson(const nlohmann::json& entry, bool sameBuild, MMOnlineEnemySta
                 enemy.targetClientId = entry[31][3].get<uint32_t>();
             }
         }
-        if (sameBuild) {
-            enemy.behavior = ActorSync::BehaviorFromJson(entry[32]);
+        if (sameTable) {
+            enemy.behavior = ActorSync::BehaviorFromJson(entry[32], enemy.id);
         }
         if (entry.size() >= 34) {
             enemy.carry = (u8)entry[33].get<int>();
@@ -2042,7 +2042,7 @@ void MMOnline::SendPacket_PlayerUpdate() {
     Actor* talkingNpc = TalkingNpc();
     if (talkingNpc != nullptr && Message_CaptureText(gPlayState, &text)) {
         payload["text"] = nlohmann::json{
-            { "build", ActorSync::BuildId() },
+            { "table", ActorSync::TableId() },
             { "npc", Vec3fToJson(talkingNpc->world.pos) },
             { "state", ActorSync::EncodeBytes(&text, sizeof(text)) },
         };
@@ -2094,7 +2094,7 @@ void MMOnline::SendPacket_NpcUpdate() {
     payload["type"] = NPC_UPDATE;
     payload["clientId"] = ownClientId;
     payload["sceneNum"] = (int)gPlayState->sceneId;
-    payload["build"] = ActorSync::BuildId();
+    payload["table"] = ActorSync::TableId();
     payload["npcs"] = npcs;
 
     SendJsonToRemote(payload);
@@ -2545,7 +2545,7 @@ void MMOnline::SendPacket_EnemyUpdate() {
     payload["clientId"] = ownClientId;
     payload["sceneNum"] = (int)gPlayState->sceneId;
     payload["roomNum"] = (int)gPlayState->roomCtx.curRoom.num;
-    payload["build"] = ActorSync::BuildId();
+    payload["table"] = ActorSync::TableId();
     payload["enemies"] = enemies;
     BossSync::AddEffects(payload);
 
@@ -2571,7 +2571,7 @@ void MMOnline::SendPacket_Carried() {
     payload["clientId"] = ownClientId;
     payload["sceneNum"] = (int)gPlayState->sceneId;
     payload["roomNum"] = (int)gPlayState->roomCtx.curRoom.num;
-    payload["build"] = ActorSync::BuildId();
+    payload["table"] = ActorSync::TableId();
     payload["carried"] = true;
     payload["enemies"] = nlohmann::json::array();
     for (const auto& [actor, until] : sOwnCarried) {
@@ -2902,7 +2902,7 @@ void MMOnline::HandlePacket_PlayerUpdate(nlohmann::json& payload) {
     client.textActive = false;
     if (payload.contains("text") && payload["text"].is_object()) {
         const auto& text = payload["text"];
-        if (text.value("build", 0u) == ActorSync::BuildId() && text.contains("npc") && text.contains("state") &&
+        if (text.value("table", 0u) == ActorSync::TableId() && text.contains("npc") && text.contains("state") &&
             ActorSync::DecodeBytes(text["state"], &client.text, sizeof(client.text))) {
             client.textNpcPos = JsonToVec3f(text["npc"], client.posRot.pos);
             client.textTimeMs = NowMs();
@@ -2926,12 +2926,12 @@ void MMOnline::HandlePacket_PlayerUpdate(nlohmann::json& payload) {
 }
 
 // Reads a list that EnemyToJson made.
-static std::vector<MMOnlineEnemyState> ParseSyncList(const nlohmann::json& entries, bool sameBuild) {
+static std::vector<MMOnlineEnemyState> ParseSyncList(const nlohmann::json& entries, bool sameTable) {
     std::vector<MMOnlineEnemyState> list;
     for (const auto& entry : entries) {
         MMOnlineEnemyState state;
         try {
-            if (EnemyFromJson(entry, sameBuild, state)) {
+            if (EnemyFromJson(entry, sameTable, state)) {
                 list.push_back(std::move(state));
             }
         } catch (const nlohmann::json::exception&) {
@@ -2960,7 +2960,7 @@ void MMOnline::HandlePacket_NpcUpdate(nlohmann::json& payload) {
 
     remoteNpcTimeMs[clientId] = NowMs();
 
-    remoteNpcs[clientId] = ParseSyncList(payload["npcs"], payload.value("build", 0u) == ActorSync::BuildId());
+    remoteNpcs[clientId] = ParseSyncList(payload["npcs"], payload.value("table", 0u) == ActorSync::TableId());
 }
 
 // The lowest client id in this scene, or in this scene and room, that updates
@@ -3255,7 +3255,7 @@ void MMOnline::HandlePacket_EnemyUpdate(nlohmann::json& payload) {
         remoteEnemyTimeMs[clientId] = NowMs();
     }
 
-    lists[clientId] = ParseSyncList(payload["enemies"], payload.value("build", 0u) == ActorSync::BuildId());
+    lists[clientId] = ParseSyncList(payload["enemies"], payload.value("table", 0u) == ActorSync::TableId());
     if (!carried) {
         BossSync::ReadEffects(payload);
     }
@@ -4038,7 +4038,7 @@ void MMOnline::SendPacket_EnemyHit(Actor* actor, u8 health, bool force) {
     payload["health"] = (int)health;
     // The reaction of this copy. An actor that is already gone has none.
     if (actor->update != nullptr) {
-        payload["build"] = ActorSync::BuildId();
+        payload["table"] = ActorSync::TableId();
         payload["state"] = EnemyToJson(actor, home->second.pos);
     }
 
@@ -4164,7 +4164,7 @@ void MMOnline::HandlePacket_EnemyHit(nlohmann::json& payload) {
     if (BossSync::IsBoss(actor)) {
         MMOnlineEnemyState reaction;
         if (actor->colChkInfo.health != 0 && BossSync::Stage(actor) == BOSS_STAGE_NONE &&
-            payload.value("build", 0u) == ActorSync::BuildId() && payload.contains("state") &&
+            payload.value("table", 0u) == ActorSync::TableId() && payload.contains("state") &&
             EnemyFromJson(payload["state"], true, reaction) && reaction.id == id && reaction.behavior.valid) {
             ApplyEnemyAction(actor, reaction);
         }
@@ -4176,8 +4176,8 @@ void MMOnline::HandlePacket_EnemyHit(nlohmann::json& payload) {
     // death here too. After that the local AI goes on with it and drops the
     // item.
     MMOnlineEnemyState state;
-    bool sameBuild = payload.value("build", 0u) == ActorSync::BuildId();
-    bool reacts = sameBuild && payload.contains("state") && EnemyFromJson(payload["state"], true, state) &&
+    bool sameTable = payload.value("table", 0u) == ActorSync::TableId();
+    bool reacts = sameTable && payload.contains("state") && EnemyFromJson(payload["state"], true, state) &&
                   state.id == id && state.behavior.valid && ApplyEnemyAction(actor, state);
 
     if (actor->colChkInfo.health == 0 && !reacts && !BossSync::IsMinion(actor)) {

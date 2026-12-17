@@ -59,13 +59,15 @@ static u8 D_80BF3260[] = {
 
 static s32 D_80BF3318[] = { -1, -1, 3, 1, 3, 1, 2, 0, 3, 5, 0, 3, 1, 2, 4 };
 
-static MsgScript D_80BF3354[] = {
+// 2S2H [MMOnline] Not static, for SharedCodeTable.c
+MsgScript D_80BF3354[] = {
     /* 0x0000 0x03 */ MSCRIPT_CMD_BEGIN_TEXT(0x28B0),
     /* 0x0003 0x01 */ MSCRIPT_CMD_AWAIT_TEXT(),
     /* 0x0004 0x01 */ MSCRIPT_CMD_DONE(),
 };
 
-static MsgScript D_80BF335C[] = {
+// 2S2H [MMOnline] Not static, for SharedCodeTable.c
+MsgScript D_80BF335C[] = {
     /* 0x0000 0x03 */ MSCRIPT_CMD_CHECK_CALLBACK(0x0),
     /* 0x0003 0x05 */ MSCRIPT_CMD_CHECK_WEEK_EVENT_REG(WEEKEVENTREG_RECEIVED_ROOM_KEY, 0x0027 - 0x0008),
     /* 0x0008 0x01 */ MSCRIPT_CMD_FOCUS_TO_CHILD(),
@@ -131,19 +133,22 @@ static MsgScript D_80BF335C[] = {
     /* 0x0082 0x01 */ MSCRIPT_CMD_DONE(),
 };
 
-static MsgScript D_80BF33E0[] = {
+// 2S2H [MMOnline] Not static, for SharedCodeTable.c
+MsgScript D_80BF33E0[] = {
     /* 0x0000 0x03 */ MSCRIPT_CMD_BEGIN_TEXT(0x28B9),
     /* 0x0003 0x01 */ MSCRIPT_CMD_AWAIT_TEXT(),
     /* 0x0004 0x01 */ MSCRIPT_CMD_DONE(),
 };
 
-static MsgScript D_80BF33E8[] = {
+// 2S2H [MMOnline] Not static, for SharedCodeTable.c
+MsgScript D_80BF33E8[] = {
     /* 0x0000 0x03 */ MSCRIPT_CMD_BEGIN_TEXT(0x28B4),
     /* 0x0003 0x01 */ MSCRIPT_CMD_AWAIT_TEXT(),
     /* 0x0004 0x01 */ MSCRIPT_CMD_DONE(),
 };
 
-static MsgScript D_80BF33F0[] = {
+// 2S2H [MMOnline] Not static, for SharedCodeTable.c
+MsgScript D_80BF33F0[] = {
     /* 0x0000 0x03 */ MSCRIPT_CMD_BEGIN_TEXT(0x295B),
     /* 0x0003 0x01 */ MSCRIPT_CMD_AWAIT_TEXT(),
     /* 0x0004 0x01 */ MSCRIPT_CMD_DONE(),
