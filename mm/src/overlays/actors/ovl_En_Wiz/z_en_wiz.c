@@ -5,6 +5,7 @@
  */
 
 #include "z_en_wiz.h"
+#include "2s2h/Network/MMOnline/BossSync.h" // 2S2H [MMOnline]
 #include "objects/gameplay_keep/gameplay_keep.h"
 #include "overlays/actors/ovl_En_Clear_Tag/z_en_clear_tag.h"
 #include "overlays/actors/ovl_En_Wiz_Brock/z_en_wiz_brock.h"
@@ -1579,3 +1580,72 @@ void EnWiz_Draw(Actor* thisx, PlayState* play) {
 
     CLOSE_DISPS(play->state.gfxCtx);
 }
+
+// #region 2S2H [MMOnline]
+s32 EnWiz_IsCutsceneAction(const void* actionFunc) {
+    return (actionFunc == (const void*)EnWiz_StartIntroCutscene) ||
+           (actionFunc == (const void*)EnWiz_SetupSecondPhaseCutscene) ||
+           (actionFunc == (const void*)EnWiz_SecondPhaseCutscene) || (actionFunc == (const void*)EnWiz_Dead);
+}
+
+s32 EnWiz_GetStage(Actor* thisx) {
+    EnWiz* this = (EnWiz*)thisx;
+
+    if (this->actionFunc == EnWiz_StartIntroCutscene) {
+        return BOSS_STAGE_INTRO_WAIT;
+    }
+    if (this->introCutsceneState < EN_WIZ_INTRO_CS_END) {
+        return BOSS_STAGE_INTRO;
+    }
+    if ((this->actionFunc == EnWiz_SetupSecondPhaseCutscene) || (this->actionFunc == EnWiz_SecondPhaseCutscene)) {
+        return BOSS_STAGE_SUMMON;
+    }
+    if ((this->actionFunc == EnWiz_Dead) ||
+        ((this->actionFunc == EnWiz_Damaged) && (this->actor.colChkInfo.health == 0) &&
+         (this->fightState != EN_WIZ_FIGHT_STATE_FIRST_PHASE))) {
+        return BOSS_STAGE_DEATH;
+    }
+    return BOSS_STAGE_NONE;
+}
+
+s32 EnWiz_StartStage(Actor* thisx, PlayState* play, s32 stage) {
+    EnWiz* this = (EnWiz*)thisx;
+
+    if ((stage == BOSS_STAGE_SUMMON) && (this->fightState <= EN_WIZ_FIGHT_STATE_SECOND_PHASE_CUTSCENE)) {
+        this->fightState = EN_WIZ_FIGHT_STATE_SECOND_PHASE_CUTSCENE;
+        this->actor.colChkInfo.health = (this->type == EN_WIZ_TYPE_ICE) ? 6 : 8;
+        this->actor.velocity.y = 0.0f;
+        this->actor.gravity = 0.0f;
+        this->drawDmgEffTimer = 0;
+        this->action = EN_WIZ_ACTION_RUN_IN_CIRCLES;
+        this->scale = 0.015f;
+        EnWiz_SelectPlatform(this, play);
+        this->actionFunc = EnWiz_SetupSecondPhaseCutscene;
+        return true;
+    }
+    if ((stage == BOSS_STAGE_DEATH) && (this->fightState == EN_WIZ_FIGHT_STATE_FIRST_PHASE)) {
+        // Only the first half is over. The last hit on this machine leads there by itself.
+        return (this->actionFunc != EnWiz_Damaged) && EnWiz_StartStage(thisx, play, BOSS_STAGE_SUMMON);
+    }
+    if (stage == BOSS_STAGE_DEATH) {
+        this->actor.colChkInfo.health = 0;
+        EnWiz_SetupDamaged(this, play);
+        return true;
+    }
+    return false;
+}
+
+void EnWiz_SkipIntro(Actor* thisx, PlayState* play) {
+    EnWiz* this = (EnWiz*)thisx;
+
+    this->introCutsceneState = EN_WIZ_INTRO_CS_END;
+    this->actor.flags &= ~ACTOR_FLAG_FREEZE_EXCEPTION;
+    if ((this->type != EN_WIZ_TYPE_FIRE_NO_BGM) && (this->musicStartTimer < 11)) {
+        this->musicStartTimer = 11;
+        Audio_PlayBgm_StorePrevBgm(NA_BGM_MINI_BOSS);
+    }
+    // Finds the platforms too. The actions of the other copy need them.
+    this->timer = 0;
+    EnWiz_SetupAppear(this, play);
+}
+// #endregion

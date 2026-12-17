@@ -5,6 +5,7 @@
  */
 
 #include "z_en_bsb.h"
+#include "2s2h/Network/MMOnline/BossSync.h" // 2S2H [MMOnline]
 #include "z64rumble.h"
 #include "z64shrink_window.h"
 #include "2s2h/GameInteractor/GameInteractor.h"
@@ -414,6 +415,9 @@ void EnBsb_Destroy(Actor* thisx, PlayState* play) {
     }
 }
 
+// 2S2H [MMOnline] The players in this distance see his cutscenes.
+#define EN_BSB_NEAR_DIST 1200.0f
+
 s32 func_80C0B888(EnBsb* this, PlayState* play) {
     Player* player = GET_PLAYER(play);
     s16 yaw;
@@ -551,6 +555,14 @@ void func_80C0BF2C(EnBsb* this) {
 void func_80C0BFE8(EnBsb* this, PlayState* play) {
     Player* player = GET_PLAYER(play);
     s16 yaw = ABS_ALT((s16)(this->actor.yawTowardsPlayer - this->actor.shape.rot.y));
+
+    // #region 2S2H [MMOnline] Another player woke him. From far away he is just awake, see EnBsb_SkipIntro.
+    if ((this->actor.xzDistToPlayer < EN_BSB_NEAR_DIST) && MMOnline_JoinsIntroOf(&this->actor, play)) {
+        Actor_ChangeCategory(play, &play->actorCtx, &this->actor, ACTORCAT_BOSS);
+        func_80C0C0F4(this, play);
+        return;
+    }
+    // #endregion
 
     if ((yaw < 0x4300) && !(this->actor.xzDistToPlayer > 300.0f)) {
         if (player->stateFlags2 & PLAYER_STATE2_USING_OCARINA) {
@@ -845,7 +857,8 @@ void func_80C0CB3C(EnBsb* this, PlayState* play) {
     }
 
     if ((fabsf(player->actor.world.pos.y - this->actor.world.pos.y) < 40.0f) && (this->actor.xzDistToPlayer < 70.0f) &&
-        (player->invincibilityTimer == 0)) {
+        (player->invincibilityTimer == 0) &&
+        (player == MMOnline_LocalPlayer(play))) { // 2S2H [MMOnline] Every player is hurt on their own machine.
         func_800B8D50(play, &this->actor, 2.0f, this->actor.yawTowardsPlayer, 5.0f, 16);
     }
 
@@ -1899,3 +1912,105 @@ void EnBsb_DrawEffects(EnBsb* this, PlayState* play) {
     }
     CLOSE_DISPS(play->state.gfxCtx);
 }
+
+// #region 2S2H [MMOnline]
+// unk_02B4 names his action. He is a prop while he sleeps, a boss in the fight and an NPC after it.
+s32 EnBsb_IsFighter(const Actor* thisx) {
+    return !ENBSB_GET_PARAMS_8000(thisx);
+}
+
+s32 EnBsb_IsCutsceneAction(const void* actionFunc) {
+    static const EnBsbActionFunc sCutsceneActions[] = {
+        func_80C0BFE8, func_80C0C238, func_80C0C364, func_80C0D51C, func_80C0D9B4,
+        func_80C0DB18, func_80C0E1C0, func_80C0E480, func_80C0E4FC,
+    };
+    s32 i;
+
+    for (i = 0; i < ARRAY_COUNT(sCutsceneActions); i++) {
+        if (actionFunc == (const void*)sCutsceneActions[i]) {
+            return true;
+        }
+    }
+    return false;
+}
+
+s32 EnBsb_GetStage(Actor* thisx) {
+    switch (((EnBsb*)thisx)->unk_02B4) {
+        case 0:
+            return BOSS_STAGE_INTRO_WAIT;
+
+        case 1:
+            return BOSS_STAGE_INTRO;
+
+        case 9:
+            return BOSS_STAGE_DEATH;
+
+        case 13: // He gets away.
+            return BOSS_STAGE_SUMMON;
+
+        case 14:
+        case 15:
+            return BOSS_STAGE_BUSY;
+
+        default:
+            return BOSS_STAGE_NONE;
+    }
+}
+
+s32 EnBsb_StartStage(Actor* thisx, PlayState* play, s32 stage) {
+    EnBsb* this = (EnBsb*)thisx;
+
+    if ((stage != BOSS_STAGE_DEATH) && (stage != BOSS_STAGE_SUMMON)) {
+        return false;
+    }
+    if (Actor_WorldDistXZToActor(thisx, &GET_PLAYER(play)->actor) > EN_BSB_NEAR_DIST) {
+        Actor_Kill(thisx);
+        return true;
+    }
+    if (stage == BOSS_STAGE_SUMMON) {
+        func_80C0DA58(this);
+        return true;
+    }
+    // The same as the last hit in func_80C0E618.
+    thisx->colChkInfo.health = 0;
+    thisx->yawTowardsPlayer = Actor_WorldYawTowardActor(thisx, &GET_PLAYER(play)->actor);
+    Enemy_StartFinishingBlow(play, thisx);
+    Actor_PlaySfx(thisx, NA_SE_EN_KITA_DEAD);
+    thisx->flags |= ACTOR_FLAG_LOCK_ON_DISABLED;
+    thisx->flags &= ~ACTOR_FLAG_ATTENTION_ENABLED;
+    Actor_ChangeCategory(play, &play->actorCtx, thisx, ACTORCAT_NPC);
+    func_80C0D3C0(this, play);
+    return true;
+}
+
+// Awake and on his way, the same as after func_80C0C364.
+void EnBsb_SkipIntro(Actor* thisx, PlayState* play) {
+    EnBsb* this = (EnBsb*)thisx;
+    s32 i;
+
+    Actor_ChangeCategory(play, &play->actorCtx, thisx, ACTORCAT_BOSS);
+    this->collider.elements[0].dim.modelSphere.radius = 40;
+    this->collider.elements[0].dim.modelSphere.center.x = 1000;
+    this->collider.elements[0].dim.modelSphere.center.y = 400;
+    this->collider.base.colMaterial = COL_MATERIAL_NONE;
+    for (i = 0; i < ARRAY_COUNT(this->colliderElements); i++) {
+        this->collider.elements[i].base.elemMaterial = ELEM_MATERIAL_UNK0;
+    }
+    this->unk_02AE = false;
+    thisx->flags &= ~ACTOR_FLAG_LOCK_ON_DISABLED;
+    thisx->shape.shadowScale = 25.0f;
+    this->path = SubS_GetPathByIndex(play, this->pathIndex, ENBSB_PATH_INDEX_NONE);
+    func_80C0C430(this);
+}
+
+// The fight has begun on another machine. The music and the event flag for that are local.
+void EnBsb_AfterState(Actor* thisx, PlayState* play) {
+    EnBsb* this = (EnBsb*)thisx;
+
+    if (!this->unk_02DC && (this->unk_02B4 >= 4) && (this->unk_02B4 <= 11)) {
+        this->unk_02DC = true;
+        SET_WEEKEVENTREG(WEEKEVENTREG_85_40);
+        Audio_PlayBgm_StorePrevBgm(NA_BGM_MINI_BOSS);
+    }
+}
+// #endregion

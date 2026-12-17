@@ -42,9 +42,10 @@ Each JSON object has a `type` field:
 | `ENEMY_DEATH` | both | One enemy died: id, params and the spawn point that names it. Any client sends it for an enemy that it killed, and the other clients kill their copy. The server relays it to the rest of the room. |
 | `ENEMY_SPAWN` | both | One client made an enemy that the other clients may not have: id, params, home position, world position, rotation and health. The server sends it only to the clients that are in the same scene and within 4000 units of the spawn point. |
 | `WORLD_STATE_REQUEST` | client → server | Asks for the shared world. Sent on join and after a new cycle. |
-| `WORLD_STATE` | server → client | The shared world of the room: `cycle`, the scene flags (`scenes`), the flags that only last while a player is in the scene (`temp`), the lit `torches` and the `items`. |
+| `WORLD_STATE` | server → client | The shared world of the room: `cycle`, the scene flags (`scenes`), the flags that only last while a player is in the scene (`temp`), the lit `torches`, the `items` and the `trades`. |
 | `WORLD_FLAG` | both | Scene flags that changed: `changes`, a list of `scene`, `word`, `bit`, `on`, `keep` and `dungeon`. `keep` is set when the Song of Time does not reset the flag. `dungeon` is set when a small key was used. |
 | `WORLD_ITEM` | both | One player got an item that everyone gets. `key` names the chest or the giver, so it counts only once. |
+| `WORLD_TRADE` | both | One of the three trade slots changed: `slot` and `item`, 255 when the item was handed over. |
 | `WORLD_ITEM_SHOWN` | both | The player who opened the chest holds the item up now. |
 | `WORLD_TORCH` | both | One torch was lit, and for how many milliseconds (`ms`, -1 for good). |
 | `WORLD_SCENE_ENTER` | client → server | The client entered a scene. When nobody else is in it, the scene starts over. |
@@ -54,7 +55,7 @@ Each JSON object has a `type` field:
 | `HEARTBEAT` | client → server | Keeps an idle client connected. |
 | `SERVER_MESSAGE` | server → client | Info or error, for example a version mismatch. |
 
-The protocol version is `MMO000002`. The server refuses other versions.
+The protocol version is `MMO000003`. The server refuses other versions.
 
 ## Tests
 
@@ -157,8 +158,34 @@ server. It holds:
   (same scene, 600 units) holds the item up together with the opener. The
   others get it straight into the inventory with a message.
 
-Each player keeps their own rupees, ammunition and hearts, Great Fairy
-rewards and the Clock Town stray fairy.
+Rupees and ammunition from chests are shared too, and so are the Great Fairy's
+Sword and Mask and the powers from the Great Fairies (magic, double magic, spin
+attack, double defense). A power is a `WORLD_ITEM` with `power` instead of
+`item`.
+
+Nothing that a player buys is shared: the All-Night Mask, the bomb bags, the
+Razor Sword, a Hero's Shield, a Powder Keg that costs money and the heart piece
+that the business scrub sells. Prizes of games are shared, although a game costs
+money. Each player also keeps their own rupees and ammunition from elsewhere and
+the Clock Town stray fairy.
+
+### Quests
+
+**Network → MM Online → Sync Quests** shares the items that go to characters. It
+is on by default and works without Share World.
+
+- The three trade slots are the same for everybody: the Moon's Tear and the
+  deeds, the room key and the letter to Mama, and the letter to Kafei and the
+  pendant. When one player hands an item over, all players lose it, and all of
+  them get what comes back.
+- The characters remember the trade for everybody. These are event flags of the
+  save. They are sent as word 6 of `WORLD_FLAG`, where `scene` is the number of
+  the byte. `HANDOVER_EVENTS` in `WorldSync.cpp` lists them.
+- A business scrub that traded with one player also leaves for the others in
+  the scene.
+- A player who joins later gets the trade items and the event flags.
+
+A new cycle empties the trade slots. A moon crash does so too.
 
 A new cycle resets the same things as the base game:
 
@@ -166,7 +193,8 @@ A new cycle resets the same things as the base game:
 | --- | --- | --- |
 | Flags that the game resets each cycle | reset | back to the last Song of Time |
 | Flags that the game keeps | kept | back to the last Song of Time |
-| Trade items and dungeon keys | reset | back to the last Song of Time |
+| Trade items | reset | reset |
+| Dungeon keys | reset | back to the last Song of Time |
 | Other items | kept | back to the last Song of Time |
 | Torches and temporary switches | reset | reset |
 
@@ -311,7 +339,8 @@ with collision on the follower, so everybody can stand on it.
 ## Bosses
 
 Odolwa is synced (`BossSync.cpp`, and the hooks in `z_boss_01.c` that are marked
-`2S2H [MMOnline]`). Every other boss is not: each client fights its own.
+`2S2H [MMOnline]`), and so are the [minibosses](#minibosses) below. Goht, Gyorg,
+Twinmold and Majora are not: each client fights its own.
 
 In the fight, Odolwa and his bugs are synced like enemies: the room master runs
 them, and the hits of everybody count. Damage to a player is worked out on that
@@ -329,6 +358,35 @@ player's own machine.
 - A player who comes in late skips the intro and joins the fight. When Odolwa is
   already dead, they get the warp and the heart container.
 
+### Minibosses
+
+Dinolfos, Wizrobe, Garo Master, Eyegore, Iron Knuckle, Gomess and his bats, Big Poe,
+Wart, Gekko with the Snapper, Mad Jelly, Igos du Ikana with his lackeys, Captain Keeta,
+the Garo and the pirate fighters use the same idea (`sMinibosses` in `BossSync.cpp`).
+The fight is synced like an enemy, through `EnemyStateTable.c`. The Poe sisters have no
+cutscene, so they are plain enemies. The owner of the Ghost Hut makes them on each
+client and is not synced during the fight.
+
+- `minibosses` in `PLAYER_UPDATE` carries every miniboss in the room with its stage:
+  intro, fight, a cutscene in the middle of the fight, or death. A client whose copy
+  is behind starts the same stage.
+- While a copy runs a cutscene it takes nothing from the packets, because only its own
+  code gives the camera and the player back. `GetStage` must say so until then.
+- A player who comes into a running fight skips the intro. `HoldsIntro` stops it until
+  the state of the others is there.
+- A miniboss is never killed or made by `ENEMY_DEATH` or `ENEMY_SPAWN`.
+- Stage `HOLD`: the boss has the player of that client, for example inside Mad Jelly.
+  The other copies wait, and the others can free that player. `BUSY`: something that
+  only that player sees, such as being thrown out by a pirate.
+- A hit that only a follower sees, such as a light arrow on the guard of Gomess, goes
+  out with `MMOnline_NotifyBossHit`.
+- Every client has its own ring of fire for a Garo (`EN_ENCOUNT3`) and raises its Garo
+  when another player fights it.
+- The bubbles of Wart move on each client by themselves. Only the popped ones are
+  shared, as a bit mask.
+- Big Octo grabs the player, so each client runs its own. Only its death is shared. A
+  player who is far away from Big Octo or Captain Keeta does not see that cutscene.
+
 ## Cutscenes
 
 When a player starts a cutscene of the scene, the players nearby start it too.
@@ -337,6 +395,12 @@ scene layer, the room, the position of the player at the start and the actor it
 belongs to. A client joins when it is in the same room and layer and within 1000
 units of that position. When it is in a conversation or a menu, it joins up to 3
 seconds later, or not at all.
+
+A player does not join a cutscene that they have already seen, alone or with
+somebody else. Each client keeps a list for each save file in
+`mmonline_seen_cutscenes.json`, next to the saves. The views of a place at the
+first visit also have an event flag in the save, which counts too. It is set for a
+player who joins one, so it does not play again when they come there later.
 
 - A scripted cutscene ends by itself. A camera cutscene ends with the one of the
   player who started it, or when that player leaves.

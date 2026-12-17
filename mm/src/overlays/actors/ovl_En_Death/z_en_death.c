@@ -5,6 +5,7 @@
  */
 
 #include "z_en_death.h"
+#include "2s2h/Network/MMOnline/BossSync.h" // 2S2H [MMOnline]
 #include "z64rumble.h"
 #include "overlays/actors/ovl_Arrow_Light/z_arrow_light.h"
 #include "objects/gameplay_keep/gameplay_keep.h"
@@ -1263,6 +1264,23 @@ void EnDeath_Update(Actor* thisx, PlayState* play) {
 
     EnDeath_UpdateDamage(this, play);
     EnDeath_UpdateCore(this, play);
+
+    // #region 2S2H [MMOnline] The packets change the bats, so count the ones around it again
+    if (MMOnline_IsConnected() && (EnDeath_GetStage(&this->actor) == BOSS_STAGE_NONE)) {
+        s32 i;
+
+        this->actor.params = 0;
+        for (i = 0; i < ARRAY_COUNT(this->miniDeaths); i++) {
+            this->actor.params += this->miniDeaths[i]->crowdState ? 1 : 0;
+        }
+    }
+    // #endregion
+
+    // 2S2H [MMOnline] A copy that follows another one can miss the end of the swarm, and the light with it
+    if (MMOnline_IsFollowedActor(&this->actor) && (play->envCtx.lightSettingOverride == 27) &&
+        (this->actionFunc != EnDeath_BatSwarm) && (this->actionFunc != EnDeath_StartBatSwarm)) {
+        play->envCtx.lightSettingOverride = 26;
+    }
     if (this->actionFunc != EnDeath_SpinAttack) {
         Math_ScaledStepToS(&this->cloakUpperRotationModifier, 0, 0x800);
         Math_ScaledStepToS(&this->cloakLowerRotationModifier, 0, 0x800);
@@ -1770,3 +1788,86 @@ void EnDeath_Draw(Actor* thisx, PlayState* play) {
 
     CLOSE_DISPS(play->state.gfxCtx);
 }
+
+// #region 2S2H [MMOnline]
+void EnMinideath_SkipIntro(struct EnMinideath* this, PlayState* play);
+
+static s32 EnDeath_IsIntroAction(const void* actionFunc) {
+    return (actionFunc == (const void*)EnDeath_IntroCutscenePart1) ||
+           (actionFunc == (const void*)EnDeath_IntroCutscenePart2) ||
+           (actionFunc == (const void*)EnDeath_IntroCutscenePart3) ||
+           (actionFunc == (const void*)EnDeath_IntroCutscenePart4) ||
+           (actionFunc == (const void*)EnDeath_IntroCutscenePart5);
+}
+
+static s32 EnDeath_IsDeathAction(const void* actionFunc) {
+    return (actionFunc == (const void*)EnDeath_DeathCutscenePart1) ||
+           (actionFunc == (const void*)EnDeath_DeathCutscenePart2) ||
+           (actionFunc == (const void*)EnDeath_DeathCutscenePart3) ||
+           (actionFunc == (const void*)EnDeath_DeathCutscenePart4) || (actionFunc == (const void*)EnDeath_Dead);
+}
+
+s32 EnDeath_IsCutsceneAction(const void* actionFunc) {
+    return EnDeath_IsIntroAction(actionFunc) || EnDeath_IsDeathAction(actionFunc) ||
+           (actionFunc == (const void*)EnDeath_PlayCutscene) ||
+           (actionFunc == (const void*)EnDeath_BeginWithoutCutscene);
+}
+
+s32 EnDeath_GetStage(Actor* thisx) {
+    EnDeath* this = (EnDeath*)thisx;
+
+    if (EnDeath_IsIntroAction((const void*)this->actionFunc)) {
+        return BOSS_STAGE_INTRO;
+    }
+    if (EnDeath_IsDeathAction((const void*)this->actionFunc)) {
+        return BOSS_STAGE_DEATH;
+    }
+    if (this->actionFunc == EnDeath_PlayCutscene) {
+        return (this->actor.colChkInfo.health == 0) ? BOSS_STAGE_DEATH : BOSS_STAGE_INTRO_WAIT;
+    }
+    // Starts by itself in the next frame.
+    return (this->actionFunc == EnDeath_BeginWithoutCutscene) ? BOSS_STAGE_INTRO : BOSS_STAGE_NONE;
+}
+
+s32 EnDeath_StartStage(Actor* thisx, PlayState* play, s32 stage) {
+    EnDeath* this = (EnDeath*)thisx;
+
+    if (stage != BOSS_STAGE_DEATH) {
+        return false;
+    }
+    this->actor.colChkInfo.health = 0;
+    this->unk_18C = false;
+    this->weaponCollider.base.atFlags &= ~AT_ON;
+    this->coreCollider.base.acFlags &= ~AC_ON;
+    if (play->envCtx.lightSettingOverride == 27) {
+        play->envCtx.lightSettingOverride = 26;
+    }
+    this->actor.shape.rot.x = 0;
+    Enemy_StartFinishingBlow(play, &this->actor);
+    Audio_RestorePrevBgm();
+    EnDeath_SetupPlayCutscene(this);
+    return true;
+}
+
+void EnDeath_SkipIntro(Actor* thisx, PlayState* play) {
+    EnDeath* this = (EnDeath*)thisx;
+    s32 i;
+
+    SET_EVENTINF(EVENTINF_INTRO_CS_WATCHED_GOMESS);
+    this->inEarlyIntro = false;
+    this->holdsScythe = true;
+    this->scytheScale = 1.0f;
+    this->matAnimStep = 23;
+    Actor_SetScale(&this->actor, 0.01f);
+    this->actor.world.pos.y = this->actor.home.pos.y;
+    this->actor.flags |= ACTOR_FLAG_ATTENTION_ENABLED;
+    this->coreCollider.base.acFlags |= AC_ON;
+    for (i = 0; i < ARRAY_COUNT(this->miniDeaths); i++) {
+        EnMinideath_SkipIntro(this->miniDeaths[i], play);
+    }
+    this->actor.params = ARRAY_COUNT(this->miniDeaths);
+    EnDeath_DimLights(play);
+    Audio_PlayBgm_StorePrevBgm(NA_BGM_MINI_BOSS);
+    EnDeath_SetupApproachPlayer(this);
+}
+// #endregion

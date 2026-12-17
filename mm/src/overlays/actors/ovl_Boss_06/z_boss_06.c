@@ -12,6 +12,7 @@
 #include "objects/object_knight/object_knight.h"
 
 #include "2s2h/BenPort.h"
+#include "2s2h/Network/MMOnline/BossSync.h" // 2S2H [MMOnline]
 #include "2s2h/Enhancements/FrameInterpolation/FrameInterpolation.h"
 
 #define FLAGS                                                                                 \
@@ -789,3 +790,80 @@ void Boss06_Reset(void) {
 
     Gfx_UnregisterBlendedTexture(gIkanaThroneRoomCurtainTex);
 }
+
+// #region 2S2H [MMOnline]
+// The curtains. Every machine burns its own, and they only start together.
+s32 Boss06_IsCutsceneAction(const void* actionFunc) {
+    return true;
+}
+
+s32 Boss06_GetStage(Actor* thisx) {
+    Boss06* this = (Boss06*)thisx;
+
+    if (this->actionFunc == Boss06_CurtainBurningCutscene) {
+        return BOSS_STAGE_SUMMON;
+    }
+    return ((this->actionFunc == Boss06_CurtainClosed) || (this->actionFunc == Boss06_CurtainDestroyed))
+               ? BOSS_STAGE_NONE
+               : BOSS_STAGE_BUSY;
+}
+
+static s32 Boss06_CanOpen(Boss06* this) {
+    return (this->actionFunc == Boss06_CurtainClosed) && (this->csState == BOSS06_CS_STATE_BEGIN) &&
+           (sIgosInstance->subCamId == SUB_CAM_ID_DONE) && !sIgosInstance->inCurtainCutscene;
+}
+
+s32 Boss06_StartStage(Actor* thisx, PlayState* play, s32 stage) {
+    Boss06* this = (Boss06*)thisx;
+
+    if ((stage != BOSS_STAGE_SUMMON) || !Boss06_CanOpen(this)) {
+        return false;
+    }
+    Boss06_SetupCurtainBurningCutscene(this);
+    Audio_PlaySfx(NA_SE_SY_TRE_BOX_APPEAR);
+    return true;
+}
+
+void Boss06_GetGoneParts(Actor* thisx, PlayState* play, u32* mask) {
+    mask[0] = ((Boss06*)thisx)->actionFunc == Boss06_CurtainDestroyed;
+}
+
+// For a player who comes in later: open, without the cutscene.
+void Boss06_RemoveParts(Actor* thisx, PlayState* play, const u32* mask) {
+    Boss06* this = (Boss06*)thisx;
+
+    if ((mask[0] == 0) || !Boss06_CanOpen(this)) {
+        return;
+    }
+    sIgosInstance->roomLightingState++;
+    this->csState = BOSS06_CS_STATE_PAN_OVER_LIGHT_RAY;
+    this->arrowHitPos.x = this->arrowHitPos.y = 0.0f;
+    this->drawFlags = BOSS06_DRAWFLAG_LIGHT_RAY;
+    this->lightRayBaseOffsetZ = 0.0f;
+    this->lightRayTopVerticesOffset = 0.0f;
+    this->lensFlareYOffset = 0.0f;
+    this->lensFlareScale = 30.0f;
+    this->lightRayBrightness = 1.0f;
+    Actor_SpawnAsChild(&play->actorCtx, &this->actor, play, ACTOR_MIR_RAY2, this->actor.world.pos.x,
+                       this->actor.world.pos.y - 200.0f, this->actor.world.pos.z - 170.0f, 15, 0, 0, 1);
+    Boss06_SetupCurtainDestroyed(this, play);
+}
+
+// The intro of Igos closes them slowly.
+void Boss06_SkipClosing(Actor* thisx) {
+    Boss06* this = (Boss06*)thisx;
+
+    if (this->actor.child != NULL) {
+        Actor_Kill(this->actor.child);
+        this->actor.child = NULL;
+    }
+    this->curtainHeight = 0.0f;
+    this->lensFlareScale = 0.0f;
+    this->lensFlareYOffset = -70.0f;
+    this->lightRayTopVerticesOffset = -900.0f;
+    this->lightRayBaseOffsetZ = 1350.0f;
+    this->lightRayBrightness = 0.0f;
+    this->drawFlags = BOSS06_DRAWFLAG_CURTAIN;
+    this->actionFunc = Boss06_CurtainClosed;
+}
+// #endregion

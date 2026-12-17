@@ -62,6 +62,9 @@ struct RoomWorld {
     nlohmann::json scenes = nlohmann::json::object();
     // key -> the last WORLD_ITEM packet of it.
     nlohmann::json items = nlohmann::json::object();
+    // trade slot -> the item in it, ITEM_NONE (255) after it was handed over. A
+    // new cycle empties the slots.
+    nlohmann::json trades = nlohmann::json::object();
     // Like scenes, but only while somebody is in the scene.
     nlohmann::json temp = nlohmann::json::object();
     // scene id -> torch -> the time in ms when it goes out, -1 for never.

@@ -5,6 +5,7 @@
  */
 
 #include "z_en_po_sisters.h"
+#include "2s2h/Network/MMOnline/BossSync.h" // 2S2H [MMOnline]
 #include "overlays/actors/ovl_En_Clear_Tag/z_en_clear_tag.h"
 #include "objects/gameplay_keep/gameplay_keep.h"
 
@@ -957,6 +958,18 @@ void EnPoSisters_Update(Actor* thisx, PlayState* play) {
     Vec3f checkPos;
     s32 bgId;
 
+    // #region 2S2H [MMOnline] A copy that follows another one did not run the functions that set these
+    if (MMOnline_IsFollowedActor(&this->actor) && (this->megCloneId == POE_SISTERS_MEG_REAL)) {
+        this->collider.base.colMaterial =
+            (this->collider.base.acFlags & AC_HARD) ? COL_MATERIAL_METAL : COL_MATERIAL_HIT3;
+        if ((this->type != POE_SISTERS_TYPE_MEG) && (this->color.a == 0)) {
+            this->collider.elem.acDmgInfo.dmgFlags = (0x40000 | 0x1);
+        } else if ((this->type != POE_SISTERS_TYPE_MEG) && (this->color.a == 255)) {
+            this->collider.elem.acDmgInfo.dmgFlags = ~(0x8000000 | 0x200000 | 0x100000 | 0x40000 | 0x1);
+        }
+    }
+    // #endregion
+
     if (this->collider.base.atFlags & AT_HIT) {
         this->collider.base.atFlags &= ~AT_HIT;
         EnPoSisters_SetupAttackConnect(this);
@@ -1266,3 +1279,13 @@ void EnPoSisters_Draw(Actor* thisx, PlayState* play) {
 
     CLOSE_DISPS(play->state.gfxCtx);
 }
+
+// #region 2S2H [MMOnline]
+// Init clears the params, so all sisters would look the same. These are the ones of the spawn.
+s32 EnPoSisters_GetSyncParams(const Actor* thisx) {
+    const EnPoSisters* this = (const EnPoSisters*)thisx;
+
+    return thisx->params |
+           POE_SISTERS_PARAMS(this->actionFunc == EnPoSisters_ObserverIdle, this->megCloneId, this->type);
+}
+// #endregion

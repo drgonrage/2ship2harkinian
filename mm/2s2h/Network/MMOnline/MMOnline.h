@@ -25,11 +25,11 @@ extern "C" {
 }
 
 // Verbose logs. They print only when the debug CVar is on.
-#define MMO_DEBUG_LOG(...)                     \
-    do {                                       \
-        if (MMOnline::DebugLogsEnabled()) {    \
-            SPDLOG_INFO(__VA_ARGS__);          \
-        }                                      \
+#define MMO_DEBUG_LOG(...)                  \
+    do {                                    \
+        if (MMOnline::DebugLogsEnabled()) { \
+            SPDLOG_INFO(__VA_ARGS__);       \
+        }                                   \
     } while (0)
 
 // The CVar names are shared by the menu and the network code.
@@ -42,6 +42,8 @@ inline constexpr const char* Room = "gMMOnline.Room";
 inline constexpr const char* ShowOtherPlayers = "gMMOnline.ShowOtherPlayers";
 // Share the world: switches, doors, chests, torches and items (WorldSync.h).
 inline constexpr const char* FlagSync = "gMMOnline.FlagSync";
+// Share the quest items that go to characters, and what they remember of it.
+inline constexpr const char* QuestSync = "gMMOnline.QuestSync";
 inline constexpr const char* Debug = "gMMOnline.Debug";
 // Test aid. When it is 1, the client kills the enemies near the local player
 // once, when another player is in the scene. The test uses it to make an
@@ -53,17 +55,17 @@ inline constexpr const char* DebugKillEnemies = "gMMOnline.DebugKillEnemies";
 // Player_Draw, so it needs the same values that Player_Draw reads for the
 // remote player.
 struct MMOnlinePoseState {
-    u32 flags1 = 0;       // stateFlags1 bits in MMOnline::DrawStateFlags1
-    u32 flags3 = 0;       // stateFlags3 bits in MMOnline::DrawStateFlags3
-    u8 trail = 0;         // player->unk_3D0.unk_00: Goron roll trail kind (1, 2, 3)
-    f32 sink = 0.0f;      // player->unk_ABC: Deku flower burrow depth, Goron roll height
-    s16 barrier = 0;      // player->unk_B62: Zora barrier strength
-    s16 rollAngle = 0;    // player->unk_B86[0]: Goron roll angle, Deku bud counter
-    s16 spikes = 0;       // player->unk_B86[1]: Goron roll spike level
-    s16 rollAxis = 0;     // player->unk_B28: axis yaw of the Goron roll
-    s16 tilt = 0;         // player->unk_AAA: Zora body tilt
-    s16 barrierRoll = 0;  // player->unk_B8E: Zora barrier roll direction
-    s16 charge = 0;       // player->av1.actionVar1: Goron roll charge timer
+    u32 flags1 = 0;      // stateFlags1 bits in MMOnline::DrawStateFlags1
+    u32 flags3 = 0;      // stateFlags3 bits in MMOnline::DrawStateFlags3
+    u8 trail = 0;        // player->unk_3D0.unk_00: Goron roll trail kind (1, 2, 3)
+    f32 sink = 0.0f;     // player->unk_ABC: Deku flower burrow depth, Goron roll height
+    s16 barrier = 0;     // player->unk_B62: Zora barrier strength
+    s16 rollAngle = 0;   // player->unk_B86[0]: Goron roll angle, Deku bud counter
+    s16 spikes = 0;      // player->unk_B86[1]: Goron roll spike level
+    s16 rollAxis = 0;    // player->unk_B28: axis yaw of the Goron roll
+    s16 tilt = 0;        // player->unk_AAA: Zora body tilt
+    s16 barrierRoll = 0; // player->unk_B8E: Zora barrier roll direction
+    s16 charge = 0;      // player->av1.actionVar1: Goron roll charge timer
 
     // Player_Draw picks the instruments, the Deku petals, the Zora fins and the
     // Goron punch from the animation that plays, and their size from its frame.
@@ -74,11 +76,11 @@ struct MMOnlinePoseState {
     s16 twist = 0;        // player->unk_B8A: Deku petal spin, Zora fin size
     f32 velocityY = 0.0f; // opens and closes the Deku petals
     Vec3s headRot{};
-    Vec3s upperRot{};     // the guitar hand follows this
+    Vec3s upperRot{}; // the guitar hand follows this
     s8 heldItem = 0;
     s8 item = 0;
-    f32 stretch = 0.0f;   // player->unk_B08: bow string
-    f32 length = 0.0f;    // player->unk_B0C: Deku Stick length
+    f32 stretch = 0.0f; // player->unk_B08: bow string
+    f32 length = 0.0f;  // player->unk_B0C: Deku Stick length
 
     // The trail of a sword, punch, fin or spin.
     u8 swing = 0;         // meleeWeaponState is not 0
@@ -210,6 +212,16 @@ struct MMOnlineBossState {
     u8 shoot = 0;
 };
 
+// One miniboss in the room of a player. There can be more than one.
+struct MMOnlineMinibossState {
+    s16 id = -1;
+    s16 params = 0;
+    Vec3f home{};
+    u8 stage = 0; // BossStage
+    // The parts that are gone, one bit for each (the bubbles of Wart).
+    u32 goneParts[3] = {};
+};
+
 // One connected client, as this machine knows it.
 // The actors that a machine does not update at the moment, for example in the
 // pause menu or a cutscene. Another client runs them in that time.
@@ -255,6 +267,7 @@ struct MMOnlineClientState {
     MMOnlineCutsceneExitState cutsceneExit;
     int64_t cutsceneTimeMs = 0;
     MMOnlineBossState boss;
+    std::vector<MMOnlineMinibossState> minibosses;
 
     // Which actors stand still on that machine (MMOnlineFrozenActors).
     u8 frozenActors = 0;
@@ -358,15 +371,38 @@ extern bool gMMOnlineSpawnsRemoteShot;
 extern "C" bool MMOnline_IsPuppetActor(Actor* actor);
 // An enemy, or a boss that is synced like one.
 bool MMOnline_IsSyncedEnemy(const Actor* actor);
+// The spawn point that names an actor in the packets.
+const Vec3f& MMOnline_HomeOf(Actor* actor);
 
 // BossSync.cpp
 namespace BossSync {
-// A boss itself, not one of its helpers.
+// A boss or miniboss itself, not one of its helpers. It is never killed or spawned
+// by a packet: it dies by its own cutscene.
 bool IsBoss(const Actor* actor);
+bool IsMiniboss(const Actor* actor);
+// Call it when a scene starts.
+void OnSceneInit();
+// This miniboss must not start its intro yet, see the definition.
+bool HoldsIntro(Actor* actor);
+// A part of a miniboss. It comes and goes with its own miniboss.
+bool IsMinion(const Actor* actor);
+// Never created by a packet, because it needs the actors around it, or because it
+// is missing when this player beat it before.
+bool IsNeverSpawned(s16 id, s16 params);
+// An actor of the enemy category that is no enemy, so it is not synced.
+bool IsLocalOnly(const Actor* actor);
+// The params that name an actor in the packets. Some actors change their own.
+s16 SyncParams(const Actor* actor);
+// True for an action that every client runs by itself.
+bool IsCutsceneAction(const Actor* actor, const void* actionFunc);
+bool HasMovingHome(const Actor* actor);
+// Around the state of another copy. BeforeState returns false to refuse it.
+bool BeforeState(Actor* actor, const void* actionFunc, const void* draw);
+void AfterState(Actor* actor);
 // Something that a boss makes and that is synced like an enemy.
 bool IsHelper(s16 id, s16 params);
 bool IsSynced(const Actor* actor);
-// The synced boss of this room, or null.
+// Odolwa, or null.
 Actor* Find();
 s32 Stage(Actor* actor); // BossStage
 // True when the copy of a boss takes over the state of the room master now. It
@@ -384,7 +420,7 @@ class MMOnline : public Network {
   public:
     static MMOnline* Instance;
 
-    static constexpr const char* ClientVersion = "MMO000002";
+    static constexpr const char* ClientVersion = "MMO000003";
 
     // The state bits that change the player draw code. A puppet copies only
     // these:

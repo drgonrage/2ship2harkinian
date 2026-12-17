@@ -5,6 +5,7 @@
  */
 
 #include "z_en_kaizoku.h"
+#include "2s2h/Network/MMOnline/BossSync.h" // 2S2H [MMOnline]
 #include "overlays/actors/ovl_En_Clear_Tag/z_en_clear_tag.h"
 #include "overlays/actors/ovl_En_Arrow/z_en_arrow.h"
 #include "overlays/effects/ovl_Effect_Ss_Hitmark/z_eff_ss_hitmark.h"
@@ -498,7 +499,8 @@ void EnKaizoku_WaitForApproach(EnKaizoku* this, PlayState* play) {
 
     switch (this->cutsceneState) {
         case 0: // waiting for proximity
-            if (!(this->picto.actor.xzDistToPlayer < 200.0f)) {
+            // 2S2H [MMOnline] Or another player started it.
+            if (!(this->picto.actor.xzDistToPlayer < 200.0f) && !MMOnline_JoinsIntroOf(&this->picto.actor, play)) {
                 break;
             }
 
@@ -2207,3 +2209,57 @@ void EnKaizoku_Draw(Actor* thisx, PlayState* play) {
 
     CLOSE_DISPS(play->state.gfxCtx);
 }
+
+// #region 2S2H [MMOnline]
+s32 EnKaizoku_IsCutsceneAction(const void* actionFunc) {
+    return (actionFunc == (const void*)EnKaizoku_WaitForApproach) ||
+           (actionFunc == (const void*)EnKaizoku_SetupPlayerLoss) ||
+           (actionFunc == (const void*)EnKaizoku_PlayerLoss) ||
+           (actionFunc == (const void*)EnKaizoku_PlayerWinCutscene) ||
+           (actionFunc == (const void*)EnKaizoku_DefeatKnockdown);
+}
+
+s32 EnKaizoku_GetStage(Actor* thisx) {
+    EnKaizoku* this = (EnKaizoku*)thisx;
+
+    if (this->actionFunc == EnKaizoku_WaitForApproach) {
+        return (this->cutsceneState == 0) ? BOSS_STAGE_INTRO_WAIT : BOSS_STAGE_INTRO;
+    }
+    if ((this->actionFunc == EnKaizoku_DefeatKnockdown) || (this->actionFunc == EnKaizoku_PlayerWinCutscene)) {
+        return BOSS_STAGE_DEATH;
+    }
+    // She throws out the player of this machine. The others go on.
+    return EnKaizoku_IsCutsceneAction(this->actionFunc) ? BOSS_STAGE_BUSY : BOSS_STAGE_NONE;
+}
+
+s32 EnKaizoku_StartStage(Actor* thisx, PlayState* play, s32 stage) {
+    EnKaizoku* this = (EnKaizoku*)thisx;
+
+    if (stage != BOSS_STAGE_DEATH) {
+        return false;
+    }
+    thisx->colChkInfo.health = 0;
+    this->swordState = -1;
+    EnKaizoku_SetupDefeatKnockdown(this, play);
+    return true;
+}
+
+void EnKaizoku_SkipIntro(Actor* thisx, PlayState* play) {
+    EnKaizoku* this = (EnKaizoku*)thisx;
+
+    CutsceneManager_ClearWaitingFor(this->csId);
+    thisx->world.pos = thisx->home.pos;
+    thisx->velocity.y = 0.0f;
+    thisx->gravity = -2.0f;
+    thisx->draw = EnKaizoku_Draw;
+    thisx->flags &= ~(ACTOR_FLAG_FREEZE_EXCEPTION | ACTOR_FLAG_LOCK_ON_DISABLED);
+    thisx->flags |= ACTOR_FLAG_ATTENTION_ENABLED;
+    this->animationsDisabled = false;
+    this->textIdOffset = KAIZOKU_TALK_PLAYER_VICTORY;
+    this->subCamVelocity = 5.0f;
+    this->swordScaleRight.x = this->swordScaleRight.y = this->swordScaleRight.z = 1.0f;
+    this->swordScaleLeft = this->swordScaleRight;
+    Audio_PlayBgm_StorePrevBgm(NA_BGM_MINI_BOSS);
+    EnKaizoku_SetupReady(this);
+}
+// #endregion

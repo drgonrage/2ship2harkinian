@@ -685,3 +685,27 @@ void EnTanron2_Draw(Actor* thisx, PlayState* play2) {
 
     CLOSE_DISPS(play->state.gfxCtx);
 }
+
+// #region 2S2H [MMOnline]
+// Sits on Wart at once.
+void EnTanron2_SkipIntro(Actor* thisx) {
+    if ((thisx->params != 100) && (thisx->init == NULL)) {
+        func_80BB69C0((EnTanron2*)thisx);
+    }
+}
+
+// Another player popped it. The same as the end of func_80BB7408.
+void EnTanron2_Pop(Actor* thisx, PlayState* play) {
+    EnTanron2* this = (EnTanron2*)thisx;
+
+    Actor_Kill(&this->actor);
+    if (this->actor.init != NULL) {
+        return;
+    }
+    SoundSource_PlaySfxAtFixedWorldPos(play, &this->actor.world.pos, 30, NA_SE_EN_IKURA_DEAD);
+    func_80BB71C8(this, play);
+    D_80BB8450->unk_6F6--;
+    D_80BB8450->unk_2E2 += 4;
+    D_80BB8450->unk_2E0 += 4;
+}
+// #endregion

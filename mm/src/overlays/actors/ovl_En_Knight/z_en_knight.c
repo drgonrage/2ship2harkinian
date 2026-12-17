@@ -11,6 +11,7 @@
 #include "overlays/effects/ovl_Effect_Ss_Hitmark/z_eff_ss_hitmark.h"
 #include "objects/gameplay_keep/gameplay_keep.h"
 #include "objects/object_knight/object_knight.h"
+#include "2s2h/Network/MMOnline/BossSync.h" // 2S2H [MMOnline]
 
 #define FLAGS                                                                                 \
     (ACTOR_FLAG_ATTENTION_ENABLED | ACTOR_FLAG_HOSTILE | ACTOR_FLAG_UPDATE_CULLING_DISABLED | \
@@ -2119,7 +2120,10 @@ void EnKnight_IgosSitting(EnKnight* this, PlayState* play) {
         hitmarkPos.y += 25.0f;
         EffectSsHitmark_SpawnFixedScale(play, EFFECT_HITMARK_WHITE, &hitmarkPos);
 
-        func_800B8D50(play, NULL, KREG(53) + 12.0f, this->actor.shape.rot.y + yaw, KREG(54) + 7.0f, 0x10);
+        // 2S2H [MMOnline] Every player is kicked on their own machine.
+        if (player == MMOnline_LocalPlayer(play)) {
+            func_800B8D50(play, NULL, KREG(53) + 12.0f, this->actor.shape.rot.y + yaw, KREG(54) + 7.0f, 0x10);
+        }
         EnKnight_SpawnDust(play, 12);
         Actor_PlaySfx(&this->actor, NA_SE_EV_BLOCK_SHAKE);
     }
@@ -2136,10 +2140,12 @@ void EnKnight_DetachHead(EnKnight* this, PlayState* play) {
 
     if (Animation_OnFrame(&this->skelAnime, 19.0f)) {
         this->isHeadless = true;
-        sIgosHeadInstance =
-            (EnKnight*)Actor_Spawn(&play->actorCtx, play, ACTOR_EN_KNIGHT, this->actor.world.pos.x,
-                                   this->actor.world.pos.y, this->actor.world.pos.z, this->actor.shape.rot.x,
-                                   this->actor.shape.rot.y, this->actor.shape.rot.z, EN_KNIGHT_PARAM_IGOS_HEAD);
+        // 2S2H [MMOnline] EnKnight_AfterState can be faster.
+        if (sIgosHeadInstance == NULL)
+            sIgosHeadInstance =
+                (EnKnight*)Actor_Spawn(&play->actorCtx, play, ACTOR_EN_KNIGHT, this->actor.world.pos.x,
+                                       this->actor.world.pos.y, this->actor.world.pos.z, this->actor.shape.rot.x,
+                                       this->actor.shape.rot.y, this->actor.shape.rot.z, EN_KNIGHT_PARAM_IGOS_HEAD);
         Actor_PlaySfx(&this->actor, NA_SE_EN_BOSU_HEAD_SHORT);
     }
 
@@ -2175,7 +2181,10 @@ void EnKnight_FlyingHeadDone(EnKnight* this, PlayState* play) {
         case KNIGHT_SUB_ACTION_FLYING_HEAD_DONE_2:
             if (this->timers[0] == 34) {
                 this->isHeadless = false;
-                Actor_Kill(&sIgosHeadInstance->actor);
+                if (sIgosHeadInstance != NULL) { // 2S2H [MMOnline] EnKnight_AfterState can be faster.
+                    Actor_Kill(&sIgosHeadInstance->actor);
+                }
+                player = MMOnline_LocalPlayer(play); // 2S2H [MMOnline]
                 sIgosHeadInstance = NULL;
                 this->actor.flags |= ACTOR_FLAG_ATTENTION_ENABLED;
                 player->focusActor = &this->actor;
@@ -2666,7 +2675,8 @@ void EnKnight_IntroCutscene(EnKnight* this, PlayState* play) {
         case KNIGHT_INTRO_CS_STATE_0:
             // If the room clear flag is set, or there is a cs playing, or the player is too far away, don't play the cs
             if (Flags_GetClear(play, play->roomCtx.curRoom.num) || (CutsceneManager_GetCurrentCsId() != CS_ID_NONE) ||
-                !(player->actor.world.pos.x >= 870.0f)) {
+                // 2S2H [MMOnline] Or another player started it.
+                (!(player->actor.world.pos.x >= 870.0f) && !MMOnline_JoinsIntroOf(&this->actor, play))) {
                 break;
             }
 
@@ -2690,7 +2700,7 @@ void EnKnight_IntroCutscene(EnKnight* this, PlayState* play) {
             FALLTHROUGH;
         case KNIGHT_INTRO_CS_STATE_1:
             player->actor.world.pos.x = 870.0f;
-            player->actor.world.pos.z = 2865.0f;
+            player->actor.world.pos.z = 2865.0f + MMOnline_BossCutsceneOffsetX(); // 2S2H [MMOnline]
             this->csPlayerYaw = 0x4000;
             this->subCamEye.x = player->actor.world.pos.x + BREG(16) + 100.0f;
             this->subCamEye.y = player->actor.world.pos.y + BREG(17) + 20.0f;
@@ -3084,6 +3094,11 @@ void EnKnight_UpdateDamage(EnKnight* this, PlayState* play) {
         if (this->bodyCollider.elements[i].base.acElemFlags & ACELEM_HIT) {
             this->bodyCollider.elements[i].base.acElemFlags &= ~ACELEM_HIT;
 
+            // 2S2H [MMOnline] The light ray hits in every frame, and alone it does nothing.
+            if (this->actor.colChkInfo.damageEffect != KNIGHT_DMGEFF_LIGHT_RAY) {
+                MMOnline_NotifyBossHit(&this->actor);
+            }
+
             switch (this->actor.colChkInfo.damageEffect) {
                 case KNIGHT_DMGEFF_ICE:
                     this->drawDmgEffState = KNIGHT_DMGEFF_STATE_10;
@@ -3136,6 +3151,7 @@ void EnKnight_UpdateDamage(EnKnight* this, PlayState* play) {
                 this->actor.colChkInfo.health -= this->actor.colChkInfo.damage;
 
                 if ((s8)this->actor.colChkInfo.health <= 0) {
+                    this->actor.colChkInfo.health = 0; // 2S2H [MMOnline] Health is sent without a sign
                     EnKnight_SetupFallOver(this, play);
                     Enemy_StartFinishingBlow(play, &this->actor);
                     Actor_PlaySfx(&this->actor, this->defeatedSfx);
@@ -3256,6 +3272,7 @@ void EnKnight_FlyingHead(EnKnight* this, PlayState* play) {
             this->actor.world.rot.x = KREG(39) * 0x1000 + 0x2000;
             this->timers[0] = 20;
             sIgosInstance->actor.flags &= ~ACTOR_FLAG_ATTENTION_ENABLED;
+            player = MMOnline_LocalPlayer(play); // 2S2H [MMOnline]
             player->focusActor = &this->actor;
             play->actorCtx.attention.tatlHoverActor = &this->actor;
             play->actorCtx.attention.reticleActor = &this->actor;
@@ -3376,6 +3393,24 @@ void EnKnight_FlyingHeadAttack(EnKnight* this, PlayState* play) {
     Player* player = GET_PLAYER(play);
     s32 pad;
 
+    // #region 2S2H [MMOnline] The player that it bites, on this or on another machine
+    if ((this->subAction == KNIGHT_SUB_ACTION_FLYING_HEAD_ATTACK_2) && MMOnline_IsConnected()) {
+        Player* held = MMOnline_FindHeldPlayer(&this->actor);
+
+        player = MMOnline_LocalPlayer(play);
+        if (player->actor.parent != &this->actor) {
+            if (held == NULL) {
+                EnKnight_SetupFlyingHead(this, play);
+                this->subAction = KNIGHT_SUB_ACTION_FLYING_HEAD_1;
+                this->timers[1] = 30;
+                return;
+            }
+            player = held;
+            this->timers[0] = 80;
+        }
+    }
+    // #endregion
+
     Matrix_RotateYS(player->actor.shape.rot.y, MTXMODE_NEW);
     Matrix_MultVecZ(7.0f, &targetHeight);
 
@@ -3445,7 +3480,9 @@ void EnKnight_FlyingHeadAttack(EnKnight* this, PlayState* play) {
             }
 
             if (dxz < BREG(22) + 20.0f) {
-                if (play->grabPlayer(play, player)) {
+                if (player != MMOnline_LocalPlayer(play)) {
+                    // 2S2H [MMOnline] The copy of that player takes them, see EnKnight_FollowHeldPlayer.
+                } else if (play->grabPlayer(play, player)) {
                     Play_EnableMotionBlur(150);
                     player->actor.parent = &this->actor;
                     AudioSfx_PlaySfx(NA_SE_VO_LI_DAMAGE_S, &player->actor.projectedPos, 4, &gSfxDefaultFreqAndVolScale,
@@ -3460,8 +3497,10 @@ void EnKnight_FlyingHeadAttack(EnKnight* this, PlayState* play) {
             break;
 
         case KNIGHT_SUB_ACTION_FLYING_HEAD_ATTACK_2:
-            if (CHECK_BTN_ALL(CONTROLLER1(&play->state)->press.button, BTN_A) ||
-                CHECK_BTN_ALL(CONTROLLER1(&play->state)->press.button, BTN_B)) {
+            // 2S2H [MMOnline] Only the player that it has
+            if ((player->actor.parent == &this->actor) &&
+                (CHECK_BTN_ALL(CONTROLLER1(&play->state)->press.button, BTN_A) ||
+                 CHECK_BTN_ALL(CONTROLLER1(&play->state)->press.button, BTN_B))) {
 
                 DECR(this->timers[0]);
                 DECR(this->timers[0]);
@@ -3479,7 +3518,9 @@ void EnKnight_FlyingHeadAttack(EnKnight* this, PlayState* play) {
             Math_ApproachF(&this->csStepValue, BREG(20) + 20.0f, 1.0f, BREG(21) + 0.5f);
             Math_ApproachS(&this->actor.shape.rot.y, player->actor.shape.rot.y + 0x8000, 2, 0x1000);
             Math_ApproachS(&this->actor.shape.rot.x, BREG(83) * 0x800 + 0x4000, 2, 0x1000);
-            player->av2.actionVar2 = 90;
+            if (player->actor.parent == &this->actor) { // 2S2H [MMOnline]
+                player->av2.actionVar2 = 90;
+            }
             Actor_PlaySfx(&this->actor, NA_SE_EN_BOSU_HEAD_BITE - SFX_FLAG);
 
             if ((this->timers[0] == 0) && (&this->actor == player->actor.parent)) {
@@ -3500,6 +3541,22 @@ void EnKnight_FlyingHeadAttack(EnKnight* this, PlayState* play) {
         Math_ApproachS(&this->actor.shape.rot.x, this->pitchToPlayer, 0xA, 0x200);
         Actor_PlaySfx(&this->actor, NA_SE_EN_BOSU_HEAD_FLOAT - SFX_FLAG);
     }
+}
+
+// 2S2H [MMOnline] The head has another player. It stays with them on every machine.
+static void EnKnight_FollowHeldPlayer(EnKnight* this, PlayState* play) {
+    if ((MMOnline_LocalPlayer(play)->actor.parent == &this->actor) || (MMOnline_FindHeldPlayer(&this->actor) == NULL) ||
+        ((this->actionFunc == EnKnight_FlyingHeadAttack) &&
+         (this->subAction == KNIGHT_SUB_ACTION_FLYING_HEAD_ATTACK_2))) {
+        return;
+    }
+    this->actionFunc = EnKnight_FlyingHeadAttack;
+    this->subAction = KNIGHT_SUB_ACTION_FLYING_HEAD_ATTACK_2;
+    this->actor.flags &= ~ACTOR_FLAG_ATTENTION_ENABLED;
+    this->actor.speed = 0.0f;
+    this->doBgChecks = false;
+    this->timers[0] = 80;
+    this->csStepValue = 20.0f;
 }
 
 void EnKnight_Update(Actor* thisx, PlayState* play) {
@@ -3539,6 +3596,7 @@ void EnKnight_Update(Actor* thisx, PlayState* play) {
             this->damageFlashTimer--;
         }
 
+        EnKnight_FollowHeldPlayer(this, play); // 2S2H [MMOnline]
         this->actionFunc(this, play);
 
         Math_ApproachS(&this->neckYaw, this->neckYawTarget, 5, 0x2000);
@@ -3601,6 +3659,13 @@ void EnKnight_Update(Actor* thisx, PlayState* play) {
     }
 
     this->inCurtainReaction = false;
+
+    // #region 2S2H [MMOnline] A follower can miss the frame that clears it, and then they would look there forever.
+    if ((sTargetKnight != NULL) && (sTargetKnight->actionFunc != EnKnight_Stunned) &&
+        (sTargetKnight->actionFunc != EnKnight_FallOver) && (sTargetKnight->actionFunc != EnKnight_Die)) {
+        sTargetKnight = NULL;
+    }
+    // #endregion
 
     if (this == sIgosInstance) {
         Actor* findMirRay;
@@ -3895,7 +3960,9 @@ void EnKnight_Update(Actor* thisx, PlayState* play) {
             Math_ApproachF(&this->bodyAlpha, 255.0f, 1.0f, 8.0f);
         }
 
+        MMOnline_PauseActorTarget(play, &this->actor); // 2S2H [MMOnline]
         EnKnight_UpdateEffects(this, play);
+        MMOnline_ResumeActorTarget(play, &this->actor); // 2S2H [MMOnline]
 
         if (this->roomLightingState != 0) {
             u16 time;
@@ -3918,7 +3985,8 @@ void EnKnight_Update(Actor* thisx, PlayState* play) {
         }
 
         // Captain's Hat easter egg
-        if (!this->seenCaptainsHat && !this->isHeadless && (Player_GetMask(play) == PLAYER_MASK_CAPTAIN) &&
+        if ((player == MMOnline_LocalPlayer(play)) && // 2S2H [MMOnline]
+            !this->seenCaptainsHat && !this->isHeadless && (Player_GetMask(play) == PLAYER_MASK_CAPTAIN) &&
             ((this->actionFunc == EnKnight_IgosSitting) || this->canRetreat) &&
             (this->actor.xzDistToPlayer < (KREG(82) + 130.0f)) && EnKnight_IsFacingPlayer(this, play)) {
             this->seenCaptainsHat = true;
@@ -4406,3 +4474,203 @@ void EnKnight_DrawEffects(EnKnight* this, PlayState* play) {
 
     CLOSE_DISPS(gfxCtx);
 }
+
+// #region 2S2H [MMOnline]
+// Igos, his two lackeys and his flying head. Igos runs the cutscenes for all of them.
+s32 EnKnight_IsFighter(const Actor* thisx) {
+    return thisx->params <= EN_KNIGHT_PARAM_IGOS_HEAD;
+}
+
+s32 EnKnight_HasMovingHome(const Actor* thisx) {
+    return thisx->params == EN_KNIGHT_PARAM_IGOS_HEAD;
+}
+
+s32 EnKnight_IsCutsceneAction(const void* actionFunc) {
+    static const EnKnightActionFunc sCutsceneActions[] = {
+        EnKnight_WaitIntroCutscene,   EnKnight_IntroCutscene, EnKnight_IgosStandCS,
+        EnKnight_CaptainsHatCS,       EnKnight_Die,           EnKnight_KnightCaptainsHatCS,
+        EnKnight_IgosReactToCurtains, EnKnight_Dead,
+    };
+    s32 i;
+
+    for (i = 0; i < ARRAY_COUNT(sCutsceneActions); i++) {
+        if (actionFunc == (const void*)sCutsceneActions[i]) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static s32 EnKnight_IsDying(EnKnight* this) {
+    return (this->actionFunc == EnKnight_Die) || (this->actionFunc == EnKnight_Dead);
+}
+
+static s32 EnKnight_GetIgosStage(void) {
+    EnKnight* igos = sIgosInstance;
+
+    if ((igos == NULL) || (igos->actor.update == NULL)) {
+        return BOSS_STAGE_BUSY;
+    }
+    if (EnKnight_IsDying(igos)) {
+        return BOSS_STAGE_DEATH;
+    }
+    if (igos->actionFunc == EnKnight_IntroCutscene) {
+        return (igos->csState == KNIGHT_INTRO_CS_STATE_0) ? BOSS_STAGE_INTRO_WAIT : BOSS_STAGE_INTRO;
+    }
+    if (igos->actionFunc == EnKnight_IgosStandCS) {
+        return BOSS_STAGE_SUMMON;
+    }
+    // The curtains start by themselves (Boss06_StartStage), and the mask is the one of this player.
+    return ((igos->actionFunc == EnKnight_CaptainsHatCS) || igos->inCurtainCutscene) ? BOSS_STAGE_BUSY
+                                                                                     : BOSS_STAGE_NONE;
+}
+
+s32 EnKnight_GetStage(Actor* thisx) {
+    EnKnight* this = (EnKnight*)thisx;
+    s32 stage = EnKnight_GetIgosStage();
+
+    if (this == sIgosInstance) {
+        return stage;
+    }
+    if (thisx->params == EN_KNIGHT_PARAM_IGOS_HEAD) {
+        if (MMOnline_LocalPlayer(gPlayState)->actor.parent == thisx) {
+            return BOSS_STAGE_HOLD;
+        }
+    } else if (EnKnight_IsDying(this)) {
+        return BOSS_STAGE_DEATH;
+    } else if (stage == BOSS_STAGE_INTRO_WAIT) {
+        return stage;
+    }
+    return (stage == BOSS_STAGE_NONE) ? BOSS_STAGE_NONE : BOSS_STAGE_BUSY;
+}
+
+static void EnKnight_RemoveHead(PlayState* play) {
+    EnKnight* head = sIgosHeadInstance;
+    Player* player = MMOnline_LocalPlayer(play);
+
+    if (head == NULL) {
+        return;
+    }
+    if (player->actor.parent == &head->actor) {
+        player->av2.actionVar2 = 101;
+        player->actor.parent = NULL;
+        player->csAction = 0;
+        Play_DisableMotionBlur();
+    }
+    if (player->focusActor == &head->actor) {
+        player->focusActor = NULL;
+    }
+    Actor_Kill(&head->actor);
+    sIgosHeadInstance = NULL;
+}
+
+static void EnKnight_StartDying(EnKnight* this, PlayState* play) {
+    if (EnKnight_IsDying(this)) {
+        return;
+    }
+    this->damageFlashTimer = 15;
+    this->invincibilityTimer = 1000;
+    EnKnight_SetupDie(this, play);
+}
+
+s32 EnKnight_StartStage(Actor* thisx, PlayState* play, s32 stage) {
+    EnKnight* this = (EnKnight*)thisx;
+
+    if (thisx->params == EN_KNIGHT_PARAM_IGOS_HEAD) {
+        return false;
+    }
+    if ((stage == BOSS_STAGE_SUMMON) && (this != sIgosInstance || this->actionFunc != EnKnight_IgosSitting)) {
+        return false;
+    }
+    if ((stage != BOSS_STAGE_SUMMON) && (stage != BOSS_STAGE_DEATH)) {
+        return false;
+    }
+    if (this == sIgosInstance) {
+        // Both cutscenes come after the lackeys.
+        EnKnight_StartDying(sThinKnightInstance, play);
+        EnKnight_StartDying(sWideKnightInstance, play);
+        EnKnight_RemoveHead(play);
+        this->isHeadless = false;
+        this->rightLegLowerRotation = this->leftLegLowerRotation = 0;
+        this->rightLegUpperRotation = this->leftLegUpperRotation = 0;
+    }
+    if (stage == BOSS_STAGE_SUMMON) {
+        EnKnight_SetupIgosStandCS(this, play);
+    } else {
+        EnKnight_StartDying(this, play);
+    }
+    return true;
+}
+
+// Every one of them waits for the same intro.
+void EnKnight_SkipIntro(Actor* thisx, PlayState* play) {
+    EnKnight* igos = sIgosInstance;
+    Actor* curtain;
+
+    if ((igos == NULL) || (igos->actionFunc != EnKnight_IntroCutscene)) {
+        return;
+    }
+    igos->actor.world.pos.x = 1376.0f;
+    igos->actor.world.pos.y = 45.0f;
+    igos->actor.world.pos.z = 2864.0f;
+    igos->actor.flags &= ~ACTOR_FLAG_ATTENTION_ENABLED;
+    EnKnight_SetupIgosSitting(igos, play);
+    igos->skelAnime.curFrame = 25.0f;
+    igos->roomLightingState = 0;
+    igos->closeCurtainAction = KNIGHT_CLOSE_CURTAIN_ACTION_2;
+
+    sThinKnightInstance->actor.world.pos = sThinKnightInstance->actor.home.pos;
+    sWideKnightInstance->actor.world.pos = sWideKnightInstance->actor.home.pos;
+    EnKnight_SetupTurnToPlayer(sThinKnightInstance, play);
+    EnKnight_SetupTurnToPlayer(sWideKnightInstance, play);
+    sThinKnightInstance->actor.gravity = sWideKnightInstance->actor.gravity = -1.5f;
+    sThinKnightInstance->doBgChecks = sWideKnightInstance->doBgChecks = true;
+
+    for (curtain = play->actorCtx.actorLists[ACTORCAT_BOSS].first; curtain != NULL; curtain = curtain->next) {
+        if ((curtain->id == ACTOR_BOSS_06) && (curtain->init == NULL)) {
+            Boss06_SkipClosing(curtain);
+        }
+    }
+
+    play->envCtx.lightSettingOverride = 7;
+    sKnightMusicStartTimer = 1;
+    SET_EVENTINF(EVENTINF_INTRO_CS_WATCHED_IGOS_DU_IKANA);
+}
+
+void EnKnight_LoseAllHealth(Actor* thisx, PlayState* play) {
+    EnKnight* this = (EnKnight*)thisx;
+
+    if ((thisx->params == EN_KNIGHT_PARAM_IGOS_HEAD) || this->isHeadless || EnKnight_IsDying(this) ||
+        (this->actionFunc == EnKnight_FallOver) || (this->actionFunc == EnKnight_IgosSitting)) {
+        return;
+    }
+    // The same as in EnKnight_UpdateDamage.
+    EnKnight_SetupFallOver(this, play);
+    Enemy_StartFinishingBlow(play, &this->actor);
+    Actor_PlaySfx(&this->actor, this->defeatedSfx);
+    this->invincibilityTimer = 10;
+    this->damageFlashTimer = 15;
+}
+
+void EnKnight_AfterState(Actor* thisx, PlayState* play) {
+    EnKnight* this = (EnKnight*)thisx;
+
+    if (thisx->params == EN_KNIGHT_PARAM_IGOS_HEAD) {
+        return;
+    }
+    thisx->colChkInfo.damageTable =
+        (this->actionFunc == EnKnight_FallOver) ? &sDamageTableFallenOver : &sDamageTableStanding;
+    if (this != sIgosInstance) {
+        return;
+    }
+
+    // The frame that takes the head off or puts it back does not have to come up on this machine.
+    if (this->isHeadless && (sIgosHeadInstance == NULL) && (this->actionFunc != EnKnight_FlyingHeadDone)) {
+        sIgosHeadInstance = (EnKnight*)Actor_Spawn(&play->actorCtx, play, ACTOR_EN_KNIGHT, thisx->world.pos.x,
+                                                   thisx->world.pos.y, thisx->world.pos.z, thisx->shape.rot.x,
+                                                   thisx->shape.rot.y, thisx->shape.rot.z, EN_KNIGHT_PARAM_IGOS_HEAD);
+    } else if (!this->isHeadless && (sIgosHeadInstance != NULL) && (this->actionFunc != EnKnight_DetachHead)) {
+        EnKnight_RemoveHead(play);
+    }
+}
+// #endregion

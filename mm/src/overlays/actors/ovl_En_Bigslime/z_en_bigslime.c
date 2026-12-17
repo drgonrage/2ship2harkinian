@@ -13,6 +13,7 @@
 #include "objects/gameplay_keep/gameplay_keep.h"
 #include "2s2h/Enhancements/FrameInterpolation/FrameInterpolation.h"
 #include "BenPort.h"
+#include "2s2h/Network/MMOnline/BossSync.h" // 2S2H [MMOnline]
 
 #define FLAGS                                                                                 \
     (ACTOR_FLAG_ATTENTION_ENABLED | ACTOR_FLAG_HOSTILE | ACTOR_FLAG_UPDATE_CULLING_DISABLED | \
@@ -732,6 +733,9 @@ void EnBigslime_SetPlayerParams(EnBigslime* this, PlayState* play) {
     }
 }
 
+// 2S2H [MMOnline] The last time that it broke apart on this machine
+static u32 sBrokeAtFrame;
+
 void EnBigslime_EndThrowMinislime(EnBigslime* this) {
     if (this->actionFunc == EnBigslime_ThrowMinislime &&
         this->minislimeToThrow->actor.params == MINISLIME_SETUP_GEKKO_THROW) {
@@ -760,7 +764,9 @@ void EnBigslime_BreakIntoMinislime(EnBigslime* this, PlayState* play) {
     this->actor.update = EnBigslime_UpdateGekko;
     this->actor.draw = EnBigslime_DrawGekko;
     this->actor.gravity = -2.0f;
+    MMOnline_PauseActorTarget(play, &this->actor); // 2S2H [MMOnline]
     EnBigslime_SetPlayerParams(this, play);
+    MMOnline_ResumeActorTarget(play, &this->actor); // 2S2H [MMOnline]
     EnBigslime_EndCutscene(this, play);
     this->actor.colChkInfo.mass = 50;
     this->actor.flags &= ~(ACTOR_FLAG_ATTENTION_ENABLED | ACTOR_FLAG_HOOKSHOT_PULLS_PLAYER);
@@ -770,6 +776,7 @@ void EnBigslime_BreakIntoMinislime(EnBigslime* this, PlayState* play) {
     this->gekkoRot.y = 0;
     this->actor.bgCheckFlags &= ~BGCHECKFLAG_GROUND;
     this->formBigslimeTimer = 2;
+    sBrokeAtFrame = play->gameplayFrames; // 2S2H [MMOnline]
     EnBigslime_AddIceShardEffect(this, play);
     Actor_PlaySfx(&this->actor, NA_SE_EN_B_SLIME_BREAK);
     EnBigslime_SetupJumpGekko(this);
@@ -2577,7 +2584,9 @@ void EnBigslime_ApplyDamageEffectBigslime(EnBigslime* this, PlayState* play) {
                     EnBigslime_BreakIntoMinislime(this, play);
                     break;
                 } else if (this->actor.colChkInfo.damageEffect == BIGSLIME_DMGEFF_FIRE) {
+                    MMOnline_PauseActorTarget(play, &this->actor); // 2S2H [MMOnline]
                     EnBigslime_SetPlayerParams(this, play);
+                    MMOnline_ResumeActorTarget(play, &this->actor); // 2S2H [MMOnline]
                     EnBigslime_SetupMelt(this);
                     break;
                 }
@@ -2586,7 +2595,9 @@ void EnBigslime_ApplyDamageEffectBigslime(EnBigslime* this, PlayState* play) {
                     EnMinislime* minislime;
 
                     play->envCtx.lightSettingOverride = 2;
+                    MMOnline_PauseActorTarget(play, &this->actor); // 2S2H [MMOnline]
                     EnBigslime_SetPlayerParams(this, play);
+                    MMOnline_ResumeActorTarget(play, &this->actor); // 2S2H [MMOnline]
                     this->rotation = 0;
                     EnBigslime_SetupFreeze(this);
                     minislime = (EnMinislime*)SubS_FindActor(play, NULL, ACTORCAT_ITEMACTION, ACTOR_ARROW_ICE);
@@ -3179,3 +3190,316 @@ void EnBigslime_DrawShatteringEffects(EnBigslime* this, PlayState* play) {
 
     CLOSE_DISPS(play->state.gfxCtx);
 }
+
+// #region 2S2H [MMOnline]
+// The jelly and Gekko are one actor in two forms. The shape of the jelly is not sent: every copy moves its own one,
+// and starts each action from the same shape.
+static s32 EnBigslime_IsJelly(EnBigslime* this) {
+    return this->actor.draw == EnBigslime_DrawBigslime;
+}
+
+static s32 EnBigslime_IsFrozenAction(EnBigslimeActionFunc actionFunc) {
+    return (actionFunc == EnBigslime_Freeze) || (actionFunc == EnBigslime_FrozenGround) ||
+           (actionFunc == EnBigslime_FrozenFall);
+}
+
+s32 EnBigslime_IsCutsceneAction(const void* actionFunc) {
+    static const EnBigslimeActionFunc sCutsceneActions[] = {
+        EnBigslime_InitEntrance,
+        EnBigslime_PlayCutscene,
+        EnBigslime_CutsceneStartBattle,
+        EnBigslime_CutsceneNoticePlayer,
+        EnBigslime_CallMinislime,
+        EnBigslime_CutsceneGrabPlayer,
+        EnBigslime_WindupThrowPlayer,
+        EnBigslime_AttackPlayerInBigslime,
+        EnBigslime_CutsceneFormBigslime,
+        EnBigslime_FormBigslime,
+        EnBigslime_CutsceneDefeat,
+        EnBigslime_GekkoDespawn,
+        EnBigslime_FrogSpawn,
+        EnBigslime_Despawn,
+    };
+    s32 i;
+
+    for (i = 0; i < ARRAY_COUNT(sCutsceneActions); i++) {
+        if (actionFunc == (const void*)sCutsceneActions[i]) {
+            return true;
+        }
+    }
+    return false;
+}
+
+s32 EnBigslime_GetStage(Actor* thisx) {
+    EnBigslime* this = (EnBigslime*)thisx;
+    EnBigslimeActionFunc action = this->actionFunc;
+
+    if (action == EnBigslime_InitEntrance) {
+        return BOSS_STAGE_INTRO_WAIT;
+    }
+    if (action == EnBigslime_PlayCutscene) {
+        if (this->actor.colChkInfo.health == 0) {
+            return BOSS_STAGE_DEATH;
+        }
+        if (this->actionFuncStored == EnBigslime_SquishFlat) {
+            return BOSS_STAGE_HOLD;
+        }
+        return (this->actionFuncStored == EnBigslime_InitEntrance) ? BOSS_STAGE_INTRO_WAIT : BOSS_STAGE_SUMMON;
+    }
+    if ((action == EnBigslime_CutsceneStartBattle) || (action == EnBigslime_CutsceneNoticePlayer) ||
+        (action == EnBigslime_CallMinislime)) {
+        return BOSS_STAGE_INTRO;
+    }
+    if ((action == EnBigslime_CutsceneGrabPlayer) || (action == EnBigslime_AttackPlayerInBigslime) ||
+        (action == EnBigslime_WindupThrowPlayer)) {
+        return BOSS_STAGE_HOLD;
+    }
+    if ((action == EnBigslime_CutsceneDefeat) || (action == EnBigslime_GekkoDespawn) ||
+        (action == EnBigslime_FrogSpawn) || (action == EnBigslime_Despawn)) {
+        return BOSS_STAGE_DEATH;
+    }
+    // Forming goes on until the jelly lets the camera go on the ceiling.
+    if ((action == EnBigslime_CutsceneFormBigslime) || (action == EnBigslime_FormBigslime) ||
+        (this->subCamId != SUB_CAM_ID_DONE)) {
+        return BOSS_STAGE_SUMMON;
+    }
+    return BOSS_STAGE_NONE;
+}
+
+// It has another player. It stays with them and hits them, until they are free.
+static void EnBigslime_HoldOther(EnBigslime* this, PlayState* play) {
+    Player* held = MMOnline_FindHeldPlayer(&this->actor);
+    s32 i;
+    s32 j;
+
+    if (held == NULL) {
+        this->gekkoPosOffset = gZeroVec3f;
+        EnBigslime_SetupSetDynamicVtxThrowPlayer(this, play);
+        return;
+    }
+
+    Math_ScaledStepToS(&this->gekkoRot.x, 0, 0x400);
+    Math_StepToF(&this->actor.world.pos.x, held->actor.world.pos.x, 10.0f);
+    Math_StepToF(&this->actor.world.pos.z, held->actor.world.pos.z, 10.0f);
+    Math_StepToF(&this->actor.world.pos.y, GBT_ROOM_5_MIN_Y + 75.0f, 10.0f);
+    Math_StepToF(&this->actor.scale.x, 0.15f, 0.015f);
+    Math_StepToF(&this->actor.scale.y, 0.075f, 0.004f);
+    this->actor.scale.z = this->actor.scale.x;
+
+    if (this->grabPlayerTimer > 0) {
+        for (i = 0; i < BIGSLIME_NUM_VTX; i++) {
+            Vtx* dynamicVtx = &sBigslimeDynamicVtxData[this->dynamicVtxState][i];
+
+            for (j = 0; j < 3; j++) {
+                dynamicVtx->n.ob[j] +=
+                    (sBigslimeStaticVtxData[i].n.ob[j] - dynamicVtx->n.ob[j]) / this->grabPlayerTimer;
+            }
+        }
+        this->grabPlayerTimer--;
+    } else {
+        EnBigslime_UpdateWavySurface(this);
+    }
+
+    this->gekkoPosOffset.x = Math_SinS(this->gekkoRot.y) * -50.0f;
+    this->gekkoPosOffset.y = -40.0f;
+    this->gekkoPosOffset.z = Math_CosS(this->gekkoRot.y) * -50.0f;
+    if (this->isAnimFinished) {
+        EnBigslime_GekkoSfxInsideBigslime(this, NA_SE_EN_FROG_PUNCH1);
+        Animation_PlayOnce(&this->skelAnime, sGekkoAttackAnimations[(s32)Rand_ZeroFloat(3.0f) % 3]);
+    }
+}
+
+static void EnBigslime_SetupHoldOther(EnBigslime* this) {
+    this->grabPlayerTimer = 15;
+    this->wavySurfaceTimer = 0;
+    this->actor.speed = 0.0f;
+    this->actor.gravity = 0.0f;
+    this->actor.velocity.y = 0.0f;
+    this->bigslimeCollider[0].base.atFlags &= ~AT_ON;
+    this->bigslimeCollider[0].base.acFlags |= AC_ON;
+    Animation_PlayOnce(&this->skelAnime, sGekkoAttackAnimations[0]);
+    Actor_PlaySfx(&this->actor, NA_SE_EN_B_SLIME_EAT);
+    this->actionFunc = EnBigslime_HoldOther;
+}
+
+s32 EnBigslime_StartStage(Actor* thisx, PlayState* play, s32 stage) {
+    EnBigslime* this = (EnBigslime*)thisx;
+
+    if (stage == BOSS_STAGE_HOLD) {
+        if (!EnBigslime_IsJelly(this) || EnBigslime_IsFrozenAction(this->actionFunc) ||
+            (this->actionFunc == EnBigslime_Melt) || (this->actionFunc == EnBigslime_HoldOther)) {
+            return false;
+        }
+        EnBigslime_SetupHoldOther(this);
+        return true;
+    }
+    if (stage == BOSS_STAGE_SUMMON) {
+        // As the jelly it has formed already.
+        if (EnBigslime_IsJelly(this)) {
+            return false;
+        }
+        EnBigslime_EndThrowMinislime(this);
+        EnBigslime_GekkoThaw(this, play);
+        this->gekkoCollider.base.acFlags &= ~AC_ON;
+        this->actionFunc = EnBigslime_JumpGekko;
+        EnBigslime_SetupCutscene(this);
+        return true;
+    }
+    if (stage != BOSS_STAGE_DEATH) {
+        return false;
+    }
+    if (EnBigslime_IsJelly(this)) {
+        EnBigslime_BreakIntoMinislime(this, play);
+    }
+    // The same as the last hit in EnBigslime_ApplyDamageEffectGekko.
+    EnBigslime_EndThrowMinislime(this);
+    this->actor.colChkInfo.health = 0;
+    Audio_RestorePrevBgm();
+    Enemy_StartFinishingBlow(play, &this->actor);
+    this->gekkoCollider.base.acFlags &= ~AC_ON;
+    EnBigslime_GekkoThaw(this, play);
+    EnBigslime_SetupCutscene(this);
+    return true;
+}
+
+void EnBigslime_SkipIntro(Actor* thisx, PlayState* play) {
+    EnBigslime* this = (EnBigslime*)thisx;
+
+    // It can wait for its cutscene already.
+    CutsceneManager_ClearWaitingFor(this->csId);
+    this->bigslimeCollider[0].base.atFlags &= ~AT_ON;
+    this->bigslimeCollider[0].base.acFlags &= ~AC_ON;
+    this->gekkoRot.y = this->actor.yawTowardsPlayer;
+    Audio_PlayBgm_StorePrevBgm(NA_BGM_MINI_BOSS);
+    EnBigslime_InitFallMinislime(this);
+    play->envCtx.lightSettingOverride = LIGHT_SETTING_OVERRIDE_NONE;
+    this->formBigslimeTimer = 2;
+    this->actor.flags |= ACTOR_FLAG_ATTENTION_ENABLED;
+    EnBigslime_SetupIdleNoticePlayer(this);
+}
+
+// For a player who comes in while the others fight the jelly.
+static void EnBigslime_BecomeJelly(EnBigslime* this) {
+    s32 i;
+    s32 j;
+
+    for (i = 0; i < BIGSLIME_NUM_VTX; i++) {
+        for (j = 0; j < 3; j++) {
+            sBigslimeDynamicVtxData[0][i].n.ob[j] = sBigslimeDynamicVtxData[1][i].n.ob[j] =
+                sBigslimeStaticVtxData[i].n.ob[j];
+        }
+        sBigslimeTargetVtxData[i].n.a = 0;
+    }
+    for (i = 0; i < BIGSLIME_NUM_RING_FACES; i++) {
+        this->bigslimeCollider[i].base.ocFlags1 |= OC1_NO_PUSH;
+    }
+    this->gekkoCollider.base.acFlags &= ~(AC_ON | AC_HIT);
+    this->actor.update = EnBigslime_UpdateBigslime;
+    this->actor.draw = EnBigslime_DrawBigslime;
+    this->actor.hintId = TATL_HINT_ID_MAD_JELLY;
+    this->minislimeState = MINISLIME_INACTIVE_STATE;
+    this->gekkoPosOffset = gZeroVec3f;
+    EnBigslime_SetupMoveOnCeiling(this);
+}
+
+static EnBigslimeActionFunc sActionBeforeState;
+static s16 sRiseBeforeState;
+
+s32 EnBigslime_BeforeState(Actor* thisx, PlayState* play, const void* actionFunc, const void* draw) {
+    EnBigslime* this = (EnBigslime*)thisx;
+    s32 becomesJelly = draw == (const void*)EnBigslime_DrawBigslime;
+
+    if (EnBigslime_IsJelly(this) && !becomesJelly) {
+        EnBigslime_BreakIntoMinislime(this, play);
+    } else if (!EnBigslime_IsJelly(this) && becomesJelly) {
+        // It broke here first, and the packet is from before that.
+        if ((play->gameplayFrames - sBrokeAtFrame) < 40) {
+            return false;
+        }
+        EnBigslime_BecomeJelly(this);
+    }
+    sActionBeforeState = this->actionFunc;
+    sRiseBeforeState = this->riseCounter;
+    return true;
+}
+
+// The shape that the new action goes to. Its setup makes that, and it did not run here.
+void EnBigslime_AfterState(Actor* thisx, PlayState* play) {
+    EnBigslime* this = (EnBigslime*)thisx;
+    EnBigslimeActionFunc before = sActionBeforeState;
+    EnBigslimeActionFunc action = this->actionFunc;
+    s16 timer;
+    s32 i;
+
+    if (action == EnBigslime_ThrowMinislime) {
+        for (i = 0; i < MINISLIME_NUM_SPAWN; i++) {
+            if (this->minislime[i]->actor.params == MINISLIME_SETUP_GEKKO_THROW) {
+                this->minislimeToThrow = this->minislime[i];
+            }
+        }
+        return;
+    }
+    if (!EnBigslime_IsJelly(this) ||
+        ((action == before) && ((action != EnBigslime_Rise) || (this->riseCounter == sRiseBeforeState)))) {
+        return;
+    }
+
+    if ((action == EnBigslime_SquishFlat) || (action == EnBigslime_SetDynamicVtxThrowPlayer)) {
+        EnBigslime_SetTargetVtxToWideCone(this);
+        EnBigslime_CheckVtxWallBoundaries(this);
+    } else if (action == EnBigslime_Rise) {
+        if (this->riseCounter == 0) {
+            EnBigslime_SetTargetVtxToThinCone(this);
+        } else if (this->riseCounter == 1) {
+            EnBigslime_SetTargetVtxToInverseCone(this);
+        } else {
+            EnBigslime_SetTargetVtxToStaticVtx(this);
+        }
+    } else if (EnBigslime_IsFrozenAction(action)) {
+        if (!EnBigslime_IsFrozenAction(before)) {
+            f32 gravity = this->actor.gravity;
+            u8 acFlags = this->bigslimeCollider[0].base.acFlags;
+
+            timer = this->freezeTimer;
+            play->envCtx.lightSettingOverride = 2;
+            this->actionFunc = (before == EnBigslime_Melt) ? EnBigslime_MoveOnCeiling : before;
+            EnBigslime_SetupFreeze(this);
+            this->freezeTimer = timer;
+            this->actor.gravity = gravity;
+            this->bigslimeCollider[0].base.acFlags = acFlags;
+            this->actionFunc = action;
+        }
+        if (action != EnBigslime_Freeze) {
+            for (i = 0; i < BIGSLIME_NUM_VTX; i++) {
+                sBigslimeTargetVtxData[i].n.a = 200;
+            }
+        }
+    } else if (action == EnBigslime_Melt) {
+        if (!EnBigslime_IsFrozenAction(before)) {
+            this->actionFuncStored = before;
+        }
+        timer = this->meltCounter;
+        EnBigslime_SetupMelt(this);
+        this->meltCounter = timer;
+    }
+}
+
+// Not a part, but it goes the same way: the jelly is frozen, so it lets go of the player that it has.
+void EnBigslime_GetGoneParts(Actor* thisx, PlayState* play, u32* mask) {
+    mask[0] = EnBigslime_IsFrozenAction(((EnBigslime*)thisx)->actionFunc);
+}
+
+void EnBigslime_RemoveParts(Actor* thisx, PlayState* play, const u32* mask) {
+    EnBigslime* this = (EnBigslime*)thisx;
+
+    if ((mask[0] == 0) || (EnBigslime_GetStage(thisx) != BOSS_STAGE_HOLD) || (this->subCamId == SUB_CAM_ID_DONE)) {
+        return;
+    }
+    play->envCtx.lightSettingOverride = 2;
+    this->gekkoPosOffset = gZeroVec3f;
+    EnBigslime_SetPlayerParams(this, play);
+    EnBigslime_EndCutscene(this, play);
+    this->actionFunc = EnBigslime_HoldOther;
+    EnBigslime_SetupFreeze(this);
+}
+// #endregion

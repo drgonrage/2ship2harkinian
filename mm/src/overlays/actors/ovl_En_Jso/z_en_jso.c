@@ -5,6 +5,7 @@
  */
 
 #include "z_en_jso.h"
+#include "2s2h/Network/MMOnline/BossSync.h" // 2S2H [MMOnline]
 #include "overlays/actors/ovl_En_Clear_Tag/z_en_clear_tag.h"
 #include "overlays/actors/ovl_En_Encount3/z_en_encount3.h"
 #include "overlays/actors/ovl_En_Part/z_en_part.h"
@@ -262,6 +263,10 @@ void EnJso_Init(Actor* thisx, PlayState* play) {
     EffectBlureInit1 rightSwordBlureInit;
     EffectBlureInit1 leftSwordBlureInit;
 
+    // 2S2H [MMOnline] From a Garo that did not end its attack
+    sIsAttacking = false;
+    sIsPlayerLockedOn = false;
+
     this->actor.hintId = TATL_HINT_ID_GARO;
     this->actor.attentionRangeType = ATTENTION_RANGE_5;
     this->actor.colChkInfo.mass = 80;
@@ -364,6 +369,12 @@ void EnJso_IntroCutscene(EnJso* this, PlayState* play) {
 
     switch (this->cutsceneState) {
         case EN_JSO_INTRO_CS_STATE_DONE_OR_STARTED:
+            // 2S2H [MMOnline] Another player started it, and this one is not in the ring.
+            if ((this->actor.parent != NULL) &&
+                (((EnEncount3*)this->actor.parent)->unk16C < this->actor.xzDistToPlayer)) {
+                return;
+            }
+
             if (!CutsceneManager_IsNext(this->csId)) {
                 CutsceneManager_Queue(this->csId);
                 return;
@@ -1723,3 +1734,70 @@ void EnJso_Draw(Actor* thisx, PlayState* play) {
 
     CLOSE_DISPS(play->state.gfxCtx);
 }
+
+// #region 2S2H [MMOnline]
+s32 EnJso_IsCutsceneAction(const void* actionFunc) {
+    return (actionFunc == (const void*)EnJso_IntroCutscene) || (actionFunc == (const void*)EnJso_Dead) ||
+           (actionFunc == (const void*)EnJso_FallDownAndTalk) || (actionFunc == (const void*)EnJso_TellHint) ||
+           (actionFunc == (const void*)EnJso_BurstIntoFlames);
+}
+
+s32 EnJso_GetStage(Actor* thisx) {
+    EnJso* this = (EnJso*)thisx;
+
+    if (this->actionFunc == EnJso_IntroCutscene) {
+        return (this->cutsceneState == EN_JSO_INTRO_CS_STATE_DONE_OR_STARTED) ? BOSS_STAGE_INTRO_WAIT
+                                                                              : BOSS_STAGE_INTRO;
+    }
+    // Without health it can still come up again, to talk to a player who stands higher.
+    if (EnJso_IsCutsceneAction(this->actionFunc) ||
+        ((this->actionFunc == EnJso_Reappear) && (this->actor.colChkInfo.health == 0))) {
+        return BOSS_STAGE_DEATH;
+    }
+    return BOSS_STAGE_NONE;
+}
+
+s32 EnJso_StartStage(Actor* thisx, PlayState* play, s32 stage) {
+    EnJso* this = (EnJso*)thisx;
+    EnEncount3* ring = (EnEncount3*)thisx->parent;
+
+    if (stage != BOSS_STAGE_DEATH) {
+        return false;
+    }
+    // It only talks to the players in the ring.
+    if ((ring != NULL) && ((ring->unk16C + 50.0f) < Actor_WorldDistXZToActor(thisx, &GET_PLAYER(play)->actor))) {
+        sIsAttacking = false;
+        sIsPlayerLockedOn = false;
+        Actor_Kill(thisx);
+        return true;
+    }
+    thisx->colChkInfo.health = 0;
+    EnJso_SetupDead(this, play);
+    return true;
+}
+
+void EnJso_SkipIntro(Actor* thisx, PlayState* play) {
+    EnJso* this = (EnJso*)thisx;
+    EnEncount3* ring = (EnEncount3*)thisx->parent;
+
+    CutsceneManager_ClearWaitingFor(this->csId);
+    if (ring != NULL) {
+        ring->unk148 = 1;
+        play->unk_18880 = true;
+    }
+    this->actor.draw = EnJso_Draw;
+    this->actor.shape.yOffset = 970.0f;
+    this->actor.shape.shadowScale = 16.0f;
+    this->scale = 0.035f;
+    this->swordState = EN_JSO_SWORD_STATE_BOTH_DRAWN;
+    this->subCamId = SUB_CAM_ID_DONE;
+    this->actor.flags &= ~(ACTOR_FLAG_FREEZE_EXCEPTION | ACTOR_FLAG_LOCK_ON_DISABLED);
+    this->actor.flags |= ACTOR_FLAG_ATTENTION_ENABLED;
+    EnJso_SetupJumpBack(this);
+}
+
+// There is only one Garo at a time. A stale flag would stop its attacks.
+void EnJso_AfterState(Actor* thisx, PlayState* play) {
+    sIsAttacking = ((EnJso*)thisx)->isAttacking;
+}
+// #endregion

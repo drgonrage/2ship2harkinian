@@ -5,6 +5,7 @@
  */
 
 #include "z_en_ik.h"
+#include "2s2h/Network/MMOnline/BossSync.h" // 2S2H [MMOnline]
 #include "z64rumble.h"
 #include "overlays/actors/ovl_En_Clear_Tag/z_en_clear_tag.h"
 
@@ -871,6 +872,12 @@ void EnIk_Update(Actor* thisx, PlayState* play2) {
     PlayState* play = play2;
     EnIk* this = (EnIk*)thisx;
 
+    // 2S2H [MMOnline] Another player can have broken the armor before this one came in
+    if ((this->drawArmorFlags != 0) && (this->actor.colChkInfo.damageTable == &sDamageTableArmor)) {
+        this->colliderCylinder.base.colMaterial = COL_MATERIAL_HIT3;
+        this->actor.colChkInfo.damageTable = &sDamageTableNoArmor;
+    }
+
     if (this->actionFunc != EnIk_PlayCutscene) {
         EnIk_UpdateDamage(this, play);
     } else {
@@ -1164,3 +1171,48 @@ void EnIk_Draw(Actor* thisx, PlayState* play) {
 
     CLOSE_DISPS(play->state.gfxCtx);
 }
+
+// #region 2S2H [MMOnline]
+s32 EnIk_IsCutsceneAction(const void* actionFunc) {
+    return (actionFunc == (const void*)EnIk_PlayCutscene) || (actionFunc == (const void*)EnIk_Die);
+}
+
+s32 EnIk_GetStage(Actor* thisx) {
+    EnIk* this = (EnIk*)thisx;
+
+    if (this->actor.colChkInfo.health == 0) {
+        return (EnIk_IsCutsceneAction((const void*)this->actionFunc) || (this->actionFunc == EnIk_Frozen))
+                   ? BOSS_STAGE_DEATH
+                   : BOSS_STAGE_NONE;
+    }
+    // The armor falls off.
+    return ((this->actionFunc == EnIk_PlayCutscene) || (this->subCamId != SUB_CAM_ID_DONE)) ? BOSS_STAGE_SUMMON
+                                                                                            : BOSS_STAGE_NONE;
+}
+
+s32 EnIk_StartStage(Actor* thisx, PlayState* play, s32 stage) {
+    EnIk* this = (EnIk*)thisx;
+
+    if ((stage == BOSS_STAGE_SUMMON) && (this->drawArmorFlags == 0)) {
+        this->colliderQuad.base.atFlags &= ~AT_ON;
+        this->actor.colChkInfo.health = 9;
+        this->drawArmorFlags = 1;
+        Actor_PlaySfx(&this->actor, NA_SE_EN_IRONNACK_ARMOR_OFF_DEMO);
+        CutsceneManager_Queue(this->actor.csId);
+        this->actor.speed = 0.0f;
+        this->actionFunc = EnIk_PlayCutscene;
+        return true;
+    }
+    if ((stage == BOSS_STAGE_DEATH) && (this->drawArmorFlags != 0)) {
+        this->colliderQuad.base.atFlags &= ~AT_ON;
+        this->actor.colChkInfo.health = 0;
+        EnIk_Thaw(this, play);
+        Enemy_StartFinishingBlow(play, &this->actor);
+        Audio_RestorePrevBgm();
+        Actor_PlaySfx(&this->actor, NA_SE_EN_IRONNACK_DAMAGE);
+        EnIk_SetupCutscene(this);
+        return true;
+    }
+    return false;
+}
+// #endregion

@@ -14,6 +14,7 @@
 
 #include "2s2h/GameInteractor/GameInteractor.h"
 #include "BossSync.h"
+#include "MMOnline.h"
 #include "EnemyStateTable.h"
 #include "NpcStateTable.h"
 
@@ -426,8 +427,7 @@ nlohmann::json SkeletonsToJson(Actor* actor, bool withPlayback) {
 
     for (SkelAnime* skelAnime : SkelAnimesOf(actor)) {
         size_t size = (size_t)skelAnime->limbCount * sizeof(Vec3s);
-        nlohmann::json item =
-            nlohmann::json::array({ (int)skelAnime->limbCount, Encode(skelAnime->jointTable, size) });
+        nlohmann::json item = nlohmann::json::array({ (int)skelAnime->limbCount, Encode(skelAnime->jointTable, size) });
 
         if (withPlayback) {
             item.push_back(CodeOffset(skelAnime->animation));
@@ -534,8 +534,7 @@ bool HasPose(Actor* actor, const std::vector<Skeleton>& skeletons) {
     }
     for (size_t i = 0; i < local.size(); i++) {
         if (skeletons[i].joints.empty() || local[i]->limbCount != skeletons[i].limbCount ||
-            memcmp(local[i]->jointTable, skeletons[i].joints.data(), skeletons[i].joints.size() * sizeof(Vec3s)) !=
-                0) {
+            memcmp(local[i]->jointTable, skeletons[i].joints.data(), skeletons[i].joints.size() * sizeof(Vec3s)) != 0) {
             return false;
         }
     }
@@ -620,7 +619,7 @@ bool ApplyBehavior(Actor* actor, const Behavior& behavior) {
     }
 
     // Every client runs the cutscenes of a boss with its own copy.
-    if (actor->id == ACTOR_BOSS_01 && Boss01_IsCutsceneAction(CodePointer<void*>(behavior.actionFunc))) {
+    if (BossSync::IsCutsceneAction(actor, CodePointer<void*>(behavior.actionFunc))) {
         return false;
     }
 
@@ -639,6 +638,10 @@ bool ApplyBehavior(Actor* actor, const Behavior& behavior) {
             // The target of the dive attack.
             actor->child = &GET_PLAYER(gPlayState)->actor;
         }
+    }
+
+    if (!BossSync::BeforeState(actor, CodePointer<void*>(behavior.actionFunc), CodePointer<void*>(behavior.draw))) {
+        return false;
     }
 
     u8* base = (u8*)actor;
@@ -660,6 +663,7 @@ bool ApplyBehavior(Actor* actor, const Behavior& behavior) {
 
     actor->draw = CodePointer<ActorFunc>(behavior.draw);
     actor->flags = (actor->flags & ~SYNCED_ACTOR_FLAGS) | (behavior.flags & SYNCED_ACTOR_FLAGS);
+    BossSync::AfterState(actor);
     return true;
 }
 
@@ -682,6 +686,21 @@ void SetNpcCollision(Actor* actor) {
             }
         }
     }
+}
+
+const void* CurrentAction(Actor* actor) {
+    const EnemyStateLayout* layout = LayoutOf(actor);
+    return layout != nullptr ? *(const void**)((const u8*)actor + layout->actionFunc) : nullptr;
+}
+
+bool HasBounced(Actor* actor) {
+    const EnemyStateLayout* layout = LayoutOf(actor);
+    for (u32 i = 0; layout != nullptr && i < layout->colliderCount; i++) {
+        if (((const Collider*)((const u8*)actor + layout->colliders[i]))->atFlags & AT_BOUNCED) {
+            return true;
+        }
+    }
+    return false;
 }
 
 bool HasPendingHit(Actor* actor) {

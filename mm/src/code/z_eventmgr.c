@@ -356,6 +356,14 @@ s16 CutsceneManager_IsNext(s16 csId) {
 }
 
 // #region 2S2H [MMOnline]
+// The actor that queued it does not want it any more.
+void CutsceneManager_ClearWaitingFor(s16 csId) {
+    if ((csId >= 0) && (csId < CS_ID_GLOBAL_78)) {
+        sWaitingCutsceneList[csId >> 3] &= ~(1 << (csId & 7));
+        sNextCutsceneList[csId >> 3] &= ~(1 << (csId & 7));
+    }
+}
+
 s32 CutsceneManager_GetStartMethod(void) {
     return sCutsceneMgr.startMethod;
 }

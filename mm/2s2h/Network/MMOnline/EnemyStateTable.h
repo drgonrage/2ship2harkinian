@@ -7,8 +7,8 @@
 extern "C" {
 #endif
 
-#define ENEMY_STATE_MAX_RANGES 5
-#define ENEMY_STATE_MAX_COLLIDERS 6
+#define ENEMY_STATE_MAX_RANGES 8
+#define ENEMY_STATE_MAX_COLLIDERS 13
 
 typedef struct {
     u32 offset;

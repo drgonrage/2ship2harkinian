@@ -625,6 +625,13 @@ class WorldClient:
     def item(self, key, item, keep=False):
         self.send_world({"type": "WORLD_ITEM", "key": key, "item": item, "keep": keep, "scene": WORLD_SCENE})
 
+    def event(self, byte, bit, keep=False):
+        change = {"scene": byte, "word": 6, "bit": bit, "on": True, "keep": keep, "dungeon": -1}
+        self.send_world({"type": "WORLD_FLAG", "changes": [change]})
+
+    def trade(self, slot, item):
+        self.send_world({"type": "WORLD_TRADE", "slot": slot, "item": item})
+
     def clock(self, day, clock_time=0x6000):
         self.send(
             {"type": "TIME_STATE", "paused": False, "sceneNum": WORLD_SCENE, "day": day, "time": clock_time}
@@ -634,7 +641,7 @@ class WorldClient:
         self.sock.close()
 
 
-PROTOCOL_VERSION = "MMO000002"
+PROTOCOL_VERSION = "MMO000003"
 WORLD_SCENE = 27  # Woodfall Temple
 
 
@@ -713,8 +720,26 @@ def run_world(args):
         check(beta.expect("WORLD_TORCH") is not None, "Beta got the torch")
         time.sleep(1)
 
+        # Quest items that go to a character
+        alpha.trade(0, 0x29)
+        packet = beta.expect("WORLD_TRADE") or {}
+        check((packet.get("slot"), packet.get("item")) == (0, 0x29), "Beta got the deed that Alpha traded for")
+        beta.trade(0, 0x29)
+        check(alpha.expect("WORLD_TRADE", 1.0) is None, "the same deed is not sent back")
+        alpha.trade(2, 0x2F)
+        beta.expect("WORLD_TRADE")
+        alpha.trade(2, 255)
+        check((beta.expect("WORLD_TRADE") or {}).get("item") == 255, "Beta lost the letter that Alpha handed over")
+        alpha.trade(3, 0x29)
+        check(beta.expect("WORLD_TRADE", 1.0) is None, "the server refuses a wrong slot")
+        alpha.event(17, 7)
+        alpha.event(84, 4, keep=True)
+        check(beta.expect("WORLD_FLAG") is not None, "Beta knows that the scrub gave the deed")
+
         late = join("Late")
         world = late.load_world()
+        check(world.get("trades") == {"0": 0x29, "2": 255}, "a late player gets the traded items")
+        check("6:7" in world.get("scenes", {}).get("17", {}), "a late player knows about the scrub")
         check(world_flags(world) == ["0:17", "0:22"], "a late player gets the flags: %s" % world_flags(world))
         check(world_flags(world, "temp") == ["4:1"], "a late player gets the temporary switch")
         check(sorted(world.get("items", {})) == ["f:27:2:5", "g:27:40"], "a late player gets the items")
@@ -735,12 +760,17 @@ def run_world(args):
         world = alpha.load_world()
         check(world.get("cycle") == 2, "the cycle number went up")
         check(world_flags(world) == ["0:22"], "only the lasting flags are left: %s" % world_flags(world))
+        check(
+            world.get("trades") == {} and not world["scenes"].get("17") and world["scenes"].get("84"),
+            "the trades start over, the lasting quest flag stays",
+        )
         check(not world.get("temp") and not world.get("torches"), "temporary switches and torches are reset")
         check(sorted(world.get("items", {})) == ["f:27:2:5"], "only the lasting items are left")
 
         # A restart keeps the world
         alpha.flag(0, 23, keep=True)
         alpha.item("g:27:107", 107, keep=True)
+        alpha.trade(0, 0x28)
         time.sleep(0.5)
         for client in clients:
             client.close()
@@ -751,6 +781,7 @@ def run_world(args):
         world = alpha.load_world()
         check(world_flags(world) == ["0:22", "0:23"], "a restart keeps the flags: %s" % world_flags(world))
         check(len(world.get("items", {})) == 2 and world.get("cycle") == 2, "a restart keeps the items and the cycle")
+        check(world.get("trades") == {"0": 0x28}, "a restart keeps the traded items")
 
         # Moon crash: the clock runs to day 4, then the player is back on day 1
         alpha.clock(3, 0x3F80)

@@ -72,6 +72,10 @@ bool ApplyBehavior(Actor* actor, const Behavior& behavior);
 // Keeps an NPC solid in a frame in which its update does not run.
 void SetNpcCollision(Actor* actor);
 
+// Its action function, or null for an enemy without synced AI.
+const void* CurrentAction(Actor* actor);
+// A player blocked its attack with a shield.
+bool HasBounced(Actor* actor);
 // True when something hit the enemy and its update has not handled it yet. Only
 // known for enemies whose AI state is synced.
 bool HasPendingHit(Actor* actor);

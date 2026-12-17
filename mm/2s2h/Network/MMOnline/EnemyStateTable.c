@@ -4,22 +4,39 @@
 
 #include "global.h"
 #include "overlays/actors/ovl_Boss_01/z_boss_01.h"
+#include "overlays/actors/ovl_Boss_04/z_boss_04.h"
+#include "overlays/actors/ovl_En_Bigslime/z_en_bigslime.h"
+#include "overlays/actors/ovl_En_Bsb/z_en_bsb.h"
+#include "overlays/actors/ovl_En_Jso/z_en_jso.h"
+#include "overlays/actors/ovl_En_Kaizoku/z_en_kaizoku.h"
+#include "overlays/actors/ovl_En_Knight/z_en_knight.h"
+#include "overlays/actors/ovl_En_Minislime/z_en_minislime.h"
 #include "overlays/actors/ovl_En_Am/z_en_am.h"
 #include "overlays/actors/ovl_En_Baguo/z_en_baguo.h"
 #include "overlays/actors/ovl_En_Bat/z_en_bat.h"
 #include "overlays/actors/ovl_En_Bb/z_en_bb.h"
 #include "overlays/actors/ovl_En_Bee/z_en_bee.h"
+#include "overlays/actors/ovl_En_Bigpamet/z_en_bigpamet.h"
+#include "overlays/actors/ovl_En_Bigpo/z_en_bigpo.h"
 #include "overlays/actors/ovl_En_Crow/z_en_crow.h"
+#include "overlays/actors/ovl_En_Death/z_en_death.h"
 #include "overlays/actors/ovl_En_Dekubaba/z_en_dekubaba.h"
 #include "overlays/actors/ovl_En_Dekunuts/z_en_dekunuts.h"
+#include "overlays/actors/ovl_En_Dinofos/z_en_dinofos.h"
 #include "overlays/actors/ovl_En_Dodongo/z_en_dodongo.h"
+#include "overlays/actors/ovl_En_Egol/z_en_egol.h"
 #include "overlays/actors/ovl_En_Firefly/z_en_firefly.h"
 #include "overlays/actors/ovl_En_Grasshopper/z_en_grasshopper.h"
+#include "overlays/actors/ovl_En_Ik/z_en_ik.h"
+#include "overlays/actors/ovl_En_Jso2/z_en_jso2.h"
 #include "overlays/actors/ovl_En_Kame/z_en_kame.h"
 #include "overlays/actors/ovl_En_Karebaba/z_en_karebaba.h"
+#include "overlays/actors/ovl_En_Minideath/z_en_minideath.h"
 #include "overlays/actors/ovl_En_Neo_Reeba/z_en_neo_reeba.h"
 #include "overlays/actors/ovl_En_Okuta/z_en_okuta.h"
+#include "overlays/actors/ovl_En_Pametfrog/z_en_pametfrog.h"
 #include "overlays/actors/ovl_En_Peehat/z_en_peehat.h"
+#include "overlays/actors/ovl_En_Po_Sisters/z_en_po_sisters.h"
 #include "overlays/actors/ovl_En_Rat/z_en_rat.h"
 #include "overlays/actors/ovl_En_Sb/z_en_sb.h"
 #include "overlays/actors/ovl_En_Skb/z_en_skb.h"
@@ -28,6 +45,7 @@
 #include "overlays/actors/ovl_En_Tite/z_en_tite.h"
 #include "overlays/actors/ovl_En_Vm/z_en_vm.h"
 #include "overlays/actors/ovl_En_Wf/z_en_wf.h"
+#include "overlays/actors/ovl_En_Wiz/z_en_wiz.h"
 #include "overlays/actors/ovl_En_Ishi/z_en_ishi.h"
 #include "overlays/actors/ovl_En_Kusa/z_en_kusa.h"
 #include "overlays/actors/ovl_En_Niw/z_en_niw.h"
@@ -46,7 +64,7 @@
 // Enemies that are not here still sync their transform, pose, health and hit
 // flash. They are left out when their state grabs the player (ReDead,
 // Wallmaster, Floormaster, Like Like), needs another actor (Eeno, Freezard) or
-// drives a camera or a light (Dinolfos, Poe).
+// drives a light (Poe).
 static const EnemyStateLayout sLayouts[] = {
     // Odolwa and his bugs. The cameras of the cutscenes are left out.
     { HEAD(ACTOR_BOSS_01, Boss01), 4,
@@ -117,6 +135,101 @@ static const EnemyStateLayout sLayouts[] = {
       2, { COL(EnVm, colliderJntSph), COL(EnVm, colliderTris) } },
     { HEAD(ACTOR_EN_WF, EnWf), 1, { RANGE(EnWf, eyeIndex, drawDmgEffFrozenSteamScale) },
       3, { COL(EnWf, collider1), COL(EnWf, collider2), COL(EnWf, collider3) } },
+
+    // The minibosses. The cameras of their cutscenes are left out, see BossSync.h.
+    { HEAD(ACTOR_BOSS_04, Boss04), 5,
+      { RANGE(Boss04, unk_1F4, unk_200), RANGE(Boss04, unk_2C8, unk_2DE), RANGE(Boss04, unk_6C8, unk_6D4),
+        RANGE(Boss04, unk_6F4, unk_6F4), RANGE(Boss04, unk_6F8, unk_700) },
+      2, { COL(Boss04, collider1), COL(Boss04, collider2) } },
+    { HEAD(ACTOR_EN_BIGPAMET, EnBigpamet), 3,
+      { RANGE(EnBigpamet, actor.params, actor.params), RANGE(EnBigpamet, unk_29C, unk_29E),
+        RANGE(EnBigpamet, unk_2A4, unk_2A8) },
+      1, { COL(EnBigpamet, collider) } },
+    { HEAD(ACTOR_EN_BIGPO, EnBigpo), 3,
+      { RANGE(EnBigpo, idleTimer, unk20C), RANGE(EnBigpo, hoverHeightCycleTimer, drawDmgEffScale),
+        RANGE(EnBigpo, mainColor, mainColor) },
+      1, { COL(EnBigpo, collider) } },
+    // dynamicVtxState and the shape of the jelly belong to one machine, see EnBigslime_AfterState.
+    { HEAD(ACTOR_EN_BIGSLIME, EnBigslime), 7,
+      { RANGE(EnBigslime, minislimeState, minislimeState), RANGE(EnBigslime, formBigslimeTimer, gekkoYaw),
+        RANGE(EnBigslime, idleTimer, numGekkoPosGrabPlayer), RANGE(EnBigslime, rotation, gekkoPosOffset),
+        RANGE(EnBigslime, frozenPos, frozenPos), RANGE(EnBigslime, gekkoDrawDmgEffAlpha, gekkoScale),
+        RANGE(EnBigslime, vtxScaleX, shockwaveScale) },
+      13, { COL(EnBigslime, gekkoCollider), COL(EnBigslime, bigslimeCollider[0]), COL(EnBigslime, bigslimeCollider[1]),
+            COL(EnBigslime, bigslimeCollider[2]), COL(EnBigslime, bigslimeCollider[3]),
+            COL(EnBigslime, bigslimeCollider[4]), COL(EnBigslime, bigslimeCollider[5]),
+            COL(EnBigslime, bigslimeCollider[6]), COL(EnBigslime, bigslimeCollider[7]),
+            COL(EnBigslime, bigslimeCollider[8]), COL(EnBigslime, bigslimeCollider[9]),
+            COL(EnBigslime, bigslimeCollider[10]), COL(EnBigslime, bigslimeCollider[11]) } },
+    // The light of lightArrowDamageTimer is only on where the arrow hit.
+    { HEAD(ACTOR_EN_DEATH, EnDeath), 4,
+      { RANGE(EnDeath, unk_18C, flameAlphas), RANGE(EnDeath, floatTimer, explosiveDamageTimer),
+        RANGE(EnDeath, scytheScale, coreVelocity), RANGE(EnDeath, dmgEffectScale, corePos) },
+      4, { COL(EnDeath, bodyCollider), COL(EnDeath, weaponCollider), COL(EnDeath, coreCollider),
+           COL(EnDeath, weaponSpinningCollider) } },
+    { HEAD(ACTOR_EN_DINOFOS, EnDinofos), 3,
+      { RANGE(EnDinofos, envColorAlpha, timer2), RANGE(EnDinofos, circlingRate, circlingRate),
+        RANGE(EnDinofos, drawDmgEffAlpha, drawDmgEffFrozenSteamScale) },
+      2, { COL(EnDinofos, bodyAndFireCollider), COL(EnDinofos, knifeCollider) } },
+    { HEAD(ACTOR_EN_EGOL, EnEgol), 5,
+      { RANGE(EnEgol, waypoint, dmgEffectTimer), RANGE(EnEgol, animIndex, animEndFrame),
+        RANGE(EnEgol, laserLightScale, hitPlayer), RANGE(EnEgol, laserScale, laserScaleTarget),
+        RANGE(EnEgol, waypointPos, texScroll) },
+      3, { COL(EnEgol, bodyCollider), COL(EnEgol, eyeCollider), COL(EnEgol, laserCollider) } },
+    { HEAD(ACTOR_EN_IK, EnIk), 3,
+      { RANGE(EnIk, drawArmorFlags, blurEffectSpawnLock), RANGE(EnIk, invincibilityFrames, invincibilityFrames),
+        RANGE(EnIk, drawDmgEffAlpha, drawDmgEffFrozenSteamScale) },
+      3, { COL(EnIk, colliderCylinder), COL(EnIk, colliderQuad), COL(EnIk, colliderTris) } },
+    { HEAD(ACTOR_EN_JSO2, EnJso2), 6,
+      { RANGE(EnJso2, action, timer), RANGE(EnJso2, drawDmgEffAlpha, drawDmgEffFrozenSteamScale),
+        RANGE(EnJso2, alpha, scale), RANGE(EnJso2, knockbackVelocity, knockbackVelocity),
+        RANGE(EnJso2, animIndex, animIndex), RANGE(EnJso2, cutsceneTimer, cutsceneState) },
+      3, { COL(EnJso2, bodyCollider), COL(EnJso2, rightSwordCollider), COL(EnJso2, leftSwordCollider) } },
+    // unk_02AF and unk_02DC tell which music runs, see EnBsb_AfterState.
+    { HEAD(ACTOR_EN_BSB, EnBsb), 8,
+      { RANGE(EnBsb, waypoint, waypoint), RANGE(EnBsb, unk_0292, unk_0294), RANGE(EnBsb, unk_0298, unk_02AE),
+        RANGE(EnBsb, unk_02B4, unk_02B4), RANGE(EnBsb, unk_02BC, unk_02BC), RANGE(EnBsb, animEndFrame, animEndFrame),
+        RANGE(EnBsb, animIndex, animIndex), RANGE(EnBsb, unk_0310, drawDmgEffFrozenSteamScale) },
+      1, { COL(EnBsb, collider) } },
+    { HEAD(ACTOR_EN_JSO, EnJso), 5,
+      { RANGE(EnJso, action, isGuarding), RANGE(EnJso, isAttacking, drawDmgEffFrozenSteamScale),
+        RANGE(EnJso, disableBlure, slashHitSomething), RANGE(EnJso, animEndFrame, animEndFrame),
+        RANGE(EnJso, knockbackVelocity, knockbackVelocity) },
+      3, { COL(EnJso, bodyCollider), COL(EnJso, rightSwordCollider), COL(EnJso, leftSwordCollider) } },
+    { HEAD(ACTOR_EN_KAIZOKU, EnKaizoku), 8,
+      { RANGE(EnKaizoku, action, drawDmgEffType), RANGE(EnKaizoku, drawDmgEffScale, drawDmgEffFrozenSteamScale),
+        RANGE(EnKaizoku, spinAttackState, swordState), RANGE(EnKaizoku, animationsDisabled, animationsDisabled),
+        RANGE(EnKaizoku, animEndFrame, animIndex), RANGE(EnKaizoku, boyoBounceVelocity, swordScaleLeft),
+        RANGE(EnKaizoku, velocity, velocity), RANGE(EnKaizoku, headRot, headRot) },
+      2, { COL(EnKaizoku, bodyCollider), COL(EnKaizoku, swordCollider) } },
+    // The light of the room and the curtains are left out: every machine burns its own.
+    { HEAD(ACTOR_EN_KNIGHT, EnKnight), 8,
+      { RANGE(EnKnight, randTimer, timers), RANGE(EnKnight, doBgChecks, doBgChecks),
+        RANGE(EnKnight, invincibilityTimer, shieldingInvulnerabilityTimer), RANGE(EnKnight, animEndFrame, animEndFrame),
+        RANGE(EnKnight, igosCurtainReaction, animMovementZ), RANGE(EnKnight, jawRotation, retreatTowards),
+        RANGE(EnKnight, swordScale, shieldHitTimer), RANGE(EnKnight, csStepValue, csStepValue) },
+      5, { COL(EnKnight, headAttackCollider), COL(EnKnight, swordCollider), COL(EnKnight, shieldCollider),
+           COL(EnKnight, bodyCollider), COL(EnKnight, headCollider) }, true },
+    { HEAD(ACTOR_EN_MINIDEATH, EnMinideath), 2,
+      { RANGE(EnMinideath, crowdState, initialHeightDiffFromParent), RANGE(EnMinideath, effects, effects) },
+      1, { COL(EnMinideath, collider) } },
+    { HEAD(ACTOR_EN_MINISLIME, EnMinislime), 2,
+      { RANGE(EnMinislime, actor.params, actor.params), RANGE(EnMinislime, frozenAlpha, shakeRefPos) },
+      1, { COL(EnMinislime, collider) } },
+    // unk_2AE tells that the music already runs.
+    { HEAD(ACTOR_EN_PAMETFROG, EnPametfrog), 4,
+      { RANGE(EnPametfrog, actor.params, actor.params), RANGE(EnPametfrog, drawDmgEffType, wallPauseTimer),
+        RANGE(EnPametfrog, timer, spinYaw), RANGE(EnPametfrog, freezeTimer, unk_2E8) },
+      1, { COL(EnPametfrog, collider) } },
+    { HEAD(ACTOR_EN_PO_SISTERS, EnPoSisters), 3,
+      { RANGE(EnPoSisters, floatingBobbingTimer, megClonesRemaining), RANGE(EnPoSisters, color, firePos),
+        RANGE(EnPoSisters, megDistToPlayer, drawDmgEffScale) },
+      1, { COL(EnPoSisters, collider) } },
+    { HEAD(ACTOR_EN_WIZ, EnWiz), 6,
+      { RANGE(EnWiz, action, introCutsceneState), RANGE(EnWiz, animEndFrame, platformLightPos),
+        RANGE(EnWiz, animLoopCounter, animLoopCounter), RANGE(EnWiz, platformCount, curPlatformIndex),
+        RANGE(EnWiz, isDead, drawDmgEffFrozenSteamScale), RANGE(EnWiz, ghostAlpha, ghostRot) },
+      2, { COL(EnWiz, collider), COL(EnWiz, ghostColliders) } },
 };
 
 const EnemyStateLayout* EnemyStateTable_Find(s16 actorId) {

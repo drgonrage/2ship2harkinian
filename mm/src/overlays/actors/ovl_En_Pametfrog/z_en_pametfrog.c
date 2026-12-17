@@ -5,6 +5,7 @@
  */
 
 #include "z_en_pametfrog.h"
+#include "2s2h/Network/MMOnline/BossSync.h" // 2S2H [MMOnline]
 #include "z64quake.h"
 #include "z64rumble.h"
 #include "overlays/actors/ovl_En_Bigpamet/z_en_bigpamet.h"
@@ -545,8 +546,10 @@ void EnPametfrog_SetupJumpToWall(EnPametfrog* this) {
 void EnPametfrog_JumpToWall(EnPametfrog* this, PlayState* play) {
     SkelAnime_Update(&this->skelAnime);
     EnPametfrog_JumpOnGround(this, play);
+    // 2S2H [MMOnline] The flags of another copy do not bring the wall with them
     if ((this->actor.bgCheckFlags & BGCHECKFLAG_GROUND) && (this->actor.bgCheckFlags & BGCHECKFLAG_WALL) &&
-        (this->actor.wallBgId == BGCHECK_SCENE) && (COLPOLY_GET_NORMAL(this->actor.wallPoly->normal.y) < 0.5f)) {
+        (this->actor.wallPoly != NULL) && (this->actor.wallBgId == BGCHECK_SCENE) &&
+        (COLPOLY_GET_NORMAL(this->actor.wallPoly->normal.y) < 0.5f)) {
         EnPametfrog_SetupWallCrawl(this);
     } else if (!(this->actor.bgCheckFlags & BGCHECKFLAG_GROUND) ||
                ((this->skelAnime.curFrame > 1.0f) && (this->skelAnime.curFrame < 12.0f))) {
@@ -1341,6 +1344,12 @@ void EnPametfrog_Update(Actor* thisx, PlayState* play) {
         this->collider.base.acFlags &= ~AC_HIT;
     }
 
+    // 2S2H [MMOnline] A copy that follows another one can miss the start of the fight, and the music with it
+    if (!this->unk_2AE && MMOnline_IsFollowedActor(&this->actor) && (this->actionFunc != EnPametfrog_LookAround)) {
+        Audio_PlayBgm_StorePrevBgm(NA_BGM_MINI_BOSS);
+        this->unk_2AE = true;
+    }
+
     this->actionFunc(this, play);
 
     if ((this->actionFunc != EnPametfrog_JumpOnSnapper) && (this->actionFunc != EnPametfrog_RearOnSnapperRise)) {
@@ -1444,3 +1453,100 @@ void EnPametfrog_Draw(Actor* thisx, PlayState* play) {
     Actor_DrawDamageEffects(play, &this->actor, this->bodyPartsPos, GEKKO_BODYPART_MAX, this->drawDmgEffScale,
                             this->drawDmgEffFrozenSteamScale, this->drawDmgEffAlpha, this->drawDmgEffType);
 }
+
+// #region 2S2H [MMOnline]
+void EnBigpamet_KnockOver(Actor* thisx, PlayState* play);
+void EnBigpamet_LieOnBack(Actor* thisx);
+
+static s32 EnPametfrog_IsCallAction(const void* actionFunc) {
+    return (actionFunc == (const void*)EnPametfrog_CallSnapper) ||
+           (actionFunc == (const void*)EnPametfrog_SnapperSpawn) ||
+           (actionFunc == (const void*)EnPametfrog_TransitionGekkoSnapper);
+}
+
+static s32 EnPametfrog_IsDeathAction(const void* actionFunc) {
+    return (actionFunc == (const void*)EnPametfrog_DefeatGekko) ||
+           (actionFunc == (const void*)EnPametfrog_DefeatSnapper) || (actionFunc == (const void*)EnPametfrog_SpawnFrog);
+}
+
+s32 EnPametfrog_IsCutsceneAction(const void* actionFunc) {
+    return EnPametfrog_IsCallAction(actionFunc) || EnPametfrog_IsDeathAction(actionFunc) ||
+           (actionFunc == (const void*)EnPametfrog_PlayCutscene) ||
+           (actionFunc == (const void*)EnPametfrog_FallOffSnapper);
+}
+
+s32 EnPametfrog_GetStage(Actor* thisx) {
+    EnPametfrog* this = (EnPametfrog*)thisx;
+    const void* actionFunc = (const void*)this->actionFunc;
+
+    if (EnPametfrog_IsDeathAction(actionFunc)) {
+        return BOSS_STAGE_DEATH;
+    }
+    if (EnPametfrog_IsCallAction(actionFunc)) {
+        return BOSS_STAGE_SUMMON;
+    }
+    if (this->actor.colChkInfo.health == 0) {
+        if (this->actor.params == GEKKO_PRE_SNAPPER) {
+            // The last hit of the first half ends in one of these.
+            return ((this->actionFunc == EnPametfrog_PlayCutscene) || (this->actionFunc == EnPametfrog_Damage) ||
+                    (this->actionFunc == EnPametfrog_Stun))
+                       ? BOSS_STAGE_SUMMON
+                       : BOSS_STAGE_NONE;
+        }
+        return ((this->actionFunc == EnPametfrog_PlayCutscene) || (this->actionFunc == EnPametfrog_FallInAir) ||
+                (this->actionFunc == EnPametfrog_FallOnGround))
+                   ? BOSS_STAGE_DEATH
+                   : BOSS_STAGE_NONE;
+    }
+    // It falls off Snapper.
+    if ((this->actionFunc == EnPametfrog_PlayCutscene) || (this->actionFunc == EnPametfrog_FallOffSnapper) ||
+        (this->actor.params == GEKKO_CUTSCENE)) {
+        return BOSS_STAGE_SUMMON_2;
+    }
+    // The call of Snapper goes on until Gekko is on it. Only EnPametfrog_StopCutscene of this copy lets the player go.
+    return (this->subCamId != SUB_CAM_ID_DONE) ? BOSS_STAGE_SUMMON : BOSS_STAGE_NONE;
+}
+
+s32 EnPametfrog_StartStage(Actor* thisx, PlayState* play, s32 stage) {
+    EnPametfrog* this = (EnPametfrog*)thisx;
+
+    if (this->actor.params == GEKKO_PRE_SNAPPER) {
+        // Without health the first half is over.
+        if ((stage != BOSS_STAGE_SUMMON) && (stage != BOSS_STAGE_DEATH)) {
+            return false;
+        }
+        this->actor.colChkInfo.health = 0;
+        Audio_RestorePrevBgm();
+        this->collider.base.atFlags &= ~AT_ON;
+        this->collider.base.acFlags &= ~AC_ON;
+        EnPametfrog_Thaw(this, play);
+        EnPametfrog_SetupCutscene(this);
+        return true;
+    }
+    if ((this->actor.child == NULL) || (this->actor.child->update == NULL)) {
+        return false;
+    }
+    if (stage == BOSS_STAGE_SUMMON_2) {
+        if ((this->actor.params != GEKKO_ON_SNAPPER) && (this->actor.params != GEKKO_REAR_ON_SNAPPER) &&
+            (this->actor.params != GEKKO_JUMP_ON_SNAPPER)) {
+            return false;
+        }
+        EnBigpamet_KnockOver(this->actor.child, play);
+        return true;
+    }
+    if (stage == BOSS_STAGE_DEATH) {
+        this->actor.colChkInfo.health = 0;
+        this->actor.gravity = 0.0f;
+        this->collider.base.acFlags &= ~AC_ON;
+        this->actor.params = GEKKO_FALL_OFF_SNAPPER;
+        // It goes away with Gekko only while it lies on its back.
+        EnBigpamet_LieOnBack(this->actor.child);
+        Enemy_StartFinishingBlow(play, &this->actor);
+        this->actor.flags &= ~ACTOR_FLAG_ATTENTION_ENABLED;
+        Audio_RestorePrevBgm();
+        EnPametfrog_SetupCutscene(this);
+        return true;
+    }
+    return false;
+}
+// #endregion

@@ -5,6 +5,7 @@
  */
 
 #include "z_en_egol.h"
+#include "2s2h/Network/MMOnline/BossSync.h" // 2S2H [MMOnline]
 #include "objects/object_eg/object_eg.h"
 #include "objects/gameplay_keep/gameplay_keep.h"
 #include "overlays/actors/ovl_En_Arrow/z_en_arrow.h"
@@ -633,12 +634,17 @@ void EnEgol_Retreat(EnEgol* this, PlayState* play) {
     s16 angleToFacing = this->actor.world.rot.y - this->actor.yawTowardsPlayer;
     Vec3f toWaypoint;
     Vec3f spawnPos;
-    Player* player = GET_PLAYER(play);
+    Player* player;
 
+    MMOnline_PauseActorTarget(play, &this->actor); // 2S2H [MMOnline] It pushes the player of this machine
+    player = GET_PLAYER(play);
+    angleToFacing = this->actor.world.rot.y - this->actor.yawTowardsPlayer;
     if ((ABS_ALT(angleToFacing) < 0x3000) && (fabsf(this->actor.world.pos.y - player->actor.world.pos.y) < 50.0f) &&
         (this->actor.xzDistToPlayer < 100.0f) && (player->invincibilityTimer == 0)) {
         func_800B8D50(play, &this->actor, 2.0f, (s32)Rand_CenteredFloat(0x2000) + this->actor.world.rot.y, 5.0f, 0x10);
     }
+    MMOnline_ResumeActorTarget(play, &this->actor); // 2S2H [MMOnline]
+    player = GET_PLAYER(play);
     Math_Vec3f_Copy(&spawnPos, &gZeroVec3f);
     if ((this->actor.world.pos.y - 50.0f) <= player->actor.world.pos.y) {
         if (Animation_OnFrame(&this->skelAnime, 5.0f)) {
@@ -962,9 +968,14 @@ void EnEgol_Punch(EnEgol* this, PlayState* play) {
         if ((this->bodyCollider.elements[0].base.atElemFlags & ATELEM_HIT) ||
             (this->bodyCollider.elements[1].base.atElemFlags & ATELEM_HIT)) {
             this->hitPlayer = true;
+            MMOnline_PauseActorTarget(play, &this->actor); // 2S2H [MMOnline] It hit the player of this machine
             func_800B8D50(play, &this->actor, 10.0f, this->actor.home.rot.y, 10.0f, 0);
+            MMOnline_ResumeActorTarget(play, &this->actor); // 2S2H [MMOnline]
         }
         if (!(this->bodyCollider.base.atFlags & AT_BOUNCED)) {
+            // 2S2H [MMOnline] A copy that follows another one did not run EnEgol_SetupPunch
+            this->bodyCollider.elements[0].dim.modelSphere.radius = 40;
+            this->bodyCollider.elements[1].dim.modelSphere.radius = 40;
             CollisionCheck_SetAT(play, &play->colChkCtx, &this->bodyCollider.base);
         }
     }
@@ -1680,3 +1691,34 @@ void EnEgol_DrawEffects(EnEgol* this, PlayState* play) {
 
     CLOSE_DISPS(gfxCtx);
 }
+
+// #region 2S2H [MMOnline]
+s32 EnEgol_IsCutsceneAction(const void* actionFunc) {
+    return (actionFunc == (const void*)EnEgol_StartDeathCutscene) || (actionFunc == (const void*)EnEgol_Death);
+}
+
+s32 EnEgol_GetStage(Actor* thisx) {
+    EnEgol* this = (EnEgol*)thisx;
+
+    return (EnEgol_IsCutsceneAction((const void*)this->actionFunc) ||
+            ((this->actor.colChkInfo.health == 0) && (this->actionFunc == EnEgol_Damaged)))
+               ? BOSS_STAGE_DEATH
+               : BOSS_STAGE_NONE;
+}
+
+s32 EnEgol_StartStage(Actor* thisx, PlayState* play, s32 stage) {
+    EnEgol* this = (EnEgol*)thisx;
+
+    if (stage != BOSS_STAGE_DEATH) {
+        return false;
+    }
+    this->actor.colChkInfo.health = 0;
+    this->chargingLaser = false;
+    this->chargeLevel = 0;
+    this->laserState = EYEGORE_LASER_OFF;
+    this->laserScale = gZeroVec3f;
+    this->laserScaleTarget = gZeroVec3f;
+    EnEgol_SetupDamaged(this);
+    return true;
+}
+// #endregion

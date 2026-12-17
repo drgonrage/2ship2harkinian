@@ -7,9 +7,12 @@
 namespace {
 
 // The flag words of a scene. They match the client (WorldSync.cpp).
-constexpr int WORD_COUNT = 6;
+constexpr int WORD_COUNT = 7;
 // The words from here on are gone when the last player leaves the scene.
 constexpr int FIRST_TEMP_WORD = 4;
+// An event flag of a quest. The scene is the number of its byte.
+constexpr int WORD_EVENT = 6;
+constexpr int TRADE_SLOT_COUNT = 3;
 constexpr int SCENE_COUNT = 256;
 constexpr size_t MAX_CHANGES = 512;
 constexpr size_t MAX_ITEMS = 2048;
@@ -98,7 +101,7 @@ bool Server::HandleWorldPacket(Client& client, const std::string& type, const nl
             nlohmann::json entry{ { "on", BoolField(change, "on") },
                                   { "keep", BoolField(change, "keep") },
                                   { "dungeon", IntField(change, "dungeon", -1) } };
-            nlohmann::json& scenes = word >= FIRST_TEMP_WORD ? world.temp : world.scenes;
+            nlohmann::json& scenes = (word >= FIRST_TEMP_WORD && word != WORD_EVENT) ? world.temp : world.scenes;
             nlohmann::json& stored = scenes[std::to_string(scene)][std::to_string(word) + ":" + std::to_string(bit)];
             if (stored.is_object() && BoolField(stored, "on") == BoolField(entry, "on")) {
                 // Two players opened the same door. Its key counts once.
@@ -131,6 +134,24 @@ bool Server::HandleWorldPacket(Client& client, const std::string& type, const nl
         }
         world.items[key] = item;
         BroadcastToRoom(client.room, item, client.id);
+        SaveState();
+        return true;
+    }
+
+    if (type == "WORLD_TRADE") {
+        int slot = IntField(payload, "slot", -1);
+        int item = IntField(payload, "item", -1);
+        if (slot < 0 || slot >= TRADE_SLOT_COUNT || item < 0 || item > 255) {
+            return true;
+        }
+        nlohmann::json& stored = m_worlds[client.room].trades[std::to_string(slot)];
+        if (stored == item) {
+            return true;
+        }
+        stored = item;
+        BroadcastToRoom(client.room,
+                        nlohmann::json{ { "type", type }, { "clientId", client.id }, { "slot", slot }, { "item", item } },
+                        client.id);
         SaveState();
         return true;
     }
@@ -184,7 +205,8 @@ void Server::SendWorldState(Client& client) {
                                  { "scenes", world.scenes },
                                  { "temp", world.temp },
                                  { "torches", torches },
-                                 { "items", world.items } });
+                                 { "items", world.items },
+                                 { "trades", world.trades } });
     FlushClient(client);
 }
 
@@ -213,6 +235,7 @@ void Server::StartNewWorldCycle(const std::string& room, bool moonCrash) {
     world.cycle++;
     world.temp = nlohmann::json::object();
     world.torches.clear();
+    world.trades = nlohmann::json::object();
 
     if (moonCrash) {
         // The clients load their save of the last new cycle.

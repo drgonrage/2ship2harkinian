@@ -5,6 +5,7 @@
  */
 
 #include "z_en_bigpo.h"
+#include "2s2h/Network/MMOnline/BossSync.h" // 2S2H [MMOnline]
 #include "overlays/actors/ovl_En_Clear_Tag/z_en_clear_tag.h"
 #include "objects/object_bigpo/object_bigpo.h"
 #include "objects/gameplay_keep/gameplay_keep.h"
@@ -295,7 +296,8 @@ void EnBigpo_InitWellBigpo(EnBigpo* this) {
 }
 
 void EnBigpo_WellWaitForProximity(EnBigpo* this, PlayState* play) {
-    if (this->actor.xzDistToPlayer < 200.0f) {
+    // 2S2H [MMOnline] The intro of another player starts this one too
+    if ((this->actor.xzDistToPlayer < 200.0f) || MMOnline_JoinsIntroOf(&this->actor, play)) {
         EnBigpo_SetupSpawnCutscene(this);
     }
 }
@@ -886,6 +888,10 @@ void EnBigpo_SelectRandomFireLocations(EnBigpo* this, PlayState* play) {
     for (fireIndex = 0; fireIndex < ARRAY_COUNT(this->fires); fireIndex++, fireCount--) {
         enemyPtr = GET_FIRST_ENEMY(play);
         randomIndex = ((s32)Rand_ZeroFloat(fireCount)) % fireCount;
+        // 2S2H [MMOnline] The fires are at the same places for every player
+        if (MMOnline_IsConnected()) {
+            randomIndex = (gSaveContext.save.day + fireIndex) % fireCount;
+        }
 
         while (enemyPtr != NULL) {
             if ((enemyPtr->id == ACTOR_EN_BIGPO) && (enemyPtr->params == BIG_POE_TYPE_POSSIBLE_FIRE)) {
@@ -936,6 +942,19 @@ void EnBigpo_ChangeToFireCounting(EnBigpo* this) {
  * count fires already found by Dampe,
  * once enough: spawn big poe for fight
  */
+// #region 2S2H [MMOnline]
+static void EnBigpo_RevealAllFires(EnBigpo* this) {
+    EnBigpo* firePo;
+
+    for (firePo = (EnBigpo*)this->actor.child; firePo != NULL; firePo = (EnBigpo*)firePo->actor.child) {
+        firePo->actor.params = BIG_POE_TYPE_REVEALED_FIRE;
+        firePo->actor.draw = EnBigpo_RevealedFire;
+        Actor_SetScale(&firePo->actor, 0.01f);
+        EnBigpo_SetupRevealedFireIdle(firePo);
+    }
+}
+// #endregion
+
 void EnBigpo_FireCounting(EnBigpo* this, PlayState* play) {
     EnBigpo* firePo;
     s32 activatedFireCount = 0;
@@ -946,6 +965,12 @@ void EnBigpo_FireCounting(EnBigpo* this, PlayState* play) {
         }
     }
 
+    // #region 2S2H [MMOnline] Another player found them all
+    if ((activatedFireCount != ARRAY_COUNT(this->fires)) && MMOnline_JoinsIntroOf(&this->actor, play)) {
+        EnBigpo_RevealAllFires(this);
+        activatedFireCount = ARRAY_COUNT(this->fires);
+    }
+    // #endregion
     if (activatedFireCount == ARRAY_COUNT(this->fires)) { // all fires found
         EnBigpo_SetupSpawnCutscene(this);
     }
@@ -1162,6 +1187,18 @@ void EnBigpo_Update(Actor* thisx, PlayState* play) {
         this->hoverHeightCycleTimer = 0;
         this->savedHeight = this->actor.world.pos.y;
     }
+
+    // #region 2S2H [MMOnline] A copy that follows another one did not run EnBigpo_SetupSpinUp and EnBigpo_SpinningDown
+    if (MMOnline_IsFollowedActor(&this->actor)) {
+        if (this->collider.base.acFlags & AC_HARD) {
+            this->collider.base.colMaterial = COL_MATERIAL_METAL;
+            this->collider.elem.acDmgInfo.dmgFlags &= ~0x8000;
+        } else {
+            this->collider.base.colMaterial = COL_MATERIAL_HIT3;
+            this->collider.elem.acDmgInfo.dmgFlags |= 0x8000;
+        }
+    }
+    // #endregion
 
     if (EnBigpo_ApplyDamage(this, play) == 0) {
         if (this->actor.isLockedOn && (this->actionFunc != EnBigpo_WarpingOut) &&
@@ -1486,3 +1523,93 @@ void EnBigpo_RevealedFire(Actor* thisx, PlayState* play) {
 
     CLOSE_DISPS(play->state.gfxCtx);
 }
+
+// #region 2S2H [MMOnline]
+// Not one of the fires.
+s32 EnBigpo_IsFighter(const Actor* thisx) {
+    return (thisx->params == BIG_POE_TYPE_REGULAR) || (thisx->params == BIG_POE_TYPE_SUMMONED);
+}
+
+static s32 EnBigpo_IsWaitAction(const void* actionFunc) {
+    return (actionFunc == (const void*)EnBigpo_WellWaitForProximity) ||
+           (actionFunc == (const void*)EnBigpo_SelectRandomFireLocations) ||
+           (actionFunc == (const void*)EnBigpo_FireCounting);
+}
+
+static s32 EnBigpo_IsIntroAction(const void* actionFunc) {
+    return (actionFunc == (const void*)EnBigpo_WaitCutsceneQueue) || (actionFunc == (const void*)EnBigpo_DoNothing) ||
+           (actionFunc == (const void*)EnBigpo_SpawnCutsceneStage2) ||
+           (actionFunc == (const void*)EnBigpo_SpawnCutsceneStage4) ||
+           (actionFunc == (const void*)EnBigpo_SpawnCutsceneStage6) ||
+           (actionFunc == (const void*)EnBigpo_SpawnCutsceneStage8);
+}
+
+static s32 EnBigpo_IsDeathAction(const void* actionFunc) {
+    return (actionFunc == (const void*)EnBigpo_BurnAwayDeath) || (actionFunc == (const void*)EnBigpo_LanternFalling) ||
+           (actionFunc == (const void*)EnBigpo_ScoopSoulAppearing) ||
+           (actionFunc == (const void*)EnBigpo_ScoopSoulIdle) ||
+           (actionFunc == (const void*)EnBigpo_ScoopSoulFadingAway);
+}
+
+s32 EnBigpo_IsCutsceneAction(const void* actionFunc) {
+    return EnBigpo_IsWaitAction(actionFunc) || EnBigpo_IsIntroAction(actionFunc) || EnBigpo_IsDeathAction(actionFunc);
+}
+
+s32 EnBigpo_GetStage(Actor* thisx) {
+    EnBigpo* this = (EnBigpo*)thisx;
+    const void* actionFunc = (const void*)this->actionFunc;
+
+    if (EnBigpo_IsWaitAction(actionFunc)) {
+        return BOSS_STAGE_INTRO_WAIT;
+    }
+    if (EnBigpo_IsIntroAction(actionFunc)) {
+        return BOSS_STAGE_INTRO;
+    }
+    return (EnBigpo_IsDeathAction(actionFunc) ||
+            ((this->actor.colChkInfo.health == 0) && (this->actionFunc == EnBigpo_CheckHealth)))
+               ? BOSS_STAGE_DEATH
+               : BOSS_STAGE_NONE;
+}
+
+s32 EnBigpo_StartStage(Actor* thisx, PlayState* play, s32 stage) {
+    EnBigpo* this = (EnBigpo*)thisx;
+
+    if (stage != BOSS_STAGE_DEATH) {
+        return false;
+    }
+    this->actor.colChkInfo.health = 0;
+    this->actor.flags &= ~ACTOR_FLAG_ATTENTION_ENABLED;
+    this->collider.base.acFlags &= ~(AC_ON | AC_HARD);
+    this->collider.base.atFlags &= ~AT_ON;
+    this->mainColor.a = 255;
+    Actor_PlaySfx(&this->actor, NA_SE_EN_PO_DEAD);
+    Enemy_StartFinishingBlow(play, &this->actor);
+    if (this->actor.params == BIG_POE_TYPE_SUMMONED) {
+        Audio_RestorePrevBgm();
+    }
+    Animation_MorphToPlayOnce(&this->skelAnime, &gBigPoeShockAnim, -6.0f);
+    Actor_SetColorFilter(&this->actor, COLORFILTER_COLORFLAG_RED, 255, COLORFILTER_BUFFLAG_OPA, 16);
+    this->actionFunc = EnBigpo_CheckHealth;
+    return true;
+}
+
+void EnBigpo_SkipIntro(Actor* thisx, PlayState* play) {
+    EnBigpo* this = (EnBigpo*)thisx;
+    Actor* firePo;
+    Actor* next;
+
+    for (firePo = this->actor.child; firePo != NULL; firePo = next) {
+        next = firePo->child;
+        Actor_Kill(firePo);
+    }
+    this->actor.child = NULL;
+    this->actor.draw = EnBigpo_DrawMainBigpo;
+    Actor_SetScale(&this->actor, 0.014f);
+    this->mainColor.a = 255;
+    if (this->storePrevBgm == false) {
+        Audio_PlayBgm_StorePrevBgm(NA_BGM_MINI_BOSS);
+        this->storePrevBgm = true;
+    }
+    EnBigpo_SetupIdleFlying(this);
+}
+// #endregion

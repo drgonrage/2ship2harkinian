@@ -5,6 +5,7 @@
  */
 
 #include "z_en_encount3.h"
+#include "2s2h/Network/MMOnline/BossSync.h" // 2S2H [MMOnline]
 #include "objects/object_big_fwall/object_big_fwall.h"
 
 #define FLAGS (ACTOR_FLAG_UPDATE_CULLING_DISABLED | ACTOR_FLAG_DRAW_CULLING_DISABLED | ACTOR_FLAG_LOCK_ON_DISABLED)
@@ -36,6 +37,9 @@ s32 D_809AD810 = false;
 
 void EnEncount3_Init(Actor* thisx, PlayState* play) {
     EnEncount3* this = (EnEncount3*)thisx;
+
+    // 2S2H [MMOnline] A player who left in the middle of a fight left this on.
+    D_809AD810 = false;
 
     this->unk14A = ENCOUNT3_GET_SPAWN_INDEX(thisx);
     this->childParams = ENCOUNT3_GET_PARAM_F80(thisx);
@@ -73,8 +77,13 @@ void func_809AD084(EnEncount3* this, PlayState* play) {
         Actor_Kill(&this->actor);
         return;
     }
-    if (!(this->unk16C < this->actor.xzDistToPlayer) && (Player_GetMask(play) == PLAYER_MASK_GARO) && !D_809AD810) {
-        if (this->timer > 0) {
+    // 2S2H [MMOnline] Another player fights this Garo, so it comes up here too.
+    s32 joins =
+        !D_809AD810 && MMOnline_IsFoughtByOthers(this->childActorId, &this->actor.world.pos, this->unk16C + 50.0f);
+
+    if (joins ||
+        (!(this->unk16C < this->actor.xzDistToPlayer) && (Player_GetMask(play) == PLAYER_MASK_GARO) && !D_809AD810)) {
+        if ((this->timer > 0) && !joins) {
             this->timer--;
         } else {
             this->child =
@@ -124,7 +133,9 @@ void EnEncount3_Update(Actor* thisx, PlayState* play2) {
         }
 
         if (((this->unk16C + 50.0f) + BREG(0)) < this->actor.xzDistToPlayer) {
-            if (this->actionFunc == func_809AD194) {
+            // 2S2H [MMOnline] It stays while another player fights in the ring.
+            if ((this->actionFunc == func_809AD194) &&
+                !MMOnline_IsFoughtByOthers(this->childActorId, &this->actor.world.pos, this->unk16C + 50.0f)) {
                 this->unk148 = 0;
                 this->unk178 = 0.0f;
                 D_809AD810 = false;

@@ -5,6 +5,7 @@
  */
 
 #include "z_en_minislime.h"
+#include "2s2h/Network/MMOnline/BossSync.h" // 2S2H [MMOnline]
 #include "overlays/actors/ovl_En_Bigslime/z_en_bigslime.h"
 
 #define FLAGS                                                                                 \
@@ -765,3 +766,10 @@ void EnMinislime_Update(Actor* thisx, PlayState* play) {
         }
     }
 }
+
+// #region 2S2H [MMOnline]
+// Its params are its state.
+s32 EnMinislime_GetSyncParams(const Actor* thisx) {
+    return ((const EnMinislime*)thisx)->id;
+}
+// #endregion

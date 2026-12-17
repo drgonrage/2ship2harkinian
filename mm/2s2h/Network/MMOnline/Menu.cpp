@@ -65,18 +65,28 @@ void BenMenu::AddNetwork() {
 
     AddWidget(path, "Show Other Players", WIDGET_CVAR_CHECKBOX)
         .CVar(MMOnlineCVar::ShowOtherPlayers)
-        .Options(UIWidgets::CheckboxOptions()
-                     .Tooltip("Spawn a puppet for each player in your scene.")
-                     .DefaultValue(true));
+        .Options(
+            UIWidgets::CheckboxOptions().Tooltip("Spawn a puppet for each player in your scene.").DefaultValue(true));
 
     AddWidget(path, "Share World", WIDGET_CVAR_CHECKBOX)
         .CVar(MMOnlineCVar::FlagSync)
         .Options(UIWidgets::CheckboxOptions()
-                     .Tooltip("Share switches, unlocked doors, small keys, chests, lit torches and quest items with "
-                              "the other players. The server keeps them, so a player who joins later gets them "
+                     .Tooltip("Share switches, unlocked doors, small keys, chests, lit torches, the items that come "
+                              "only once, such as masks and songs, and the powers of the Great Fairies with the other "
+                              "players. What you buy is only for you. The server keeps them, so a player who joins "
+                              "later gets them "
                               "too.\n"
                               "What the Song of Time resets is also reset on the server.\n"
                               "This is off in a randomizer save.")
+                     .DefaultValue(true));
+
+    AddWidget(path, "Sync Quests", WIDGET_CVAR_CHECKBOX)
+        .CVar(MMOnlineCVar::QuestSync)
+        .Options(UIWidgets::CheckboxOptions()
+                     .Tooltip("Share the Moon's Tear, the deeds, the room key, the letters and the pendant with the "
+                              "other players. When one player hands an item to a character, it is gone for "
+                              "everybody, everybody gets what comes back, and the character remembers it.\n"
+                              "Works without Share World too. This is off in a randomizer save.")
                      .DefaultValue(true));
 
     AddWidget(path, "Debug Logs", WIDGET_CVAR_CHECKBOX)

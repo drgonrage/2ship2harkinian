@@ -5,6 +5,7 @@
  */
 
 #include "z_en_bigokuta.h"
+#include "2s2h/Network/MMOnline/BossSync.h" // 2S2H [MMOnline]
 #include "overlays/actors/ovl_En_Clear_Tag/z_en_clear_tag.h"
 
 #define FLAGS (ACTOR_FLAG_ATTENTION_ENABLED | ACTOR_FLAG_HOSTILE)
@@ -705,3 +706,38 @@ void EnBigokuta_Draw(Actor* thisx, PlayState* play) {
 
     CLOSE_DISPS(play->state.gfxCtx);
 }
+
+// #region 2S2H [MMOnline]
+// It stays at one place and only takes the player of this machine, so every copy acts by itself. Only its death is
+// shared.
+s32 EnBigokuta_IsCutsceneAction(const void* actionFunc) {
+    return (actionFunc == (const void*)EnBigokuta_PlayDeathCutscene) ||
+           (actionFunc == (const void*)EnBigokuta_PlayDeathEffects);
+}
+
+s32 EnBigokuta_GetStage(Actor* thisx) {
+    EnBigokuta* this = (EnBigokuta*)thisx;
+
+    return EnBigokuta_IsCutsceneAction((const void*)this->actionFunc) ? BOSS_STAGE_DEATH : BOSS_STAGE_NONE;
+}
+
+s32 EnBigokuta_StartStage(Actor* thisx, PlayState* play, s32 stage) {
+    EnBigokuta* this = (EnBigokuta*)thisx;
+
+    if (stage != BOSS_STAGE_DEATH) {
+        return false;
+    }
+    // The swamp is one big room. Nobody on its other side has to watch this.
+    if (Actor_WorldDistXZToActor(thisx, &GET_PLAYER(play)->actor) > 1200.0f) {
+        Actor_Kill(thisx);
+        return true;
+    }
+    // The same as in EnBigokuta_CheckOneHitKill.
+    Enemy_StartFinishingBlow(play, &this->picto.actor);
+    Actor_SetColorFilter(&this->picto.actor, COLORFILTER_COLORFLAG_RED, 255, COLORFILTER_BUFFLAG_OPA,
+                         Animation_GetLastFrame(&gBigOctoDeathAnim));
+    EnBigokuta_ShootPlayer(this, play);
+    EnBigokuta_SetupDeathCutscene(this);
+    return true;
+}
+// #endregion

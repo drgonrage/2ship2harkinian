@@ -14,6 +14,7 @@
 #include "2s2h/Rando/StaticData/StaticData.h"
 
 extern "C" {
+#include "overlays/actors/ovl_En_Akindonuts/z_en_akindonuts.h"
 #include "overlays/actors/ovl_En_Elforg/z_en_elforg.h"
 #include "overlays/actors/ovl_Obj_Syokudai/z_obj_syokudai.h"
 
@@ -34,6 +35,8 @@ typedef struct PersistentCycleSceneFlags {
     u32 collectible;
 } PersistentCycleSceneFlags;
 extern PersistentCycleSceneFlags sPersistentCycleSceneFlags[SCENE_MAX];
+// Two bits for each flag.
+extern u16 sPersistentCycleWeekEventRegs[ARRAY_COUNT(gSaveContext.save.saveInfo.weekEventReg)];
 }
 
 namespace {
@@ -47,7 +50,8 @@ enum Word {
     // These two last until nobody is in the scene.
     WORD_SWITCH2,
     WORD_SWITCH3,
-    WORD_COUNT,
+    // An event flag of a quest. `scene` is the number of its byte then.
+    WORD_EVENT,
     // Only comes with the item that it belongs to. Every player can still take
     // their own rupees and hearts.
     WORD_COLLECTIBLE,
@@ -88,6 +92,9 @@ struct FlagActivity {
 constexpr int FRAME_MS = 50;
 
 bool sWasReady = false;
+// The parts that were on when this player asked for the state.
+bool sHadWorld = false;
+bool sHadQuests = false;
 // The number of the three days that the server gave. 0 until its state is here;
 // the packets wait for that.
 int sCycle = 0;
@@ -109,18 +116,38 @@ std::string sOwnShowKey;
 int64_t sOwnShowMs = 0;
 int sKeyDungeon = -1;
 bool sGivingRemote = false;
+// The last time when this player paid something, and the last one who offered an item.
+int64_t sPaidMs = 0;
+int sGiverId = -1;
 
 int64_t NowMs() {
     return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch())
         .count();
 }
 
+// The two parts that the player can turn off.
+bool IsWorldOn() {
+    return CVarGetInteger(MMOnlineCVar::FlagSync, 1) != 0 && !IS_RANDO;
+}
+
+bool IsQuestOn() {
+    return CVarGetInteger(MMOnlineCVar::QuestSync, 1) != 0 && !IS_RANDO;
+}
+
 bool IsReady() {
     MMOnline* online = MMOnline::Instance;
     // After the Song of Time or a moon crash the game first resets its own save.
     return online != nullptr && online->isConnected && online->ownClientId != 0 && online->IsSaveLoaded() &&
-           CVarGetInteger(MMOnlineCVar::FlagSync, 1) != 0 && !IS_RANDO &&
-           online->timeSong != MMOnline::TimeSong::Reset && online->moonCrash == MMOnline::MoonCrash::None;
+           (IsWorldOn() || IsQuestOn()) && online->timeSong != MMOnline::TimeSong::Reset &&
+           online->moonCrash == MMOnline::MoonCrash::None;
+}
+
+bool SharesWorld() {
+    return IsReady() && IsWorldOn();
+}
+
+bool SharesQuests() {
+    return IsReady() && IsQuestOn();
 }
 
 void Send(nlohmann::json payload) {
@@ -137,7 +164,7 @@ int Int(const nlohmann::json& object, const char* key, int fallback) {
 
 // Some scenes have two versions that share their flags.
 int StorageScene(int scene, int word) {
-    if (word >= WORD_SWITCH2 && word < WORD_COUNT) {
+    if (word == WORD_SWITCH2 || word == WORD_SWITCH3) {
         return scene;
     }
     if ((word == WORD_COLLECTIBLE || word == WORD_CLEARED_ROOM) && scene == SCENE_INISIE_R) {
@@ -152,7 +179,7 @@ bool IsSharedScene(int scene) {
 }
 
 bool IsValidFlag(const FlagId& flag) {
-    return IsSharedScene(flag.scene) && flag.word >= 0 && flag.word < WORD_NONE && flag.word != WORD_COUNT &&
+    return IsSharedScene(flag.scene) && flag.word >= 0 && flag.word < WORD_NONE && flag.word != WORD_EVENT &&
            flag.bit >= 0 && flag.bit < 32;
 }
 
@@ -246,7 +273,7 @@ bool IsFlickering(const FlagId& flag) {
 void OnOwnFlag(s16 scene, FlagType type, u32 flag, bool on) {
     int dungeon = sKeyDungeon;
     sKeyDungeon = -1;
-    if (!IsReady() || !IsSharedScene(scene)) {
+    if (!SharesWorld() || !IsSharedScene(scene)) {
         return;
     }
 
@@ -281,8 +308,172 @@ void OnOwnFlag(s16 scene, FlagType type, u32 flag, bool on) {
                           { "dungeon", dungeon } });
 }
 
+// MARK: - Quests
+
+// What the characters remember after they took or gave a quest item. The other
+// event flags belong to each player.
+constexpr int HANDOVER_EVENTS[] = {
+    WEEKEVENTREG_74_40, // took the Moon's Tear
+    WEEKEVENTREG_RECEIVED_LAND_TITLE_DEED,
+    WEEKEVENTREG_61_10, // gave the land deed
+    WEEKEVENTREG_61_80, // gave the swamp deed
+    WEEKEVENTREG_62_04, // gave the mountain deed
+    WEEKEVENTREG_62_20, // gave the ocean deed
+    // Anju and Kafei
+    WEEKEVENTREG_RECEIVED_ROOM_KEY,
+    WEEKEVENTREG_PROMISED_MIDNIGHT_MEETING,
+    WEEKEVENTREG_HAD_MIDNIGHT_MEETING,
+    WEEKEVENTREG_DEPOSITED_LETTER_TO_KAFEI_SOUTH_UPPER_CLOCKTOWN,
+    WEEKEVENTREG_DEPOSITED_LETTER_TO_KAFEI_NORTH_CLOCKTOWN,
+    WEEKEVENTREG_DEPOSITED_LETTER_TO_KAFEI_EAST_UPPER_CLOCKTOWN,
+    WEEKEVENTREG_DEPOSITED_LETTER_TO_KAFEI_EAST_LOWER_CLOCKTOWN,
+    WEEKEVENTREG_DEPOSITED_LETTER_TO_KAFEI_SOUTH_LOWER_CLOCKTOWN,
+    WEEKEVENTREG_LETTER_TO_KAFEI_SENT_IN_TIME,
+    WEEKEVENTREG_LETTER_TO_KAFEI_SENT_LATE,
+    WEEKEVENTREG_KAFEI_ENTRUSTED_LINK,
+    WEEKEVENTREG_RECEIVED_PENDANT_OF_MEMORIES,
+    WEEKEVENTREG_DELIVERED_PENDANT_OF_MEMORIES,
+    WEEKEVENTREG_RECEIVED_PRIORITY_MAIL,
+    WEEKEVENTREG_86_01, // gave the mail to the postman; he then goes through the next three
+    WEEKEVENTREG_89_08,
+    WEEKEVENTREG_89_40,
+    WEEKEVENTREG_90_01,
+    WEEKEVENTREG_57_04, // gave the mail to Madame Aroma
+    WEEKEVENTREG_57_08,
+    WEEKEVENTREG_BOMBERS_NOTEBOOK_EVENT_RECEIVED_ROOM_KEY,
+    WEEKEVENTREG_BOMBERS_NOTEBOOK_EVENT_PROMISED_MIDNIGHT_MEETING,
+    WEEKEVENTREG_BOMBERS_NOTEBOOK_EVENT_RECEIVED_LETTER_TO_KAFEI,
+    WEEKEVENTREG_BOMBERS_NOTEBOOK_EVENT_DEPOSITED_LETTER_TO_KAFEI,
+    WEEKEVENTREG_BOMBERS_NOTEBOOK_EVENT_RECEIVED_PENDANT_OF_MEMORIES,
+    WEEKEVENTREG_BOMBERS_NOTEBOOK_EVENT_DELIVERED_PENDANT_OF_MEMORIES,
+    WEEKEVENTREG_BOMBERS_NOTEBOOK_EVENT_RECEIVED_PRIORITY_MAIL,
+    WEEKEVENTREG_BOMBERS_NOTEBOOK_EVENT_DELIVERED_PRIORITY_MAIL,
+    // Others
+    WEEKEVENTREG_90_80, // gave paper to the hand in the toilet
+    WEEKEVENTREG_SAVED_KOUME,
+    WEEKEVENTREG_GAVE_KOTAKE_MUSHROOM,
+    WEEKEVENTREG_41_40, // gave a potion to the invisible soldier
+    WEEKEVENTREG_41_80, // and got the Stone Mask
+    WEEKEVENTREG_84_10, // brought the seahorse back
+    WEEKEVENTREG_23_20, // brought the Deku Princess back
+};
+
+// The business scrubs and the Moon's Tear stay in the scene until it loads again.
+struct Leaving {
+    int event;
+    int64_t startMs;
+};
+std::vector<Leaving> sLeaving;
+
+bool IsHandoverEvent(int event) {
+    return std::find(std::begin(HANDOVER_EVENTS), std::end(HANDOVER_EVENTS), event) != std::end(HANDOVER_EVENTS);
+}
+
+int EventBit(int event) {
+    int bit = 0;
+    while (bit < 7 && (event & (1 << bit)) == 0) {
+        bit++;
+    }
+    return bit;
+}
+
+void OnOwnEvent(int event, bool on) {
+    if (!SharesQuests() || !IsHandoverEvent(event)) {
+        return;
+    }
+    int bit = EventBit(event);
+    FlagId id{ event >> 8, WORD_EVENT, bit };
+    if (IsFlickering(id)) {
+        return;
+    }
+    bool keep = ((sPersistentCycleWeekEventRegs[id.scene] >> (2 * bit)) & 3) != 0;
+    sOutFlags.push_back({ { "scene", id.scene },
+                          { "word", id.word },
+                          { "bit", id.bit },
+                          { "on", on },
+                          { "keep", keep },
+                          { "dungeon", -1 } });
+}
+
+void ApplyEvent(int event, bool on, bool isNew) {
+    if (!IsHandoverEvent(event) || (CHECK_WEEKEVENTREG(event) != 0) == on) {
+        return;
+    }
+    // Without the hook, so it does not go out again.
+    u8& byte = WEEKEVENTREG(event >> 8);
+    byte = on ? (byte | (event & 0xFF)) : (byte & ~(event & 0xFF));
+    if (!on) {
+        return;
+    }
+    if (event == WEEKEVENTREG_86_01 || event == WEEKEVENTREG_89_08 || event == WEEKEVENTREG_90_01) {
+        // The postman takes his next step some time after this.
+        D_801F4E78 = CURRENT_TIME;
+    }
+    sLeaving.push_back({ event, isNew ? NowMs() : 0 });
+}
+
+bool IsLeavingActor(const Actor* actor, int event) {
+    switch (event) {
+        case WEEKEVENTREG_74_40:
+            return actor->id == ACTOR_OBJ_MOON_STONE;
+        case WEEKEVENTREG_RECEIVED_LAND_TITLE_DEED:
+            return actor->id == ACTOR_EN_SELLNUTS;
+        case WEEKEVENTREG_61_10:
+        case WEEKEVENTREG_61_80:
+        case WEEKEVENTREG_62_04:
+        case WEEKEVENTREG_62_20: {
+            int place = event == WEEKEVENTREG_61_10   ? 0
+                        : event == WEEKEVENTREG_61_80 ? 1
+                        : event == WEEKEVENTREG_62_04 ? 2
+                                                      : 3;
+            return actor->id == ACTOR_EN_AKINDONUTS && ENAKINDONUTS_GET_3(actor) == place && !ENAKINDONUTS_GET_4(actor);
+        }
+        default:
+            return false;
+    }
+}
+
+// The scrub flies away in the game of the player who traded. It moves here too,
+// and is gone when it is high up or when it did not move at all.
+void UpdateLeaving() {
+    constexpr int64_t MAX_STAY_MS = 45000;
+    constexpr f32 GONE_HEIGHT = 300.0f;
+
+    // The camera of a cutscene can still look at it.
+    if (sLeaving.empty() || gPlayState->msgCtx.msgMode != MSGMODE_NONE ||
+        CutsceneManager_GetCurrentCsId() != CS_ID_NONE) {
+        return;
+    }
+    int64_t now = NowMs();
+    std::erase_if(sLeaving, [now](const Leaving& leaving) {
+        bool isFound = false;
+        for (int category : { ACTORCAT_NPC, ACTORCAT_PROP, ACTORCAT_ITEMACTION, ACTORCAT_BG, ACTORCAT_MISC }) {
+            for (Actor* actor = gPlayState->actorCtx.actorLists[category].first; actor != nullptr;
+                 actor = actor->next) {
+                if (actor->update == nullptr || !IsLeavingActor(actor, leaving.event)) {
+                    continue;
+                }
+                if (actor->id == ACTOR_OBJ_MOON_STONE || now - leaving.startMs > MAX_STAY_MS ||
+                    actor->world.pos.y - actor->home.pos.y > GONE_HEIGHT) {
+                    Actor_Kill(actor);
+                } else {
+                    isFound = true;
+                }
+            }
+        }
+        return !isFound;
+    });
+}
+
 void ApplyFlag(const FlagId& flag, bool on, int dungeon, uint32_t clientId) {
-    if (!IsValidFlag(flag) || flag.word >= WORD_COUNT) {
+    if (flag.word == WORD_EVENT) {
+        if (!IsQuestOn()) {
+            return;
+        }
+        ApplyEvent((flag.scene << 8) | (1 << (flag.bit & 7)), on, clientId != 0);
+        return;
+    }
+    if (!IsWorldOn() || !IsValidFlag(flag) || flag.word == WORD_COLLECTIBLE) {
         return;
     }
     if (IsTemp(flag)) {
@@ -319,15 +510,23 @@ bool IsDungeonItem(int item) {
     return item == ITEM_KEY_BOSS || item == ITEM_COMPASS || item == ITEM_DUNGEON_MAP || item == ITEM_KEY_SMALL;
 }
 
+// These are only for sale. Every player buys their own one.
+bool IsSoldOnly(int item) {
+    return item == ITEM_MASK_ALL_NIGHT || (item >= ITEM_BOMB_BAG_20 && item <= ITEM_BOMB_BAG_40);
+}
+
 // The items that everybody gets when one player gets them from a character or
 // from a cutscene. Things that run out, such as bombs, are not in it.
 bool IsQuestItem(int item) {
+    if (IsSoldOnly(item)) {
+        return false;
+    }
     return item == ITEM_OCARINA_OF_TIME || item == ITEM_BOW || (item >= ITEM_BOW_FIRE && item <= ITEM_BOW_LIGHT) ||
            (item >= ITEM_ARROW_FIRE && item <= ITEM_ARROW_LIGHT) || item == ITEM_POWDER_KEG ||
            item == ITEM_PICTOGRAPH_BOX || item == ITEM_LENS_OF_TRUTH || item == ITEM_HOOKSHOT ||
-           item == ITEM_SWORD_GREAT_FAIRY || IsFilledBottle(item) || IsTradeItem(item) ||
+           item == ITEM_SWORD_GREAT_FAIRY || IsFilledBottle(item) ||
            (item >= ITEM_MASK_DEKU && item <= ITEM_MASK_GIANT) || item == ITEM_SWORD_GILDED ||
-           item == ITEM_SHIELD_MIRROR || (item >= ITEM_QUIVER_30 && item <= ITEM_BOMB_BAG_40) ||
+           item == ITEM_SHIELD_MIRROR || (item >= ITEM_QUIVER_30 && item <= ITEM_QUIVER_50) ||
            item == ITEM_WALLET_ADULT || item == ITEM_WALLET_GIANT ||
            (item >= ITEM_REMAINS_ODOLWA && item <= ITEM_REMAINS_TWINMOLD) ||
            (item >= ITEM_SONG_SONATA && item <= ITEM_BOMBERS_NOTEBOOK) || item == ITEM_SONG_LULLABY_INTRO ||
@@ -375,11 +574,6 @@ bool Owns(int item, int dungeon) {
     if (item == ITEM_WALLET_ADULT || item == ITEM_WALLET_GIANT) {
         return CUR_UPG_VALUE(UPG_WALLET) >= item - ITEM_WALLET_ADULT + 1;
     }
-    if (IsTradeItem(item)) {
-        // The later item of the trade replaces the earlier one.
-        int own = INV_CONTENT(item);
-        return own != ITEM_NONE && own >= item;
-    }
     if (item == ITEM_BOW_FIRE || item == ITEM_BOW_ICE || item == ITEM_BOW_LIGHT) {
         return has(item - ITEM_BOW_FIRE + ITEM_ARROW_FIRE);
     }
@@ -397,18 +591,18 @@ bool HasFlag(const SharedItem& item) {
 
 void SendItem(const SharedItem& item, bool keep) {
     Send({ { "type", "WORLD_ITEM" },
-                                           { "key", item.key },
-                                           { "item", item.item },
-                                           { "gi", item.getItemId },
-                                           { "dungeon", item.dungeon },
-                                           { "flagScene", item.flag.scene },
-                                           { "word", item.flag.word },
-                                           { "bit", item.flag.bit },
-                                           { "scene", item.scene },
-                                           { "pos", { item.pos.x, item.pos.y, item.pos.z } },
-                                           { "show", item.hasScene },
-                                           { "chest", item.fromChest },
-                                           { "keep", keep } });
+           { "key", item.key },
+           { "item", item.item },
+           { "gi", item.getItemId },
+           { "dungeon", item.dungeon },
+           { "flagScene", item.flag.scene },
+           { "word", item.flag.word },
+           { "bit", item.flag.bit },
+           { "scene", item.scene },
+           { "pos", { item.pos.x, item.pos.y, item.pos.z } },
+           { "show", item.hasScene },
+           { "chest", item.fromChest },
+           { "keep", keep } });
 }
 
 SharedItem NewItem(int item, int getItemId, const FlagId& flag) {
@@ -437,10 +631,10 @@ std::string ClientName(uint32_t clientId) {
     return it != MMOnline::Instance->clients.end() && !it->second.name.empty() ? it->second.name : "Another player";
 }
 
-void Notify(const SharedItem& item) {
+void Notify(const SharedItem& item, const char* what = "found") {
     Notification::Options notice;
     notice.prefix = ClientName(item.clientId);
-    notice.message = "found";
+    notice.message = what;
     notice.suffix = "an item";
     for (const auto& [id, entry] : Rando::StaticData::Items) {
         bool same = item.getItemId > GI_NONE ? entry.getItemId == item.getItemId : entry.itemId == item.item;
@@ -489,8 +683,8 @@ bool ReadItem(const nlohmann::json& payload, SharedItem& item) {
     item.hasScene = payload.value("show", false);
     item.fromChest = payload.value("chest", false);
     auto pos = payload.find("pos");
-    if (pos != payload.end() && pos->is_array() && pos->size() == 3 && (*pos)[0].is_number() &&
-        (*pos)[1].is_number() && (*pos)[2].is_number()) {
+    if (pos != payload.end() && pos->is_array() && pos->size() == 3 && (*pos)[0].is_number() && (*pos)[1].is_number() &&
+        (*pos)[2].is_number()) {
         item.pos = { (*pos)[0].get<f32>(), (*pos)[1].get<f32>(), (*pos)[2].get<f32>() };
     }
     bool validFlag = item.flag.word == WORD_NONE || IsValidFlag(item.flag);
@@ -541,10 +735,17 @@ void RemovePickups(const FlagId& flag) {
     }
 }
 
+void ReceivePower(int power, uint32_t clientId);
+
 // `isOld` is true for the items from before this player came.
 void ReceiveItem(const nlohmann::json& payload, bool isOld) {
+    if (payload.contains("power")) {
+        ReceivePower(Int(payload, "power", -1), (uint32_t)Int(payload, "clientId", 0));
+        return;
+    }
     SharedItem item{};
-    if (!ReadItem(payload, item) || item.clientId == MMOnline::Instance->ownClientId) {
+    if (!IsWorldOn() || !ReadItem(payload, item) || item.clientId == MMOnline::Instance->ownClientId ||
+        IsSoldOnly(item.item)) {
         return;
     }
 
@@ -554,7 +755,7 @@ void ReceiveItem(const nlohmann::json& payload, bool isOld) {
         }
         SetFlag(item.flag, true);
         RemovePickups(item.flag);
-    } else if (isOld && (!IsUnique(item.item) || IsTradeItem(item.item))) {
+    } else if (isOld && !IsUnique(item.item)) {
         return; // nothing tells if this player has it, or had it
     }
     if (Owns(item.item, item.dungeon)) {
@@ -588,8 +789,7 @@ void UpdateShows() {
 
     SharedItem item = show.item;
     Player* player = GET_PLAYER(gPlayState);
-    if (item.scene == gPlayState->sceneId &&
-        !(IsFilledBottle(item.item) && !HasFreeBottleSlot()) &&
+    if (item.scene == gPlayState->sceneId && !(IsFilledBottle(item.item) && !HasFreeBottleSlot()) &&
         Player_StartSharedGetItem(gPlayState, player, item.getItemId, item.fromChest)) {
         sExpectedGives[sGetItemTable[item.getItemId - 1].itemId] = now;
     } else if (item.scene == gPlayState->sceneId && now - show.startMs < START_WAIT_MS) {
@@ -600,9 +800,32 @@ void UpdateShows() {
     sShows.pop_front();
 }
 
+// Some items are free from one character and for sale at another one.
+bool IsBought(int item) {
+    constexpr int64_t TRADE_MS = 60000; // the player can read slowly
+    bool hasPaid = NowMs() - sPaidMs < TRADE_MS;
+    if (item == ITEM_POWDER_KEG) {
+        // The shop takes the money after it gave the keg.
+        return hasPaid || gPlayState->sceneId == SCENE_BOMYA;
+    }
+    // The price of a game is not the price of what the player wins in it.
+    return item == ITEM_HEART_PIECE && hasPaid && sGiverId == ACTOR_EN_SCOPENUTS;
+}
+
+void WatchTrades() {
+    if (gSaveContext.rupeeAccumulator < 0) {
+        sPaidMs = NowMs();
+    }
+    // It is only set between the offer and the next update of the player.
+    Player* player = GET_PLAYER(gPlayState);
+    if (player->getItemId != GI_NONE && player->interactRangeActor != nullptr) {
+        sGiverId = player->interactRangeActor->id;
+    }
+}
+
 void OnOwnItem(u8 item) {
     constexpr int64_t EXPECTED_MS = 30000;
-    if (sGivingRemote || !IsReady()) {
+    if (sGivingRemote || !SharesWorld()) {
         return;
     }
     auto expected = sExpectedGives.find(item);
@@ -613,10 +836,87 @@ void OnOwnItem(u8 item) {
             return;
         }
     }
-    if (!IsQuestItem(item)) {
+    if (!IsQuestItem(item) || IsBought(item)) {
         return;
     }
-    SendItem(NewItem(item, GI_NONE, { 0, WORD_NONE, 0 }), !IsTradeItem(item) && !IsDungeonItem(item) && item != ITEM_MASK_FIERCE_DEITY);
+    SharedItem shared = NewItem(item, GI_NONE, { 0, WORD_NONE, 0 });
+    if (!IsUnique(item)) {
+        // Two characters of a scene can have one.
+        shared.key += ":" + std::to_string(sGiverId);
+    }
+    SendItem(shared, !IsDungeonItem(item) && item != ITEM_MASK_FIERCE_DEITY);
+}
+
+// MARK: - The powers from the Great Fairies
+
+constexpr const char* POWER_NAMES[] = { "Magic Power", "Double Magic", "Great Spin Attack", "Double Defense" };
+bool sPowers[ARRAY_COUNT(POWER_NAMES)];
+
+bool HasPower(int power) {
+    const auto& data = gSaveContext.save.saveInfo.playerData;
+    switch (power) {
+        case 0:
+            return data.isMagicAcquired;
+        case 1:
+            return data.isDoubleMagicAcquired;
+        case 2:
+            return CHECK_WEEKEVENTREG(WEEKEVENTREG_RECEIVED_GREAT_SPIN_ATTACK) != 0;
+        default:
+            return data.doubleDefense;
+    }
+}
+
+void ReadOwnPowers() {
+    for (int i = 0; i < (int)ARRAY_COUNT(sPowers); i++) {
+        sPowers[i] = HasPower(i);
+    }
+}
+
+void SendOwnPowers() {
+    if (!IsWorldOn()) {
+        return;
+    }
+    for (int i = 0; i < (int)ARRAY_COUNT(sPowers); i++) {
+        bool has = HasPower(i);
+        if (has && !sPowers[i]) {
+            Send({ { "type", "WORLD_ITEM" }, { "key", "p:" + std::to_string(i) }, { "power", i }, { "keep", true } });
+        }
+        sPowers[i] = has;
+    }
+}
+
+// The same as the Great Fairies do.
+void ReceivePower(int power, uint32_t clientId) {
+    if (!IsWorldOn() || power < 0 || power >= (int)ARRAY_COUNT(sPowers) ||
+        clientId == MMOnline::Instance->ownClientId || HasPower(power)) {
+        return;
+    }
+    auto& data = gSaveContext.save.saveInfo.playerData;
+    switch (power) {
+        case 0:
+            data.isMagicAcquired = true;
+            gSaveContext.magicFillTarget = MAGIC_NORMAL_METER;
+            break;
+        case 1:
+            data.isDoubleMagicAcquired = true;
+            gSaveContext.magicFillTarget = MAGIC_DOUBLE_METER;
+            data.magicLevel = 0;
+            break;
+        case 2:
+            SET_WEEKEVENTREG(WEEKEVENTREG_RECEIVED_GREAT_SPIN_ATTACK);
+            break;
+        default:
+            data.doubleDefense = true;
+            break;
+    }
+    sPowers[power] = true;
+    Audio_PlaySfx(NA_SE_SY_GET_ITEM);
+    Notification::Options notice;
+    notice.prefix = ClientName(clientId);
+    notice.message = "got";
+    notice.suffix = POWER_NAMES[power];
+    notice.remainingTime = 6.0f;
+    Notification::Emit(notice);
 }
 
 void ShareOwnPickup(int getItemId, const FlagId& flag, Vec3f pos, bool fromChest) {
@@ -632,6 +932,56 @@ void ShareOwnPickup(int getItemId, const FlagId& flag, Vec3f pos, bool fromChest
     sExpectedGives[entry.itemId] = NowMs();
     sOwnShowKey = item.key;
     sOwnShowMs = NowMs();
+}
+
+// MARK: - Trade items
+
+// The deed, the room key or mail, and the letter or pendant. Everybody holds the
+// same one, so it changes and goes away for all of them.
+constexpr int TRADE_SLOTS[] = { SLOT_TRADE_DEED, SLOT_TRADE_KEY_MAMA, SLOT_TRADE_COUPLE };
+int sTrades[ARRAY_COUNT(TRADE_SLOTS)];
+
+u8 TradeItem(int slot) {
+    return gSaveContext.save.saveInfo.inventory.items[TRADE_SLOTS[slot]];
+}
+
+void ReadOwnTrades() {
+    for (int i = 0; i < (int)ARRAY_COUNT(TRADE_SLOTS); i++) {
+        sTrades[i] = TradeItem(i);
+    }
+}
+
+void SendOwnTrades() {
+    if (!IsQuestOn()) {
+        return;
+    }
+    for (int i = 0; i < (int)ARRAY_COUNT(TRADE_SLOTS); i++) {
+        if (TradeItem(i) != sTrades[i]) {
+            sTrades[i] = TradeItem(i);
+            Send({ { "type", "WORLD_TRADE" }, { "slot", i }, { "item", sTrades[i] } });
+        }
+    }
+}
+
+void ApplyTrade(int slot, int item, uint32_t clientId) {
+    if (!IsQuestOn() || slot < 0 || slot >= (int)ARRAY_COUNT(TRADE_SLOTS)) {
+        return;
+    }
+    bool isEmpty = item == ITEM_NONE;
+    if ((!isEmpty && (!IsTradeItem(item) || SLOT(item) != TRADE_SLOTS[slot])) || TradeItem(slot) == item) {
+        return;
+    }
+    SharedItem shared{};
+    shared.clientId = clientId;
+    if (isEmpty) {
+        shared.item = TradeItem(slot);
+        Inventory_DeleteItem(shared.item, TRADE_SLOTS[slot]);
+        Notify(shared, "handed over");
+    } else {
+        shared.item = item;
+        GiveSilently(shared);
+    }
+    sTrades[slot] = TradeItem(slot);
 }
 
 // MARK: - Torches
@@ -674,6 +1024,9 @@ void UpdateTorches() {
 }
 
 void ReceiveTorch(int scene, const std::string& key, int lastsMs) {
+    if (!IsWorldOn()) {
+        return;
+    }
     int64_t endMs = lastsMs < 0 ? -1 : NowMs() + lastsMs;
     sTorches[scene][key] = endMs;
     if (scene != gPlayState->sceneId) {
@@ -711,6 +1064,12 @@ void Handle(const std::string& type, const nlohmann::json& payload) {
         }
         ReceiveFlags(payload.at("scenes"));
         ReceiveFlags(payload.at("temp"));
+        for (const auto& [slot, item] : payload.at("trades").items()) {
+            ApplyTrade(std::stoi(slot), item.get<int>(), 0);
+        }
+        // What this player had before is their own.
+        ReadOwnTrades();
+        ReadOwnPowers();
         for (const auto& [scene, torches] : payload.at("torches").items()) {
             for (const auto& [key, lastsMs] : torches.items()) {
                 ReceiveTorch(std::stoi(scene), key, lastsMs.get<int>());
@@ -724,6 +1083,8 @@ void Handle(const std::string& type, const nlohmann::json& payload) {
         }
     } else if (type == "WORLD_ITEM") {
         ReceiveItem(payload, false);
+    } else if (type == "WORLD_TRADE") {
+        ApplyTrade(Int(payload, "slot", -1), Int(payload, "item", -1), (uint32_t)Int(payload, "clientId", 0));
     } else if (type == "WORLD_ITEM_SHOWN") {
         for (PendingShow& show : sShows) {
             if (show.item.key == payload.value("key", std::string()) && !show.raised) {
@@ -743,17 +1104,21 @@ void Handle(const std::string& type, const nlohmann::json& payload) {
 void TryHandle(const std::string& type, const nlohmann::json& payload) {
     try {
         Handle(type, payload);
-    } catch (const std::exception& e) {
-        SPDLOG_ERROR("[MMOnline] Failed to handle {}: {}", type, e.what());
-    }
+    } catch (const std::exception& e) { SPDLOG_ERROR("[MMOnline] Failed to handle {}: {}", type, e.what()); }
 }
 
 void OnSceneInit(s16 scene) {
     sKnownTorches.clear();
     sRemoteSwitches.clear();
     sActivity.clear();
+    sLeaving.clear(); // the new scene knows the flags
     sOwnShowKey.clear();
-    if (!IsReady()) {
+    // A new actor can get the address of an old one, and with it its spawn point.
+    if (MMOnline::Instance != nullptr) {
+        MMOnline::Instance->ResetEnemySyncState();
+    }
+    BossSync::OnSceneInit();
+    if (!SharesWorld()) {
         return;
     }
 
@@ -821,13 +1186,17 @@ void Update() {
         return;
     }
     if (!IsReady()) {
-        if (CVarGetInteger(MMOnlineCVar::FlagSync, 1) == 0 || IS_RANDO) {
+        if (!IsWorldOn() && !IsQuestOn()) {
             sWaiting.clear();
             sWasReady = false;
         }
         return;
     }
-    if (!sWasReady) {
+    // A part that comes on later needs the state too.
+    bool isPartNew = (IsWorldOn() && !sHadWorld) || (IsQuestOn() && !sHadQuests);
+    sHadWorld = IsWorldOn();
+    sHadQuests = IsQuestOn();
+    if (!sWasReady || isPartNew) {
         sWasReady = true;
         sWaiting.clear();
         sCycle = 0;
@@ -858,6 +1227,10 @@ void Update() {
         }
     }
 
+    WatchTrades();
+    SendOwnTrades();
+    SendOwnPowers();
+    UpdateLeaving();
     UpdateTorches();
     UpdateShows();
 
@@ -874,10 +1247,19 @@ void Update() {
 }
 
 void RegisterHooks() {
-    COND_HOOK(OnSceneFlagSet, true,
-              [](s16 sceneId, FlagType type, u32 flag) { OnOwnFlag(sceneId, type, flag, true); });
+    COND_HOOK(OnSceneFlagSet, true, [](s16 sceneId, FlagType type, u32 flag) { OnOwnFlag(sceneId, type, flag, true); });
     COND_HOOK(OnSceneFlagUnset, true,
               [](s16 sceneId, FlagType type, u32 flag) { OnOwnFlag(sceneId, type, flag, false); });
+    COND_HOOK(OnFlagSet, true, [](FlagType type, u32 flag) {
+        if (type == FLAG_WEEK_EVENT_REG) {
+            OnOwnEvent((int)flag, true);
+        }
+    });
+    COND_HOOK(OnFlagUnset, true, [](FlagType type, u32 flag) {
+        if (type == FLAG_WEEK_EVENT_REG) {
+            OnOwnEvent((int)flag, false);
+        }
+    });
     COND_HOOK(OnItemGive, true, [](u8 item) { OnOwnItem(item); });
     COND_HOOK(OnSceneInit, true, [](s8 sceneId, s8 spawnNum) { OnSceneInit(sceneId); });
 }
@@ -887,13 +1269,13 @@ void RegisterHooks() {
 // MARK: - Called by the game
 
 extern "C" s32 MMOnline_SharesWorld(void) {
-    return IsReady();
+    return SharesWorld();
 }
 
 extern "C" void MMOnline_OnChestOpened(Actor* chest, s32 getItemId, s32 chestFlag, s32 collectibleFlag, s32 slow) {
     // The fairy of a chest flies out and is taken later. An ice trap is only
     // for the one who opened it.
-    if (!IsReady() || getItemId <= GI_NONE || getItemId >= GI_MAX || getItemId == GI_STRAY_FAIRY ||
+    if (!SharesWorld() || getItemId <= GI_NONE || getItemId >= GI_MAX || getItemId == GI_STRAY_FAIRY ||
         getItemId == GI_ICE_TRAP || getItemId == GI_SKULL_TOKEN) {
         return;
     }
@@ -908,7 +1290,7 @@ extern "C" void MMOnline_OnChestOpened(Actor* chest, s32 getItemId, s32 chestFla
 }
 
 extern "C" void MMOnline_OnPickup(Actor* actor, s32 getItemId, s32 collectibleFlag) {
-    if (!IsReady() || getItemId <= GI_NONE || getItemId >= GI_MAX ||
+    if (!SharesWorld() || getItemId <= GI_NONE || getItemId >= GI_MAX ||
         !IsQuestItem(sGetItemTable[getItemId - 1].itemId)) {
         return;
     }
@@ -916,14 +1298,14 @@ extern "C" void MMOnline_OnPickup(Actor* actor, s32 getItemId, s32 collectibleFl
 }
 
 extern "C" void MMOnline_OnSkullToken(s32 chestFlag) {
-    FlagId flag = IsReady() ? ItemFlag(WORD_CHEST, chestFlag) : FlagId{ 0, WORD_NONE, 0 };
+    FlagId flag = SharesWorld() ? ItemFlag(WORD_CHEST, chestFlag) : FlagId{ 0, WORD_NONE, 0 };
     if (flag.word != WORD_NONE && !IsSet(flag)) {
         SendItem(NewItem(ITEM_SKULL_TOKEN, GI_SKULL_TOKEN, flag), StaysInNewCycle(flag));
     }
 }
 
 extern "C" void MMOnline_OnStrayFairy(s32 flagKind, s32 flag) {
-    if (!IsReady() || flag < 0 || flag >= 64 || !Map_IsInDungeonOrBossScene(gPlayState)) {
+    if (!SharesWorld() || flag < 0 || flag >= 64 || !Map_IsInDungeonOrBossScene(gPlayState)) {
         return;
     }
     FlagId id = ItemFlag(flagKind == FAIRY_FLAG_CHEST         ? WORD_CHEST
@@ -943,20 +1325,17 @@ extern "C" void MMOnline_OnKeyUsed(void) {
 }
 
 extern "C" void MMOnline_OnTorchLit(Actor* torch, s32 frames) {
-    if (!IsReady() || frames == 0) {
+    if (!SharesWorld() || frames == 0) {
         return;
     }
     int lastsMs = frames < 0 ? -1 : frames * FRAME_MS;
     std::string key = TorchKey(torch);
     sTorches[gPlayState->sceneId][key] = lastsMs < 0 ? -1 : NowMs() + lastsMs;
-    Send({ { "type", "WORLD_TORCH" },
-                                           { "scene", (int)gPlayState->sceneId },
-                                           { "key", key },
-                                           { "ms", lastsMs } });
+    Send({ { "type", "WORLD_TORCH" }, { "scene", (int)gPlayState->sceneId }, { "key", key }, { "ms", lastsMs } });
 }
 
 extern "C" s32 MMOnline_IsSwitchHeld(Actor* actor, s32 switchFlag, s32 isPressedWhenSet, s32 isHeavy) {
-    if (!IsReady()) {
+    if (!SharesWorld()) {
         return false;
     }
     auto change = sRemoteSwitches.find(switchFlag);

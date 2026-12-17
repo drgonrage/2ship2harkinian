@@ -5,6 +5,7 @@
  */
 
 #include "z_en_dinofos.h"
+#include "2s2h/Network/MMOnline/BossSync.h" // 2S2H [MMOnline]
 #include "overlays/actors/ovl_En_Clear_Tag/z_en_clear_tag.h"
 
 #define FLAGS                                                                                 \
@@ -1581,3 +1582,81 @@ void EnDinofos_Reset(void) {
     sCsId = CS_ID_NONE;
     sNumAlive = 0;
 }
+
+// #region 2S2H [MMOnline]
+static s32 EnDinofos_IsIntroAction(const void* actionFunc) {
+    return (actionFunc == (const void*)EnDinofos_IntroCutsceneBeforeFall) ||
+           (actionFunc == (const void*)EnDinofos_IntroCutsceneFall) ||
+           (actionFunc == (const void*)EnDinofos_IntroCutsceneLandAndBreatheFire) ||
+           (actionFunc == (const void*)EnDinofos_IntroCutsceneYell);
+}
+
+s32 EnDinofos_IsCutsceneAction(const void* actionFunc) {
+    return EnDinofos_IsIntroAction(actionFunc) || (actionFunc == (const void*)EnDinofos_PlayCutscene) ||
+           (actionFunc == (const void*)EnDinofos_Die);
+}
+
+s32 EnDinofos_GetStage(Actor* thisx) {
+    EnDinofos* this = (EnDinofos*)thisx;
+
+    if (EnDinofos_IsIntroAction((const void*)this->actionFunc)) {
+        return BOSS_STAGE_INTRO;
+    }
+    if (this->actor.colChkInfo.health != 0) {
+        return (this->actionFunc == EnDinofos_PlayCutscene) ? BOSS_STAGE_INTRO_WAIT : BOSS_STAGE_NONE;
+    }
+    // The hit that killed it ends in one of the first two.
+    return ((this->actionFunc == EnDinofos_Damaged) || (this->actionFunc == EnDinofos_Stunned) ||
+            (this->actionFunc == EnDinofos_PlayCutscene) || (this->actionFunc == EnDinofos_Die))
+               ? BOSS_STAGE_DEATH
+               : BOSS_STAGE_NONE;
+}
+
+s32 EnDinofos_StartStage(Actor* thisx, PlayState* play, s32 stage) {
+    EnDinofos* this = (EnDinofos*)thisx;
+
+    if (stage != BOSS_STAGE_DEATH) {
+        return false;
+    }
+    // The same as the last hit in EnDinofos_UpdateDamage.
+    this->actor.colChkInfo.health = 0;
+    Enemy_StartFinishingBlow(play, &this->actor);
+    sNumAlive--;
+    if ((sNumAlive == 0) && (sCsId != CS_ID_NONE)) {
+        this->actor.csId = sCsId;
+    }
+    if (this->actor.csId != CS_ID_NONE) {
+        Audio_RestorePrevBgm();
+    }
+    EnDinofos_ThawIfFrozen(this, play);
+    EnDinofos_EnableBumperCollision(this);
+    if (play->sceneId == SCENE_MITURIN) {
+        play->envCtx.lightSettingOverride = LIGHT_SETTING_OVERRIDE_NONE;
+    }
+    this->knifeCollider.base.atFlags &= ~(AT_ON | AT_BOUNCED);
+    this->bodyAndFireCollider.base.atFlags &= ~AT_ON;
+    // EnDinofos_SetupDamaged needs the weapon that hit, and nothing hit this copy.
+    Animation_PlayOnce(&this->skelAnime, &gDinolfosHitAnim);
+    this->actor.world.rot.y = BINANG_ROT180(this->actor.shape.rot.y);
+    this->actor.speed = 10.0f;
+    if (this->actor.velocity.y > 0.0f) {
+        this->actor.velocity.y = 0.0f;
+    }
+    this->headRotY = 0;
+    Actor_PlaySfx(&this->actor, NA_SE_EN_RIZA_DAMAGE);
+    this->bodyAndFireCollider.base.acFlags &= ~AC_ON;
+    Actor_SetColorFilter(&this->actor, COLORFILTER_COLORFLAG_RED, 255, COLORFILTER_BUFFLAG_OPA, 18);
+    this->actionFunc = EnDinofos_Damaged;
+    return true;
+}
+
+void EnDinofos_SkipIntro(Actor* thisx, PlayState* play) {
+    EnDinofos* this = (EnDinofos*)thisx;
+
+    this->actor.flags &= ~ACTOR_FLAG_FREEZE_EXCEPTION;
+    this->actor.csId = CS_ID_NONE;
+    this->actor.gravity = -2.0f;
+    Audio_PlayBgm_StorePrevBgm(NA_BGM_MINI_BOSS);
+    EnDinofos_SetupIdle(this);
+}
+// #endregion

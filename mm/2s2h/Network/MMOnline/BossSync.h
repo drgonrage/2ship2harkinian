@@ -16,9 +16,12 @@ typedef enum {
     BOSS_STAGE_NONE,       // it fights
     BOSS_STAGE_INTRO_WAIT, // waits for the player to come closer
     BOSS_STAGE_INTRO,
-    BOSS_STAGE_SUMMON,     // the cutscene in the middle of the fight
+    BOSS_STAGE_SUMMON, // the cutscene in the middle of the fight
     BOSS_STAGE_DEATH,
-    BOSS_STAGE_DEAD, // the warp is there
+    BOSS_STAGE_DEAD,     // the warp is there
+    BOSS_STAGE_SUMMON_2, // another cutscene in the middle of the fight
+    BOSS_STAGE_HOLD,     // it has the player of that machine
+    BOSS_STAGE_BUSY,     // a cutscene that the others do not have to start
     BOSS_STAGE_MAX
 } BossStage;
 
@@ -37,6 +40,68 @@ void Boss01_SkipIntro(Actor* thisx, PlayState* play);
 void Boss01_SkipToDead(Actor* thisx, PlayState* play);
 void Boss01_SpawnRemoteEffect(PlayState* play, s32 effect, Vec3f* pos);
 
+// MARK: - Minibosses (sMinibosses in BossSync.cpp)
+
+// GetStage: the BossStage. BOSS_STAGE_DEATH starts with the last hit, not with the
+//     cutscene, so nobody starts it twice.
+// IsCutsceneAction: true for the actions that every client runs by itself. They
+//     are never copied.
+// StartStage: another player is in this stage. Returns false when it does not fit
+//     this copy now.
+// SkipIntro: for a player who comes in while the others already fight.
+#define MINIBOSS_FUNCTIONS(name)                                     \
+    s32 name##_GetStage(Actor* thisx);                               \
+    s32 name##_IsCutsceneAction(const void* actionFunc);             \
+    s32 name##_StartStage(Actor* thisx, PlayState* play, s32 stage); \
+    void name##_SkipIntro(Actor* thisx, PlayState* play);
+
+MINIBOSS_FUNCTIONS(EnDinofos)
+MINIBOSS_FUNCTIONS(EnWiz)
+MINIBOSS_FUNCTIONS(EnJso2)
+MINIBOSS_FUNCTIONS(EnEgol) // no SkipIntro
+MINIBOSS_FUNCTIONS(EnIk)   // no SkipIntro
+MINIBOSS_FUNCTIONS(EnDeath)
+MINIBOSS_FUNCTIONS(EnBigpo)
+MINIBOSS_FUNCTIONS(Boss04)
+MINIBOSS_FUNCTIONS(EnPametfrog) // no SkipIntro
+MINIBOSS_FUNCTIONS(EnBigokuta)  // no SkipIntro
+MINIBOSS_FUNCTIONS(EnBigslime)
+MINIBOSS_FUNCTIONS(EnKnight)
+MINIBOSS_FUNCTIONS(Boss06) // the curtains of Igos, no SkipIntro
+
+MINIBOSS_FUNCTIONS(EnBsb)
+MINIBOSS_FUNCTIONS(EnJso)
+MINIBOSS_FUNCTIONS(EnKaizoku)
+
+s32 EnBsb_IsFighter(const Actor* thisx); // not one of his bones
+void EnBsb_AfterState(Actor* thisx, PlayState* play);
+void EnJso_AfterState(Actor* thisx, PlayState* play);
+
+// Around the state of another copy. BeforeState gets the action and the draw
+// function that come next, and returns false to refuse them.
+s32 EnBigslime_BeforeState(Actor* thisx, PlayState* play, const void* actionFunc, const void* draw);
+void EnBigslime_AfterState(Actor* thisx, PlayState* play);
+void EnBigslime_GetGoneParts(Actor* thisx, PlayState* play, u32* mask);
+void EnBigslime_RemoveParts(Actor* thisx, PlayState* play, const u32* mask);
+
+s32 EnKnight_IsFighter(const Actor* thisx);
+s32 EnKnight_HasMovingHome(const Actor* thisx);
+void EnKnight_AfterState(Actor* thisx, PlayState* play);
+// No health is not the end of him, he only falls over.
+void EnKnight_LoseAllHealth(Actor* thisx, PlayState* play);
+void Boss06_GetGoneParts(Actor* thisx, PlayState* play, u32* mask);
+void Boss06_RemoveParts(Actor* thisx, PlayState* play, const u32* mask);
+void Boss06_SkipClosing(Actor* thisx);
+
+s32 EnBigpo_IsFighter(const Actor* thisx);
+void Boss04_GetGoneParts(Actor* thisx, PlayState* play, u32* mask);
+void Boss04_RemoveParts(Actor* thisx, PlayState* play, const u32* mask);
+
+// For actors whose params do not name them.
+s32 EnMinideath_GetSyncParams(const Actor* thisx);
+s32 EnPoSisters_GetSyncParams(const Actor* thisx);
+s32 EnMinislime_GetSyncParams(const Actor* thisx);
+
 // MARK: - Called by the bosses
 
 // True when this copy follows the one of the room master. Then it must not make
@@ -46,11 +111,21 @@ s32 MMOnline_IsFollowedActor(Actor* actor);
 // this machine, also while the boss is after another one.
 void MMOnline_PauseActorTarget(PlayState* play, Actor* actor);
 void MMOnline_ResumeActorTarget(PlayState* play, Actor* actor);
+// z_eventmgr.c
+void CutsceneManager_ClearWaitingFor(s16 csId);
+// The player of this machine, also while the boss is after another one.
+Player* MMOnline_LocalPlayer(PlayState* play);
+// The other player that this boss has (BOSS_STAGE_HOLD), or null.
+Player* MMOnline_FindHeldPlayer(Actor* actor);
+// Another player in this radius fights the miniboss with this id and spawn point.
+s32 MMOnline_IsFoughtByOthers(s16 id, const Vec3f* home, f32 radius);
 // The boss took a hit and reacts to it.
 void MMOnline_NotifyBossHit(Actor* actor);
 void MMOnline_NotifyBossEffect(s32 effect, Vec3f* pos);
 // Another player started the intro and this player can join it.
 s32 MMOnline_JoinsBossIntro(PlayState* play);
+// The same for one miniboss.
+s32 MMOnline_JoinsIntroOf(Actor* actor, PlayState* play);
 // A place next to the other players, for a cutscene that puts all of them on one
 // spot.
 f32 MMOnline_BossCutsceneOffsetX(void);

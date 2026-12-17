@@ -5,6 +5,7 @@
  */
 
 #include "z_en_bigpamet.h"
+#include "2s2h/Network/MMOnline/BossSync.h" // 2S2H [MMOnline]
 #include "z64quake.h"
 #include "z64rumble.h"
 #include "overlays/actors/ovl_En_Pametfrog/z_en_pametfrog.h"
@@ -19,6 +20,7 @@ void EnBigpamet_Destroy(Actor* thisx, PlayState* play);
 void EnBigpamet_Update(Actor* thisx, PlayState* play);
 void EnBigpamet_Draw(Actor* thisx, PlayState* play);
 
+static void EnBigpamet_UpdateFollowed(EnBigpamet* this); // 2S2H [MMOnline]
 void func_80A281DC(EnBigpamet* this, PlayState* play);
 void func_80A282C8(EnBigpamet* this, PlayState* play);
 void func_80A283A0(EnBigpamet* this, PlayState* play);
@@ -751,6 +753,7 @@ void EnBigpamet_Update(Actor* thisx, PlayState* play) {
     EnBigpamet* this = (EnBigpamet*)thisx;
 
     func_80A2768C(this);
+    EnBigpamet_UpdateFollowed(this); // 2S2H [MMOnline]
     func_80A29028(this, play);
 
     this->actionFunc(this, play);
@@ -884,3 +887,28 @@ void func_80A2966C(Actor* thisx, PlayState* play) {
                           EnBigpamet_PostLimbDraw1, &this->actor);
     func_80A292A8(this, play);
 }
+
+// #region 2S2H [MMOnline]
+void EnBigpamet_KnockOver(Actor* thisx, PlayState* play) {
+    func_80A28B98((EnBigpamet*)thisx, play);
+}
+
+void EnBigpamet_LieOnBack(Actor* thisx) {
+    EnBigpamet* this = (EnBigpamet*)thisx;
+
+    if ((this->actionFunc != func_80A28DC0) && (this->actionFunc != func_80A28D0C)) {
+        this->collider.base.atFlags &= ~AT_ON;
+        this->collider.elem.acDmgInfo.dmgFlags = 0xF7CFFFFF;
+        this->actor.flags &= ~ACTOR_FLAG_ATTENTION_ENABLED;
+        this->actor.params = ENBIGPAMET_0;
+        func_80A28D80(this);
+    }
+}
+
+// These follow the actions of the other copy without their setup.
+static void EnBigpamet_UpdateFollowed(EnBigpamet* this) {
+    if (MMOnline_IsFollowedActor(&this->actor)) {
+        this->collider.elem.acDmgInfo.dmgFlags = (this->collider.base.atFlags & AT_ON) ? 0xF7CF7FFF : 0xF7CFFFFF;
+    }
+}
+// #endregion

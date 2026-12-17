@@ -5,6 +5,8 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <filesystem>
+#include <fstream>
 #include <iterator>
 #include <map>
 #include <set>
@@ -12,6 +14,8 @@
 
 #include <libultraship/bridge/consolevariablebridge.h>
 #include <spdlog/spdlog.h>
+
+#include "2s2h/BenPort.h"
 
 extern "C" {
 #include "z64.h"
@@ -58,8 +62,7 @@ bool SameRoom(const nlohmann::json& payload) {
         return false;
     }
 
-    if (IntOf(payload.contains("sceneNum") ? payload["sceneNum"] : nlohmann::json(), -1) !=
-        (int)gPlayState->sceneId) {
+    if (IntOf(payload.contains("sceneNum") ? payload["sceneNum"] : nlohmann::json(), -1) != (int)gPlayState->sceneId) {
         return false;
     }
 
@@ -182,6 +185,7 @@ struct FollowedEnemy {
     // A player carries it, so it does not follow the room master.
     bool carried = false;
     bool wasHit = false;
+    const void* actionBefore = nullptr; // before the update
 };
 std::map<Actor*, FollowedEnemy> sFollowedEnemies;
 std::map<Actor*, FollowedEnemy> sFollowedNpcs;
@@ -357,10 +361,11 @@ bool IsNearestToStandingNpc(Actor* actor, int64_t now) {
     }
 
     f32 ownDistSq = DistSqXZ(GET_PLAYER(gPlayState)->actor.world.pos, actor->world.pos);
-    return ownDistSq < NEAR_DIST_SQ &&
-           std::none_of(sRemoteTargets.begin(), sRemoteTargets.end(), [actor, ownDistSq](const RemoteTarget& target) {
-               return DistSqXZ(target.pos, actor->world.pos) < ownDistSq;
-           });
+    return ownDistSq < NEAR_DIST_SQ && std::none_of(
+                                           sRemoteTargets.begin(), sRemoteTargets.end(),
+                                           [actor, ownDistSq](const RemoteTarget& target) {
+                                               return DistSqXZ(target.pos, actor->world.pos) < ownDistSq;
+                                           });
 }
 
 void UpdateOwnCarried() {
@@ -607,6 +612,12 @@ void ApplyEnemyState(Actor* actor, MMOnlineEnemyState& enemy, const Vec3f& from)
 
 // Health only goes down, and the lower value of the two machines wins.
 void SyncEnemyHealth(Actor* actor, const MMOnlineEnemyState& enemy) {
+    // A miniboss can get new health for the second half of the fight.
+    if (BossSync::IsMiniboss(actor) && enemy.hasHealth && sLocalHitUntilMs.find(actor) == sLocalHitUntilMs.end()) {
+        actor->colChkInfo.health = enemy.health;
+        sEnemySyncedHealth[actor] = enemy.health;
+        return;
+    }
     auto it = sEnemySyncedHealth.find(actor);
     u8 lowest = (it != sEnemySyncedHealth.end()) ? it->second : actor->colChkInfo.health;
 
@@ -629,17 +640,23 @@ constexpr f32 SAME_HOME_DIST = 80.0f;
 // with no saved point has not moved yet, so its live home position is still the
 // spawn point.
 // Takes the nearest spawn point, because pots and NPCs can stand close together.
+// The spawn point that names an actor before RecordHomes saved it.
+Vec3f SpawnPointOf(const Actor* actor) {
+    return BossSync::HasMovingHome(actor) ? Vec3f{ 0.0f, 0.0f, 0.0f } : actor->home.pos;
+}
+
 Actor* FindByHome(s16 id, s16 params, const Vec3f& home, u8 category, f32 maxDist) {
     Actor* best = nullptr;
     f32 bestDistSq = SQ(maxDist);
 
     for (Actor* actor = gPlayState->actorCtx.actorLists[category].first; actor != nullptr; actor = actor->next) {
-        if (actor->update == nullptr || actor->id != id || actor->params != params || MMOnline_IsPuppetActor(actor)) {
+        if (actor->update == nullptr || actor->id != id || BossSync::SyncParams(actor) != params ||
+            MMOnline_IsPuppetActor(actor)) {
             continue;
         }
 
         auto it = sEnemyHome.find(actor);
-        const Vec3f& spawn = (it != sEnemyHome.end()) ? it->second.pos : actor->home.pos;
+        const Vec3f spawn = (it != sEnemyHome.end()) ? it->second.pos : SpawnPointOf(actor);
         f32 distSq = DistSqXZ(spawn, home);
         if (distSq <= bestDistSq && (best == nullptr || distSq < bestDistSq)) {
             best = actor;
@@ -658,7 +675,8 @@ Actor* FindEnemyByHome(s16 id, s16 params, const Vec3f& home) {
         return FindByHome(id, params, home, ACTORCAT_BOSS,
                           BossSync::IsHelper(id, params) ? SAME_BUG_DIST : SAME_HOME_DIST);
     }
-    return FindByHome(id, params, home, ACTORCAT_ENEMY, SAME_HOME_DIST);
+    Actor* actor = FindByHome(id, params, home, ACTORCAT_ENEMY, SAME_HOME_DIST);
+    return actor != nullptr ? actor : FindByHome(id, params, home, ACTORCAT_BOSS, SAME_HOME_DIST);
 }
 
 // The same for every synced actor: enemies, cuccos, NPCs and props.
@@ -695,7 +713,7 @@ void RecordHomes() {
             live.insert(actor);
             auto it = sEnemyHome.find(actor);
             if (it == sEnemyHome.end() || it->second.id != actor->id) {
-                sEnemyHome[actor] = EnemyHome{ actor->id, actor->params, actor->home.pos };
+                sEnemyHome[actor] = EnemyHome{ actor->id, actor->params, SpawnPointOf(actor) };
             }
         }
     }
@@ -709,14 +727,36 @@ void RecordHomes() {
 
 // One enemy with every detail that the other clients need.
 nlohmann::json EnemyToJson(Actor* actor, const Vec3f& homePos) {
-    nlohmann::json item = nlohmann::json::array(
-        { (int)actor->id, (int)actor->params, homePos.x, homePos.y, homePos.z, actor->world.pos.x, actor->world.pos.y,
-          actor->world.pos.z, (int)actor->world.rot.x, (int)actor->world.rot.y, (int)actor->world.rot.z,
-          (int)actor->shape.rot.x, (int)actor->shape.rot.y, (int)actor->shape.rot.z, actor->velocity.x,
-          actor->velocity.y, actor->velocity.z, actor->speed, actor->gravity, actor->scale.x, actor->scale.y,
-          actor->scale.z, (int)actor->colChkInfo.health, (int)actor->colorFilterParams, (int)actor->colorFilterTimer,
-          (int)actor->freezeTimer, (int)actor->bgCheckFlags, actor->shape.yOffset, actor->shape.shadowScale,
-          (int)actor->shape.shadowAlpha });
+    nlohmann::json item = nlohmann::json::array({ (int)actor->id,
+                                                  (int)BossSync::SyncParams(actor),
+                                                  homePos.x,
+                                                  homePos.y,
+                                                  homePos.z,
+                                                  actor->world.pos.x,
+                                                  actor->world.pos.y,
+                                                  actor->world.pos.z,
+                                                  (int)actor->world.rot.x,
+                                                  (int)actor->world.rot.y,
+                                                  (int)actor->world.rot.z,
+                                                  (int)actor->shape.rot.x,
+                                                  (int)actor->shape.rot.y,
+                                                  (int)actor->shape.rot.z,
+                                                  actor->velocity.x,
+                                                  actor->velocity.y,
+                                                  actor->velocity.z,
+                                                  actor->speed,
+                                                  actor->gravity,
+                                                  actor->scale.x,
+                                                  actor->scale.y,
+                                                  actor->scale.z,
+                                                  (int)actor->colChkInfo.health,
+                                                  (int)actor->colorFilterParams,
+                                                  (int)actor->colorFilterTimer,
+                                                  (int)actor->freezeTimer,
+                                                  (int)actor->bgCheckFlags,
+                                                  actor->shape.yOffset,
+                                                  actor->shape.shadowScale,
+                                                  (int)actor->shape.shadowAlpha });
 
     nlohmann::json behavior = ActorSync::BehaviorToJson(actor);
     item.push_back(ActorSync::SkeletonsToJson(actor, !behavior.is_null()));
@@ -805,7 +845,9 @@ nlohmann::json BuildSyncListJson(u8 category, const std::vector<Vec3f>& origins,
             break;
         }
         if (actor->update == nullptr || MMOnline_IsPuppetActor(actor) ||
-            (category == ACTORCAT_PROP && !IsEnemyOrCucco(actor)) ||
+            (category == ACTORCAT_PROP && !IsEnemyOrCucco(actor)) || BossSync::IsLocalOnly(actor) ||
+            // After its fight it talks to every player on their own machine.
+            (category == ACTORCAT_NPC && BossSync::IsMiniboss(actor)) ||
             (category == ACTORCAT_BOSS && !BossSync::IsSynced(actor))) {
             continue;
         }
@@ -820,6 +862,10 @@ nlohmann::json BuildSyncListJson(u8 category, const std::vector<Vec3f>& origins,
     return list;
 }
 } // namespace
+
+const Vec3f& MMOnline_HomeOf(Actor* actor) {
+    return HomeOf(actor);
+}
 
 // MARK: - Outgoing
 
@@ -1144,12 +1190,10 @@ static void AddOwnShots(nlohmann::json& payload) {
 static void AddPlayerEffects(nlohmann::json& payload, Player* player) {
     EnElf* tatl = (EnElf*)player->tatlActor;
     // 8: the fairy is hidden.
-    if (tatl != nullptr && tatl->actor.id == ACTOR_EN_ELF && tatl->actor.update != nullptr &&
-        !(tatl->fairyFlags & 8)) {
+    if (tatl != nullptr && tatl->actor.id == ACTOR_EN_ELF && tatl->actor.update != nullptr && !(tatl->fairyFlags & 8)) {
         // She leaves sparkles when she is fast, returns to the player (2) or
         // flies in or out of the hat (modes 5 and 9).
-        bool sparkles = tatl->actor.speed >= 5.0f || (tatl->fairyFlags & 2) || tatl->unk_244 == 5 ||
-                        tatl->unk_244 == 9;
+        bool sparkles = tatl->actor.speed >= 5.0f || (tatl->fairyFlags & 2) || tatl->unk_244 == 5 || tatl->unk_244 == 9;
         payload["fairy"] = nlohmann::json{
             { "pos", Vec3fToJson(tatl->actor.world.pos) },
             { "yaw", (int)tatl->actor.shape.rot.y },
@@ -1424,6 +1468,71 @@ static bool IsSceneCutscene(s16 csId) {
            std::end(gPlayState->playerCsIds);
 }
 
+// The cutscenes that each save file of this machine has seen. The save itself only
+// remembers a few of them, so they have their own file.
+static std::map<std::string, std::set<std::string>> sSeenCutscenes;
+static bool sSeenCutscenesLoaded = false;
+
+static std::string SeenCutscenesPath() {
+    return Ship::Context::GetPathRelativeToAppDirectory("mmonline_seen_cutscenes.json", appShortName);
+}
+
+static std::set<std::string>& SeenCutscenes() {
+    if (!sSeenCutscenesLoaded) {
+        sSeenCutscenesLoaded = true;
+        std::ifstream file(SeenCutscenesPath());
+        auto stored = nlohmann::json::parse(file, nullptr, false);
+        if (stored.is_object()) {
+            for (const auto& [save, names] : stored.items()) {
+                if (!names.is_array()) {
+                    continue;
+                }
+                for (const auto& name : names) {
+                    if (name.is_string()) {
+                        sSeenCutscenes[save].insert(name.get<std::string>());
+                    }
+                }
+            }
+        }
+    }
+    // A new file in the same slot has seen nothing yet.
+    return sSeenCutscenes[std::to_string(gSaveContext.save.shipSaveInfo.fileCreatedAt)];
+}
+
+static std::string CutsceneName(s16 csId) {
+    return std::to_string(gPlayState->sceneId) + ":" + std::to_string(gSaveContext.sceneLayer) + ":" +
+           std::to_string(csId);
+}
+
+// The script of a cutscene that shows a place at the first visit, or nullptr. The save has a flag for these.
+static const CutsceneScriptEntry* FirstVisitScript(s16 csId) {
+    s16 script = CutsceneManager_GetCutsceneScriptIndex(csId);
+    if (script == CS_SCRIPT_ID_NONE || script >= gPlayState->csCtx.scriptListCount) {
+        return nullptr;
+    }
+    const CutsceneScriptEntry* entry = &gPlayState->csCtx.scriptList[script];
+    return entry->spawnFlags != CS_SPAWN_FLAG_NONE && entry->spawnFlags != CS_SPAWN_FLAG_ALWAYS ? entry : nullptr;
+}
+
+static bool HasSeenCutscene(s16 csId) {
+    const CutsceneScriptEntry* visit = FirstVisitScript(csId);
+    return (visit != nullptr && CHECK_CS_SPAWN_FLAG_WEEKEVENTREG(visit->spawnFlags)) ||
+           SeenCutscenes().contains(CutsceneName(csId));
+}
+
+static void RememberCutscene(s16 csId) {
+    const CutsceneScriptEntry* visit = FirstVisitScript(csId);
+    if (visit != nullptr) {
+        // It was the first visit of another player, but it must not play again here.
+        SET_CS_SPAWN_FLAG_WEEKEVENTREG(visit->spawnFlags);
+    }
+    if (!SeenCutscenes().insert(CutsceneName(csId)).second) {
+        return;
+    }
+    std::ofstream file(SeenCutscenesPath());
+    file << nlohmann::json(sSeenCutscenes).dump();
+}
+
 // The numbers of the cutscenes belong to one scene.
 static void ForgetCutscenesOfOldScene() {
     static u32 lastFrame = 0;
@@ -1450,6 +1559,9 @@ void MMOnline::UpdateOwnCutscene() {
     }
     if (!isNew) {
         return;
+    }
+    if (IsSceneCutscene(csId)) {
+        RememberCutscene(csId);
     }
 
     sOwnCutscene = MMOnlineCutsceneState{};
@@ -1730,7 +1842,8 @@ void MMOnline::UpdateRemoteCutscene() {
         if (offer.serial != state.serial) {
             offer = CutsceneOffer{ state.serial, now, false };
             // Decided once, so nobody walks into a cutscene that runs already.
-            offer.done = !IsNearCutscene(state.pos, state.sceneLayer, state.roomNum) || !IsSceneCutscene(state.csId);
+            offer.done = !IsNearCutscene(state.pos, state.sceneLayer, state.roomNum) || !IsSceneCutscene(state.csId) ||
+                         HasSeenCutscene(state.csId);
         }
         if (offer.done) {
             continue;
@@ -1806,8 +1919,7 @@ void MMOnline::UpdateRemoteCutsceneExit() {
     gPlayState->transitionType = sExit.transitionType;
     gSaveContext.nextTransitionType = sExit.nextTransitionType;
     sFollowsExit = true;
-    MMO_DEBUG_LOG("[MMOnline] Follows to a cutscene: entrance {:#x}, index {:#x}", sExit.entrance,
-                  sExit.cutsceneIndex);
+    MMO_DEBUG_LOG("[MMOnline] Follows to a cutscene: entrance {:#x}, index {:#x}", sExit.entrance, sExit.cutsceneIndex);
     sExit.serial = 0;
 }
 
@@ -2155,8 +2267,7 @@ void MMOnline::ApplySongOfTimeState() {
     // The Song of Time new cycle sets ocarinaMode to APPLY_SOT. Run the
     // transition (cutscene and Clock Tower entrance) here, so it happens on
     // every client even though no one played the ocarina locally.
-    if (msgCtx->ocarinaMode == OCARINA_MODE_APPLY_SOT &&
-        gPlayState->transitionTrigger == TRANS_TRIGGER_OFF) {
+    if (msgCtx->ocarinaMode == OCARINA_MODE_APPLY_SOT && gPlayState->transitionTrigger == TRANS_TRIGGER_OFF) {
         if (gSaveContext.save.saveInfo.playerData.threeDayResetCount == 1) {
             gPlayState->nextEntrance = ENTRANCE(CUTSCENE, 1);
         } else {
@@ -2177,8 +2288,7 @@ void MMOnline::ApplySongOfTimeState() {
         msgCtx->ocarinaMode = OCARINA_MODE_PROCESS_SOT_MMO;
     }
 
-    if (sotVote.applyPending && msgCtx->msgMode == MSGMODE_NONE &&
-        gPlayState->transitionTrigger == TRANS_TRIGGER_OFF) {
+    if (sotVote.applyPending && msgCtx->msgMode == MSGMODE_NONE && gPlayState->transitionTrigger == TRANS_TRIGGER_OFF) {
         sotVote.applyPending = false;
         msgCtx->ocarinaMode = OCARINA_MODE_PROCESS_SOT;
         msgCtx->msgMode = MSGMODE_NEW_CYCLE_0;
@@ -2203,8 +2313,7 @@ void MMOnline::ApplySongOfDoubleTimeState() {
         MMOnline_StartSongOfDoubleTimePrompt(gPlayState);
     }
 
-    if (sdtVote.applyPending && msgCtx->msgMode == MSGMODE_NONE &&
-        gPlayState->transitionTrigger == TRANS_TRIGGER_OFF) {
+    if (sdtVote.applyPending && msgCtx->msgMode == MSGMODE_NONE && gPlayState->transitionTrigger == TRANS_TRIGGER_OFF) {
         sdtVote.applyPending = false;
         // As the base game does it: the clock stands at the new time during the
         // cutscene, and after it EnTest4 sees the dawn or the night.
@@ -2234,8 +2343,7 @@ void MMOnline::ApplyInvertedSongOfTimeState() {
         MMOnline_StartInvertedSongOfTimePrompt(gPlayState);
     }
 
-    if (istVote.applyPending && msgCtx->msgMode == MSGMODE_NONE &&
-        gPlayState->transitionTrigger == TRANS_TRIGGER_OFF) {
+    if (istVote.applyPending && msgCtx->msgMode == MSGMODE_NONE && gPlayState->transitionTrigger == TRANS_TRIGGER_OFF) {
         istVote.applyPending = false;
         u8 mode = (gSaveContext.save.timeSpeedOffset == -2) ? OCARINA_MODE_APPLY_INV_SOT_SLOW
                                                             : OCARINA_MODE_APPLY_INV_SOT_FAST;
@@ -2351,8 +2459,8 @@ extern "C" int MMOnline_GetDawnState(void) {
 // The cutscene of a time song is next, so the dawn and the night have to wait.
 extern "C" int MMOnline_IsTimeSongStarting(void) {
     MMOnline* mmo = MMOnline::Instance;
-    return (mmo != nullptr && (mmo->timeSong == MMOnline::TimeSong::Reset ||
-                               mmo->timeSong == MMOnline::TimeSong::DoubleTime))
+    return (mmo != nullptr &&
+            (mmo->timeSong == MMOnline::TimeSong::Reset || mmo->timeSong == MMOnline::TimeSong::DoubleTime))
                ? 1
                : 0;
 }
@@ -2488,7 +2596,7 @@ void MMOnline::SendEnemySpawns() {
     // must leave the maps, because a new actor can get the same address.
     std::set<Actor*> current;
     for (Actor* actor = gPlayState->actorCtx.actorLists[ACTORCAT_ENEMY].first; actor != nullptr; actor = actor->next) {
-        if (actor->update == nullptr) {
+        if (actor->update == nullptr || BossSync::IsNeverSpawned(actor->id, BossSync::SyncParams(actor))) {
             continue;
         }
         current.insert(actor);
@@ -2918,8 +3026,7 @@ void MMOnline::UpdateActorAuthority() {
     // The same conditions that stop Actor_UpdateAll, and the player states that
     // freeze each category there (sCategoryFreezeMasks).
     constexpr u32 NPC_FREEZE = PLAYER_STATE1_2 | PLAYER_STATE1_DEAD | PLAYER_STATE1_200;
-    constexpr u32 ENEMY_FREEZE =
-        NPC_FREEZE | PLAYER_STATE1_TALKING | PLAYER_STATE1_10000000 | PLAYER_STATE1_20000000;
+    constexpr u32 ENEMY_FREEZE = NPC_FREEZE | PLAYER_STATE1_TALKING | PLAYER_STATE1_10000000 | PLAYER_STATE1_20000000;
     // After a pause this machine follows for a little longer. Its actors are
     // then up to date before it runs them again.
     constexpr int64_t TAKE_BACK_MS = 400;
@@ -3045,8 +3152,8 @@ void MMOnline::ApplyRemoteNpcs() {
     }
 
     // Safety limits. Bad or old data must not throw an NPC across the map.
-    constexpr f32 MAX_SYNC_DIST = 3000.0f;  // skip targets further away than this
-    constexpr f32 MAX_COORD = 20000.0f;     // anything bigger is junk
+    constexpr f32 MAX_SYNC_DIST = 3000.0f; // skip targets further away than this
+    constexpr f32 MAX_COORD = 20000.0f;    // anything bigger is junk
 
     // Counters for the one debug log line of this second.
     uint32_t matched = 0;
@@ -3107,9 +3214,9 @@ void MMOnline::ApplyRemoteNpcs() {
     MMO_DEBUG_LOG("[MMOnline] NPC poses {}/{} ai {}/{}", sNpcPoseMatched, sNpcPoseChecked, sNpcStateApplied,
                   sNpcStateReceived);
     sNpcPoseMatched = sNpcPoseChecked = sNpcStateApplied = sNpcStateReceived = 0;
-    MMO_DEBUG_LOG("[MMOnline] NPC sync: client {} matched {} moved {} skippedFar {} skippedHome {} clock 0x{:04X} day {}",
-                  authority, matched, moved, skippedFar, skippedHome, gSaveContext.save.time,
-                  (int)gSaveContext.save.day);
+    MMO_DEBUG_LOG(
+        "[MMOnline] NPC sync: client {} matched {} moved {} skippedFar {} skippedHome {} clock 0x{:04X} day {}",
+        authority, matched, moved, skippedFar, skippedHome, gSaveContext.save.time, (int)gSaveContext.save.day);
 }
 
 void MMOnline::HandlePacket_EnemyUpdate(nlohmann::json& payload) {
@@ -3316,7 +3423,7 @@ void MMOnline::ApplyRemoteEnemies() {
     int64_t now = NowMs();
     for (auto it = sLocalHitUntilMs.begin(); it != sLocalHitUntilMs.end();) {
         it = (now >= it->second || sEnemyHome.find(it->first) == sEnemyHome.end()) ? sLocalHitUntilMs.erase(it)
-                                                                                  : std::next(it);
+                                                                                   : std::next(it);
     }
 
     auto list = remoteEnemies.find(master);
@@ -3327,8 +3434,8 @@ void MMOnline::ApplyRemoteEnemies() {
     }
 
     // Same safety limits as the NPC sync. Bad data must not teleport an enemy.
-    constexpr f32 MAX_SYNC_DIST = 3000.0f;  // skip targets further away than this
-    constexpr f32 MAX_COORD = 20000.0f;     // anything bigger is junk
+    constexpr f32 MAX_SYNC_DIST = 3000.0f; // skip targets further away than this
+    constexpr f32 MAX_COORD = 20000.0f;    // anything bigger is junk
 
     uint32_t matched = 0;
     uint32_t moved = 0;
@@ -3343,8 +3450,7 @@ void MMOnline::ApplyRemoteEnemies() {
         if (!std::isfinite(enemy.pos.x) || !std::isfinite(enemy.pos.y) || !std::isfinite(enemy.pos.z)) {
             continue;
         }
-        if ((fabsf(enemy.pos.x) > MAX_COORD) || (fabsf(enemy.pos.y) > MAX_COORD) ||
-            (fabsf(enemy.pos.z) > MAX_COORD)) {
+        if ((fabsf(enemy.pos.x) > MAX_COORD) || (fabsf(enemy.pos.y) > MAX_COORD) || (fabsf(enemy.pos.z) > MAX_COORD)) {
             continue;
         }
         if (!std::isfinite(enemy.home.x) || !std::isfinite(enemy.home.y) || !std::isfinite(enemy.home.z)) {
@@ -3418,11 +3524,12 @@ void MMOnline::ApplyRemoteEnemies() {
         return;
     }
 
-    MMO_DEBUG_LOG("[MMOnline] Enemy sync: master {} matched {} moved {} skippedFar {} skippedHome {} first id {} home {:.0f} hp {} poses {}/{} ai {} at ({:.0f},{:.0f},{:.0f}) target ({:.0f},{:.0f},{:.0f})",
+    MMO_DEBUG_LOG("[MMOnline] Enemy sync: master {} matched {} moved {} skippedFar {} skippedHome {} first id {} home "
+                  "{:.0f} hp {} poses {}/{} ai {} at ({:.0f},{:.0f},{:.0f}) target ({:.0f},{:.0f},{:.0f})",
                   master, matched, moved, skippedFar, skippedMatch, firstEnemy->id, firstEnemy->home.x,
-                  (int)firstActor->colChkInfo.health, sPoseMatched, sPoseChecked, sBehaviorApplied, firstActor->world.pos.x,
-                  firstActor->world.pos.y, firstActor->world.pos.z, firstEnemy->pos.x, firstEnemy->pos.y,
-                  firstEnemy->pos.z);
+                  (int)firstActor->colChkInfo.health, sPoseMatched, sPoseChecked, sBehaviorApplied,
+                  firstActor->world.pos.x, firstActor->world.pos.y, firstActor->world.pos.z, firstEnemy->pos.x,
+                  firstEnemy->pos.y, firstEnemy->pos.z);
     sPoseMatched = sPoseChecked = sBehaviorApplied = 0;
 }
 
@@ -3497,8 +3604,8 @@ void MMOnline::WakeActorsNearRemotePlayers() {
             continue;
         }
         bool sameRoom = client.roomNum == gPlayState->roomCtx.curRoom.num;
-        sRemoteTargets.push_back(
-            RemoteTarget{ clientId, pos, sameRoom, (client.frozenActors & MMONLINE_FROZEN_ENEMIES) != 0, client.puppet });
+        sRemoteTargets.push_back(RemoteTarget{ clientId, pos, sameRoom,
+                                               (client.frozenActors & MMONLINE_FROZEN_ENEMIES) != 0, client.puppet });
         sRunsEnemiesForOthers = sRunsEnemiesForOthers || sameRoom;
     }
     sRunsEnemiesForOthers = sRunsEnemiesForOthers && IsEnemyRoomMaster();
@@ -3517,6 +3624,7 @@ void MMOnline::WakeActorsNearRemotePlayers() {
     };
     if (sRunsEnemiesForOthers) {
         wake(ACTORCAT_ENEMY, true, ENEMY_SYNC_DIST_SQ);
+        wake(ACTORCAT_BOSS, true, ENEMY_SYNC_DIST_SQ);
         for (const auto& [actor, home] : sEnemyHome) {
             if (actor->category == ACTORCAT_PROP && IsEnemyOrCucco(actor)) {
                 actor->flags |= ACTOR_FLAG_INSIDE_CULLING_VOLUME;
@@ -3531,7 +3639,8 @@ void MMOnline::WakeActorsNearRemotePlayers() {
 // While an enemy updates, the player it is after takes the place of the local
 // player, so GET_PLAYER in its AI gives the right one.
 bool MMOnline_IsSyncedEnemy(const Actor* actor) {
-    return actor->category == ACTORCAT_ENEMY || (actor->category == ACTORCAT_BOSS && BossSync::IsSynced(actor));
+    return (actor->category == ACTORCAT_ENEMY && !BossSync::IsLocalOnly(actor)) ||
+           (actor->category == ACTORCAT_BOSS && BossSync::IsSynced(actor));
 }
 
 extern "C" void MMOnline_BeginActorTarget(PlayState* play) {
@@ -3566,6 +3675,10 @@ extern "C" void MMOnline_PauseActorTarget(PlayState* play, Actor* actor) {
     sPausedYaw = actor->yawTowardsPlayer;
     actor->xzDistToPlayer = Actor_WorldDistXZToActor(actor, &GET_PLAYER(play)->actor);
     actor->yawTowardsPlayer = Actor_WorldYawTowardActor(actor, &GET_PLAYER(play)->actor);
+}
+
+extern "C" Player* MMOnline_LocalPlayer(PlayState* play) {
+    return sSavedPlayer != nullptr ? (Player*)sSavedPlayer : GET_PLAYER(play);
 }
 
 extern "C" void MMOnline_ResumeActorTarget(PlayState* play, Actor* actor) {
@@ -3656,6 +3769,10 @@ bool MMOnline::BeforeActorUpdate(Actor* actor) {
     sUpdatingNpc = nullptr;
     sReportedHit = nullptr;
 
+    if (isConnected && BossSync::HoldsIntro(actor)) {
+        return false;
+    }
+
     if (actor->category == ACTORCAT_NPC) {
         auto npc = sFollowedNpcs.find(actor);
         if (npc != sFollowedNpcs.end() && npc->second.id == actor->id &&
@@ -3734,6 +3851,16 @@ bool MMOnline::BeforeActorUpdate(Actor* actor) {
 
     FollowedEnemy& followed = it->second;
     followed.wasHit = ActorSync::HasPendingHit(actor);
+    followed.actionBefore = ActorSync::CurrentAction(actor);
+
+    // A block can throw it back, and only this copy knows of it. The flag can stay
+    // on for longer than the update that reacts to it.
+    static std::set<Actor*> sBounced;
+    if (!ActorSync::HasBounced(actor)) {
+        sBounced.erase(actor);
+    } else if (sBounced.insert(actor).second) {
+        followed.wasHit = true;
+    }
 
     // The AI of this copy must react to the same player as the room master's
     // copy. With its own distance it would start other actions, with their
@@ -3791,8 +3918,14 @@ void MMOnline::AfterActorUpdate(Actor* actor) {
 
     FollowedEnemy& followed = it->second;
     followed.updated = true;
-    if (ActorSync::ReportsHits(actor)) {
-        followed.wasHit = sReportedHit == actor;
+    if (sReportedHit == actor) {
+        followed.wasHit = true;
+    } else if (ActorSync::ReportsHits(actor)) {
+        followed.wasHit = false;
+    } else if (ActorSync::CurrentAction(actor) == followed.actionBefore) {
+        // It did not react. This copy can be older than what another player did to
+        // it, so the room master must not go back to it.
+        followed.wasHit = false;
     }
 
     if (followed.carried || actor->category == ACTORCAT_PROP) {
@@ -3811,6 +3944,12 @@ void MMOnline::AfterActorUpdate(Actor* actor) {
             sLocalKills.insert(actor);
         }
         SendPacket_EnemyHit(actor, actor->colChkInfo.health, followed.wasHit);
+    }
+
+    // The hit started a cutscene, or other health for the next half of the fight.
+    if (BossSync::IsMiniboss(actor) && BossSync::Stage(actor) != BOSS_STAGE_NONE) {
+        sEnemySyncedHealth[actor] = actor->colChkInfo.health;
+        return;
     }
 
     SyncEnemyHealth(actor, followed.state);
@@ -3849,7 +3988,7 @@ void MMOnline::SendPacket_EnemyDeath(Actor* actor) {
     payload["sceneNum"] = (int)gPlayState->sceneId;
     payload["roomNum"] = (int)gPlayState->roomCtx.curRoom.num;
     payload["id"] = (int)actor->id;
-    payload["params"] = (int)actor->params;
+    payload["params"] = (int)BossSync::SyncParams(actor);
     payload["homeX"] = home->second.pos.x;
     payload["homeZ"] = home->second.pos.z;
 
@@ -3892,7 +4031,7 @@ void MMOnline::SendPacket_EnemyHit(Actor* actor, u8 health, bool force) {
     payload["sceneNum"] = (int)gPlayState->sceneId;
     payload["roomNum"] = (int)gPlayState->roomCtx.curRoom.num;
     payload["id"] = (int)actor->id;
-    payload["params"] = (int)actor->params;
+    payload["params"] = (int)BossSync::SyncParams(actor);
     payload["homeX"] = home->second.pos.x;
     payload["homeY"] = home->second.pos.y;
     payload["homeZ"] = home->second.pos.z;
@@ -4011,6 +4150,11 @@ void MMOnline::HandlePacket_EnemyHit(nlohmann::json& payload) {
         return;
     }
 
+    // This copy is already in the cutscene that comes after the hit.
+    if (BossSync::IsMiniboss(actor) && BossSync::Stage(actor) != BOSS_STAGE_NONE) {
+        return;
+    }
+
     if ((int)actor->colChkInfo.health > health) {
         actor->colChkInfo.health = (u8)health;
     }
@@ -4036,7 +4180,7 @@ void MMOnline::HandlePacket_EnemyHit(nlohmann::json& payload) {
     bool reacts = sameBuild && payload.contains("state") && EnemyFromJson(payload["state"], true, state) &&
                   state.id == id && state.behavior.valid && ApplyEnemyAction(actor, state);
 
-    if (actor->colChkInfo.health == 0 && !reacts) {
+    if (actor->colChkInfo.health == 0 && !reacts && !BossSync::IsMinion(actor)) {
         MMO_DEBUG_LOG("[MMOnline] Enemy hit: client {} killed id {} home {:.0f}", clientId, id, home.x);
         Actor_Kill(actor);
     } else if (!reacts) {
@@ -4071,12 +4215,12 @@ void MMOnline::HandlePacket_EnemyDeath(nlohmann::json& payload) {
     home.z = payload["homeZ"].is_number() ? payload["homeZ"].get<f32>() : 0.0f;
 
     Actor* actor = FindEnemyByHome(id, params, home);
-    if (actor == nullptr || BossSync::IsBoss(actor)) {
+    if (actor == nullptr || BossSync::IsBoss(actor) || BossSync::IsMinion(actor)) {
         return;
     }
 
-    MMO_DEBUG_LOG("[MMOnline] Enemy death: client {} killed id {} home {:.0f} at ({:.0f},{:.0f},{:.0f})", clientId,
-                  id, home.x, actor->world.pos.x, actor->world.pos.y, actor->world.pos.z);
+    MMO_DEBUG_LOG("[MMOnline] Enemy death: client {} killed id {} home {:.0f} at ({:.0f},{:.0f},{:.0f})", clientId, id,
+                  home.x, actor->world.pos.x, actor->world.pos.y, actor->world.pos.z);
     if (sLocalKills.find(actor) != sLocalKills.end()) {
         return;
     }
@@ -4117,9 +4261,7 @@ void MMOnline::HandlePacket_EnemySpawn(nlohmann::json& payload) {
 
     s16 params = (s16)IntOf(payload.contains("params") ? payload["params"] : nlohmann::json(), 0);
 
-    // The bugs of Odolwa need him. A boss is never made here: it is missing when
-    // this player beat it before.
-    if (id == ACTOR_BOSS_01 && (!BossSync::IsHelper(id, params) || BossSync::Find() == nullptr)) {
+    if (BossSync::IsNeverSpawned(id, params)) {
         return;
     }
 

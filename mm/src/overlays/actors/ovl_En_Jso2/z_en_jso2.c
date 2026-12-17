@@ -5,6 +5,7 @@
  */
 
 #include "z_en_jso2.h"
+#include "2s2h/Network/MMOnline/BossSync.h" // 2S2H [MMOnline]
 #include "assets/objects/gameplay_keep/gameplay_keep.h"
 #include "overlays/actors/ovl_En_Clear_Tag/z_en_clear_tag.h"
 #include "overlays/actors/ovl_En_Col_Man/z_en_col_man.h"
@@ -479,7 +480,8 @@ void EnJso2_IntroCutscene(EnJso2* this, PlayState* play) {
 
     switch (this->cutsceneState) {
         case EN_JSO2_INTRO_CS_STATE_WAITING_FOR_PLAYER_TO_APPROACH:
-            if (this->actor.xzDistToPlayer < 400.0f) {
+            // 2S2H [MMOnline] The intro of another player starts this one too
+            if ((this->actor.xzDistToPlayer < 400.0f) || MMOnline_JoinsIntroOf(&this->actor, play)) {
                 Audio_SetMainBgmVolume(0, 10);
                 this->actor.gravity = 0.0f;
                 this->cutsceneState++;
@@ -1930,3 +1932,53 @@ void EnJso2_Draw(Actor* thisx, PlayState* play2) {
 
     CLOSE_DISPS(play->state.gfxCtx);
 }
+
+// #region 2S2H [MMOnline]
+s32 EnJso2_IsCutsceneAction(const void* actionFunc) {
+    return (actionFunc == (const void*)EnJso2_IntroCutscene) || (actionFunc == (const void*)EnJso2_Dead) ||
+           (actionFunc == (const void*)EnJso2_DeathCutscene) || (actionFunc == (const void*)EnJso2_BlowUp) ||
+           (actionFunc == (const void*)EnJso2_FadeAway);
+}
+
+s32 EnJso2_GetStage(Actor* thisx) {
+    EnJso2* this = (EnJso2*)thisx;
+
+    if (this->actionFunc == EnJso2_IntroCutscene) {
+        return (this->cutsceneState == EN_JSO2_INTRO_CS_STATE_WAITING_FOR_PLAYER_TO_APPROACH) ? BOSS_STAGE_INTRO_WAIT
+                                                                                              : BOSS_STAGE_INTRO;
+    }
+    return EnJso2_IsCutsceneAction((const void*)this->actionFunc) ? BOSS_STAGE_DEATH : BOSS_STAGE_NONE;
+}
+
+s32 EnJso2_StartStage(Actor* thisx, PlayState* play, s32 stage) {
+    EnJso2* this = (EnJso2*)thisx;
+
+    if (stage != BOSS_STAGE_DEATH) {
+        return false;
+    }
+    this->actor.colChkInfo.health = 0;
+    // It can be in the air or between two places in a teleport.
+    this->scale = 0.042f;
+    this->actor.gravity = -3.0f;
+    EnJso2_SetupDead(this, play);
+    return true;
+}
+
+void EnJso2_SkipIntro(Actor* thisx, PlayState* play) {
+    EnJso2* this = (EnJso2*)thisx;
+    s32 i;
+
+    this->actor.draw = EnJso2_Draw;
+    this->actor.flags &= ~(ACTOR_FLAG_FREEZE_EXCEPTION | ACTOR_FLAG_LOCK_ON_DISABLED);
+    this->actor.flags |= ACTOR_FLAG_ATTENTION_ENABLED;
+    this->actor.gravity = -3.0f;
+    this->actor.shape.yOffset = 960.0f;
+    this->actor.shape.shadowScale = 17.0f;
+    this->swordState = EN_JSO2_SWORD_STATE_BOTH_DRAWN;
+    for (i = 0; i < EN_JSO2_FLAME_COUNT; i++) {
+        this->flameScale[i] = sTargetFlameScales[i];
+    }
+    Audio_PlayBgm_StorePrevBgm(NA_BGM_MINI_BOSS);
+    EnJso2_SetupCirclePlayer(this, play);
+}
+// #endregion

@@ -8,7 +8,7 @@
 #include <vector>
 
 namespace {
-constexpr const char* ALLOWED_VERSION = "MMO000002";
+constexpr const char* ALLOWED_VERSION = "MMO000003";
 constexpr int IDLE_TIMEOUT_SECONDS = 20;
 constexpr int POLL_TIMEOUT_US = 20000;
 constexpr int RECV_CHUNK = 8192;
@@ -828,7 +828,7 @@ void Server::LoadState() {
             RoomWorld& world = m_worlds[room];
             world.cycle = JsonInt(entry["world"], "cycle", 1);
             for (auto [key, target] : { std::pair{ "scenes", &world.scenes }, std::pair{ "items", &world.items },
-                                        std::pair{ "saved", &world.saved } }) {
+                                        std::pair{ "saved", &world.saved }, std::pair{ "trades", &world.trades } }) {
                 if (entry["world"].contains(key) && entry["world"][key].is_object()) {
                     *target = entry["world"][key];
                 }
@@ -889,9 +889,10 @@ void Server::SaveState() {
     }
 
     for (auto& [room, world] : m_worlds) {
-        if (!world.scenes.empty() || !world.items.empty() || !world.saved.empty() || world.cycle > 1) {
+        if (!world.scenes.empty() || !world.items.empty() || !world.saved.empty() || !world.trades.empty() ||
+            world.cycle > 1) {
             rooms[room]["world"] = { { "scenes", world.scenes }, { "items", world.items }, { "saved", world.saved },
-                                     { "cycle", world.cycle } };
+                                     { "trades", world.trades }, { "cycle", world.cycle } };
         }
     }
 

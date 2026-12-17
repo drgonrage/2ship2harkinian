@@ -5,6 +5,12 @@
  */
 
 #include "z_boss_04.h"
+#include "2s2h/Network/MMOnline/BossSync.h" // 2S2H [MMOnline]
+// #region 2S2H [MMOnline]
+#define WART_BUBBLE_COUNT 82
+void EnTanron2_SkipIntro(Actor* thisx);
+void EnTanron2_Pop(Actor* thisx, PlayState* play);
+// #endregion
 #include "z64shrink_window.h"
 #include "overlays/actors/ovl_En_Clear_Tag/z_en_clear_tag.h"
 
@@ -255,8 +261,10 @@ void func_809EC568(Boss04* this, PlayState* play) {
         case 0:
             this->unk_2C8 = 50;
             this->unk_2D0 = 2000.0f;
-            if ((player->stateFlags1 & PLAYER_STATE1_100000) && (this->actor.projectedPos.z > 0.0f) &&
-                (fabsf(this->actor.projectedPos.x) < 300.0f) && (fabsf(this->actor.projectedPos.y) < 300.0f)) {
+            // 2S2H [MMOnline] The intro of another player starts this one too
+            if (MMOnline_JoinsIntroOf(&this->actor, play) ||
+                ((player->stateFlags1 & PLAYER_STATE1_100000) && (this->actor.projectedPos.z > 0.0f) &&
+                 (fabsf(this->actor.projectedPos.x) < 300.0f) && (fabsf(this->actor.projectedPos.y) < 300.0f))) {
                 if ((this->unk_704 >= 15) && (CutsceneManager_GetCurrentCsId() == CS_ID_NONE)) {
                     Actor* boss;
 
@@ -267,7 +275,8 @@ void func_809EC568(Boss04* this, PlayState* play) {
                     Play_ChangeCameraStatus(play, CAM_ID_MAIN, CAM_STATUS_WAIT);
                     Play_ChangeCameraStatus(play, this->subCamId, CAM_STATUS_ACTIVE);
                     Player_SetCsActionWithHaltedActors(play, &this->actor, PLAYER_CSACTION_WAIT);
-                    player->actor.world.pos.x = this->unk_6E8;
+                    // 2S2H [MMOnline] Every player is put here, so not all on one spot
+                    player->actor.world.pos.x = this->unk_6E8 + MMOnline_BossCutsceneOffsetX();
                     player->actor.world.pos.z = this->unk_6F0 + 410.0f;
                     player->actor.shape.rot.y = 0x7FFF;
                     player->actor.world.rot.y = player->actor.shape.rot.y;
@@ -854,3 +863,81 @@ void Boss04_Draw(Actor* thisx, PlayState* play) {
 void Boss04_Reset(void) {
     D_809EE4D0 = 0;
 }
+
+// #region 2S2H [MMOnline]
+s32 Boss04_IsCutsceneAction(const void* actionFunc) {
+    return (actionFunc == (const void*)func_809EC568) || (actionFunc == (const void*)func_809ED2A0);
+}
+
+s32 Boss04_GetStage(Actor* thisx) {
+    Boss04* this = (Boss04*)thisx;
+
+    if (this->actionFunc == func_809EC568) {
+        return (this->unk_708 == 0) ? BOSS_STAGE_INTRO_WAIT : BOSS_STAGE_INTRO;
+    }
+    return (this->actionFunc == func_809ED2A0) ? BOSS_STAGE_DEATH : BOSS_STAGE_NONE;
+}
+
+s32 Boss04_StartStage(Actor* thisx, PlayState* play, s32 stage) {
+    Boss04* this = (Boss04*)thisx;
+
+    if (stage != BOSS_STAGE_DEATH) {
+        return false;
+    }
+    this->actor.colChkInfo.health = 0;
+    func_809ED224(this);
+    this->unk_1FE = 100;
+    this->unk_200 = 100;
+    Enemy_StartFinishingBlow(play, &this->actor);
+    return true;
+}
+
+void Boss04_SkipIntro(Actor* thisx, PlayState* play) {
+    Boss04* this = (Boss04*)thisx;
+    Actor* bubble;
+
+    SET_EVENTINF(EVENTINF_INTRO_CS_WATCHED_WART);
+    this->actor.gravity = 0.0f;
+    this->actor.world.pos.y = this->actor.floorHeight + 160.0f;
+    this->unk_74A = 1;
+    this->unk_2E2 = 60;
+    this->unk_2E0 = 93;
+    D_809EE4D0 = 1;
+    func_809ECD00(this, play);
+    for (bubble = play->actorCtx.actorLists[ACTORCAT_BOSS].first; bubble != NULL; bubble = bubble->next) {
+        if ((bubble->id == ACTOR_EN_TANRON2) && (bubble->parent == &this->actor) && (bubble->update != NULL)) {
+            EnTanron2_SkipIntro(bubble);
+        }
+    }
+}
+
+// The bubbles fly on their own on every machine, because there are 82 of them. But a bubble that one player popped is
+// gone for everybody. Each one is a bit in `mask`.
+void Boss04_GetGoneParts(Actor* thisx, PlayState* play, u32* mask) {
+    Actor* bubble;
+    s32 i;
+
+    for (i = 0; i < WART_BUBBLE_COUNT; i++) {
+        mask[i / 32] |= 1u << (i % 32);
+    }
+    for (bubble = play->actorCtx.actorLists[ACTORCAT_BOSS].first; bubble != NULL; bubble = bubble->next) {
+        if ((bubble->id == ACTOR_EN_TANRON2) && (bubble->update != NULL) && (bubble->params >= 0) &&
+            (bubble->params < WART_BUBBLE_COUNT)) {
+            mask[bubble->params / 32] &= ~(1u << (bubble->params % 32));
+        }
+    }
+}
+
+void Boss04_RemoveParts(Actor* thisx, PlayState* play, const u32* mask) {
+    Actor* bubble;
+    Actor* next;
+
+    for (bubble = play->actorCtx.actorLists[ACTORCAT_BOSS].first; bubble != NULL; bubble = next) {
+        next = bubble->next;
+        if ((bubble->id == ACTOR_EN_TANRON2) && (bubble->update != NULL) && (bubble->params >= 0) &&
+            (bubble->params < WART_BUBBLE_COUNT) && (mask[bubble->params / 32] & (1u << (bubble->params % 32)))) {
+            EnTanron2_Pop(bubble, play);
+        }
+    }
+}
+// #endregion

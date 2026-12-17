@@ -5,6 +5,7 @@
  */
 
 #include "z_en_minideath.h"
+#include "2s2h/Network/MMOnline/BossSync.h" // 2S2H [MMOnline]
 #include "overlays/actors/ovl_En_Death/z_en_death.h"
 #include "objects/object_death/object_death.h"
 
@@ -560,6 +561,17 @@ void EnMinideath_SwarmFollower(EnMinideath* this, PlayState* play) {
     Vec3f targetFocus;
     s16 yawOffset = 0;
 
+    // 2S2H [MMOnline] A copy that follows another one did not run EnMinideath_SetupSwarmFollower. The player it is
+    // after can change too.
+    if ((this->targetActor == NULL) || MMOnline_IsFollowedActor(&this->actor) ||
+        MMOnline_IsFollowedActor(this->actor.parent)) {
+        if ((this->actor.child != NULL) && (this->number != 9)) {
+            this->targetActor = this->actor.child;
+        } else {
+            this->targetActor = (this->timer == 0) ? this->actor.parent : &GET_PLAYER(play)->actor;
+        }
+    }
+
     Math_StepToF(&this->actor.speed, 6.0f, 0.2f);
     if (this->timer > 0) {
         this->timer--;
@@ -705,6 +717,7 @@ void EnMinideath_SetNextAction(EnMinideath* this, PlayState* play) {
     if (action == MINIDEATH_ACTION_DEATH_1) {
         EnMinideath_SetupDeath1(this);
     } else if (action == MINIDEATH_ACTION_RETURN) {
+        MMOnline_NotifyBossHit(&this->actor); // 2S2H [MMOnline] Gomess was hit on this machine.
         EnMinideath_SetupReturn(this);
     } else if (action == MINIDEATH_ACTION_START_SWARM) {
         EnMinideath_SetupStartSwarm(this);
@@ -717,6 +730,7 @@ void EnMinideath_SetNextAction(EnMinideath* this, PlayState* play) {
             EnMinideath_SetupSwarmFollower(this, play);
         }
     } else if (action == MINIDEATH_ACTION_SCATTER) {
+        MMOnline_NotifyBossHit(&this->actor); // 2S2H [MMOnline]
         EnMinideath_SetupScatter(this);
     } else if (action == MINIDEATH_ACTION_DEATH_2) {
         EnMinideath_SetupDie(this);
@@ -907,3 +921,17 @@ void EnMinideath_Update(Actor* thisx, PlayState* play) {
         }
     }
 }
+
+// #region 2S2H [MMOnline]
+// Its params are the command from Gomess, so they do not name the bat.
+s32 EnMinideath_GetSyncParams(const Actor* thisx) {
+    return (thisx->init != NULL) ? -1 : ((const EnMinideath*)thisx)->number;
+}
+
+void EnMinideath_SkipIntro(struct EnMinideath* this, PlayState* play) {
+    this->collider.base.atFlags |= AT_ON;
+    this->crowdState = true;
+    this->actor.params = MINIDEATH_ACTION_CONTINUE;
+    EnMinideath_SetupCrowdParent(this);
+}
+// #endregion
