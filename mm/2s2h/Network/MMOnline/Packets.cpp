@@ -2664,16 +2664,16 @@ void MMOnline::SendEnemySpawns() {
         }
 
         // Not sent, so the actor stays unmarked. A later tick sends it.
-        bool near = false;
+        bool isNear = false;
         for (size_t i = 0; i < pointCount; i++) {
             f32 dx = actor->world.pos.x - points[i].x;
             f32 dz = actor->world.pos.z - points[i].z;
             if ((dx * dx) + (dz * dz) <= MAX_DIST_SQ) {
-                near = true;
+                isNear = true;
                 break;
             }
         }
-        if (!near) {
+        if (!isNear) {
             continue;
         }
         // The rest waits for the next tick, so no enemy is passed over.

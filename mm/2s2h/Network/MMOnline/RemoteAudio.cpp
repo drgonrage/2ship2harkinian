@@ -169,7 +169,7 @@ void UpdateSound(Voice& voice, Sound& sound) {
     }
 }
 
-void PlaySound(Voice& voice, const MMOnlineSfxEvent& event) {
+void PlayVoiceSound(Voice& voice, const MMOnlineSfxEvent& event) {
     Sound* sound = nullptr;
     Sound* oldest = &voice.sounds[0];
     for (Sound& it : voice.sounds) {
@@ -245,7 +245,7 @@ void PlayFrame(Voice& voice, const MMOnlineAudioFrame& frame) {
         if (IsLoop(event.sfxId)) {
             voice.loops.push_back(event);
         } else {
-            PlaySound(voice, event);
+            PlayVoiceSound(voice, event);
         }
     }
 
@@ -480,7 +480,7 @@ void RemoteAudio::Update() {
         PlayQueue(*voice, client.audioFrames);
 
         for (const MMOnlineSfxEvent& event : voice->loops) {
-            PlaySound(*voice, event);
+            PlayVoiceSound(*voice, event);
         }
         if (voice->noteOn) {
             UpdateNoteProperties(*voice);
