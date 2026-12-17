@@ -21,7 +21,12 @@ target_include_directories(MMOnlineServer PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/s
 
 # The default clock file lives in the server folder, not in the build folder,
 # so a clean rebuild does not reset the clock.
-target_compile_definitions(MMOnlineServer PRIVATE MMONLINE_SERVER_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+# A server built for download (MMONLINE_PORTABLE=ON) keeps it in the folder it
+# is started from instead, since the source folder only exists on the build machine.
+option(MMONLINE_PORTABLE "Keep the clock file in the folder the server is started from" OFF)
+if(NOT MMONLINE_PORTABLE)
+    target_compile_definitions(MMOnlineServer PRIVATE MMONLINE_SERVER_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+endif()
 
 if(MSVC)
     target_compile_options(MMOnlineServer PRIVATE /W4 /utf-8)

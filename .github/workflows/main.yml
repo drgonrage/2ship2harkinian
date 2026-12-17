@@ -270,6 +270,11 @@ jobs:
         mv _packages/*.zip _packages/2ship-windows.zip
     - name: Unzip package
       run: Expand-Archive -Path _packages/2ship-windows.zip -DestinationPath 2ship-windows
+    - name: Build MM Online server
+      run: |
+        cmake -S server -B build-server -G Ninja -DCMAKE_MAKE_PROGRAM=ninja -DCMAKE_BUILD_TYPE:STRING=Release -DMMONLINE_PORTABLE=ON
+        cmake --build build-server --config Release
+        Copy-Item build-server/MMOnlineServer.exe 2ship-windows/
     - name: Upload build
       uses: actions/upload-artifact@v7
       with:
