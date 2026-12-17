@@ -273,6 +273,8 @@ if (CMAKE_SYSTEM_NAME STREQUAL "Windows")
 		STORMLIB_NO_AUTO_LINK
 		"_CRT_SECURE_NO_WARNINGS;"
 		NOMINMAX
+		# 2S2H [MMOnline] Keep windows.h from including winsock.h, which clashes with winsock2.h in sox.hpp
+		_WINSOCKAPI_
 	)
 elseif (CMAKE_SYSTEM_NAME STREQUAL "CafeOS")
 	target_compile_definitions(${PROJECT_NAME} PRIVATE
@@ -574,6 +576,7 @@ if (CMAKE_SYSTEM_NAME STREQUAL "Windows")
 		"imm32;"
 		"version;"
 		"setupapi;"
+		"ws2_32;" # 2S2H [MMOnline] sockets
         "Ogg::ogg"
         "Opus::opus"
         "Vorbis::vorbis"
