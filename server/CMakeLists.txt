@@ -32,6 +32,8 @@ if(MSVC)
     target_compile_options(MMOnlineServer PRIVATE /W4 /utf-8)
     target_compile_definitions(MMOnlineServer PRIVATE _WINSOCKAPI_ WIN32_LEAN_AND_MEAN NOMINMAX _CRT_SECURE_NO_WARNINGS)
     target_link_libraries(MMOnlineServer PRIVATE ws2_32)
+    # Build the C++ runtime into the exe, so it runs without the Visual C++ Redistributable.
+    set_property(TARGET MMOnlineServer PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 else()
     target_compile_options(MMOnlineServer PRIVATE -Wall -Wextra)
 endif()
