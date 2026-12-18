@@ -654,6 +654,10 @@ class WorldClient:
         change = {"scene": byte, "word": 6, "bit": bit, "on": True, "keep": keep, "dungeon": -1}
         self.send_world({"type": "WORLD_FLAG", "changes": [change]})
 
+    def progress(self, scene, word, bit, keep):
+        change = {"scene": scene, "word": word, "bit": bit, "on": True, "keep": keep, "dungeon": -1}
+        self.send_world({"type": "WORLD_FLAG", "changes": [change]})
+
     def trade(self, slot, item):
         self.send_world({"type": "WORLD_TRADE", "slot": slot, "item": item})
 
@@ -666,7 +670,7 @@ class WorldClient:
         self.sock.close()
 
 
-PROTOCOL_VERSION = "MMO000006"
+PROTOCOL_VERSION = "MMO000007"
 WORLD_SCENE = 27  # Woodfall Temple
 
 
@@ -761,10 +765,30 @@ def run_world(args):
         alpha.event(84, 4, keep=True)
         check(beta.expect("WORLD_FLAG") is not None, "Beta knows that the scrub gave the deed")
 
+        # Owl statues (word 9), the map (10) and the floors of a temple (11)
+        while beta.expect("WORLD_FLAG", 0.5) is not None:
+            pass
+        alpha.progress(0, 9, 3, keep=True)
+        alpha.progress(7, 10, 5, keep=True)
+        alpha.progress(16, 11, 1, keep=False)
+        words = []
+        for _ in range(3):
+            words += [c["word"] for c in (beta.expect("WORLD_FLAG") or {}).get("changes", [])]
+        check(sorted(words) == [9, 10, 11], "Beta got the owl statue, the map and the floor: %s" % words)
+        alpha.progress(16, 7, 2, keep=False)
+        alpha.progress(16, 8, 2, keep=False)
+        check(beta.expect("WORLD_FLAG", 1.0) is None, "the server refuses a collectible and the word for no flag")
+
         late = join("Late")
         world = late.load_world()
         check(world.get("trades") == {"0": 0x29, "2": 255}, "a late player gets the traded items")
         check("6:7" in world.get("scenes", {}).get("17", {}), "a late player knows about the scrub")
+        check(
+            "9:3" in world["scenes"].get("0", {}) and "10:5" in world["scenes"].get("7", {})
+            and "11:1" in world["scenes"].get("16", {}),
+            "a late player gets the owl statue, the map and the floor",
+        )
+        check(not world.get("temp", {}).get("16"), "the owl statue, the map and the floor are not temporary")
         check(world_flags(world) == ["0:17", "0:22"], "a late player gets the flags: %s" % world_flags(world))
         check(world_flags(world, "temp") == ["4:1"], "a late player gets the temporary switch")
         check(sorted(world.get("items", {})) == ["f:27:2:5", "g:27:40"], "a late player gets the items")
@@ -790,6 +814,11 @@ def run_world(args):
             "the trades start over, the lasting quest flag stays",
         )
         check(not world.get("temp") and not world.get("torches"), "temporary switches and torches are reset")
+        check(
+            "9:3" in world["scenes"].get("0", {}) and "10:5" in world["scenes"].get("7", {})
+            and not world["scenes"].get("16"),
+            "the owl statue and the map stay, the floors of the temple are reset",
+        )
         check(sorted(world.get("items", {})) == ["f:27:2:5"], "only the lasting items are left")
 
         # A restart keeps the world

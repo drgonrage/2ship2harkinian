@@ -131,10 +131,43 @@ PLACES = {
         "fighters": [],
         "seconds": 120,
     },
+    # One player talks to an NPC, the other starts a cutscene next to it. In the
+    # first one the talker runs the NPCs (room master), in the second it follows.
+    "talk-cutscene": {
+        "entrance": entrance(0x5E),
+        "pos": (149.0, 0.0, 303.0),
+        "talk": [1, 2],
+        "seconds": 45,
+    },
+    "talk-cutscene-follower": {
+        "entrance": entrance(0x5E),
+        "pos": (149.0, 0.0, 303.0),
+        "talk": [2, 1],
+        "seconds": 45,
+    },
+    # The same without the conversation: the other player must join the cutscene.
+    # It shows that the two tests above can fail.
+    "cutscene-control": {
+        "entrance": entrance(0x5E),
+        "pos": (149.0, 0.0, 303.0),
+        "talk": [0, 2],
+        "seconds": 40,
+    },
+    # Alpha sets story flags, an owl statue, map and temple floors alone, then more
+    # once Beta is there. Beta must get the shared ones and none of the others.
+    # Both start with a new save, so nothing is set before.
+    "story": {
+        "entrance": entrance(0x5E),
+        "pos": (149.0, 0.0, 303.0),
+        "story": [3, 2],
+        "fresh_save": True,
+        "start_delay": 15,
+        "seconds": 40,
+    },
     "inn": {"entrance": entrance(0x5E), "pos": (149.0, 0.0, 303.0), "doors": True, "seconds": 0},
     "woodfall": {"entrance": entrance(0x18), "pos": (0.0, -1185.0, 2370.0), "doors": True, "seconds": 0},
 }
-AUTO_PLACES = ["goht", "gyorg", "twinmold", "majora", "biobaba", "biobaba-late"]
+AUTO_PLACES = ["goht", "gyorg", "twinmold", "majora", "biobaba", "biobaba-late", "talk-cutscene", "talk-cutscene-follower", "cutscene-control", "story"]
 
 # The debug aid in the game, see MMOnlineCVar::DebugBossTest.
 DEBUG_SKIP_INTRO = 1
@@ -309,7 +342,7 @@ BOSS_NAMES = {
 # MARK: - Clients
 
 
-def prepare_home(args, dest, name, port, place, index, debug_bits):
+def prepare_home(args, dest, name, port, place, index, debug_bits, talk_bits=0, story_bits=0):
     os.makedirs(dest, exist_ok=True)
     with open(args.template, "r", encoding="utf-8") as handle:
         config = json.load(handle)
@@ -326,10 +359,15 @@ def prepare_home(args, dest, name, port, place, index, debug_bits):
             "ShowOtherPlayers": 1,
             "DebugKillEnemies": 0,
             "DebugBossTest": debug_bits,
+            "DebugTalkTest": talk_bits,
+            "DebugStoryTest": story_bits,
         }
     )
     # The debug save with every item, and no game over.
-    cvars.setdefault("gDeveloperTools", {}).update({"DebugEnabled": 1, "DebugSaveFileMode": 2})
+    if place.get("fresh_save"):
+        cvars.setdefault("gDeveloperTools", {}).update({"DebugSaveFileMode": 0})
+    else:
+        cvars.setdefault("gDeveloperTools", {}).update({"DebugEnabled": 1, "DebugSaveFileMode": 2})
     cvars.setdefault("gCheats", {}).update({"InfiniteHealth": 1, "InfiniteMagic": 1, "InfiniteConsumables": 1})
     if args.mute:
         cvars.setdefault("gSettings", {}).setdefault("Audio", {})["MasterVolume"] = 0.0
@@ -428,8 +466,15 @@ def run_place(args, place_name):
             elif place.get("biobaba") and index < 2:
                 # Both hit a head: the room master and a follower, each on its own pad.
                 bits = DEBUG_DAMAGE
+        talk_bits = 0
+        story_bits = place["story"][index] if auto and index < len(place.get("story", [])) else 0
+        if story_bits:
+            bits = 0
+        if auto and "talk" in place:
+            bits = 0
+            talk_bits = place["talk"][index] if index < len(place["talk"]) else 0
         home = os.path.join(run_dir, NAMES[index].lower())
-        prepare_home(args, home, NAMES[index], client_port, place, index, bits)
+        prepare_home(args, home, NAMES[index], client_port, place, index, bits, talk_bits, story_bits)
         homes.append(home)
 
     env = dict(os.environ)
@@ -550,7 +595,8 @@ def run_place(args, place_name):
 STAGE_RE = re.compile(r"Miniboss stage: id (\d+) params (-?\d+) stage (-?\d+) -> (\d+) health (\d+)")
 SUMMARY_RE = re.compile(
     r"(Miniboss stage:|Miniboss \d+:|Boss hit:|Debug boss test:|Enemy part|Door opened:|Remote door:|"
-    r"Enemy death: client|Enemy hit sent|Enemy death sent)"
+    r"Enemy death: client|Enemy hit sent|Enemy death sent|Debug talk test: (?!state)|Joined cutscene|"
+    r"Cutscene -?\d+ started here|Debug story test: set)"
 )
 
 
@@ -564,6 +610,8 @@ def stages_of(text):
 
 
 def fight_is_over(place, logs):
+    if "talk" in place or "story" in place:
+        return False
     if place.get("late"):
         return logs[1].count("(list)") >= 2
     if place.get("biobaba"):
@@ -578,7 +626,125 @@ def fight_is_over(place, logs):
     )
 
 
+def log_time(line):
+    match = re.search(r"\[(\d+):(\d+):(\d+)\.(\d+)\]", line)
+    if match is None:
+        return None
+    hours, minutes, seconds, millis = (int(value) for value in match.groups())
+    return ((hours * 60 + minutes) * 60 + seconds) + millis / 1000.0
+
+
+def check_talk(place, logs):
+    results = []
+    if 1 not in place["talk"]:
+        watcher = place["talk"].index(0)
+        joined = [line.split("] ")[-1] for line in logs[watcher].splitlines() if "Joined cutscene" in line]
+        results.append((bool(joined), "%s, who did not talk, joined the cutscene (%s)" % (NAMES[watcher], joined or "no join")))
+        return results
+    talker = place["talk"].index(1)
+    starter = place["talk"].index(2)
+    talk_log = logs[talker].splitlines()
+    cs_log = logs[starter].splitlines()
+    names = NAMES
+
+    talk_start = next((log_time(line) for line in talk_log if "Debug talk test: talks to" in line), None)
+    results.append((talk_start is not None, "%s started talking to an NPC" % names[talker]))
+    cs_line = next((line for line in cs_log if "Debug talk test: start cutscene" in line), None)
+    cs_start = log_time(cs_line) if cs_line else None
+    results.append((cs_start is not None, "%s started a cutscene (%s)" % (names[starter], cs_line.split("] ")[-1] if cs_line else "none")))
+    shared = any(re.search(r"Cutscene -?\d+ started here", line) for line in cs_log)
+    results.append((shared, "the cutscene went out to the others"))
+    if talk_start is None or cs_start is None:
+        return results
+    results.append((talk_start < cs_start, "the conversation was open before the cutscene started"))
+
+    joined = [line.split("] ")[-1] for line in talk_log if "Joined cutscene" in line]
+    results.append((not joined, "the talking player was not pulled into the cutscene (%s)" % (joined or "no join")))
+    states = [
+        (log_time(line), line)
+        for line in talk_log
+        if "Debug talk test: state" in line and cs_start <= log_time(line) <= cs_start + 8
+    ]
+    broken = [line.split("] ")[-1] for _, line in states if "msgMode 0 " in line or "talking false" in line]
+    results.append(
+        (states and not broken,
+         "the conversation stayed open during the cutscene and after it (%d checks%s)"
+         % (len(states), ", broken: %s" % broken[:2] if broken else ""))
+    )
+    other_cs = [line.split("] ")[-1] for line in talk_log if re.search(r"Cutscene -?\d+ started here", line)]
+    results.append((not other_cs, "the conversation did not go out as a cutscene (%s)" % (other_cs or "none")))
+    starter_joined = [line.split("] ")[-1] for line in cs_log if "Joined cutscene" in line]
+    results.append((not starter_joined, "%s joined nothing of the talker" % names[starter]))
+    stopped = any("Debug talk test: stop cutscene" in line for line in cs_log)
+    after = [line for line in cs_log if "Debug talk test: state" in line and log_time(line) > cs_start + 8]
+    free = bool(after) and "cs -1 " in after[-1] and "csMode false" in after[-1]
+    results.append((stopped and free, "the cutscene ended and %s could move again" % names[starter]))
+    return results
+
+
+STORY_RE = re.compile(
+    r"Debug story test: state woodfall (\w+) snowhead (\w+) swordsman (\w+) enteredSnowhead (\w+) "
+    r"owls (0x[0-9a-f]+) map1 (0x[0-9a-f]+) clouds (0x[0-9a-f]+) floors (0x[0-9a-f]+)"
+)
+
+
+def story_states(text):
+    states = []
+    for line in text.splitlines():
+        match = STORY_RE.search(line)
+        if match:
+            values = match.groups()
+            states.append(
+                {
+                    "time": log_time(line),
+                    "woodfall": values[0] == "true",
+                    "snowhead": values[1] == "true",
+                    "swordsman": values[2] == "true",
+                    "entered": values[3] == "true",
+                    "owls": int(values[4], 16),
+                    "map1": int(values[5], 16),
+                    "clouds": int(values[6], 16),
+                    "floors": int(values[7], 16),
+                }
+            )
+    return states
+
+
+def check_story(place, logs):
+    results = []
+    alpha = story_states(logs[0])
+    beta = story_states(logs[1])
+    alone = next((log_time(l) for l in logs[0].splitlines() if "set the first flags alone" in l), None)
+    together = next((log_time(l) for l in logs[0].splitlines() if "set the second flags together" in l), None)
+    results.append((alone is not None and together is not None, "Alpha set the flags alone and then with Beta"))
+    if not beta or alone is None or together is None:
+        results.append((False, "Beta reported its save"))
+        return results
+    first = beta[0]
+    results.append((first["time"] > alone, "Beta came in after Alpha's first flags"))
+    before = [s for s in beta if s["time"] < together]
+    joined = next((s for s in before if s["woodfall"]), None)
+    results.append((joined is not None, "a late Beta got the cleared Woodfall Temple from the server"))
+    last = beta[-1]
+    results.append((last["woodfall"] and last["snowhead"], "Beta has both cleared temples"))
+    results.append((last["owls"] & 0x60 == 0x60, "Beta has both owl statues (owls %#x)" % last["owls"]))
+    results.append((last["map1"] & 0x08 != 0, "Beta has the Tingle map (map1 %#x)" % last["map1"]))
+    results.append((last["clouds"] & 0x10 != 0, "Beta has the cleared clouds (clouds %#x)" % last["clouds"]))
+    results.append((last["floors"] & 0x04 != 0, "Beta has the floor of Woodfall Temple (floors %#x)" % last["floors"]))
+    results.append((not last["swordsman"], "Beta is not in Alpha's swordsman game"))
+    results.append((not last["entered"], "Beta can still see the first view of Snowhead"))
+    alpha_last = alpha[-1] if alpha else {}
+    results.append(
+        (alpha_last.get("swordsman") and alpha_last.get("entered"), "Alpha keeps its own game and first view")
+    )
+    return results
+
+
 def check_fight(place, logs):
+    if "story" in place:
+        return check_story(place, logs)
+    if "talk" in place:
+        return check_talk(place, logs)
     results = []
     names = NAMES[: len(logs)]
     joined = [bool(re.search(r"Enemy sync: master \d+ matched [1-9]", text)) for text in logs]

@@ -71,9 +71,10 @@ void BenMenu::AddNetwork() {
     AddWidget(path, "Share World", WIDGET_CVAR_CHECKBOX)
         .CVar(MMOnlineCVar::FlagSync)
         .Options(UIWidgets::CheckboxOptions()
-                     .Tooltip("Share switches, unlocked doors, small keys, chests, lit torches, the items that come "
-                              "only once, such as masks and songs, and the powers of the Great Fairies with the other "
-                              "players. What you buy is only for you. The server keeps them, so a player who joins "
+                     .Tooltip("Share switches, unlocked doors, small keys, chests, lit torches, owl statues, the "
+                              "map, the items that come only once, such as masks and songs, and the powers of the "
+                              "Great Fairies with the other players. What you buy is only for you. The server keeps "
+                              "them, so a player who joins "
                               "later gets them "
                               "too.\n"
                               "What the Song of Time resets is also reset on the server.\n"
@@ -87,6 +88,16 @@ void BenMenu::AddNetwork() {
                               "other players. When one player hands an item to a character, it is gone for "
                               "everybody, everybody gets what comes back, and the character remembers it.\n"
                               "Works without Share World too. This is off in a randomizer save.")
+                     .DefaultValue(true));
+
+    AddWidget(path, "Sync Story", WIDGET_CVAR_CHECKBOX)
+        .CVar(MMOnlineCVar::StorySync)
+        .Options(UIWidgets::CheckboxOptions()
+                     .Tooltip("Share the progress of the story with the other players: the cleared temples, the side "
+                              "quests and what the characters remember. A player who joins later gets it too.\n"
+                              "Each player keeps their own scarecrow song, the first views of places and the games "
+                              "in progress. The Song of Time resets the story for everybody.\n"
+                              "Owl statues and the map go with Share World. This is off in a randomizer save.")
                      .DefaultValue(true));
 
     AddWidget(path, "Debug Logs", WIDGET_CVAR_CHECKBOX)

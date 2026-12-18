@@ -7,11 +7,15 @@
 namespace {
 
 // The flag words of a scene. They match the client (WorldSync.cpp).
-constexpr int WORD_COUNT = 7;
-// The words from here on are gone when the last player leaves the scene.
-constexpr int FIRST_TEMP_WORD = 4;
-// An event flag of a quest. The scene is the number of its byte.
-constexpr int WORD_EVENT = 6;
+constexpr int WORD_COUNT = 12;
+// These two are gone when the last player leaves the scene.
+constexpr int TEMP_WORDS[] = { 4, 5 };
+// 6 is an event flag of the story. The scene is the number of its byte.
+// Collectibles only come with their item, and 8 means no flag at all.
+constexpr int WORD_COLLECTIBLE = 7;
+constexpr int WORD_NONE = 8;
+// 9 to 11: owl statues, the map and the floors of a temple. They are kept like
+// the other flags.
 constexpr int TRADE_SLOT_COUNT = 3;
 constexpr int SCENE_COUNT = 256;
 constexpr size_t MAX_CHANGES = 512;
@@ -45,6 +49,10 @@ std::string KeyField(const nlohmann::json& object, const char* key) {
 
 bool IsScene(int scene) {
     return scene >= 0 && scene < SCENE_COUNT;
+}
+
+bool IsTempWord(int word) {
+    return word == TEMP_WORDS[0] || word == TEMP_WORDS[1];
 }
 
 // Removes what a new cycle resets.
@@ -95,13 +103,14 @@ bool Server::HandleWorldPacket(Client& client, const std::string& type, const nl
             int scene = IntField(change, "scene", -1);
             int word = IntField(change, "word", -1);
             int bit = IntField(change, "bit", -1);
-            if (!IsScene(scene) || word < 0 || word >= WORD_COUNT || bit < 0 || bit >= 32) {
+            if (!IsScene(scene) || word < 0 || word >= WORD_COUNT || word == WORD_COLLECTIBLE || word == WORD_NONE ||
+                bit < 0 || bit >= 32) {
                 continue;
             }
             nlohmann::json entry{ { "on", BoolField(change, "on") },
                                   { "keep", BoolField(change, "keep") },
                                   { "dungeon", IntField(change, "dungeon", -1) } };
-            nlohmann::json& scenes = (word >= FIRST_TEMP_WORD && word != WORD_EVENT) ? world.temp : world.scenes;
+            nlohmann::json& scenes = IsTempWord(word) ? world.temp : world.scenes;
             nlohmann::json& stored = scenes[std::to_string(scene)][std::to_string(word) + ":" + std::to_string(bit)];
             if (stored.is_object() && BoolField(stored, "on") == BoolField(entry, "on")) {
                 // Two players opened the same door. Its key counts once.

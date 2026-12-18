@@ -246,6 +246,12 @@ void MMOnline::Tick() {
     if (CVarGetInteger(MMOnlineCVar::DebugBossTest, 0) != 0) {
         DebugBossStep();
     }
+    if (CVarGetInteger(MMOnlineCVar::DebugTalkTest, 0) != 0) {
+        DebugTalkStep();
+    }
+    if (CVarGetInteger(MMOnlineCVar::DebugStoryTest, 0) != 0) {
+        DebugStoryStep();
+    }
 
     ApplyServerTime();
     ApplySongOfTimeState();
@@ -415,6 +421,8 @@ static RegisterShipInitFunc initFunc([]() {
     // Register the test aid, so the value from the config file is kept.
     CVarRegisterInteger(MMOnlineCVar::DebugKillEnemies, 0);
     CVarRegisterInteger(MMOnlineCVar::DebugBossTest, 0);
+    CVarRegisterInteger(MMOnlineCVar::DebugTalkTest, 0);
+    CVarRegisterInteger(MMOnlineCVar::DebugStoryTest, 0);
 
     if (MMOnline::Instance != nullptr) {
         return;

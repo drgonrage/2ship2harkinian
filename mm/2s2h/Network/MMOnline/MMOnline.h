@@ -44,6 +44,8 @@ inline constexpr const char* ShowOtherPlayers = "gMMOnline.ShowOtherPlayers";
 inline constexpr const char* FlagSync = "gMMOnline.FlagSync";
 // Share the quest items that go to characters, and what they remember of it.
 inline constexpr const char* QuestSync = "gMMOnline.QuestSync";
+// Share the story: cleared temples, side quests and what the characters remember.
+inline constexpr const char* StorySync = "gMMOnline.StorySync";
 inline constexpr const char* Debug = "gMMOnline.Debug";
 // Test aid. When it is 1, the client kills the enemies near the local player
 // once, when another player is in the scene. The test uses it to make an
@@ -55,6 +57,16 @@ inline constexpr const char* DebugKillEnemies = "gMMOnline.DebugKillEnemies";
 //    player of this machine. A Bio Deku Baba loses its head instead.
 // 4: the hits of 2 come also while no other player is in the scene.
 inline constexpr const char* DebugBossTest = "gMMOnline.DebugBossTest";
+// Test aid for a conversation next to a cutscene of another player, a sum of these
+// bits. It starts once another player is in the scene, and logs the state every second.
+// 1: after 5 s the player talks to the nearest NPC and stays in the conversation.
+// 2: after 10 s the player starts a camera cutscene of the scene, for 6 s.
+inline constexpr const char* DebugTalkTest = "gMMOnline.DebugTalkTest";
+// Test aid for the shared story, owl statues and map, a sum of these bits.
+// 1: 5 s after the save loads, the player sets some of them, shared ones and ones
+//    that stay with each player. It sets more 5 s after another player is there.
+// 2: the player logs what it has of them every 2 s.
+inline constexpr const char* DebugStoryTest = "gMMOnline.DebugStoryTest";
 } // namespace MMOnlineCVar
 
 // Draw state of the form-specific player poses. A puppet draws with the local
@@ -433,7 +445,7 @@ class MMOnline : public Network {
   public:
     static MMOnline* Instance;
 
-    static constexpr const char* ClientVersion = "MMO000006";
+    static constexpr const char* ClientVersion = "MMO000007";
 
     // The state bits that change the player draw code. A puppet copies only
     // these:
@@ -617,6 +629,10 @@ class MMOnline : public Network {
     void DebugKillNearbyEnemies();
     // See MMOnlineCVar::DebugBossTest.
     void DebugBossStep();
+    // See MMOnlineCVar::DebugTalkTest.
+    void DebugTalkStep();
+    // See MMOnlineCVar::DebugStoryTest.
+    void DebugStoryStep();
     void HandlePacket_WorldTime(nlohmann::json& payload);
     // Sets the local clock to the clock of the server.
     void ApplyServerTime();

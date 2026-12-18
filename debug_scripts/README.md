@@ -22,6 +22,22 @@ Bio Deku Babas), `odolwa` (the boss that was synced before, to compare),
 `inn` (Stock Pot Inn, doors with a knob) and `woodfall` (Woodfall Temple,
 sliding doors).
 
+With `--auto` there are also three places that test a conversation next to
+a cutscene, in the Stock Pot Inn:
+- `talk-cutscene`: Alpha talks to Gorman. 5 s later Beta starts a camera
+  cutscene next to Alpha (`gMMOnline.DebugTalkTest`). Alpha must stay in the
+  conversation and must not be pulled into the cutscene.
+- `talk-cutscene-follower`: the same with the roles swapped. The talker then
+  follows the NPCs of the other player instead of running them.
+- `cutscene-control`: nobody talks, and the other player must join the
+  cutscene. It shows that the two tests above can fail.
+
+`story` tests the shared story, owl statues and map (`gMMOnline.DebugStoryTest`),
+with a new save for each player. Alpha sets a cleared temple, an owl statue, a
+Tingle map and a temple floor alone. Beta comes in 15 s later and must get them
+from the server. Then Alpha sets a second temple, owl and cloud, which Beta must
+get at once. Alpha's swordsman game and first view of Snowhead must stay Alpha's.
+
 Each window is one player. The second one starts 12 s after the first
 (`--start-delay`), like a player who joins a fight that already runs. Close
 all windows when you are done. The script then prints, for each player, the

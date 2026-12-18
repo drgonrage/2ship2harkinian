@@ -75,7 +75,7 @@ Each JSON object has a `type` field:
 | `HEARTBEAT` | client → server | Keeps an idle client connected. |
 | `SERVER_MESSAGE` | server → client | Info or error, for example a version mismatch. |
 
-The protocol version is `MMO000006`. The server refuses other versions.
+The protocol version is `MMO000007`. The server refuses other versions.
 
 ## Tests
 
@@ -173,6 +173,11 @@ server. It holds:
 - switches, cleared rooms, opened chests and unlocked doors of every scene. A
   small key that opens a door is taken from every player once.
 - lit torches, with the time that they still burn.
+- owl statues, the map (the Tingle maps, their clouds and the regions that a
+  player reached) and the floors of a temple that a player has been on. These
+  are words 9, 10 and 11 of `WORLD_FLAG`. The game sets them without a hook, so
+  the client compares them with what it knew each frame. Only bits that come on
+  are sent.
 - items from chests, heart pieces, small keys, stray fairies and Skulltula
   tokens, and quest items from characters. A player near the opened chest
   (same scene, 600 units) holds the item up together with the opener. The
@@ -206,6 +211,27 @@ is on by default and works without Share World.
 - A player who joins later gets the trade items and the event flags.
 
 A new cycle empties the trade slots. A moon crash does so too.
+
+### Story
+
+**Network → MM Online → Sync Story** shares the rest of the event flags of the
+save (`weekEventReg`): the cleared temples, so the swamp, the mountain, the sea
+and Ikana change for everybody, the side quests and what the characters
+remember. It is on by default and works without the other two options. The
+flags go as word 6 of `WORLD_FLAG`, like the quest flags.
+
+Each player keeps some flags for themselves (`LOCAL_EVENTS` in `WorldSync.cpp`):
+
+- The flags that the game clears again. They hold a game or a scene in
+  progress, such as the swordsman's game, the bomber's hide and seek or Cremia's
+  cart while it rolls. `tools/find_local_events.py` lists them.
+- The first view of each place and the first transformation into each form.
+- The texts of the dog race and the state of the horse race. These bytes hold
+  numbers, not flags.
+
+The scarecrow song is not an event flag, so each player keeps their own. Numbers
+that the game draws for each save, such as the code of the Bombers and the
+lottery, are not shared either.
 
 A new cycle resets the same things as the base game:
 

@@ -4608,6 +4608,142 @@ void MMOnline::DebugBossStep() {
     }
 }
 
+void MMOnline::DebugTalkStep() {
+    constexpr int64_t TALK_AFTER_MS = 5000;
+    constexpr int64_t CUTSCENE_AFTER_MS = 10000;
+    constexpr int64_t CUTSCENE_MS = 6000;
+    constexpr f32 TALK_DIST = 400.0f;
+    static int64_t sStartMs = 0;
+    static int64_t sNextLogMs = 0;
+    static int64_t sStopMs = 0;
+    static bool sTalked = false;
+    static bool sStarted = false;
+    static s16 sCsId = CS_ID_NONE;
+
+    if (gPlayState == nullptr || !IsSaveLoaded() || !HasOtherPlayerInScene()) {
+        return;
+    }
+    int bits = CVarGetInteger(MMOnlineCVar::DebugTalkTest, 0);
+    Player* player = GET_PLAYER(gPlayState);
+    int64_t now = NowMs();
+    if (sStartMs == 0) {
+        sStartMs = now;
+    }
+
+    if (now >= sNextLogMs) {
+        sNextLogMs = now + 1000;
+        MMO_DEBUG_LOG("[MMOnline] Debug talk test: state talking {} msgMode {} cs {} joined {} csMode {} talkActor {}",
+                      (player->stateFlags1 & PLAYER_STATE1_TALKING) != 0, (int)gPlayState->msgCtx.msgMode,
+                      (int)CutsceneManager_GetCurrentCsId(), sJoined.clientId, Play_InCsMode(gPlayState) != 0,
+                      player->talkActor != nullptr ? (int)player->talkActor->id : -1);
+    }
+
+    if ((bits & 1) && !sTalked && now - sStartMs > TALK_AFTER_MS) {
+        Actor* npc = nullptr;
+        f32 bestDistSq = SQ(TALK_DIST);
+        for (Actor* actor = gPlayState->actorCtx.actorLists[ACTORCAT_NPC].first; actor != nullptr;
+             actor = actor->next) {
+            f32 distSq = Math3D_Vec3fDistSq(&actor->world.pos, &player->actor.world.pos);
+            if (actor->update != nullptr && (actor->flags & ACTOR_FLAG_ATTENTION_ENABLED) &&
+                !MMOnline_IsPuppetActor(actor) && distSq < bestDistSq) {
+                npc = actor;
+                bestDistSq = distSq;
+            }
+        }
+        if (npc != nullptr && gPlayState->msgCtx.msgMode == MSGMODE_NONE && !Play_InCsMode(gPlayState)) {
+            sTalked = true;
+            // What the player does when the button to talk is pressed.
+            player->talkActor = npc;
+            player->talkActorDistance = npc->xzDistToPlayer;
+            gPlayState->talkWithPlayer(gPlayState, npc);
+            MMO_DEBUG_LOG("[MMOnline] Debug talk test: talks to id {} params {} at {:.0f}", npc->id, npc->params,
+                          sqrtf(bestDistSq));
+        }
+    }
+
+    if ((bits & 2) && !sStarted && now - sStartMs > CUTSCENE_AFTER_MS) {
+        sStarted = true;
+        for (s16 csId = 0; csId < CutsceneManager_GetSceneCsCount(); csId++) {
+            if (IsSceneCutscene(csId) && !IsScriptedCutscene(csId) &&
+                CutsceneManager_GetCutsceneEntry(csId)->length != 0) {
+                sCsId = csId;
+                break;
+            }
+        }
+        if (sCsId == CS_ID_NONE) {
+            MMO_DEBUG_LOG("[MMOnline] Debug talk test: the scene has no camera cutscene");
+        } else {
+            CutsceneManager_StartWithPlayerCs(sCsId, &player->actor);
+            sStopMs = now + CUTSCENE_MS;
+            MMO_DEBUG_LOG("[MMOnline] Debug talk test: start cutscene {} (now {})", sCsId,
+                          (int)CutsceneManager_GetCurrentCsId());
+        }
+    }
+    if (sCsId != CS_ID_NONE && now >= sStopMs) {
+        if (CutsceneManager_GetCurrentCsId() == sCsId) {
+            CutsceneManager_Stop(sCsId);
+            Player_SetCsActionWithHaltedActors(gPlayState, nullptr, PLAYER_CSACTION_END);
+        }
+        MMO_DEBUG_LOG("[MMOnline] Debug talk test: stop cutscene {}", sCsId);
+        sCsId = CS_ID_NONE;
+    }
+}
+
+void MMOnline::DebugStoryStep() {
+    constexpr int64_t ALONE_AFTER_MS = 5000;
+    constexpr int64_t TOGETHER_AFTER_MS = 5000;
+    constexpr int64_t LOG_MS = 2000;
+    static int64_t sLoadedMs = 0;
+    static int64_t sTogetherMs = 0;
+    static int64_t sNextLogMs = 0;
+    static int sStep = 0;
+
+    if (gPlayState == nullptr || !IsSaveLoaded()) {
+        return;
+    }
+    int bits = CVarGetInteger(MMOnlineCVar::DebugStoryTest, 0);
+    int64_t now = NowMs();
+    SaveInfo& info = gSaveContext.save.saveInfo;
+    if (sLoadedMs == 0) {
+        sLoadedMs = now;
+    }
+    if (sTogetherMs == 0 && HasOtherPlayerInScene()) {
+        sTogetherMs = now;
+    }
+
+    if ((bits & 1) && sStep == 0 && now - sLoadedMs > ALONE_AFTER_MS) {
+        sStep = 1;
+        // Shared: a cleared temple, an owl statue, a Tingle map, a floor of a temple.
+        SET_WEEKEVENTREG(WEEKEVENTREG_CLEARED_WOODFALL_TEMPLE);
+        info.playerData.owlActivationFlags |= 1 << 5;
+        info.scenesVisible[1] |= 1 << 3;
+        info.permanentSceneFlags[SCENE_MITURIN].unk_14 |= 1 << 2;
+        // Stays with this player: a game in progress, the first view of a place.
+        SET_WEEKEVENTREG(WEEKEVENTREG_PLAYING_SWORDSMAN_MINIGAME);
+        SET_WEEKEVENTREG(WEEKEVENTREG_ENTERED_SNOWHEAD);
+        MMO_DEBUG_LOG("[MMOnline] Debug story test: set the first flags alone");
+    }
+    if ((bits & 1) && sStep == 1 && sTogetherMs != 0 && now - sTogetherMs > TOGETHER_AFTER_MS) {
+        sStep = 2;
+        SET_WEEKEVENTREG(WEEKEVENTREG_CLEARED_SNOWHEAD_TEMPLE);
+        info.playerData.owlActivationFlags |= 1 << 6;
+        info.worldMapCloudVisibility |= 1 << 4;
+        MMO_DEBUG_LOG("[MMOnline] Debug story test: set the second flags together");
+    }
+
+    if ((bits & 2) && now >= sNextLogMs) {
+        sNextLogMs = now + LOG_MS;
+        MMO_DEBUG_LOG("[MMOnline] Debug story test: state woodfall {} snowhead {} swordsman {} enteredSnowhead {} "
+                      "owls {:#x} map1 {:#x} clouds {:#x} floors {:#x}",
+                      CHECK_WEEKEVENTREG(WEEKEVENTREG_CLEARED_WOODFALL_TEMPLE) != 0,
+                      CHECK_WEEKEVENTREG(WEEKEVENTREG_CLEARED_SNOWHEAD_TEMPLE) != 0,
+                      CHECK_WEEKEVENTREG(WEEKEVENTREG_PLAYING_SWORDSMAN_MINIGAME) != 0,
+                      CHECK_WEEKEVENTREG(WEEKEVENTREG_ENTERED_SNOWHEAD) != 0, info.playerData.owlActivationFlags,
+                      info.scenesVisible[1], info.worldMapCloudVisibility,
+                      info.permanentSceneFlags[SCENE_MITURIN].unk_14);
+    }
+}
+
 void MMOnline::ResetEnemySyncState() {
     sGoneHeads.clear();
     sEnemyHome.clear();

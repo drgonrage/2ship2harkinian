@@ -55,7 +55,15 @@ enum Word {
     // Only comes with the item that it belongs to. Every player can still take
     // their own rupees and hearts.
     WORD_COLLECTIBLE,
+    // Sent for an item without a flag. The server keeps such items, so it stays 8.
     WORD_NONE,
+    // The owl statues that a player hit. `scene` is 0, the bit is the owl.
+    WORD_OWL,
+    // The map: `scene` is an index into MapWord(), the bit is the one of that word.
+    WORD_MAP,
+    // The floors of a temple that a player has been on, for its map. `scene` is the
+    // temple. The game resets these with the Song of Time.
+    WORD_FLOOR,
 };
 
 struct FlagId {
@@ -148,6 +156,14 @@ bool SharesWorld() {
 
 bool SharesQuests() {
     return IsReady() && IsQuestOn();
+}
+
+bool IsStoryOn() {
+    return CVarGetInteger(MMOnlineCVar::StorySync, 1) != 0 && !IS_RANDO;
+}
+
+bool SharesStory() {
+    return IsReady() && IsStoryOn();
 }
 
 void Send(nlohmann::json payload) {
@@ -369,6 +385,143 @@ bool IsHandoverEvent(int event) {
     return std::find(std::begin(HANDOVER_EVENTS), std::end(HANDOVER_EVENTS), event) != std::end(HANDOVER_EVENTS);
 }
 
+// The story flags that each player keeps for themselves. The game clears these
+// again (the Song of Time aside), so they hold the state of a game or of a scene in
+// progress, not what has happened. tools/ lists how they were found.
+constexpr int LOCAL_EVENTS[] = {
+    WEEKEVENTREG_08_01,                                 // En_Fu, En_Ma4, select
+    WEEKEVENTREG_11_01,                                 // En_Bomjima
+    WEEKEVENTREG_11_02,                                 // En_Bomjima
+    WEEKEVENTREG_11_04,                                 // En_Bomjima
+    WEEKEVENTREG_11_08,                                 // En_Bomjima
+    WEEKEVENTREG_11_10,                                 // En_Bomjima
+    WEEKEVENTREG_20_04,                                 // En_Gg, En_Gg2
+    WEEKEVENTREG_20_08,                                 // En_Gg, En_Gg2
+    WEEKEVENTREG_20_10,                                 // En_Gg, En_Gg2
+    WEEKEVENTREG_24_01,                                 // En_Az
+    WEEKEVENTREG_24_04,                                 // En_Az
+    WEEKEVENTREG_POSTMAN_CHECKED_SOUTH_UPPER_CLOCKTOWN, // z_kankyo.c
+    WEEKEVENTREG_POSTMAN_CHECKED_NORTH_CLOCKTOWN,       // z_kankyo.c
+    WEEKEVENTREG_POSTMAN_CHECKED_EAST_UPPER_CLOCKTOWN,  // z_kankyo.c
+    WEEKEVENTREG_POSTMAN_CHECKED_EAST_LOWER_CLOCKTOWN,  // z_kankyo.c
+    WEEKEVENTREG_POSTMAN_CHECKED_SOUTH_LOWER_CLOCKTOWN, // z_kankyo.c
+    WEEKEVENTREG_31_80,                                 // Obj_Um
+    WEEKEVENTREG_33_10,                                 // En_Kujiya
+    WEEKEVENTREG_33_20,                                 // En_Kujiya
+    WEEKEVENTREG_33_40,                                 // En_Kujiya
+    WEEKEVENTREG_TALKED_SWAMP_SPIDER_HOUSE_MAN,         // En_Sth
+    WEEKEVENTREG_41_20,                                 // En_Zot
+    WEEKEVENTREG_HIT_LAUNDRY_POOL_BELL,                 // En_Test3
+    WEEKEVENTREG_51_10,                                 // Bg_Iknv_Obj
+    WEEKEVENTREG_ESCORTED_CREMIA,                       // Obj_Um
+    WEEKEVENTREG_52_02,                                 // Obj_Um
+    WEEKEVENTREG_52_10,                                 // En_Zos
+    WEEKEVENTREG_52_40,                                 // En_Scopenuts
+    WEEKEVENTREG_53_04,                                 // En_Sc_Ruppe
+    WEEKEVENTREG_53_80,                                 // En_Sc_Ruppe
+    WEEKEVENTREG_54_01,                                 // En_Sc_Ruppe
+    WEEKEVENTREG_54_02,                                 // En_Sc_Ruppe
+    WEEKEVENTREG_54_04,                                 // En_Sc_Ruppe
+    WEEKEVENTREG_54_08,                                 // En_Sc_Ruppe
+    WEEKEVENTREG_56_08,                                 // En_In
+    WEEKEVENTREG_58_80,                                 // En_Test3
+    WEEKEVENTREG_59_01,                                 // En_Pamera
+    WEEKEVENTREG_60_04,                                 // En_Cha
+    WEEKEVENTREG_KICKOUT_WAIT,                          // En_Aob_01, En_Fu, En_Mm3, En_Syateki_Man, En_Takaraya, select
+    WEEKEVENTREG_KICKOUT_TIME_PASSED,                   // En_Aob_01, En_Fu, En_Mm3, En_Syateki_Man, En_Takaraya
+    WEEKEVENTREG_63_08,                                 // En_Akindonuts
+    WEEKEVENTREG_63_10,                                 // En_Akindonuts
+    WEEKEVENTREG_73_10,                                 // En_Bom_Bowl_Man
+    WEEKEVENTREG_75_40,                                 // En_Bom_Bowl_Man
+    WEEKEVENTREG_76_01,                                 // En_Bombers, En_Bomjima
+    WEEKEVENTREG_76_02,                                 // En_Bombers, En_Bomjima
+    WEEKEVENTREG_76_04,                                 // En_Bombers, En_Bomjima
+    WEEKEVENTREG_76_08,                                 // En_Bombers, En_Bomjima
+    WEEKEVENTREG_76_10,                                 // En_Bombers, En_Bomjima
+    WEEKEVENTREG_77_02,                                 // En_Bom_Bowl_Man
+    WEEKEVENTREG_78_01,                                 // En_Zod
+    WEEKEVENTREG_80_08,                                 // En_Ge3
+    WEEKEVENTREG_81_10,                                 // En_Fish2
+    WEEKEVENTREG_81_20,                                 // En_Fish2
+    WEEKEVENTREG_81_40,                                 // En_Fish2
+    WEEKEVENTREG_81_80,                                 // En_Fish2
+    WEEKEVENTREG_82_01,                                 // En_Fish2
+    WEEKEVENTREG_82_02,                                 // En_Fish2
+    WEEKEVENTREG_PLAYING_SWORDSMAN_MINIGAME,            // En_Kendo_Js, select
+    WEEKEVENTREG_83_01,                                 // En_Kakasi
+    WEEKEVENTREG_83_04,                                 // En_Bom_Bowl_Man, En_Bomjima
+    WEEKEVENTREG_83_08,                                 // En_Mnk
+    WEEKEVENTREG_84_20,                                 // En_Js
+    WEEKEVENTREG_85_01,                                 // En_Bom_Bowl_Man
+    WEEKEVENTREG_85_02,                                 // En_Bom_Bowl_Man
+    WEEKEVENTREG_85_40,                                 // En_Bsb
+    WEEKEVENTREG_TALKING_TO_COW_WITH_VOICE,             // En_Cow
+    WEEKEVENTREG_GATEKEEPER_OPENED_GORON_SHRINE,        // Bg_Tobira01
+    WEEKEVENTREG_90_02,                                 // En_Test3
+    WEEKEVENTREG_POSTMAN_RECEIVED_LETTER_TO_KAFEI,      // z_kankyo.c
+    WEEKEVENTREG_90_20,                                 // En_Jgame_Tsn, select
+    WEEKEVENTREG_90_40,                                 // Bg_Ingate, En_Dnh, En_Shn
+    WEEKEVENTREG_92_80,                                 // z_play.c
+    // The first transformation into each form shows a scene to that player.
+    WEEKEVENTREG_30_10,
+    WEEKEVENTREG_30_20,
+    WEEKEVENTREG_30_40,
+    WEEKEVENTREG_30_80,
+    // The first visit of each place shows a scene to that player. A scene that two
+    // players see together is remembered by both (RememberCutscene).
+    WEEKEVENTREG_ENTERED_TERMINA_FIELD,
+    WEEKEVENTREG_ENTERED_IKANA_GRAVEYARD,
+    WEEKEVENTREG_ENTERED_ROMANI_RANCH,
+    WEEKEVENTREG_ENTERED_GORMAN_TRACK,
+    WEEKEVENTREG_ENTERED_MOUNTAIN_VILLAGE_WINTER,
+    WEEKEVENTREG_ENTERED_GORON_SHRINE,
+    WEEKEVENTREG_ENTERED_SNOWHEAD,
+    WEEKEVENTREG_ENTERED_SOUTHERN_SWAMP_POISONED,
+    WEEKEVENTREG_ENTERED_WOODFALL,
+    WEEKEVENTREG_ENTERED_DEKU_PALACE,
+    WEEKEVENTREG_ENTERED_GREAT_BAY_COAST,
+    WEEKEVENTREG_ENTERED_PIRATES_FORTRESS,
+    WEEKEVENTREG_ENTERED_ZORA_HALL,
+    WEEKEVENTREG_ENTERED_WATERFALL_RAPIDS,
+    WEEKEVENTREG_ENTERED_IKANA_CANYON,
+    WEEKEVENTREG_ENTERED_IKANA_CASTLE,
+    WEEKEVENTREG_ENTERED_STONE_TOWER,
+    WEEKEVENTREG_ENTERED_STONE_TOWER_INVERTED,
+    WEEKEVENTREG_ENTERED_EAST_CLOCK_TOWN,
+    WEEKEVENTREG_ENTERED_WEST_CLOCK_TOWN,
+    WEEKEVENTREG_ENTERED_NORTH_CLOCK_TOWN,
+    WEEKEVENTREG_ENTERED_WOODFALL_TEMPLE,
+    WEEKEVENTREG_ENTERED_SNOWHEAD_TEMPLE,
+    WEEKEVENTREG_ENTERED_PIRATES_FORTRESS_EXTERIOR,
+    WEEKEVENTREG_ENTERED_STONE_TOWER_TEMPLE,
+    WEEKEVENTREG_ENTERED_STONE_TOWER_TEMPLE_INVERTED,
+    WEEKEVENTREG_ENTERED_THE_MOON,
+    WEEKEVENTREG_ENTERED_MOON_DEKU_TRIAL,
+    WEEKEVENTREG_ENTERED_MOON_GORON_TRIAL,
+    WEEKEVENTREG_ENTERED_MOON_ZORA_TRIAL,
+    WEEKEVENTREG_ENTERED_WOODFALL_TEMPLE_PRISON,
+};
+
+// What the story has done: the cleared temples, the side quests and what the
+// characters remember. The scarecrow song is not a flag, so it stays with each player.
+bool IsStoryEvent(int event) {
+    int byte = event >> 8;
+    int mask = event & 0xFF;
+    if (byte < 0 || byte >= (int)ARRAY_COUNT(gSaveContext.save.saveInfo.weekEventReg) || mask == 0) {
+        return false;
+    }
+    // Numbers, not flags: the texts of the dog race and the state of the horse race.
+    if ((byte >= 42 && byte <= 48) || (byte == 92 && (mask & WEEKEVENTREG_HORSE_RACE_STATE_MASK) != 0)) {
+        return false;
+    }
+    return std::find(std::begin(LOCAL_EVENTS), std::end(LOCAL_EVENTS), event) == std::end(LOCAL_EVENTS);
+}
+
+// Handover events go with Sync Quests, the others with Sync Story.
+bool IsSharedEvent(int event) {
+    return IsHandoverEvent(event) ? IsQuestOn() : IsStoryOn() && IsStoryEvent(event);
+}
+
 int EventBit(int event) {
     int bit = 0;
     while (bit < 7 && (event & (1 << bit)) == 0) {
@@ -378,7 +531,7 @@ int EventBit(int event) {
 }
 
 void OnOwnEvent(int event, bool on) {
-    if (!SharesQuests() || !IsHandoverEvent(event)) {
+    if (!IsReady() || !IsSharedEvent(event)) {
         return;
     }
     int bit = EventBit(event);
@@ -396,13 +549,13 @@ void OnOwnEvent(int event, bool on) {
 }
 
 void ApplyEvent(int event, bool on, bool isNew) {
-    if (!IsHandoverEvent(event) || (CHECK_WEEKEVENTREG(event) != 0) == on) {
+    if (!IsSharedEvent(event) || (CHECK_WEEKEVENTREG(event) != 0) == on) {
         return;
     }
     // Without the hook, so it does not go out again.
     u8& byte = WEEKEVENTREG(event >> 8);
     byte = on ? (byte | (event & 0xFF)) : (byte & ~(event & 0xFF));
-    if (!on) {
+    if (!on || !IsHandoverEvent(event)) {
         return;
     }
     if (event == WEEKEVENTREG_86_01 || event == WEEKEVENTREG_89_08 || event == WEEKEVENTREG_90_01) {
@@ -465,12 +618,115 @@ void UpdateLeaving() {
     });
 }
 
+// MARK: - Owl statues and the map
+
+// The game sets these without a hook, so Update compares them with what it knew.
+constexpr int MAP_WORD_COUNT = ARRAY_COUNT(gSaveContext.save.saveInfo.scenesVisible) + 2;
+// The temples, by their scene. Other scenes use the same word for other things.
+constexpr int FLOOR_SCENES[] = { SCENE_MITURIN, SCENE_HAKUGIN, SCENE_SEA, SCENE_INISIE_N };
+// One bit for each floor (SET_DUNGEON_FLOOR_VISITED, FLOOR_INDEX_MAX).
+constexpr u32 FLOOR_BITS = (1u << (FLOOR_INDEX_MAX + 1)) - 1;
+
+u16 sKnownOwls = 0;
+u32 sKnownMap[MAP_WORD_COUNT] = {};
+u32 sKnownFloors[ARRAY_COUNT(FLOOR_SCENES)] = {};
+
+// The Tingle maps and their clouds, then the regions that the player has reached.
+u32* MapWord(int index) {
+    SaveInfo& info = gSaveContext.save.saveInfo;
+    int scenes = ARRAY_COUNT(info.scenesVisible);
+    if (index >= 0 && index < scenes) {
+        return &info.scenesVisible[index];
+    }
+    if (index == scenes) {
+        return &info.regionsVisited;
+    }
+    if (index == scenes + 1) {
+        return &info.worldMapCloudVisibility;
+    }
+    return nullptr;
+}
+
+int FloorIndex(int scene) {
+    for (int i = 0; i < (int)ARRAY_COUNT(FLOOR_SCENES); i++) {
+        if (FLOOR_SCENES[i] == scene) {
+            return i;
+        }
+    }
+    return -1;
+}
+
+u32& FloorWord(int index) {
+    return gSaveContext.save.saveInfo.permanentSceneFlags[FLOOR_SCENES[index]].unk_14;
+}
+
+// What this player had before it joined stays its own, like the other progress.
+void ReadOwnProgress() {
+    sKnownOwls = gSaveContext.save.saveInfo.playerData.owlActivationFlags;
+    for (int i = 0; i < MAP_WORD_COUNT; i++) {
+        sKnownMap[i] = *MapWord(i);
+    }
+    for (int i = 0; i < (int)ARRAY_COUNT(FLOOR_SCENES); i++) {
+        sKnownFloors[i] = FloorWord(i) & FLOOR_BITS;
+    }
+}
+
+void SendProgressBits(int scene, int word, u32 bits, bool keep) {
+    for (int bit = 0; bit < 32; bit++) {
+        if ((bits & (1u << bit)) == 0) {
+            continue;
+        }
+        sOutFlags.push_back({ { "scene", scene },
+                              { "word", word },
+                              { "bit", bit },
+                              { "on", true },
+                              { "keep", keep },
+                              { "dungeon", -1 } });
+    }
+}
+
+// Only what comes on is sent. The Song of Time clears the floors on every client
+// and on the server by itself.
+void WatchProgress() {
+    u16 owls = gSaveContext.save.saveInfo.playerData.owlActivationFlags;
+    SendProgressBits(0, WORD_OWL, owls & ~sKnownOwls, true);
+    sKnownOwls = owls;
+    for (int i = 0; i < MAP_WORD_COUNT; i++) {
+        u32 now = *MapWord(i);
+        SendProgressBits(i, WORD_MAP, now & ~sKnownMap[i], true);
+        sKnownMap[i] = now;
+    }
+    for (int i = 0; i < (int)ARRAY_COUNT(FLOOR_SCENES); i++) {
+        u32 now = FloorWord(i) & FLOOR_BITS;
+        SendProgressBits(FLOOR_SCENES[i], WORD_FLOOR, now & ~sKnownFloors[i], false);
+        sKnownFloors[i] = now;
+    }
+}
+
+void ApplyProgress(const FlagId& flag, bool on) {
+    if (!on || !IsWorldOn() || flag.bit < 0 || flag.bit >= 32) {
+        return;
+    }
+    u32 bit = 1u << flag.bit;
+    if (flag.word == WORD_OWL && flag.scene == 0 && flag.bit < 16) {
+        gSaveContext.save.saveInfo.playerData.owlActivationFlags |= (u16)bit;
+        sKnownOwls |= (u16)bit;
+    } else if (flag.word == WORD_MAP && MapWord(flag.scene) != nullptr) {
+        *MapWord(flag.scene) |= bit;
+        sKnownMap[flag.scene] |= bit;
+    } else if (flag.word == WORD_FLOOR && FloorIndex(flag.scene) >= 0 && (bit & FLOOR_BITS) != 0) {
+        FloorWord(FloorIndex(flag.scene)) |= bit;
+        sKnownFloors[FloorIndex(flag.scene)] |= bit;
+    }
+}
+
 void ApplyFlag(const FlagId& flag, bool on, int dungeon, uint32_t clientId) {
     if (flag.word == WORD_EVENT) {
-        if (!IsQuestOn()) {
-            return;
-        }
         ApplyEvent((flag.scene << 8) | (1 << (flag.bit & 7)), on, clientId != 0);
+        return;
+    }
+    if (flag.word == WORD_OWL || flag.word == WORD_MAP || flag.word == WORD_FLOOR) {
+        ApplyProgress(flag, on);
         return;
     }
     if (!IsWorldOn() || !IsValidFlag(flag) || flag.word == WORD_COLLECTIBLE) {
@@ -1063,6 +1319,8 @@ void Handle(const std::string& type, const nlohmann::json& payload) {
         for (const auto& [key, item] : payload.at("items").items()) {
             ReceiveItem(item, true);
         }
+        // What this player has now is its own. The flags of the others come on top.
+        ReadOwnProgress();
         ReceiveFlags(payload.at("scenes"));
         ReceiveFlags(payload.at("temp"));
         for (const auto& [slot, item] : payload.at("trades").items()) {
@@ -1229,6 +1487,9 @@ void Update() {
     }
 
     WatchTrades();
+    if (IsWorldOn()) {
+        WatchProgress();
+    }
     SendOwnTrades();
     SendOwnPowers();
     UpdateLeaving();
