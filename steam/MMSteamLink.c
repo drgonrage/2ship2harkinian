@@ -12,32 +12,48 @@
 //         local port, starts the game on it and sends each of its TCP streams
 //         to the host.
 //
-// libsteam_api.so is loaded at run time and only its flat C API is used, so the
-// helper builds without the Steamworks SDK. It runs as Valve's test app Spacewar
-// (AppID 480, steam_appid.txt). Linux only for now.
+// The Steam library (libsteam_api.so, steam_api64.dll) is loaded at run time
+// and only its flat C API is used, so the helper builds without the Steamworks
+// SDK. It runs as Valve's test app Spacewar (AppID 480, steam_appid.txt).
+// It runs on Linux and Windows; the platform layer below hides the difference.
 
+#ifdef _WIN32
+#ifndef _WIN32_WINNT
+#define _WIN32_WINNT 0x0601 // Windows 7: WSAPoll
+#endif
+#define WIN32_LEAN_AND_MEAN
+#define _CRT_SECURE_NO_WARNINGS
+#define _WINSOCK_DEPRECATED_NO_WARNINGS
+#include <winsock2.h>
+#include <ws2tcpip.h>
+#include <windows.h>
+#include <conio.h>
+#include <io.h>
+#else
 #define _GNU_SOURCE
 #include <dirent.h>
 #include <dlfcn.h>
-#include <errno.h>
 #include <fcntl.h>
-#include <limits.h>
 #include <netinet/in.h>
 #include <netinet/tcp.h>
 #include <poll.h>
 #include <signal.h>
-#include <stdarg.h>
-#include <stdbool.h>
-#include <stdint.h>
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/types.h>
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
+#endif
+
+#include <errno.h>
+#include <limits.h>
+#include <stdarg.h>
+#include <stdbool.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
 
 // The lobby says which helper made it. A friend with another version is told so.
 #define LINK_MARKER "mmsteamlink"
@@ -47,8 +63,230 @@
 #define MAX_LINKS 64
 #define MAX_PAYLOAD 16384
 #define HOST_SILENCE_MS 20000
+#define PATH_SIZE 4096
 
-// MARK: - Steam types (flat API, Linux layout)
+// MARK: - Platform
+
+#ifdef _WIN32
+#define SEP "\\"
+#define STEAM_LIBRARY "steam_api64.dll"
+#define SERVER_NAME "MMOnlineServer.exe"
+typedef SOCKET Socket;
+typedef WSAPOLLFD PollFd;
+#define BAD_SOCKET INVALID_SOCKET
+#define SEND_FLAGS 0
+typedef struct {
+    HANDLE handle;
+    DWORD id;
+} Program;
+#else
+#define SEP "/"
+#define STEAM_LIBRARY "libsteam_api.so"
+#define SERVER_NAME "MMOnlineServer"
+typedef int Socket;
+typedef struct pollfd PollFd;
+#define BAD_SOCKET (-1)
+#define SEND_FLAGS MSG_NOSIGNAL
+typedef struct {
+    pid_t id;
+} Program;
+#endif
+
+static volatile int sStop = 0;
+
+static int64_t NowMs(void) {
+#ifdef _WIN32
+    return (int64_t)GetTickCount64();
+#else
+    struct timespec now;
+    clock_gettime(CLOCK_MONOTONIC, &now);
+    return (int64_t)now.tv_sec * 1000 + now.tv_nsec / 1000000;
+#endif
+}
+
+static void SleepMs(int ms) {
+#ifdef _WIN32
+    Sleep((DWORD)ms);
+#else
+    usleep((useconds_t)ms * 1000);
+#endif
+}
+
+static bool FileExists(const char* path) {
+#ifdef _WIN32
+    DWORD attributes = GetFileAttributesA(path);
+    return attributes != INVALID_FILE_ATTRIBUTES && (attributes & FILE_ATTRIBUTE_DIRECTORY) == 0;
+#else
+    return access(path, R_OK) == 0;
+#endif
+}
+
+static bool CanRun(const char* path) {
+#ifdef _WIN32
+    return FileExists(path);
+#else
+    return access(path, X_OK) == 0;
+#endif
+}
+
+static bool HasTerminal(void) {
+#ifdef _WIN32
+    return _isatty(_fileno(stdout)) != 0;
+#else
+    return isatty(STDOUT_FILENO) != 0;
+#endif
+}
+
+static bool HasKeyboard(void) {
+#ifdef _WIN32
+    return _isatty(_fileno(stdin)) != 0;
+#else
+    return isatty(STDIN_FILENO) != 0;
+#endif
+}
+
+// A line typed on the terminal, without waiting for it. True when Enter was
+// pressed; the line is in `line` then.
+static bool ReadTypedLine(char* line, size_t size) {
+    if (!HasKeyboard()) {
+        return false;
+    }
+#ifdef _WIN32
+    static char typed[128];
+    static size_t length = 0;
+    while (_kbhit()) {
+        int key = _getch();
+        if (key == '\r' || key == '\n') {
+            putchar('\n');
+            typed[length] = '\0';
+            snprintf(line, size, "%s", typed);
+            length = 0;
+            return true;
+        }
+        if (key == '\b') {
+            if (length > 0) {
+                length--;
+                fputs("\b \b", stdout);
+            }
+        } else if (key >= 32 && key < 127 && length + 1 < sizeof(typed)) {
+            typed[length++] = (char)key;
+            putchar(key);
+        } else if (key == 0 || key == 0xE0) {
+            _getch(); // the second half of an arrow or function key
+        }
+        fflush(stdout);
+    }
+    return false;
+#else
+    struct pollfd input = { STDIN_FILENO, POLLIN, 0 };
+    if (poll(&input, 1, 0) <= 0) {
+        return false;
+    }
+    if (fgets(line, (int)size, stdin) == NULL) {
+        line[0] = '\0';
+        return true;
+    }
+    line[strcspn(line, "\r\n")] = '\0';
+    return true;
+#endif
+}
+
+static void ShowErrorWindow(const char* text) {
+#ifdef _WIN32
+    MessageBoxA(NULL, text, "MMSteamLink", MB_OK | MB_ICONERROR);
+#else
+    pid_t pid = fork();
+    if (pid == 0) {
+        execlp("zenity", "zenity", "--error", "--title=MMSteamLink", "--text", text, (char*)NULL);
+        execlp("kdialog", "kdialog", "--title", "MMSteamLink", "--error", text, (char*)NULL);
+        _exit(127);
+    }
+    if (pid > 0) {
+        waitpid(pid, NULL, 0);
+    }
+#endif
+}
+
+static void* OpenLibrary(const char* path) {
+#ifdef _WIN32
+    return (void*)LoadLibraryA(path);
+#else
+    return dlopen(path, RTLD_NOW | RTLD_LOCAL);
+#endif
+}
+
+static void* LibrarySymbol(void* library, const char* name) {
+#ifdef _WIN32
+    return (void*)GetProcAddress((HMODULE)library, name);
+#else
+    return dlsym(library, name);
+#endif
+}
+
+static void CloseLibrary(void* library) {
+#ifdef _WIN32
+    FreeLibrary((HMODULE)library);
+#else
+    dlclose(library);
+#endif
+}
+
+static const char* LibraryError(void) {
+#ifdef _WIN32
+    static char text[64];
+    snprintf(text, sizeof(text), "Windows error %lu", (unsigned long)GetLastError());
+    return text;
+#else
+    const char* text = dlerror();
+    return text != NULL ? text : "unknown error";
+#endif
+}
+
+static void CloseSocket(Socket sock) {
+#ifdef _WIN32
+    closesocket(sock);
+#else
+    close(sock);
+#endif
+}
+
+static void SetNonBlocking(Socket sock) {
+#ifdef _WIN32
+    u_long on = 1;
+    ioctlsocket(sock, FIONBIO, &on);
+#else
+    fcntl(sock, F_SETFL, fcntl(sock, F_GETFL) | O_NONBLOCK);
+#endif
+}
+
+static void SetNoDelay(Socket sock) {
+    int on = 1;
+    setsockopt(sock, IPPROTO_TCP, TCP_NODELAY, (const char*)&on, sizeof(on));
+}
+
+// True when the last socket call only had to wait.
+static bool SocketMustWait(void) {
+#ifdef _WIN32
+    int error = WSAGetLastError();
+    return error == WSAEWOULDBLOCK || error == WSAEINTR;
+#else
+    return errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR;
+#endif
+}
+
+static int PollSockets(PollFd* fds, int count, int waitMs) {
+    if (count == 0) {
+        SleepMs(waitMs);
+        return 0;
+    }
+#ifdef _WIN32
+    return WSAPoll(fds, (ULONG)count, waitMs);
+#else
+    return poll(fds, (nfds_t)count, waitMs);
+#endif
+}
+
+// MARK: - Steam types (flat API)
 
 typedef uint64_t SteamID;
 typedef uint64_t SteamAPICall;
@@ -63,8 +301,9 @@ typedef struct {
 } CallbackMsg;
 
 // SteamNetworkingIdentity is 136 bytes. Only the helpers of the library read it.
-typedef struct {
-    _Alignas(8) uint8_t bytes[136];
+typedef union {
+    uint64_t align;
+    uint8_t bytes[136];
 } Identity;
 
 // The start of SteamNetworkingMessage_t.
@@ -103,6 +342,14 @@ enum {
     SEND_RELIABLE_NO_NAGLE = 9,
     CHAT_MEMBER_LEFT = 0x2 | 0x4 | 0x8 | 0x10,
 };
+
+// Steam packs its callbacks to 4 bytes on Linux and to 8 on Windows. In
+// LobbyCreated_t that moves the lobby id after the 4-byte result.
+#ifdef _WIN32
+#define LOBBY_CREATED_ID_OFFSET 8
+#else
+#define LOBBY_CREATED_ID_OFFSET 4
+#endif
 
 static struct {
     void* library;
@@ -164,18 +411,17 @@ static struct {
     int serverPort;
     int localPort;
     SteamID lobbyArg;
-    char serverExe[PATH_MAX];
-    char gameExe[PATH_MAX];
-    char statePath[PATH_MAX];
+    char serverExe[PATH_SIZE];
+    char gameExe[PATH_SIZE];
+    char statePath[PATH_SIZE];
     bool noServer;
     bool noGame;
     bool quietErrors;
 } options = { .serverPort = DEFAULT_SERVER_PORT, .localPort = DEFAULT_LOCAL_PORT };
 
-static char sDir[PATH_MAX];
-static volatile sig_atomic_t sStop = 0;
-static pid_t sServerPid = 0;
-static pid_t sGamePid = 0;
+static char sDir[PATH_SIZE];
+static Program sServer;
+static Program sGame;
 
 // The lobby that this helper is in.
 static SteamID sLobby = 0;
@@ -190,12 +436,12 @@ typedef struct {
     bool used;
     SteamID peer;
     uint32_t id;
-    int socket;
+    Socket socket;
 } Link;
 
 static Link sLinks[MAX_LINKS];
 static uint32_t sNextLinkId = 1;
-static int sListenSocket = -1;
+static Socket sListenSocket = BAD_SOCKET;
 static uint64_t sBytesSent = 0;
 static uint64_t sBytesReceived = 0;
 static int64_t sLastFromHostMs = 0;
@@ -203,12 +449,6 @@ static int64_t sLastFromHostMs = 0;
 enum { FRAME_OPEN = 1, FRAME_DATA = 2, FRAME_CLOSE = 3 };
 
 // MARK: - Output
-
-static int64_t NowMs(void) {
-    struct timespec now;
-    clock_gettime(CLOCK_MONOTONIC, &now);
-    return (int64_t)now.tv_sec * 1000 + now.tv_nsec / 1000000;
-}
 
 static void Say(const char* format, ...) {
     va_list args;
@@ -228,32 +468,20 @@ static void Fail(const char* format, ...) {
     va_end(args);
     fprintf(stderr, "MMSteamLink: %s\n", text);
     fflush(stderr);
-    if (!options.quietErrors && !isatty(STDOUT_FILENO)) {
-        pid_t pid = fork();
-        if (pid == 0) {
-            execlp("zenity", "zenity", "--error", "--title=MMSteamLink", "--text", text, (char*)NULL);
-            execlp("kdialog", "kdialog", "--title", "MMSteamLink", "--error", text, (char*)NULL);
-            _exit(127);
-        }
-        if (pid > 0) {
-            waitpid(pid, NULL, 0);
-        }
+    if (!options.quietErrors && !HasTerminal()) {
+        ShowErrorWindow(text);
     }
 }
 
 // MARK: - Steam
 
-static void* FindSymbol(const char* name) {
-    return dlsym(steam.library, name);
-}
-
-#define NEED(field, name)                                           \
-    do {                                                            \
-        *(void**)(&steam.field) = FindSymbol(name);                 \
-        if (steam.field == NULL) {                                  \
-            Fail("libsteam_api.so is missing %s (too old?)", name); \
-            return false;                                           \
-        }                                                           \
+#define NEED(field, name)                                             \
+    do {                                                              \
+        *(void**)(&steam.field) = LibrarySymbol(steam.library, name); \
+        if (steam.field == NULL) {                                    \
+            Fail("%s is missing %s (too old?)", STEAM_LIBRARY, name); \
+            return false;                                             \
+        }                                                             \
     } while (0)
 
 static bool HasAllSymbols(void* library) {
@@ -261,72 +489,132 @@ static bool HasAllSymbols(void* library) {
                                          "SteamAPI_SteamMatchmaking_v009", "SteamAPI_SteamFriends_v018",
                                          "SteamAPI_SteamUser_v023" };
     for (size_t i = 0; i < sizeof(NAMES) / sizeof(NAMES[0]); i++) {
-        if (dlsym(library, NAMES[i]) == NULL) {
+        if (LibrarySymbol(library, NAMES[i]) == NULL) {
             return false;
         }
     }
     return true;
 }
 
-// A copy of libsteam_api.so ships with many Steam games. Without one next to
-// the helper, one from the Steam library that is new enough is used.
-static bool FindSteamLibrary(char* path, size_t size) {
-    const char* home = getenv("HOME");
-    char roots[3][PATH_MAX];
-    int rootCount = 0;
-    if (home != NULL) {
-        snprintf(roots[rootCount++], PATH_MAX, "%s/.local/share/Steam/steamapps/common", home);
-        snprintf(roots[rootCount++], PATH_MAX, "%s/.steam/steam/steamapps/common", home);
+// The folders of the installed Steam games.
+static int SteamGameRoots(char roots[][PATH_SIZE], int max) {
+    int count = 0;
+#ifdef _WIN32
+    char steamPath[PATH_SIZE] = { 0 };
+    DWORD size = sizeof(steamPath);
+    if (RegGetValueA(HKEY_CURRENT_USER, "Software\\Valve\\Steam", "SteamPath", RRF_RT_REG_SZ, NULL, steamPath, &size) ==
+            ERROR_SUCCESS &&
+        count < max) {
+        snprintf(roots[count++], PATH_SIZE, "%s\\steamapps\\common", steamPath);
     }
-    for (int r = 0; r < rootCount; r++) {
-        DIR* games = opendir(roots[r]);
-        if (games == NULL) {
+    if (count < max) {
+        snprintf(roots[count++], PATH_SIZE, "C:\\Program Files (x86)\\Steam\\steamapps\\common");
+    }
+#else
+    const char* home = getenv("HOME");
+    if (home != NULL && count + 2 <= max) {
+        snprintf(roots[count++], PATH_SIZE, "%s/.local/share/Steam/steamapps/common", home);
+        snprintf(roots[count++], PATH_SIZE, "%s/.steam/steam/steamapps/common", home);
+    }
+#endif
+    return count;
+}
+
+// Calls `visit` with each folder in `root` until it returns true.
+static bool ForEachFolder(const char* root, bool (*visit)(const char* folder, char* path, size_t size), char* path,
+                          size_t size) {
+    char folder[PATH_SIZE];
+#ifdef _WIN32
+    char pattern[PATH_SIZE];
+    snprintf(pattern, sizeof(pattern), "%s\\*", root);
+    WIN32_FIND_DATAA entry;
+    HANDLE find = FindFirstFileA(pattern, &entry);
+    if (find == INVALID_HANDLE_VALUE) {
+        return false;
+    }
+    do {
+        if ((entry.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && entry.cFileName[0] != '.') {
+            snprintf(folder, sizeof(folder), "%s\\%s", root, entry.cFileName);
+            if (visit(folder, path, size)) {
+                FindClose(find);
+                return true;
+            }
+        }
+    } while (FindNextFileA(find, &entry));
+    FindClose(find);
+#else
+    DIR* games = opendir(root);
+    if (games == NULL) {
+        return false;
+    }
+    struct dirent* entry;
+    while ((entry = readdir(games)) != NULL) {
+        if (entry->d_name[0] == '.') {
             continue;
         }
-        struct dirent* game;
-        while ((game = readdir(games)) != NULL) {
-            if (game->d_name[0] == '.') {
-                continue;
-            }
-            static const char* const PLACES[] = { "", "/bin", "/linux64", "/lib", "/bin/linux64" };
-            for (size_t p = 0; p < sizeof(PLACES) / sizeof(PLACES[0]); p++) {
-                snprintf(path, size, "%s/%s%s/libsteam_api.so", roots[r], game->d_name, PLACES[p]);
-                if (access(path, R_OK) != 0) {
-                    continue;
-                }
-                void* library = dlopen(path, RTLD_NOW | RTLD_LOCAL);
-                if (library == NULL) {
-                    continue;
-                }
-                bool good = HasAllSymbols(library);
-                dlclose(library);
-                if (good) {
-                    closedir(games);
-                    return true;
-                }
-            }
+        snprintf(folder, sizeof(folder), "%s/%s", root, entry->d_name);
+        if (visit(folder, path, size)) {
+            closedir(games);
+            return true;
         }
-        closedir(games);
+    }
+    closedir(games);
+#endif
+    return false;
+}
+
+static bool TryGameFolder(const char* folder, char* path, size_t size) {
+    static const char* const PLACES[] = {
+        "", SEP "bin", SEP "linux64", SEP "lib", SEP "bin" SEP "linux64", SEP "bin" SEP "win64"
+    };
+    for (size_t p = 0; p < sizeof(PLACES) / sizeof(PLACES[0]); p++) {
+        snprintf(path, size, "%s%s" SEP STEAM_LIBRARY, folder, PLACES[p]);
+        if (!FileExists(path)) {
+            continue;
+        }
+        void* library = OpenLibrary(path);
+        if (library == NULL) {
+            continue;
+        }
+        bool good = HasAllSymbols(library);
+        CloseLibrary(library);
+        if (good) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// A copy of the Steam library ships with many Steam games. Without one next to
+// the helper, one from the Steam library that is new enough is used.
+static bool FindSteamLibrary(char* path, size_t size) {
+    char roots[4][PATH_SIZE];
+    int count = SteamGameRoots(roots, 4);
+    for (int r = 0; r < count; r++) {
+        if (ForEachFolder(roots[r], TryGameFolder, path, size)) {
+            return true;
+        }
     }
     return false;
 }
 
 static bool LoadSteam(void) {
-    char path[PATH_MAX];
+    char path[PATH_SIZE];
     const char* forced = getenv("MMSTEAMLINK_STEAM_LIB");
     if (forced != NULL && forced[0] != '\0') {
         snprintf(path, sizeof(path), "%s", forced);
     } else {
-        snprintf(path, sizeof(path), "%s/libsteam_api.so", sDir);
-        if (access(path, R_OK) != 0 && !FindSteamLibrary(path, sizeof(path))) {
-            Fail("libsteam_api.so was not found. Put it next to MMSteamLink (it is in the Steamworks SDK, in "
-                 "redistributable_bin/linux64, and in the folder of many Steam games).");
+        snprintf(path, sizeof(path), "%s" SEP STEAM_LIBRARY, sDir);
+        if (!FileExists(path) && !FindSteamLibrary(path, sizeof(path))) {
+            Fail("%s was not found. Put it next to MMSteamLink (it is in the Steamworks SDK, in "
+                 "redistributable_bin, and in the folder of many Steam games).",
+                 STEAM_LIBRARY);
             return false;
         }
     }
-    steam.library = dlopen(path, RTLD_NOW | RTLD_LOCAL);
+    steam.library = OpenLibrary(path);
     if (steam.library == NULL) {
-        Fail("Could not load %s: %s", path, dlerror());
+        Fail("Could not load %s: %s", path, LibraryError());
         return false;
     }
     Say("Steam library: %s", path);
@@ -374,9 +662,9 @@ static bool LoadSteam(void) {
 }
 
 static bool StartSteam(void) {
-    char appIdPath[PATH_MAX];
-    snprintf(appIdPath, sizeof(appIdPath), "%s/steam_appid.txt", sDir);
-    if (access(appIdPath, R_OK) != 0) {
+    char appIdPath[PATH_SIZE];
+    snprintf(appIdPath, sizeof(appIdPath), "%s" SEP "steam_appid.txt", sDir);
+    if (!FileExists(appIdPath)) {
         FILE* file = fopen(appIdPath, "w");
         if (file != NULL) {
             fputs("480\n", file);
@@ -466,16 +754,11 @@ static void CloseLinksOf(SteamID peer);
 static void OnCallback(int id, const uint8_t* data, int size) {
     switch (id) {
         case CB_LOBBY_CREATED: {
-            if (size < 12) {
+            if (size < LOBBY_CREATED_ID_OFFSET + 8) {
                 break;
             }
             int result = (int)ReadU32(data);
-            // The lobby id follows the result. With 4-byte packing (Linux) it
-            // is at 4; check 8 as well in case the library is packed to 8.
-            SteamID lobby = ReadU64(data + 4);
-            if (!IsLobbyId(lobby) && size >= 16) {
-                lobby = ReadU64(data + 8);
-            }
+            SteamID lobby = ReadU64(data + LOBBY_CREATED_ID_OFFSET);
             if (result == RESULT_OK && IsLobbyId(lobby)) {
                 sLobby = lobby;
             } else {
@@ -526,7 +809,10 @@ static void OnCallback(int id, const uint8_t* data, int size) {
             break;
         case CB_GAME_RICH_PRESENCE_JOIN_REQUESTED:
             if (size >= 8 + 16) {
-                const char* connect = (const char*)data + 8;
+                char connect[257];
+                int length = size - 8 < 256 ? size - 8 : 256;
+                memcpy(connect, data + 8, (size_t)length);
+                connect[length] = '\0';
                 const char* found = strstr(connect, "+connect_lobby ");
                 if (found != NULL) {
                     sInviteLobby = strtoull(found + 15, NULL, 10);
@@ -588,7 +874,7 @@ static void PumpSteam(void) {
 
 // Reliable and in order. Steam can be busy for a moment: wait up to 3 s.
 static bool SendFrame(SteamID peer, uint8_t type, uint32_t link, const void* payload, size_t size) {
-    uint8_t frame[5 + MAX_PAYLOAD];
+    static uint8_t frame[5 + MAX_PAYLOAD];
     frame[0] = type;
     memcpy(frame + 1, &link, 4);
     if (size > 0) {
@@ -606,7 +892,7 @@ static bool SendFrame(SteamID peer, uint8_t type, uint32_t link, const void* pay
             Say("Steam did not send a message (result %d).", result);
             return false;
         }
-        usleep(2000);
+        SleepMs(2);
         PumpSteam();
     }
     Say("Steam stayed busy for 3 s.");
@@ -624,10 +910,10 @@ static Link* FindLink(SteamID peer, uint32_t id) {
     return NULL;
 }
 
-static Link* NewLink(SteamID peer, uint32_t id, int socket) {
+static Link* NewLink(SteamID peer, uint32_t id, Socket sock) {
     for (int i = 0; i < MAX_LINKS; i++) {
         if (!sLinks[i].used) {
-            sLinks[i] = (Link){ true, peer, id, socket };
+            sLinks[i] = (Link){ true, peer, id, sock };
             return &sLinks[i];
         }
     }
@@ -638,7 +924,7 @@ static void DropLink(Link* link, bool tellPeer) {
     if (tellPeer) {
         SendFrame(link->peer, FRAME_CLOSE, link->id, NULL, 0);
     }
-    close(link->socket);
+    CloseSocket(link->socket);
     link->used = false;
 }
 
@@ -652,16 +938,16 @@ static void CloseLinksOf(SteamID peer) {
     steam.CloseSessionWithUser(steam.messages, &identity);
 }
 
-static bool WriteAll(int socket, const uint8_t* data, size_t size) {
+static bool WriteAll(Socket sock, const uint8_t* data, size_t size) {
     while (size > 0) {
-        ssize_t written = send(socket, data, size, MSG_NOSIGNAL);
+        int chunk = size > 65536 ? 65536 : (int)size;
+        int written = (int)send(sock, (const char*)data, chunk, SEND_FLAGS);
         if (written < 0) {
-            if (errno == EINTR) {
-                continue;
-            }
-            if (errno == EAGAIN || errno == EWOULDBLOCK) {
-                struct pollfd wait = { socket, POLLOUT, 0 };
-                poll(&wait, 1, 100);
+            if (SocketMustWait()) {
+                PollFd wait = { 0 };
+                wait.fd = sock;
+                wait.events = POLLOUT;
+                PollSockets(&wait, 1, 100);
                 continue;
             }
             return false;
@@ -672,48 +958,53 @@ static bool WriteAll(int socket, const uint8_t* data, size_t size) {
     return true;
 }
 
-static int ConnectLocal(int port) {
-    int sock = socket(AF_INET, SOCK_STREAM, 0);
-    if (sock < 0) {
-        return -1;
-    }
-    struct sockaddr_in address = { 0 };
+static struct sockaddr_in LoopbackAddress(int port) {
+    struct sockaddr_in address;
+    memset(&address, 0, sizeof(address));
     address.sin_family = AF_INET;
     address.sin_port = htons((uint16_t)port);
     address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-    if (connect(sock, (struct sockaddr*)&address, sizeof(address)) != 0) {
-        close(sock);
-        return -1;
+    return address;
+}
+
+static Socket ConnectLocal(int port) {
+    Socket sock = socket(AF_INET, SOCK_STREAM, 0);
+    if (sock == BAD_SOCKET) {
+        return BAD_SOCKET;
     }
-    int on = 1;
-    setsockopt(sock, IPPROTO_TCP, TCP_NODELAY, &on, sizeof(on));
-    fcntl(sock, F_SETFL, fcntl(sock, F_GETFL) | O_NONBLOCK);
+    struct sockaddr_in address = LoopbackAddress(port);
+    if (connect(sock, (struct sockaddr*)&address, sizeof(address)) != 0) {
+        CloseSocket(sock);
+        return BAD_SOCKET;
+    }
+    SetNoDelay(sock);
+    SetNonBlocking(sock);
     return sock;
 }
 
-static int ListenLocal(int port) {
-    int sock = socket(AF_INET, SOCK_STREAM, 0);
-    if (sock < 0) {
-        return -1;
+static Socket ListenLocal(int port) {
+    Socket sock = socket(AF_INET, SOCK_STREAM, 0);
+    if (sock == BAD_SOCKET) {
+        return BAD_SOCKET;
     }
+#ifndef _WIN32
+    // On Windows this would let two programs share the port.
     int on = 1;
-    setsockopt(sock, SOL_SOCKET, SO_REUSEADDR, &on, sizeof(on));
-    struct sockaddr_in address = { 0 };
-    address.sin_family = AF_INET;
-    address.sin_port = htons((uint16_t)port);
-    address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    setsockopt(sock, SOL_SOCKET, SO_REUSEADDR, (const char*)&on, sizeof(on));
+#endif
+    struct sockaddr_in address = LoopbackAddress(port);
     if (bind(sock, (struct sockaddr*)&address, sizeof(address)) != 0 || listen(sock, 8) != 0) {
-        close(sock);
-        return -1;
+        CloseSocket(sock);
+        return BAD_SOCKET;
     }
-    fcntl(sock, F_SETFL, fcntl(sock, F_GETFL) | O_NONBLOCK);
+    SetNonBlocking(sock);
     return sock;
 }
 
 static bool IsPortTaken(int port) {
-    int sock = ConnectLocal(port);
-    if (sock >= 0) {
-        close(sock);
+    Socket sock = ConnectLocal(port);
+    if (sock != BAD_SOCKET) {
+        CloseSocket(sock);
         return true;
     }
     return false;
@@ -738,10 +1029,10 @@ static void ReceiveFrames(void) {
                     sLastFromHostMs = NowMs();
                 }
                 if (type == FRAME_OPEN && options.mode == MODE_HOST && link == NULL) {
-                    int sock = ConnectLocal(options.serverPort);
-                    if (sock < 0 || NewLink(peer, id, sock) == NULL) {
-                        if (sock >= 0) {
-                            close(sock);
+                    Socket sock = ConnectLocal(options.serverPort);
+                    if (sock == BAD_SOCKET || NewLink(peer, id, sock) == NULL) {
+                        if (sock != BAD_SOCKET) {
+                            CloseSocket(sock);
                         }
                         SendFrame(peer, FRAME_CLOSE, id, NULL, 0);
                     }
@@ -759,22 +1050,44 @@ static void ReceiveFrames(void) {
     }
 }
 
+static void AcceptGameStreams(void) {
+    for (;;) {
+        Socket sock = accept(sListenSocket, NULL, NULL);
+        if (sock == BAD_SOCKET) {
+            return;
+        }
+        SetNoDelay(sock);
+        SetNonBlocking(sock);
+        uint32_t id = sNextLinkId++;
+        Link* link = NewLink(sHost, id, sock);
+        if (link == NULL || !SendFrame(sHost, FRAME_OPEN, id, NULL, 0)) {
+            if (link != NULL) {
+                link->used = false;
+            }
+            CloseSocket(sock);
+        }
+    }
+}
+
 // Bytes from the TCP streams go to Steam. Waits up to `waitMs` for them.
 static void PumpSockets(int waitMs) {
-    struct pollfd fds[MAX_LINKS + 1];
+    PollFd fds[MAX_LINKS + 1];
     Link* owners[MAX_LINKS + 1];
     int count = 0;
-    if (sListenSocket >= 0) {
-        fds[count] = (struct pollfd){ sListenSocket, POLLIN, 0 };
+    memset(fds, 0, sizeof(fds));
+    if (sListenSocket != BAD_SOCKET) {
+        fds[count].fd = sListenSocket;
+        fds[count].events = POLLIN;
         owners[count++] = NULL;
     }
     for (int i = 0; i < MAX_LINKS; i++) {
         if (sLinks[i].used) {
-            fds[count] = (struct pollfd){ sLinks[i].socket, POLLIN, 0 };
+            fds[count].fd = sLinks[i].socket;
+            fds[count].events = POLLIN;
             owners[count++] = &sLinks[i];
         }
     }
-    if (poll(fds, (nfds_t)count, waitMs) <= 0) {
+    if (PollSockets(fds, count, waitMs) <= 0) {
         return;
     }
     for (int i = 0; i < count; i++) {
@@ -782,29 +1095,16 @@ static void PumpSockets(int waitMs) {
             continue;
         }
         if (owners[i] == NULL) {
-            int sock;
-            while ((sock = accept(sListenSocket, NULL, NULL)) >= 0) {
-                int on = 1;
-                setsockopt(sock, IPPROTO_TCP, TCP_NODELAY, &on, sizeof(on));
-                fcntl(sock, F_SETFL, fcntl(sock, F_GETFL) | O_NONBLOCK);
-                uint32_t id = sNextLinkId++;
-                Link* link = NewLink(sHost, id, sock);
-                if (link == NULL || !SendFrame(sHost, FRAME_OPEN, id, NULL, 0)) {
-                    if (link != NULL) {
-                        link->used = false;
-                    }
-                    close(sock);
-                }
-            }
+            AcceptGameStreams();
             continue;
         }
         Link* link = owners[i];
         if (!link->used) {
             continue;
         }
-        uint8_t buffer[MAX_PAYLOAD];
+        static uint8_t buffer[MAX_PAYLOAD];
         for (;;) {
-            ssize_t got = recv(link->socket, buffer, sizeof(buffer), 0);
+            int got = (int)recv(link->socket, (char*)buffer, sizeof(buffer), 0);
             if (got > 0) {
                 if (!SendFrame(link->peer, FRAME_DATA, link->id, buffer, (size_t)got)) {
                     DropLink(link, false);
@@ -812,7 +1112,7 @@ static void PumpSockets(int waitMs) {
                 }
                 continue;
             }
-            if (got == 0 || (errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR)) {
+            if (got == 0 || !SocketMustWait()) {
                 DropLink(link, true);
             }
             break;
@@ -822,19 +1122,69 @@ static void PumpSockets(int waitMs) {
 
 // MARK: - Programs
 
-static pid_t Launch(const char* exe, char* const argv[], const char* logName, const char* serverAddress) {
-    // Steam is not used after fork.
-    char name[128] = { 0 };
-    if (serverAddress != NULL && steam.running) {
-        snprintf(name, sizeof(name), "%s", steam.GetPersonaName(steam.friends));
+// Starts a program. `serverAddress` and `playerName` go to the game.
+static bool Launch(Program* program, const char* exe, const char* const args[], const char* logName,
+                   const char* serverAddress, const char* playerName) {
+    char logPath[PATH_SIZE] = { 0 };
+    if (logName != NULL) {
+        snprintf(logPath, sizeof(logPath), "%s" SEP "%s", sDir, logName);
     }
+#ifdef _WIN32
+    char command[8192];
+    size_t used = (size_t)snprintf(command, sizeof(command), "\"%s\"", exe);
+    for (int i = 0; args[i] != NULL && used < sizeof(command); i++) {
+        used += (size_t)snprintf(command + used, sizeof(command) - used, " \"%s\"", args[i]);
+    }
+    // The child gets these through the environment of this process.
+    if (serverAddress != NULL) {
+        SetEnvironmentVariableA("MMO_SERVER", serverAddress);
+        SetEnvironmentVariableA("MMO_NAME", playerName != NULL && playerName[0] != '\0' ? playerName : NULL);
+    }
+    STARTUPINFOA startup;
+    memset(&startup, 0, sizeof(startup));
+    startup.cb = sizeof(startup);
+    HANDLE log = INVALID_HANDLE_VALUE;
+    if (logName != NULL) {
+        SECURITY_ATTRIBUTES inherit = { sizeof(inherit), NULL, TRUE };
+        log =
+            CreateFileA(logPath, GENERIC_WRITE, FILE_SHARE_READ, &inherit, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+        if (log != INVALID_HANDLE_VALUE) {
+            startup.dwFlags = STARTF_USESTDHANDLES;
+            startup.hStdInput = GetStdHandle(STD_INPUT_HANDLE);
+            startup.hStdOutput = log;
+            startup.hStdError = log;
+        }
+    }
+    PROCESS_INFORMATION process;
+    memset(&process, 0, sizeof(process));
+    // Its own group: a Ctrl+Break for it does not reach this helper.
+    BOOL started = CreateProcessA(NULL, command, NULL, NULL, log != INVALID_HANDLE_VALUE, CREATE_NEW_PROCESS_GROUP,
+                                  NULL, sDir, &startup, &process);
+    if (log != INVALID_HANDLE_VALUE) {
+        CloseHandle(log);
+    }
+    if (serverAddress != NULL) {
+        SetEnvironmentVariableA("MMO_SERVER", NULL);
+        SetEnvironmentVariableA("MMO_NAME", NULL);
+    }
+    if (!started) {
+        Fail("Could not start %s (Windows error %lu).", exe, (unsigned long)GetLastError());
+        return false;
+    }
+    CloseHandle(process.hThread);
+    program->handle = process.hProcess;
+    program->id = process.dwProcessId;
+    return true;
+#else
     pid_t pid = fork();
-    if (pid != 0) {
-        return pid;
+    if (pid < 0) {
+        return false;
+    }
+    if (pid > 0) {
+        program->id = pid;
+        return true;
     }
     if (logName != NULL) {
-        char logPath[PATH_MAX];
-        snprintf(logPath, sizeof(logPath), "%s/%s", sDir, logName);
         int log = open(logPath, O_WRONLY | O_CREAT | O_TRUNC, 0644);
         if (log >= 0) {
             dup2(log, STDOUT_FILENO);
@@ -844,8 +1194,8 @@ static pid_t Launch(const char* exe, char* const argv[], const char* logName, co
     }
     if (serverAddress != NULL) {
         setenv("MMO_SERVER", serverAddress, 1);
-        if (name[0] != '\0') {
-            setenv("MMO_NAME", name, 1);
+        if (playerName != NULL && playerName[0] != '\0') {
+            setenv("MMO_NAME", playerName, 1);
         }
         // An AppImage without FUSE unpacks itself instead.
         if (access("/dev/fuse", F_OK) != 0) {
@@ -853,19 +1203,87 @@ static pid_t Launch(const char* exe, char* const argv[], const char* logName, co
         }
     }
     setpgid(0, 0);
+    char* argv[16];
+    int argc = 0;
+    argv[argc++] = (char*)exe;
+    for (int i = 0; args[i] != NULL && argc < 15; i++) {
+        argv[argc++] = (char*)args[i];
+    }
+    argv[argc] = NULL;
     execv(exe, argv);
     fprintf(stderr, "MMSteamLink: could not start %s: %s\n", exe, strerror(errno));
     _exit(127);
+#endif
+}
+
+static bool IsRunning(const Program* program) {
+#ifdef _WIN32
+    return program->handle != NULL;
+#else
+    return program->id > 0;
+#endif
+}
+
+static bool HasExited(Program* program) {
+    if (!IsRunning(program)) {
+        return false;
+    }
+#ifdef _WIN32
+    if (WaitForSingleObject(program->handle, 0) == WAIT_OBJECT_0) {
+        CloseHandle(program->handle);
+        program->handle = NULL;
+        return true;
+    }
+#else
+    if (waitpid(program->id, NULL, WNOHANG) == program->id) {
+        program->id = 0;
+        return true;
+    }
+#endif
+    return false;
+}
+
+// Asks the program to stop (SIGTERM, or Ctrl+Break on Windows) and waits 5 s.
+static void StopProgram(Program* program, const char* name) {
+    if (!IsRunning(program)) {
+        return;
+    }
+#ifdef _WIN32
+    GenerateConsoleCtrlEvent(CTRL_BREAK_EVENT, program->id);
+#else
+    kill(program->id, SIGTERM);
+#endif
+    for (int i = 0; i < 100; i++) {
+        if (HasExited(program)) {
+            return;
+        }
+        SleepMs(50);
+    }
+    Say("%s did not stop, ending it.", name);
+#ifdef _WIN32
+    TerminateProcess(program->handle, 1);
+    WaitForSingleObject(program->handle, 5000);
+    CloseHandle(program->handle);
+    program->handle = NULL;
+#else
+    kill(program->id, SIGKILL);
+    waitpid(program->id, NULL, 0);
+    program->id = 0;
+#endif
 }
 
 static bool FindGame(void) {
     if (options.gameExe[0] != '\0') {
-        return access(options.gameExe, X_OK) == 0;
+        return CanRun(options.gameExe);
     }
+#ifdef _WIN32
+    static const char* const NAMES[] = { "2ship.exe" };
+#else
     static const char* const NAMES[] = { "2ship.appimage", "2s2h.elf", "2ship2harkinian.appimage" };
+#endif
     for (size_t i = 0; i < sizeof(NAMES) / sizeof(NAMES[0]); i++) {
-        snprintf(options.gameExe, sizeof(options.gameExe), "%s/%s", sDir, NAMES[i]);
-        if (access(options.gameExe, X_OK) == 0) {
+        snprintf(options.gameExe, sizeof(options.gameExe), "%s" SEP "%s", sDir, NAMES[i]);
+        if (CanRun(options.gameExe)) {
             return true;
         }
     }
@@ -879,15 +1297,24 @@ static bool StartGame(int port) {
         return true;
     }
     if (!FindGame()) {
+#ifdef _WIN32
+        Fail("The game was not found next to MMSteamLink (2ship.exe). Use --game-exe.");
+#else
         Fail("The game was not found next to MMSteamLink (2ship.appimage). Use --game-exe.");
+#endif
         return false;
     }
     char address[64];
     snprintf(address, sizeof(address), "127.0.0.1:%d", port);
-    char* argv[] = { options.gameExe, NULL };
-    sGamePid = Launch(options.gameExe, argv, NULL, address);
+    // Steam is not used by the child, so the name is read here.
+    char name[128];
+    snprintf(name, sizeof(name), "%s", steam.running ? steam.GetPersonaName(steam.friends) : "");
+    const char* const args[] = { NULL };
+    if (!Launch(&sGame, options.gameExe, args, NULL, address, name)) {
+        return false;
+    }
     Say("Started the game: %s", options.gameExe);
-    return sGamePid > 0;
+    return true;
 }
 
 static bool StartServer(void) {
@@ -900,23 +1327,24 @@ static bool StartServer(void) {
         return false;
     }
     if (options.serverExe[0] == '\0') {
-        snprintf(options.serverExe, sizeof(options.serverExe), "%s/MMOnlineServer", sDir);
+        snprintf(options.serverExe, sizeof(options.serverExe), "%s" SEP SERVER_NAME, sDir);
     }
     if (options.statePath[0] == '\0') {
-        snprintf(options.statePath, sizeof(options.statePath), "%s/mmo_server_state.json", sDir);
+        snprintf(options.statePath, sizeof(options.statePath), "%s" SEP "mmo_server_state.json", sDir);
     }
-    if (access(options.serverExe, X_OK) != 0) {
+    if (!CanRun(options.serverExe)) {
         Fail("The server was not found: %s. Use --server-exe.", options.serverExe);
         return false;
     }
     char port[16];
     snprintf(port, sizeof(port), "%d", options.serverPort);
-    char* argv[] = { options.serverExe, "--port", port, "--state", options.statePath, NULL };
-    sServerPid = Launch(options.serverExe, argv, "MMOnlineServer.log", NULL);
+    const char* const args[] = { "--port", port, "--state", options.statePath, NULL };
+    if (!Launch(&sServer, options.serverExe, args, "MMOnlineServer.log", NULL, NULL)) {
+        return false;
+    }
     for (int i = 0; i < 100; i++) {
-        usleep(50000);
-        if (waitpid(sServerPid, NULL, WNOHANG) == sServerPid) {
-            sServerPid = 0;
+        SleepMs(50);
+        if (HasExited(&sServer)) {
             Fail("The server stopped at once. See MMOnlineServer.log.");
             return false;
         }
@@ -929,57 +1357,23 @@ static bool StartServer(void) {
     return false;
 }
 
-static void StopProgram(pid_t* pid, const char* name) {
-    if (*pid <= 0) {
-        return;
-    }
-    kill(*pid, SIGTERM);
-    for (int i = 0; i < 100; i++) {
-        if (waitpid(*pid, NULL, WNOHANG) == *pid) {
-            *pid = 0;
-            return;
-        }
-        usleep(50000);
-    }
-    Say("%s did not stop, ending it.", name);
-    kill(*pid, SIGKILL);
-    waitpid(*pid, NULL, 0);
-    *pid = 0;
-}
-
-static bool HasExited(pid_t* pid) {
-    if (*pid > 0 && waitpid(*pid, NULL, WNOHANG) == *pid) {
-        *pid = 0;
-        return true;
-    }
-    return false;
-}
-
-// Q and Enter on the terminal stop the helper.
-static bool QuitTyped(void) {
-    if (!isatty(STDIN_FILENO)) {
-        return false;
-    }
-    struct pollfd input = { STDIN_FILENO, POLLIN, 0 };
-    if (poll(&input, 1, 0) <= 0) {
-        return false;
-    }
-    char line[64];
-    if (fgets(line, sizeof(line), stdin) == NULL) {
-        return false;
-    }
-    return line[0] == 'q' || line[0] == 'Q';
-}
-
 // MARK: - Host
 
 static bool WaitForLobby(int timeoutMs) {
     int64_t end = NowMs() + timeoutMs;
     while (sLobby == 0 && !sLobbyFailed && !sStop && NowMs() < end) {
         PumpSteam();
-        usleep(10000);
+        SleepMs(10);
     }
     return sLobby != 0;
+}
+
+static void CloseAllLinks(void) {
+    for (int i = 0; i < MAX_LINKS; i++) {
+        if (sLinks[i].used) {
+            DropLink(&sLinks[i], true);
+        }
+    }
 }
 
 static int RunHost(void) {
@@ -1009,41 +1403,32 @@ static int RunHost(void) {
     if (!StartGame(options.serverPort)) {
         return 1;
     }
-    bool hadGame = sGamePid > 0;
+    bool hadGame = IsRunning(&sGame);
     while (!sStop) {
         PumpSteam();
         ReceiveFrames();
         PumpSockets(5);
-        if (hadGame && HasExited(&sGamePid)) {
+        if (hadGame && HasExited(&sGame)) {
             Say("The game closed.");
             break;
         }
-        if (HasExited(&sServerPid)) {
+        if (HasExited(&sServer)) {
             Fail("The server stopped. See MMOnlineServer.log.");
             break;
         }
-        if (isatty(STDIN_FILENO)) {
-            struct pollfd input = { STDIN_FILENO, POLLIN, 0 };
-            if (poll(&input, 1, 0) > 0) {
-                char line[64];
-                if (fgets(line, sizeof(line), stdin) != NULL) {
-                    if (line[0] == 'q' || line[0] == 'Q') {
-                        break;
-                    }
-                    if (line[0] == 'i' || line[0] == 'I') {
-                        steam.InviteDialog(steam.friends, sLobby);
-                    }
-                }
+        char line[64];
+        if (ReadTypedLine(line, sizeof(line))) {
+            if (line[0] == 'q' || line[0] == 'Q') {
+                break;
+            }
+            if (line[0] == 'i' || line[0] == 'I') {
+                steam.InviteDialog(steam.friends, sLobby);
             }
         }
     }
-    for (int i = 0; i < MAX_LINKS; i++) {
-        if (sLinks[i].used) {
-            DropLink(&sLinks[i], true);
-        }
-    }
+    CloseAllLinks();
     Say("Stopping the server, it saves the room.");
-    StopProgram(&sServerPid, "The server");
+    StopProgram(&sServer, "The server");
     return 0;
 }
 
@@ -1094,7 +1479,7 @@ static SteamID ChooseLobby(void) {
     } else {
         Say("No friend hosts right now.");
     }
-    if (!isatty(STDIN_FILENO)) {
+    if (!HasKeyboard()) {
         Say("Waiting for a Steam invite...");
     } else {
         Say("Type a number or a lobby id and Enter, or accept a Steam invite. q and Enter stops.");
@@ -1105,29 +1490,22 @@ static SteamID ChooseLobby(void) {
             Say("Joining from the Steam invite.");
             return sInviteLobby;
         }
-        if (isatty(STDIN_FILENO)) {
-            struct pollfd input = { STDIN_FILENO, POLLIN, 0 };
-            if (poll(&input, 1, 50) > 0) {
-                char line[64];
-                if (fgets(line, sizeof(line), stdin) == NULL) {
-                    return 0;
-                }
-                if (line[0] == 'q' || line[0] == 'Q') {
-                    return 0;
-                }
-                SteamID lobby;
-                int number = atoi(line);
-                if (LooksLikeLobby(line, &lobby)) {
-                    return lobby;
-                }
-                if (number >= 1 && number <= count) {
-                    return lobbies[number - 1];
-                }
-                Say("That is not a number from the list or a lobby id.");
+        char line[64];
+        if (ReadTypedLine(line, sizeof(line))) {
+            if (line[0] == 'q' || line[0] == 'Q') {
+                return 0;
             }
-        } else {
-            usleep(50000);
+            SteamID lobby;
+            int number = atoi(line);
+            if (LooksLikeLobby(line, &lobby)) {
+                return lobby;
+            }
+            if (number >= 1 && number <= count) {
+                return lobbies[number - 1];
+            }
+            Say("That is not a number from the list or a lobby id.");
         }
+        SleepMs(50);
     }
     return 0;
 }
@@ -1157,7 +1535,7 @@ static int RunJoin(void) {
     Say("Joined %s's game.", steam.GetFriendPersonaName(steam.friends, sHost));
 
     sListenSocket = ListenLocal(options.localPort);
-    if (sListenSocket < 0) {
+    if (sListenSocket == BAD_SOCKET) {
         Fail("Could not listen on 127.0.0.1 port %d. Use --local-port.", options.localPort);
         return 1;
     }
@@ -1165,14 +1543,14 @@ static int RunJoin(void) {
     if (!StartGame(options.localPort)) {
         return 1;
     }
-    bool hadGame = sGamePid > 0;
+    bool hadGame = IsRunning(&sGame);
     sLastFromHostMs = NowMs();
     bool warned = false;
     while (!sStop) {
         PumpSteam();
         ReceiveFrames();
         PumpSockets(5);
-        if (hadGame && HasExited(&sGamePid)) {
+        if (hadGame && HasExited(&sGame)) {
             Say("The game closed.");
             break;
         }
@@ -1186,38 +1564,52 @@ static int RunJoin(void) {
         } else if (NowMs() - sLastFromHostMs <= HOST_SILENCE_MS) {
             warned = false;
         }
-        if (QuitTyped()) {
+        char line[64];
+        if (ReadTypedLine(line, sizeof(line)) && (line[0] == 'q' || line[0] == 'Q')) {
             break;
         }
     }
-    for (int i = 0; i < MAX_LINKS; i++) {
-        if (sLinks[i].used) {
-            DropLink(&sLinks[i], true);
-        }
-    }
-    close(sListenSocket);
+    CloseAllLinks();
+    CloseSocket(sListenSocket);
+    sListenSocket = BAD_SOCKET;
     Say("Sent %llu bytes, received %llu bytes.", (unsigned long long)sBytesSent, (unsigned long long)sBytesReceived);
     return 0;
 }
 
 // MARK: - Main
 
+#ifdef _WIN32
+static volatile LONG sCleanedUp = 0;
+
+// Ctrl+C stops the helper. Closing the window gives it a few seconds, enough
+// to stop the server so that it saves the room.
+static BOOL WINAPI OnConsoleEvent(DWORD event) {
+    sStop = 1;
+    if (event == CTRL_CLOSE_EVENT || event == CTRL_LOGOFF_EVENT || event == CTRL_SHUTDOWN_EVENT) {
+        for (int i = 0; i < 90 && !sCleanedUp; i++) {
+            Sleep(50);
+        }
+    }
+    return TRUE;
+}
+#else
 static void OnSignal(int signal) {
     (void)signal;
     sStop = 1;
 }
+#endif
 
 static void Usage(void) {
     printf("Usage: MMSteamLink [host | join [lobby id]] [options]\n"
            "  --port <n>         port of the server on the host (default %d)\n"
            "  --local-port <n>   port that the game of a friend uses (default %d)\n"
-           "  --server-exe <p>   the server (default: MMOnlineServer next to this)\n"
+           "  --server-exe <p>   the server (default: %s next to this)\n"
            "  --state <p>        the state file of the server (default: next to this)\n"
-           "  --game-exe <p>     the game (default: 2ship.appimage next to this)\n"
+           "  --game-exe <p>     the game (default: the game next to this)\n"
            "  --no-server        use a server that already runs on --port\n"
            "  --no-game          do not start the game\n"
            "  --quiet-errors     no error windows\n",
-           DEFAULT_SERVER_PORT, DEFAULT_LOCAL_PORT);
+           DEFAULT_SERVER_PORT, DEFAULT_LOCAL_PORT, SERVER_NAME);
 }
 
 static bool ReadOptions(int argc, char** argv) {
@@ -1265,35 +1657,59 @@ static bool ReadOptions(int argc, char** argv) {
     return true;
 }
 
-int main(int argc, char** argv) {
-    char self[PATH_MAX];
-    ssize_t length = readlink("/proc/self/exe", self, sizeof(self) - 1);
-    if (length <= 0) {
-        fprintf(stderr, "MMSteamLink: cannot find its own folder\n");
-        return 1;
+// The folder of this program. Everything it needs is next to it.
+static bool FindOwnFolder(void) {
+#ifdef _WIN32
+    DWORD length = GetModuleFileNameA(NULL, sDir, (DWORD)sizeof(sDir));
+    if (length == 0 || length >= sizeof(sDir)) {
+        return false;
     }
-    self[length] = '\0';
-    snprintf(sDir, sizeof(sDir), "%s", self);
+    char* slash = strrchr(sDir, '\\');
+    if (slash != NULL) {
+        *slash = '\0';
+    }
+    return SetCurrentDirectoryA(sDir) != 0;
+#else
+    ssize_t length = readlink("/proc/self/exe", sDir, sizeof(sDir) - 1);
+    if (length <= 0) {
+        return false;
+    }
+    sDir[length] = '\0';
     char* slash = strrchr(sDir, '/');
     if (slash != NULL) {
         *slash = '\0';
     }
-    if (chdir(sDir) != 0) {
-        fprintf(stderr, "MMSteamLink: cannot enter %s\n", sDir);
+    return chdir(sDir) == 0;
+#endif
+}
+
+int main(int argc, char** argv) {
+    if (!FindOwnFolder()) {
+        fprintf(stderr, "MMSteamLink: cannot find its own folder\n");
         return 1;
     }
     if (!ReadOptions(argc, argv)) {
         return 1;
     }
-    struct sigaction action = { 0 };
+#ifdef _WIN32
+    WSADATA wsa;
+    if (WSAStartup(MAKEWORD(2, 2), &wsa) != 0) {
+        Fail("Windows sockets did not start.");
+        return 1;
+    }
+    SetConsoleCtrlHandler(OnConsoleEvent, TRUE);
+#else
+    struct sigaction action;
+    memset(&action, 0, sizeof(action));
     action.sa_handler = OnSignal;
     sigaction(SIGINT, &action, NULL);
     sigaction(SIGTERM, &action, NULL);
     sigaction(SIGHUP, &action, NULL);
     signal(SIGPIPE, SIG_IGN);
+#endif
 
     if (options.mode == MODE_ASK) {
-        if (!isatty(STDIN_FILENO)) {
+        if (!HasKeyboard()) {
             Fail("Say host or join.");
             return 1;
         }
@@ -1309,11 +1725,15 @@ int main(int argc, char** argv) {
         }
     }
 
-    if (!StartSteam()) {
-        return 1;
+    int result = 1;
+    if (StartSteam()) {
+        result = options.mode == MODE_HOST ? RunHost() : RunJoin();
     }
-    int result = options.mode == MODE_HOST ? RunHost() : RunJoin();
-    StopProgram(&sServerPid, "The server");
+    StopProgram(&sServer, "The server");
     StopSteam();
+#ifdef _WIN32
+    WSACleanup();
+    sCleanedUp = 1;
+#endif
     return result;
 }

@@ -12,10 +12,20 @@ Build first:
   cmake -S steam -B steam/build && cmake --build steam/build
   cmake --build server/build
   python3 steam/test/steam_link_test.py [--case relay|games|all]
+
+The Windows helper can play either side of the relay case under Wine, with
+--wine host|friend|both. Build it and the stand-in Steam DLL with winegcc:
+  mkdir -p steam/build/wine
+  winegcc --target=x86_64-windows -mconsole -o steam/build/wine/MMSteamLink.exe steam/MMSteamLink.c \
+      -lws2_32 -luser32 -ladvapi32
+  winegcc --target=x86_64-windows -shared -o steam/build/wine/steam_api64.dll steam/test/mock_steam_api.c -lws2_32
+Wine runs without a display. A Windows host uses a server that the test
+starts (Wine cannot stop a Linux program the Windows way).
 """
 
 import argparse
 import os
+import random
 import re
 import shutil
 import signal
@@ -38,22 +48,65 @@ FRIEND_ID = 76561197960265730
 STRANGER_ID = 76561197960265731
 
 
+def free_mock_port_base():
+    """The stand-in Steam: user N listens on UDP port base + N % 1000. Each run
+    takes a free base, so runs at the same time do not mix."""
+    rng = random.SystemRandom()
+    for _ in range(100):
+        base = rng.randrange(20000, 60000, 1000)
+        socks = []
+        try:
+            for user in (HOST_ID, FRIEND_ID, STRANGER_ID):
+                sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+                socks.append(sock)
+                sock.bind(("127.0.0.1", base + user % 1000))
+            return base
+        except OSError:
+            continue
+        finally:
+            for sock in socks:
+                sock.close()
+    raise RuntimeError("no free UDP ports for the stand-in Steam")
+
+
+MOCK_PORT_BASE = free_mock_port_base()
+
+
 class Side:
     """One helper in its own folder, as one Steam user."""
 
-    def __init__(self, root, name, steam_id, args):
+    def __init__(self, root, name, steam_id, args, wine=False):
         self.name = name
+        self.wine = wine
         self.dir = os.path.join(root, name.lower())
         os.makedirs(self.dir, exist_ok=True)
-        self.exe = os.path.join(self.dir, "MMSteamLink")
-        shutil.copy(args.helper, self.exe)
         self.env = dict(os.environ)
+        if wine:
+            # The DLL goes next to the helper, where it looks first.
+            self.exe = os.path.join(self.dir, "MMSteamLink.exe")
+            shutil.copy(args.wine_helper, self.exe)
+            shutil.copy(args.wine_mock, os.path.join(self.dir, "steam_api64.dll"))
+            self.command = ["wine", self.exe]
+            self.env.update(
+                {
+                    "WINEPREFIX": args.wine_prefix,
+                    "WINEDEBUG": "-all",
+                    "WINEDLLOVERRIDES": "mscoree,mshtml=",
+                    "DISPLAY": "",
+                    "WAYLAND_DISPLAY": "",
+                }
+            )
+        else:
+            self.exe = os.path.join(self.dir, "MMSteamLink")
+            shutil.copy(args.helper, self.exe)
+            self.command = [self.exe]
+            self.env["MMSTEAMLINK_STEAM_LIB"] = args.mock
         self.env.update(
             {
-                "MMSTEAMLINK_STEAM_LIB": args.mock,
                 "MOCK_STEAM_DIR": root,
                 "MOCK_STEAM_ID": str(steam_id),
                 "MOCK_STEAM_NAME": name,
+                "MOCK_STEAM_PORT_BASE": str(MOCK_PORT_BASE),
             }
         )
         self.process = None
@@ -65,7 +118,7 @@ class Side:
             env["MOCK_STEAM_BUSY"] = str(busy)
         self.out = open(self.out_path, "w", encoding="utf-8")
         self.process = subprocess.Popen(
-            [self.exe] + arguments + ["--quiet-errors"],
+            self.command + arguments + ["--quiet-errors"],
             env=env,
             stdin=subprocess.DEVNULL,
             stdout=self.out,
@@ -75,7 +128,7 @@ class Side:
 
     def output(self):
         with open(self.out_path, "r", encoding="utf-8", errors="replace") as handle:
-            return handle.read()
+            return handle.read().replace("\r\n", "\n")
 
     def wait_for(self, pattern, seconds=10.0):
         deadline = time.time() + seconds
@@ -91,7 +144,8 @@ class Side:
     def stop(self):
         if self.process is None or self.process.poll() is not None:
             return
-        os.killpg(self.process.pid, signal.SIGTERM)
+        # Wine turns SIGINT into Ctrl+C for the Windows program.
+        os.killpg(self.process.pid, signal.SIGINT if self.wine else signal.SIGTERM)
         try:
             self.process.wait(timeout=10)
         except subprocess.TimeoutExpired:
@@ -105,11 +159,11 @@ def free_port():
         return sock.getsockname()[1]
 
 
-def send_as_stranger(root, host_id, frame):
+def send_as_stranger(host_id, frame):
     """A Steam user who is not in the lobby sends straight to the host."""
-    sock = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
+    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     data = struct.pack("<QI", STRANGER_ID, 0) + frame
-    sock.sendto(data, os.path.join(root, "%d.sock" % host_id))
+    sock.sendto(data, ("127.0.0.1", MOCK_PORT_BASE + host_id % 1000))
     sock.close()
 
 
@@ -122,25 +176,36 @@ def run_relay(args):
     root = tempfile.mkdtemp(prefix="mmsl")
     server_port = free_port()
     local_port = free_port()
-    host = Side(root, "Hosty", HOST_ID, args)
-    friend = Side(root, "Friendo", FRIEND_ID, args)
+    host = Side(root, "Hosty", HOST_ID, args, args.wine in ("host", "both"))
+    friend = Side(root, "Friendo", FRIEND_ID, args, args.wine in ("friend", "both"))
     clients = []
+    server = None
     try:
-        host.start(["host", "--no-game", "--port", str(server_port), "--server-exe", args.server])
-        lobby_match = host.wait_for(r"\n    (\d+)\n")
+        if host.wine:
+            log = open(os.path.join(host.dir, "MMOnlineServer.log"), "w", encoding="utf-8")
+            state = os.path.join(host.dir, "mmo_server_state.json")
+            server = subprocess.Popen(
+                [args.server, "--port", str(server_port), "--state", state], stdout=log, stderr=subprocess.STDOUT
+            )
+            time.sleep(1.0)
+            host.start(["host", "--no-game", "--no-server", "--port", str(server_port)])
+        else:
+            host.start(["host", "--no-game", "--port", str(server_port), "--server-exe", args.server])
+        lobby_match = host.wait_for(r"\n    (\d+)\n", 60 if host.wine else 10)
         check(lobby_match, "the host made a lobby")
         if not lobby_match:
             print(host.output())
             return results
         lobby = lobby_match.group(1)
-        check("Server running on port %d" % server_port in host.output(), "the host started the server")
+        if not host.wine:
+            check("Server running on port %d" % server_port in host.output(), "the host started the server")
         with open(os.path.join(root, "presence_%d.txt" % HOST_ID), encoding="utf-8") as handle:
             presence = handle.read()
         check("connect=+connect_lobby %s" % lobby in presence, "Steam friends see Join Game (rich presence)")
 
         # Steam is busy for every 7th message, so the friend's helper must retry.
         friend.start(["join", lobby, "--no-game", "--local-port", str(local_port)], busy=7)
-        check(friend.wait_for(r"Joined .*'s game"), "the friend joined the lobby")
+        check(friend.wait_for(r"Joined .*'s game", 60 if friend.wine else 10), "the friend joined the lobby")
         check(friend.wait_for(r"Start the game yourself.*port %d" % local_port), "the friend listens for the game")
 
         alpha = WorldClient(server_port, "Alpha", 0x6F)
@@ -193,7 +258,7 @@ def run_relay(args):
         # Somebody who is not in the lobby is ignored.
         with open(os.path.join(host.dir, "MMOnlineServer.log"), encoding="utf-8") as handle:
             before = handle.read().count("connection from client")
-        send_as_stranger(root, HOST_ID, struct.pack("<BI", 1, 99))
+        send_as_stranger(HOST_ID, struct.pack("<BI", 1, 99))
         check(host.wait_for(r"Ignored a connection from %d" % STRANGER_ID), "the host ignored a stranger")
         time.sleep(0.5)
         with open(os.path.join(host.dir, "MMOnlineServer.log"), encoding="utf-8") as handle:
@@ -206,6 +271,9 @@ def run_relay(args):
         friend.stop()
         check(re.search(r"Sent \d+ bytes, received \d+ bytes", friend.output()), "the friend's helper stopped cleanly")
         host.stop()
+        if server is not None:
+            server.send_signal(signal.SIGTERM)
+            server.wait(timeout=10)
         with open(os.path.join(host.dir, "MMOnlineServer.log"), encoding="utf-8") as handle:
             check("stopped, state saved" in handle.read(), "the host stopped the server and it saved the room")
         check(host.process.returncode == 0, "the host's helper ended without an error")
@@ -214,6 +282,9 @@ def run_relay(args):
             client.close()
         friend.stop()
         host.stop()
+        if server is not None and server.poll() is None:
+            server.kill()
+            server.wait()
         if args.keep:
             print("  files: %s" % root)
         else:
@@ -327,6 +398,11 @@ def main():
     parser.add_argument("--mock", default=os.path.join(REPO, "steam", "build", "libsteam_api_mock.so"))
     parser.add_argument("--server", default=os.path.join(REPO, "server", "build", "MMOnlineServer"))
     parser.add_argument("--keep", action="store_true", help="keep the files of the run")
+    parser.add_argument("--wine", choices=("none", "host", "friend", "both"), default="none",
+                        help="run the Windows helper under Wine on that side of the relay case")
+    parser.add_argument("--wine-helper", default=os.path.join(REPO, "steam", "build", "wine", "MMSteamLink.exe"))
+    parser.add_argument("--wine-mock", default=os.path.join(REPO, "steam", "build", "wine", "steam_api64.dll"))
+    parser.add_argument("--wine-prefix", default=os.environ.get("WINEPREFIX") or os.path.expanduser("~/.cache/mmsl-wineprefix"))
     args = parser.parse_args()
 
     results = []

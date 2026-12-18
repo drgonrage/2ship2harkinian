@@ -288,11 +288,16 @@ jobs:
         mv _packages/*.zip _packages/2ship-windows.zip
     - name: Unzip package
       run: Expand-Archive -Path _packages/2ship-windows.zip -DestinationPath 2ship-windows
-    - name: Build MM Online server
+    - name: Build MM Online server and Steam link
       run: |
         cmake -S server -B build-server -G Ninja -DCMAKE_MAKE_PROGRAM=ninja -DCMAKE_BUILD_TYPE:STRING=Release -DMMONLINE_PORTABLE=ON
         cmake --build build-server --config Release
         Copy-Item build-server/MMOnlineServer.exe 2ship-windows/
+        cmake -S steam -B build-steam -G Ninja -DCMAKE_MAKE_PROGRAM=ninja -DCMAKE_BUILD_TYPE:STRING=Release
+        cmake --build build-steam --config Release --target MMSteamLink
+        Copy-Item build-steam/MMSteamLink.exe 2ship-windows/
+        Copy-Item "steam/Host over Steam.bat", "steam/Join over Steam.bat", steam/README-Steam.md 2ship-windows/
+        Set-Content -Path 2ship-windows/steam_appid.txt -Value 480 -Encoding ascii
     - name: Upload build
       uses: actions/upload-artifact@v7
       with:

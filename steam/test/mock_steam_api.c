@@ -1,24 +1,42 @@
 // A stand-in for libsteam_api.so, for the tests of MMSteamLink on one machine.
 //
 // It exports the flat API functions that MMSteamLink uses. Each process is one
-// Steam user (MOCK_STEAM_ID, MOCK_STEAM_NAME). Messages go over Unix datagram
-// sockets in MOCK_STEAM_DIR, and lobbies and rich presence are files there.
-// The layouts of the structures follow the Linux Steam headers, as MMSteamLink
-// reads them, so this checks the logic of the helper, not Steam itself.
+// Steam user (MOCK_STEAM_ID, MOCK_STEAM_NAME). Messages go over UDP on
+// 127.0.0.1, port MOCK_STEAM_PORT_BASE + the last three digits of the Steam
+// ID, with big buffers so nothing is dropped. Lobbies and rich presence are
+// files in MOCK_STEAM_DIR. It builds for Linux (.so) and Windows (.dll, run
+// with Wine). The layouts of the structures follow the Steam headers as
+// MMSteamLink reads them, so this checks the logic of the helper, not Steam.
 
+#ifdef _WIN32
+#ifndef _WIN32_WINNT
+#define _WIN32_WINNT 0x0601
+#endif
+#define _CRT_SECURE_NO_WARNINGS
+#include <winsock2.h>
+#include <ws2tcpip.h>
+#include <windows.h>
+#define EXPORT __declspec(dllexport)
+typedef SOCKET Socket;
+#define unlink _unlink
+#include <io.h>
+#else
 #define _GNU_SOURCE
-#include <errno.h>
+#include <arpa/inet.h>
 #include <fcntl.h>
+#include <netinet/in.h>
+#include <sys/socket.h>
+#include <unistd.h>
+#define EXPORT __attribute__((visibility("default")))
+typedef int Socket;
+#endif
+
+#include <errno.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/socket.h>
-#include <sys/un.h>
-#include <unistd.h>
-
-#define EXPORT __attribute__((visibility("default")))
 #define MAX_QUEUE 4096
 
 typedef struct {
@@ -28,8 +46,9 @@ typedef struct {
     int32_t paramSize;
 } CallbackMsg;
 
-typedef struct {
-    _Alignas(8) uint8_t bytes[136];
+typedef union {
+    uint64_t align;
+    uint8_t bytes[136];
 } Identity;
 
 typedef struct {
@@ -58,7 +77,8 @@ static struct {
     uint64_t self;
     char name[64];
     char dir[512];
-    int sock;
+    Socket sock;
+    int portBase;
     Callback callbacks[64];
     int callbackCount;
     bool holdingCallback;
@@ -76,6 +96,16 @@ static struct {
 
 static int sObject;
 
+// The UDP port of a Steam user.
+static struct sockaddr_in PortAddress(uint64_t id) {
+    struct sockaddr_in address;
+    memset(&address, 0, sizeof(address));
+    address.sin_family = AF_INET;
+    address.sin_port = htons((uint16_t)(mock.portBase + (int)(id % 1000)));
+    address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    return address;
+}
+
 static void Start(void) {
     if (mock.started) {
         return;
@@ -88,13 +118,25 @@ static void Start(void) {
     snprintf(mock.name, sizeof(mock.name), "%s", name != NULL ? name : "Player");
     snprintf(mock.dir, sizeof(mock.dir), "%s", dir != NULL ? dir : "/tmp");
     mock.nextCall = 1000;
+    const char* base = getenv("MOCK_STEAM_PORT_BASE");
+    mock.portBase = base != NULL ? atoi(base) : 30000;
 
-    mock.sock = socket(AF_UNIX, SOCK_DGRAM, 0);
-    struct sockaddr_un address = { .sun_family = AF_UNIX };
-    snprintf(address.sun_path, sizeof(address.sun_path), "%s/%llu.sock", mock.dir, (unsigned long long)mock.self);
-    unlink(address.sun_path);
+#ifdef _WIN32
+    WSADATA wsa;
+    WSAStartup(MAKEWORD(2, 2), &wsa);
+#endif
+    mock.sock = socket(AF_INET, SOCK_DGRAM, 0);
+    int buffer = 8 << 20;
+    setsockopt(mock.sock, SOL_SOCKET, SO_RCVBUF, (const char*)&buffer, sizeof(buffer));
+    setsockopt(mock.sock, SOL_SOCKET, SO_SNDBUF, (const char*)&buffer, sizeof(buffer));
+    struct sockaddr_in address = PortAddress(mock.self);
     bind(mock.sock, (struct sockaddr*)&address, sizeof(address));
+#ifdef _WIN32
+    u_long on = 1;
+    ioctlsocket(mock.sock, FIONBIO, &on);
+#else
     fcntl(mock.sock, F_SETFL, O_NONBLOCK);
+#endif
 }
 
 static void PushCallback(int id, const void* data, int size) {
@@ -144,10 +186,11 @@ EXPORT bool SteamAPI_InitSafe(void) {
 }
 
 EXPORT void SteamAPI_Shutdown(void) {
-    char path[600];
-    snprintf(path, sizeof(path), "%s/%llu.sock", mock.dir, (unsigned long long)mock.self);
-    unlink(path);
+#ifdef _WIN32
+    closesocket(mock.sock);
+#else
     close(mock.sock);
+#endif
 }
 
 EXPORT int32_t SteamAPI_GetHSteamPipe(void) {
@@ -175,16 +218,16 @@ static void Accept(uint64_t peer) {
 // Reads the datagrams that came. A new peer raises a session request.
 EXPORT void SteamAPI_ManualDispatch_RunFrame(int32_t pipe) {
     (void)pipe;
-    uint8_t buffer[70000];
+    static uint8_t buffer[70000];
     for (;;) {
-        ssize_t got = recv(mock.sock, buffer, sizeof(buffer), 0);
+        int got = (int)recv(mock.sock, (char*)buffer, sizeof(buffer), 0);
         if (got < 12 || mock.queueCount >= MAX_QUEUE) {
             break;
         }
         Datagram* datagram = &mock.queue[mock.queueCount++];
         memcpy(&datagram->from, buffer, 8);
         memcpy(&datagram->channel, buffer + 8, 4);
-        datagram->size = (int)got - 12;
+        datagram->size = got - 12;
         datagram->data = malloc((size_t)datagram->size + 1);
         memcpy(datagram->data, buffer + 12, (size_t)datagram->size);
         if (!IsAccepted(datagram->from)) {
@@ -194,7 +237,8 @@ EXPORT void SteamAPI_ManualDispatch_RunFrame(int32_t pipe) {
             }
             if (!asked && mock.requestedCount < 64) {
                 mock.requested[mock.requestedCount++] = datagram->from;
-                Identity identity = { { 0 } };
+                Identity identity;
+                memset(&identity, 0, sizeof(identity));
                 identity.bytes[0] = 16;
                 memcpy(identity.bytes + 8, &datagram->from, 8);
                 PushCallback(1251, &identity, sizeof(identity));
@@ -300,7 +344,7 @@ EXPORT bool SteamAPI_ISteamFriends_SetRichPresence(void* self, const char* key, 
     (void)self;
     char path[600];
     snprintf(path, sizeof(path), "%s/presence_%llu.txt", mock.dir, (unsigned long long)mock.self);
-    FILE* file = fopen(path, "a");
+    FILE* file = fopen(path, "ab");
     if (file != NULL) {
         fprintf(file, "%s=%s\n", key, value);
         fclose(file);
@@ -322,7 +366,7 @@ EXPORT void SteamAPI_ISteamFriends_ActivateGameOverlayInviteDialog(void* self, u
 static void AppendLobby(uint64_t lobby, const char* line) {
     char path[600];
     LobbyPath(lobby, path, sizeof(path));
-    FILE* file = fopen(path, "a");
+    FILE* file = fopen(path, "ab");
     if (file != NULL) {
         fprintf(file, "%s\n", line);
         fclose(file);
@@ -334,7 +378,7 @@ static int ReadLobby(uint64_t lobby, uint64_t* owner, uint64_t* members, int max
                      size_t valueSize) {
     char path[600];
     LobbyPath(lobby, path, sizeof(path));
-    FILE* file = fopen(path, "r");
+    FILE* file = fopen(path, "rb");
     if (file == NULL) {
         return -1;
     }
@@ -377,12 +421,19 @@ EXPORT uint64_t SteamAPI_ISteamMatchmaking_CreateLobby(void* self, int type, int
     AppendLobby(lobby, line);
     snprintf(line, sizeof(line), "member %llu", (unsigned long long)mock.self);
     AppendLobby(lobby, line);
-    // LobbyCreated_t, 4-byte packing: the result, then the lobby at 4.
-    uint8_t result[12];
+    // LobbyCreated_t: the result, then the lobby. Steam packs it to 4 bytes on
+    // Linux (lobby at 4) and to 8 on Windows (lobby at 8).
+#ifdef _WIN32
+    enum { LOBBY_AT = 8 };
+#else
+    enum { LOBBY_AT = 4 };
+#endif
+    uint8_t result[LOBBY_AT + 8];
+    memset(result, 0, sizeof(result));
     int ok = 1;
     memcpy(result, &ok, 4);
-    memcpy(result + 4, &lobby, 8);
-    return PushCallResult(513, result, 12);
+    memcpy(result + LOBBY_AT, &lobby, 8);
+    return PushCallResult(513, result, (int)sizeof(result));
 }
 
 EXPORT uint64_t SteamAPI_ISteamMatchmaking_JoinLobby(void* self, uint64_t lobby) {
@@ -464,15 +515,14 @@ EXPORT int SteamAPI_ISteamNetworkingMessages_SendMessageToUser(void* self, const
     uint64_t to = SteamAPI_SteamNetworkingIdentity_GetSteamID64(peer);
     // Whoever sends first has the session open.
     Accept(to);
-    uint8_t buffer[70000];
+    static uint8_t buffer[70000];
     if (size + 12 > sizeof(buffer)) {
         return 2;
     }
     memcpy(buffer, &mock.self, 8);
     memcpy(buffer + 8, &channel, 4);
     memcpy(buffer + 12, data, size);
-    struct sockaddr_un address = { .sun_family = AF_UNIX };
-    snprintf(address.sun_path, sizeof(address.sun_path), "%s/%llu.sock", mock.dir, (unsigned long long)to);
+    struct sockaddr_in address = PortAddress(to);
     // Tests can make Steam busy for a while, like k_EResultLimitExceeded.
     static int sBusy = -1;
     if (sBusy < 0) {
@@ -482,9 +532,10 @@ EXPORT int SteamAPI_ISteamNetworkingMessages_SendMessageToUser(void* self, const
     if (sBusy > 0 && (++sSends % (unsigned)sBusy) == 0) {
         return 25;
     }
-    ssize_t sent = sendto(mock.sock, buffer, size + 12, 0, (struct sockaddr*)&address, sizeof(address));
+    int sent =
+        (int)sendto(mock.sock, (const char*)buffer, (int)(size + 12), 0, (struct sockaddr*)&address, sizeof(address));
     if (sent < 0) {
-        return errno == EAGAIN || errno == EWOULDBLOCK ? 25 : 3;
+        return 25;
     }
     return 1;
 }

@@ -4,19 +4,26 @@ Play MM Online with Steam friends: no IP address, no open port. The host runs
 the server, and Steam's relay network carries the game between the machines.
 Friends join from the Steam friends list.
 
-Linux only for now.
+It runs on Linux and Windows, and a Linux player can play with a Windows
+player.
 
 ## What you need
 
 In one folder:
 
-- `2ship.appimage`, the game
-- `MMOnlineServer`, the server (only the host uses it)
-- `MMSteamLink`, `Host over Steam.sh` and `Join over Steam.sh`
-- `libsteam_api.so`. This file is not in the download. Copy it from the
-  Steamworks SDK (`redistributable_bin/linux64/libsteam_api.so`) or from the
-  folder of a Steam game that has one. Without it, MMSteamLink looks for a copy
-  in your Steam games itself.
+| | Linux | Windows |
+|---|---|---|
+| the game | `2ship.appimage` | `2ship.exe` |
+| the server (only the host uses it) | `MMOnlineServer` | `MMOnlineServer.exe` |
+| the helper | `MMSteamLink` | `MMSteamLink.exe` |
+| the launchers | `Host over Steam.sh`, `Join over Steam.sh` | `Host over Steam.bat`, `Join over Steam.bat` |
+| the Steam library | `libsteam_api.so` | `steam_api64.dll` |
+
+The Steam library is not in the download. Copy it from the Steamworks SDK
+(`redistributable_bin/linux64/libsteam_api.so` on Linux,
+`redistributable_bin/win64/steam_api64.dll` on Windows) or from the folder of a
+Steam game that has one. Without it, MMSteamLink looks for a copy in your Steam
+games itself. On Windows it finds Steam through the registry.
 
 Steam must be running and logged in. MMSteamLink runs as Valve's free test
 app Spacewar (AppID 480, `steam_appid.txt`), so your friends see you
@@ -24,7 +31,7 @@ app Spacewar (AppID 480, `steam_appid.txt`), so your friends see you
 
 ## Host
 
-Run `Host over Steam.sh`. It:
+Run `Host over Steam.sh` (Windows: `Host over Steam.bat`). It:
 
 1. starts `MMOnlineServer` on port 21051. The room is kept in
    `mmo_server_state.json` next to it, so the next session goes on from there.
@@ -32,11 +39,13 @@ Run `Host over Steam.sh`. It:
 3. starts the game, connected to the server.
 
 Type `i` and Enter to invite a friend through Steam, `q` and Enter to stop.
-Closing the game stops it too. The server saves the room when it stops.
+Closing the game stops it too. The server saves the room when it stops, and
+also each time the world changes. On Windows, stop with `q` or Ctrl+C rather
+than by closing the window: closing it gives the server only a few seconds.
 
 ## Join
 
-Run `Join over Steam.sh`. It lists the friends who host. Type the number, or
+Run `Join over Steam.sh` (Windows: `Join over Steam.bat`). It lists the friends who host. Type the number, or
 the lobby id that the host gives you, or accept a Steam invite. You can also
 right-click the host in the Steam friends list and choose **Join Game**.
 
@@ -49,10 +58,14 @@ The game takes the address and your Steam name from MMSteamLink for this run
 
 ## Steam Deck and Steam shortcuts
 
-Add `Host over Steam.sh` or `Join over Steam.sh` to Steam as a non-Steam game.
+On Linux, add `Host over Steam.sh` or `Join over Steam.sh` to Steam as a
+non-Steam game.
 Started by Steam without a terminal, the output goes to `MMSteamLink.log`, and
 errors show in a window (zenity or kdialog). A joiner started this way waits
 for a Steam invite.
+
+On Windows, the `.bat` launchers open a console window. When its output does not go to
+a console (a shortcut that logs to a file), errors also show in a message box.
 
 ## Options
 
@@ -60,9 +73,9 @@ for a Steam invite.
 MMSteamLink [host | join [lobby id]]
   --port <n>         port of the server on the host (default 21051)
   --local-port <n>   port that the game of a friend uses (default 21061)
-  --server-exe <p>   the server (default: MMOnlineServer next to MMSteamLink)
+  --server-exe <p>   the server (default: MMOnlineServer(.exe) next to MMSteamLink)
   --state <p>        the state file of the server
-  --game-exe <p>     the game (default: 2ship.appimage next to MMSteamLink)
+  --game-exe <p>     the game (default: 2ship.appimage or 2ship.exe next to MMSteamLink)
   --no-server        use a server that already runs on --port
   --no-game          do not start the game; start it yourself
   --quiet-errors     no error windows
@@ -77,12 +90,15 @@ between them and Steam:
   TCP stream of a friend becomes one TCP connection to the local server.
 - **Join.** It listens on the local port. Each connection of the game becomes a
   stream to the host.
+- **Stopping the server.** SIGTERM on Linux. On Windows the server runs in its
+  own process group and gets Ctrl+Break (SIGBREAK). Either way it saves the
+  room and stops; after 5 s it is ended.
 - **Relay.** `ISteamNetworkingMessages`, addressed by Steam ID, reliable and in
   order, channel 0. Each message is `[u8 type][u32 stream id][payload]`: 1 opens
   a stream, 2 carries up to 16 KB of it, 3 closes it. When Steam is busy
   (`k_EResultLimitExceeded`) it retries for up to 3 s.
-- **Steam.** `libsteam_api.so` is opened at run time and only its flat C API is
-  used, with manual callback dispatch, so the helper builds without the
+- **Steam.** `libsteam_api.so` (`steam_api64.dll`) is opened at run time and
+  only its flat C API is used, with manual callback dispatch, so the helper builds without the
   Steamworks SDK. The lobby carries `mmsteamlink` = the link version; a friend
   with another version is told so. Rich presence `connect` =
   `+connect_lobby <id>` gives the Join Game button.
@@ -98,6 +114,10 @@ python3 steam/test/steam_link_test.py --case relay   # no Steam, no game
 python3 steam/test/steam_link_test.py --case games   # two headless games (cage)
 ```
 
-The tests use `test/mock_steam_api.c`, a stand-in for `libsteam_api.so` that
+On Windows, build with `cmake -S steam -B steam/build -G Ninja` from a Visual
+Studio developer prompt. On Linux, the Windows helper can be built with
+`winegcc` and tested under Wine (`--wine host|friend|both`, see the test).
+
+The tests use `test/mock_steam_api.c`, a stand-in for the Steam library that
 plays two Steam users on one machine. It checks the relay, the lobby rules and
 the programs, not Steam itself: a real test needs two Steam accounts.

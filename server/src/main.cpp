@@ -27,6 +27,10 @@ bool MMOnline::StopRequested() {
 int main(int argc, char** argv) {
     std::signal(SIGINT, OnStopSignal);
     std::signal(SIGTERM, OnStopSignal);
+#ifdef SIGBREAK
+    // Windows: MMSteamLink stops the server with Ctrl+Break.
+    std::signal(SIGBREAK, OnStopSignal);
+#endif
 
     int port = 21051;
     std::string statePath = std::string(MMONLINE_SERVER_DIR) + "/mmo_server_state.json";
