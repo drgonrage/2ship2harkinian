@@ -1097,7 +1097,7 @@ static void DrawEffectActor(Player* puppet, int id, Actor* actor, PlayState* pla
 static s32 PuppetHorse_OverrideLimbDraw(Actor* actor, PlayState* play, s32 limbIndex, Skin* skin) {
     if (limbIndex == 13) {
         OPEN_DISPS(play->state.gfxCtx);
-        gSPSegment(POLY_OPA_DISP++, 0x08, Lib_SegmentedToVirtual((void*)gEponaEyeOpenTex));
+        gSPSegment(POLY_OPA_DISP++, 0x08, (uintptr_t)Lib_SegmentedToVirtual((void*)gEponaEyeOpenTex));
         CLOSE_DISPS(play->state.gfxCtx);
     }
     return true;
@@ -1125,7 +1125,7 @@ static void DrawPuppetHorse(Player* puppet, PlayState* play) {
 
     FrameInterpolation_RecordOpenChild(puppet, 300);
     OPEN_DISPS(play->state.gfxCtx);
-    gSPSegment(POLY_OPA_DISP++, 0x06, play->objectCtx.slots[slot].segment);
+    gSPSegment(POLY_OPA_DISP++, 0x06, (uintptr_t)play->objectCtx.slots[slot].segment);
     CLOSE_DISPS(play->state.gfxCtx);
     Gfx_SetupDL25_Opa(play->state.gfxCtx);
     func_80138258(&extras.horseActor, play, &extras.horseSkin, NULL, PuppetHorse_OverrideLimbDraw,

@@ -247,6 +247,7 @@ void MMOnline::CaptureLocalDrawState(Player* player) {
 }
 
 void MMOnline::Tick() {
+    RestoreGuards();
     BeginActorSyncFrame();
 
     // A game started by MMSteamLink plays online without the setting.
@@ -372,6 +373,9 @@ void MMOnline::Tick() {
     }
     if (CVarGetInteger(MMOnlineCVar::DebugStoryTest, 0) != 0) {
         DebugStoryStep();
+    }
+    if (CVarGetInteger(MMOnlineCVar::DebugGuardTest, 0) != 0) {
+        DebugGuardStep();
     }
     if (CVarGetInteger(MMOnlineCVar::DebugEnemyTest, 0) != 0 || CVarGetInteger(MMOnlineCVar::DebugHorseTest, 0) != 0) {
         DebugEnemyStep();
@@ -519,8 +523,22 @@ void MMOnline_RegisterHooks() {
         }
     });
 
+    COND_HOOK(ShouldActorDraw, true, [](Actor* actor, bool* should) {
+        if (MMOnline::Instance != nullptr && actor != nullptr && *should) {
+            MMOnline::Instance->BeforeActorDraw(actor);
+        }
+    });
+    COND_HOOK(OnActorDraw, true, [](Actor* actor) {
+        if (MMOnline::Instance != nullptr && actor != nullptr) {
+            MMOnline::Instance->AfterActorDraw(actor);
+        }
+    });
+
     COND_HOOK(OnActorInit, true, [](Actor* actor) { MMOnline_OnIceFloeSpawned(actor); });
-    COND_HOOK(OnActorDestroy, true, [](Actor* actor) { MMOnline::Instance->OnCutsceneActorDestroy(actor); });
+    COND_HOOK(OnActorDestroy, true, [](Actor* actor) {
+        MMOnline::Instance->OnCutsceneActorDestroy(actor);
+        MMOnline::Instance->ForgetGuardDraw(actor);
+    });
     COND_HOOK(OnActorKill, true, [](Actor* actor) {
         if (MMOnline::Instance == nullptr || actor == nullptr) {
             return;
@@ -560,6 +578,7 @@ static RegisterShipInitFunc initFunc([]() {
     CVarRegisterInteger(MMOnlineCVar::DebugEnemyParams, 0);
     CVarRegisterInteger(MMOnlineCVar::DebugHorseTest, 0);
     CVarRegisterInteger(MMOnlineCVar::DebugRescueTest, 0);
+    CVarRegisterInteger(MMOnlineCVar::DebugGuardTest, 0);
 
     if (MMOnline::Instance != nullptr) {
         return;

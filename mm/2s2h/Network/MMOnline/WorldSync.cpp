@@ -1683,6 +1683,10 @@ void RegisterHooks() {
         if (CVarGetInteger(MMOnlineCVar::DebugHorseTest, 0) == 1) {
             gHorseIsMounted = true;
         }
+        // Test aid: the form of the player.
+        if (CVarGetInteger(MMOnlineCVar::DebugGuardTest, 0) > 0) {
+            gSaveContext.save.playerForm = CVarGetInteger(MMOnlineCVar::DebugGuardTest, 0) - 1;
+        }
     });
     COND_HOOK(OnSceneFlagSet, true, [](s16 sceneId, FlagType type, u32 flag) { OnOwnFlag(sceneId, type, flag, true); });
     COND_HOOK(OnSceneFlagUnset, true,

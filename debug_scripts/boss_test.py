@@ -210,6 +210,10 @@ PLACES = {
     "enemy-eeno": {"entrance": entrance(0x5E), "pos": (149.0, 0.0, 303.0), "enemy": (0x1E6, 0), "ai": True, "seconds": 35},
     "enemy-takkuri": {"entrance": entrance(0x5E), "pos": (149.0, 0.0, 303.0), "enemy": (0x291, 0), "ai": True, "seconds": 35},
     "enemy-redbubble": {"entrance": entrance(0x5E), "pos": (149.0, 0.0, 303.0), "enemy": (0x3C, 0), "ai": True, "seconds": 35},
+    # Alpha is a Goron, whom the gate guard of South Clock Town lets out, and Beta is
+    # Deku Link, whom it stops. Each game must decide for its own player, and both
+    # must see the guard where it stops Beta.
+    "guards": {"entrance": entrance(0x6C), "pos": (0.0, 50.0, 200.0), "guard": [2, 4], "seconds": 35},
     # Alpha comes into Romani Ranch on Epona. Beta must draw her under Alpha's puppet.
     "horse": {"entrance": entrance(0x32), "pos": (-1420.0, 257.0, -1285.0), "horse": [1, 2], "seconds": 30},
     # Both boot to the file select. It must show the save slots of the room, and
@@ -425,6 +429,7 @@ def prepare_home(args, dest, name, port, place, index, debug_bits, talk_bits=0, 
             "DebugEnemyParams": place["enemy"][1] if auto and "enemy" in place else 0,
             "DebugHorseTest": place["horse"][index] if auto and index < len(place.get("horse", [])) else 0,
             "DebugRescueTest": place.get("rescue", 0) if auto else 0,
+            "DebugGuardTest": place["guard"][index] if auto and index < len(place.get("guard", [])) else 0,
         }
     )
     # The debug save with every item, and no game over.
@@ -551,7 +556,7 @@ def run_place(args, place_name):
         if auto and "talk" in place:
             bits = 0
             talk_bits = place["talk"][index] if index < len(place["talk"]) else 0
-        if "enemy" in place or "horse" in place:
+        if "enemy" in place or "horse" in place or "guard" in place:
             bits = 0
         home = os.path.join(run_dir, NAMES[index].lower())
         prepare_home(args, home, NAMES[index], client_port, place, index, bits, talk_bits, story_bits, auto)
@@ -726,7 +731,14 @@ def stages_of(text):
 
 
 def fight_is_over(place, logs):
-    if "talk" in place or "story" in place or place.get("file_select") or "enemy" in place or "horse" in place:
+    if (
+        "talk" in place
+        or "story" in place
+        or place.get("file_select")
+        or "enemy" in place
+        or "horse" in place
+        or "guard" in place
+    ):
         return False
     if place.get("late"):
         return logs[1].count("(list)") >= 2
@@ -1004,6 +1016,42 @@ def check_rescue(enemy, alpha, beta):
     return results
 
 
+GUARD_RE = re.compile(
+    r"\[(\d+:\d+:\d+\.\d+)\].*Debug guard test: form (\d+) busy (\w+) radius (\d+) local \((-?\d+),(-?\d+)\) "
+    r"drawn \((-?\d+),(-?\d+)\) other (\w+) home dist (\d+)"
+)
+
+
+def check_guards(place, logs):
+    alpha = [m.groups() for m in GUARD_RE.finditer(logs[0])]
+    beta = [m.groups() for m in GUARD_RE.finditer(logs[1])]
+    results = []
+    results.append((bool(alpha) and bool(beta), "both players stood in front of the guard (%d, %d logs)" % (len(alpha), len(beta))))
+    if not alpha or not beta:
+        return results
+    # Skip the first seconds, while the guard steps over.
+    alpha, beta = alpha[3:], beta[3:]
+    results.append((bool(alpha) and all(g[1] == "1" for g in alpha), "Alpha was a Goron"))
+    results.append((bool(beta) and all(g[1] == "3" for g in beta), "Beta was Deku Link"))
+    results.append((bool(beta) and all(g[2] == "true" and g[3] == "50" for g in beta), "Beta's guard stopped Beta"))
+    results.append((bool(alpha) and all(g[2] == "false" and g[3] == "15" for g in alpha), "Alpha's guard let Alpha out"))
+    moved = [int(g[9]) for g in beta]
+    results.append((bool(moved) and min(moved) >= 30, "Beta's guard stepped over to stand in Beta's way (%s)" % (moved[:3] if moved else "-")))
+    shown = [g for g in alpha if g[8] == "true"]
+    results.append((len(shown) * 2 >= len(alpha) > 0, "Alpha's game drew the guard of Beta's game (%d of %d)" % (len(shown), len(alpha))))
+    # Where Beta's guard stands, Alpha's game draws it.
+    beta_at = [(int(g[4]), int(g[5])) for g in beta]
+    alpha_drawn = [(int(g[6]), int(g[7])) for g in shown]
+    if beta_at and alpha_drawn:
+        bx = sum(x for x, _ in beta_at) / len(beta_at)
+        bz = sum(z for _, z in beta_at) / len(beta_at)
+        ax = sum(x for x, _ in alpha_drawn) / len(alpha_drawn)
+        az = sum(z for _, z in alpha_drawn) / len(alpha_drawn)
+        near = ((ax - bx) ** 2 + (az - bz) ** 2) ** 0.5
+        results.append((near < 15, "both saw the guard at one place (%.0f apart)" % near))
+    return results
+
+
 def check_horse(place, logs):
     alpha, beta = logs[0], logs[1]
     riding = re.search(r"Debug enemy test: state .* riding true epona true", alpha) is not None
@@ -1019,6 +1067,8 @@ def check_fight(place, logs):
         return check_grab(place, logs)
     if "horse" in place:
         return check_horse(place, logs)
+    if "guard" in place:
+        return check_guards(place, logs)
     if "clock" in place:
         return check_dawn(place, logs)
     if "story" in place:

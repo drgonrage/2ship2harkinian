@@ -30,7 +30,9 @@ bool MMOnline_IsPuppetActor(Actor* actor);
 extern ActorOverlay gActorOverlayTable[ACTOR_ID_MAX];
 #include "overlays/actors/ovl_En_Elf/z_en_elf.h"
 #include "overlays/actors/ovl_En_Horse/z_en_horse.h"
-#include "overlays/actors/ovl_En_Bom/z_en_bom.h"
+#include "overlays/actors/ovl_En_Stop_heishi/z_en_stop_heishi.h"
+#include "overlays/actors/ovl_En_Look_Nuts/z_en_look_nuts.h"
+#include "overlays/actors/ovl_En_Ge2/z_en_ge2.h"
 #include "overlays/actors/ovl_En_M_Thunder/z_en_m_thunder.h"
 #include "overlays/actors/ovl_En_Arrow/z_en_arrow.h"
 #include "overlays/actors/ovl_En_Boom/z_en_boom.h"
@@ -449,6 +451,101 @@ bool IsHeldCarry(u8 carry) {
     return carry == MMONLINE_CARRY_HELD || carry == MMONLINE_CARRY_HOLDS_PLAYER;
 }
 
+// MARK: - Guards
+
+// Guards that stop or catch a player by what that player is: the form, a mask, a
+// flag. Each machine decides that for its own player, by the guard's own code.
+// Everybody sees the same guard: the one of the player that it deals with, or else
+// the one of the room master, whose state the others also take while it is idle.
+bool IsGuard(const Actor* actor) {
+    switch (actor->id) {
+        case ACTOR_EN_STOP_HEISHI: // the gates of Clock Town
+        case ACTOR_EN_GUARD_NUTS:  // the entrance of the Deku Palace
+        case ACTOR_EN_LOOK_NUTS:   // the garden of the Deku Palace
+        case ACTOR_EN_GE2:         // the patrols of the Pirates' Fortress
+            return true;
+        default:
+            return false;
+    }
+}
+
+// The guard on this machine deals with its player: it talks to them, has them in
+// its cutscene, blocks the way or has seen them.
+bool GuardBusyWithLocal(Actor* actor) {
+    Player* player = GET_PLAYER(gPlayState);
+    if (IsBusyWithLocalPlayer(actor) || player->csActor == actor) {
+        return true;
+    }
+    switch (actor->id) {
+        case ACTOR_EN_STOP_HEISHI: {
+            // SOLDIER_ANIM_4 to 6 are the steps to block, and it walks home after.
+            EnStopheishi* guard = (EnStopheishi*)actor;
+            return (guard->animIndex >= 4 && guard->animIndex <= 6) ||
+                   Math_Vec3f_DistXZ(&actor->world.pos, &actor->home.pos) > 3.0f;
+        }
+        case ACTOR_EN_LOOK_NUTS:
+            return ((EnLookNuts*)actor)->isPlayerDetected != 0;
+        case ACTOR_EN_GE2:
+            return ((EnGe2*)actor)->detectedStatus != 0;
+        default:
+            return false;
+    }
+}
+
+// The guards of other machines that deal with their players, by client, and the
+// guards of the room master. Only drawn here.
+struct GuardLook {
+    MMOnlineEnemyState state;
+    uint32_t clientId = 0;
+    int64_t ms = 0;
+};
+std::map<Actor*, GuardLook> sGuardLooks;
+constexpr int64_t GUARD_LOOK_MS = 500;
+
+void KeepGuardLook(Actor* actor, const MMOnlineEnemyState& state, uint32_t clientId) {
+    int64_t now = NowMs();
+    auto it = sGuardLooks.find(actor);
+    // Two players at one guard: the lower client id shows.
+    if (it != sGuardLooks.end() && now - it->second.ms <= GUARD_LOOK_MS && it->second.clientId < clientId) {
+        return;
+    }
+    GuardLook& look = sGuardLooks[actor];
+    look.state = state;
+    look.clientId = clientId;
+    look.ms = now;
+}
+
+// A guard drawn as the one of another machine. The bytes of the actor are back
+// after the draw, but its place only after its shadow, at the next draw, update or
+// tick, so that no code of the game and no packet sees the other place.
+struct GuardDraw {
+    Actor* actor = nullptr;
+    std::vector<u8> bytes;
+    bool placeOnly = false;
+    Vec3f pos;
+    Vec3s worldRot;
+    Vec3s shapeRot;
+    f32 yOffset = 0.0f;
+};
+GuardDraw sGuardDraw;
+// Test aid: where each guard was drawn last, and if as the one of another machine.
+std::map<Actor*, std::pair<Vec3f, bool>> sGuardDrawnAt;
+
+void RestoreGuardDraw() {
+    Actor* actor = sGuardDraw.actor;
+    if (actor == nullptr) {
+        return;
+    }
+    if (!sGuardDraw.placeOnly) {
+        memcpy((void*)actor, sGuardDraw.bytes.data(), sGuardDraw.bytes.size());
+    }
+    actor->world.pos = sGuardDraw.pos;
+    actor->world.rot = sGuardDraw.worldRot;
+    actor->shape.rot = sGuardDraw.shapeRot;
+    actor->shape.yOffset = sGuardDraw.yOffset;
+    sGuardDraw.actor = nullptr;
+}
+
 // The actors that this player carries or has just let go of, and until when this
 // machine controls them.
 std::map<Actor*, int64_t> sOwnCarried;
@@ -523,6 +620,7 @@ void UpdateOwnCarried() {
     constexpr int64_t HELD_BY_OTHERS_MS = 500;
     constexpr int64_t HOLD_RELEASE_MS = 1500;
     constexpr int64_t GRABBER_RELEASE_MS = 300;
+    constexpr int64_t GUARD_RELEASE_MS = 300;
 
     int64_t now = NowMs();
     bool occupied = IsLocalPlayerOccupied();
@@ -534,6 +632,13 @@ void UpdateOwnCarried() {
             }
             live.insert(actor);
 
+            if (IsGuard(actor)) {
+                // A guard that deals with this player: the others see this one.
+                if (GuardBusyWithLocal(actor)) {
+                    sOwnCarried[actor] = now + GUARD_RELEASE_MS;
+                }
+                continue;
+            }
             if (category == ACTORCAT_NPC) {
                 auto held = sHeldByOthersMs.find(actor);
                 bool heldByOther = held != sHeldByOthersMs.end() && now - held->second < HELD_BY_OTHERS_MS;
@@ -940,7 +1045,8 @@ nlohmann::json EnemyToJson(Actor* actor, const Vec3f& homePos) {
     if (HoldsLocalPlayer(actor)) {
         carry = MMONLINE_CARRY_HOLDS_PLAYER;
     } else if (IsHeldByLocalPlayer(actor) || IsBusyWithLocalPlayer(actor) ||
-               (actor->category == ACTORCAT_ENEMY && IsTalkingTo(actor))) {
+               (actor->category == ACTORCAT_ENEMY && IsTalkingTo(actor)) ||
+               (IsGuard(actor) && GuardBusyWithLocal(actor))) {
         carry = MMONLINE_CARRY_HELD;
     } else if (sOwnCarried.find(actor) != sOwnCarried.end()) {
         carry = MMONLINE_CARRY_RELEASED;
@@ -3562,6 +3668,15 @@ void MMOnline::ApplyRemoteNpcs() {
             continue;
         }
 
+        // A guard of the room master that deals with its player is only drawn. An
+        // idle one is followed, unless the one here deals with this player.
+        if (IsGuard(best) && (npc.carry == MMONLINE_CARRY_HELD || GuardBusyWithLocal(best))) {
+            if (npc.carry == MMONLINE_CARRY_HELD) {
+                KeepGuardLook(best, npc, authority);
+            }
+            continue;
+        }
+
         if (YieldsToOwnPlayer(best, npc)) {
             continue;
         }
@@ -3701,6 +3816,12 @@ void MMOnline::ApplyRemoteCarried() {
             }
 
             Actor* actor = FindSyncedByHome(state.id, state.params, state.home);
+            if (actor != nullptr && IsGuard(actor)) {
+                if (IsHeldCarry(state.carry)) {
+                    KeepGuardLook(actor, state, clientId);
+                }
+                continue;
+            }
             if (actor == nullptr || YieldsToOwnPlayer(actor, state)) {
                 continue;
             }
@@ -4190,6 +4311,7 @@ void MMOnline::DrawRemoteText(PlayState* play, Gfx** gfxP) {
 }
 
 bool MMOnline::BeforeActorUpdate(Actor* actor) {
+    RestoreGuardDraw();
     sUpdateTarget = nullptr;
     sUpdatingNpc = nullptr;
     sUpdatingActor = actor;
@@ -4371,6 +4493,12 @@ void MMOnline::AfterActorUpdate(Actor* actor) {
     if (actor->category == ACTORCAT_NPC) {
         auto it = sFollowedNpcs.find(actor);
         if (it != sFollowedNpcs.end() && it->second.id == actor->id) {
+            // A guard can start to deal with this player in the update. From now on
+            // it is this machine's, and the others draw it.
+            if (IsGuard(actor) && GuardBusyWithLocal(actor)) {
+                sFollowedNpcs.erase(it);
+                return;
+            }
             // A conversation can start in the update.
             if (!IsBusyWithLocalPlayer(actor) && !IsOwnCarried(actor)) {
                 it->second.posed = it->second.state.fresh || sNpcAiSynced.find(actor) == sNpcAiSynced.end();
@@ -4913,6 +5041,132 @@ void MMOnline::DebugKillNearbyEnemies() {
     }
 }
 
+void MMOnline::BeforeActorDraw(Actor* actor) {
+    RestoreGuardDraw();
+    if (!isConnected || gPlayState == nullptr || !IsGuard(actor)) {
+        return;
+    }
+    sGuardDrawnAt[actor] = { actor->world.pos, false };
+    if (GuardBusyWithLocal(actor)) {
+        return;
+    }
+    auto it = sGuardLooks.find(actor);
+    if (it == sGuardLooks.end() || NowMs() - it->second.ms > GUARD_LOOK_MS || it->second.state.id != actor->id) {
+        return;
+    }
+    sGuardDrawnAt[actor] = { it->second.state.pos, true };
+    const MMOnlineEnemyState& look = it->second.state;
+    size_t size =
+        gActorOverlayTable[actor->id].profile != nullptr ? gActorOverlayTable[actor->id].profile->instanceSize : 0;
+    if (size < sizeof(Actor)) {
+        return;
+    }
+
+    sGuardDraw.actor = actor;
+    sGuardDraw.placeOnly = false;
+    sGuardDraw.bytes.assign((const u8*)actor, (const u8*)actor + size);
+    sGuardDraw.pos = actor->world.pos;
+    sGuardDraw.worldRot = actor->world.rot;
+    sGuardDraw.shapeRot = actor->shape.rot;
+    sGuardDraw.yOffset = actor->shape.yOffset;
+
+    actor->world.pos = look.pos;
+    actor->world.rot = { look.worldRotX, look.worldRotY, look.worldRotZ };
+    actor->shape.rot = { look.shapeRotX, look.shapeRotY, look.shapeRotZ };
+    if (std::isfinite(look.shapeYOffset)) {
+        actor->shape.yOffset = look.shapeYOffset;
+    }
+    bool behavior = ActorSync::ApplyBehavior(actor, look.behavior);
+    ActorSync::ApplySkeletons(actor, look.skeletons, behavior);
+
+    // Actor_Draw set the matrix from the place of the guard here.
+    Matrix_SetTranslateRotateYXZ(actor->world.pos.x, actor->world.pos.y + (actor->shape.yOffset * actor->scale.y),
+                                 actor->world.pos.z, &actor->shape.rot);
+    Matrix_Scale(actor->scale.x, actor->scale.y, actor->scale.z, MTXMODE_APPLY);
+}
+
+void MMOnline::AfterActorDraw(Actor* actor) {
+    if (sGuardDraw.actor != actor || sGuardDraw.placeOnly) {
+        return;
+    }
+    // Everything but the place, which the shadow after this still needs.
+    Vec3f pos = actor->world.pos;
+    Vec3s worldRot = actor->world.rot;
+    Vec3s shapeRot = actor->shape.rot;
+    f32 yOffset = actor->shape.yOffset;
+    memcpy((void*)actor, sGuardDraw.bytes.data(), sGuardDraw.bytes.size());
+    actor->world.pos = pos;
+    actor->world.rot = worldRot;
+    actor->shape.rot = shapeRot;
+    actor->shape.yOffset = yOffset;
+    sGuardDraw.placeOnly = true;
+}
+
+void MMOnline::ForgetGuardDraw(Actor* actor) {
+    if (sGuardDraw.actor == actor) {
+        sGuardDraw.actor = nullptr;
+    }
+    sGuardLooks.erase(actor);
+    sGuardDrawnAt.erase(actor);
+}
+
+void MMOnline::DebugGuardStep() {
+    constexpr int64_t PLACE_AFTER_MS = 6000;
+    constexpr f32 IN_FRONT = 150.0f;
+    constexpr f32 TO_THE_SIDE = 80.0f;
+    static int64_t sStartMs = 0;
+    static int64_t sNextLogMs = 0;
+    static bool sPlaced = false;
+    if (gPlayState == nullptr || !IsSaveLoaded() || !HasOtherPlayerInScene()) {
+        return;
+    }
+    Actor* guard = nullptr;
+    for (Actor* actor = gPlayState->actorCtx.actorLists[ACTORCAT_NPC].first; actor != nullptr; actor = actor->next) {
+        if (actor->id == ACTOR_EN_STOP_HEISHI && actor->update != nullptr) {
+            guard = actor;
+            break;
+        }
+    }
+    if (guard == nullptr) {
+        return;
+    }
+    int64_t now = NowMs();
+    if (sStartMs == 0) {
+        sStartMs = now;
+    }
+    Player* player = GET_PLAYER(gPlayState);
+    if (!sPlaced && now - sStartMs >= PLACE_AFTER_MS) {
+        // The two stand on either side, so a guard that blocks one steps over to them.
+        f32 side = IsEnemyRoomMaster() ? TO_THE_SIDE : -TO_THE_SIDE;
+        s16 yaw = guard->home.rot.y;
+        player->actor.world.pos.x = guard->home.pos.x + Math_SinS(yaw) * IN_FRONT + Math_CosS(yaw) * side;
+        player->actor.world.pos.z = guard->home.pos.z + Math_CosS(yaw) * IN_FRONT - Math_SinS(yaw) * side;
+        player->actor.world.pos.y = guard->home.pos.y;
+        player->actor.prevPos = player->actor.world.pos;
+        player->actor.shape.rot.y = player->actor.world.rot.y = player->yaw = (s16)(yaw + 0x8000);
+        sPlaced = true;
+        MMO_DEBUG_LOG("[MMOnline] Debug guard test: placed form {} in front of the guard at ({:.0f},{:.0f})",
+                      (int)player->transformation, guard->home.pos.x, guard->home.pos.z);
+    }
+    if (now < sNextLogMs || !sPlaced) {
+        return;
+    }
+    sNextLogMs = now + 1000;
+    auto drawn = sGuardDrawnAt.find(guard);
+    Vec3f at = drawn != sGuardDrawnAt.end() ? drawn->second.first : guard->world.pos;
+    MMO_DEBUG_LOG("[MMOnline] Debug guard test: form {} busy {} radius {} local ({:.0f},{:.0f}) drawn ({:.0f},{:.0f}) "
+                  "other {} home dist {:.0f} player dist {:.0f} y {:.0f}",
+                  (int)player->transformation, GuardBusyWithLocal(guard),
+                  (int)((EnStopheishi*)guard)->collider.dim.radius, guard->world.pos.x, guard->world.pos.z, at.x, at.z,
+                  drawn != sGuardDrawnAt.end() && drawn->second.second, Math_Vec3f_DistXZ(&at, &guard->home.pos),
+                  Math_Vec3f_DistXZ(&player->actor.world.pos, &guard->home.pos),
+                  player->actor.world.pos.y - guard->home.pos.y);
+}
+
+void MMOnline::RestoreGuards() {
+    RestoreGuardDraw();
+}
+
 void MMOnline::DebugBossStep() {
     constexpr int64_t STEP_MS = 4000;
     static int64_t sNextMs = 0;
@@ -5258,6 +5512,8 @@ void MMOnline::ResetEnemySyncState() {
     sEngagedEnemies.clear();
     sPendingRescues.clear();
     sRescueSentMs.clear();
+    RestoreGuardDraw();
+    sGuardLooks.clear();
     sRemoteProps.clear();
     sNpcStand.clear();
     sHeldByOthersMs.clear();

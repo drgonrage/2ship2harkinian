@@ -384,6 +384,20 @@ Enemies of the room master see a puppet the way they see the local player: the
 puppet has the `PLAYER_STATE2_8` bit (`pose.noise`, a loud step) of its player, so a
 ReDead wakes up from it too.
 
+Guards that stop or catch a player by what that player is (the gate guards of Clock
+Town, the guards of the Deku Palace and the patrols of the Pirates' Fortress, see
+`IsGuard` in `Packets.cpp`) decide that on each machine for its own player, by their
+own code. Everybody still sees the same guard:
+
+- While it deals with nobody, the others follow the one of the room master, so a patrol
+  walks the same way everywhere.
+- While it deals with a player (blocks the way, talks, has seen the player or holds
+  them in its cutscene), the machine of that player runs it alone and sends it as
+  carried. The others keep running their own guard for their own player, but draw
+  the one of that machine: the bytes of the actor are swapped for the draw and put
+  back after it, and its place after its shadow. The lower client id shows when two
+  players deal with one guard.
+
 Cuccos are driven by the room master like enemies. Small rocks, grass, pots,
 crates and snowballs (`PropTable` in `EnemyStateTable.c`) are separate copies on
 every client. When a player lifts or throws one, the copies are lifted and thrown
@@ -427,6 +441,8 @@ the params of `gMMOnline.DebugEnemyParams`, in front of the puppet of another pl
 `gMMOnline.DebugHorseTest` 1 puts the player on Epona at save load, and 2 only logs.
 `gMMOnline.DebugRescueTest` is a time in tenths of a second: the room master sets off a
 bomb at that enemy when it has held another player that long.
+`gMMOnline.DebugGuardTest` gives the player form value - 1 at save load and puts them in
+front of the first Clock Town gate guard of the scene (the `guards` place).
 `debug_scripts/boss_test.py` uses them in the `grab-*`, `rescue-*`, `enemy-*` and `horse` places.
 
 `gMMOnline.DebugKillEnemies` is for the two-client test only. With value 1, the

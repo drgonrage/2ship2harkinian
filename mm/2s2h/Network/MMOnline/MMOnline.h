@@ -80,6 +80,9 @@ inline constexpr const char* DebugHorseTest = "gMMOnline.DebugHorseTest";
 // Test aid for a rescue: the room master lets a bomb go off at the test enemy
 // (DebugEnemyTest) when it has held another player for this many tenths of a second.
 inline constexpr const char* DebugRescueTest = "gMMOnline.DebugRescueTest";
+// Test aid for the guards: the player has form value - 1 at save load, and is put
+// in front of the first Clock Town gate guard of the scene.
+inline constexpr const char* DebugGuardTest = "gMMOnline.DebugGuardTest";
 } // namespace MMOnlineCVar
 
 // Draw state of the form-specific player poses. A puppet draws with the local
@@ -721,6 +724,13 @@ class MMOnline : public Network {
     void HandlePacket_PropHit(nlohmann::json& payload);
     bool BeforeActorUpdate(Actor* actor);
     void AfterActorUpdate(Actor* actor);
+    // A guard that deals with another player is drawn as the one of that player.
+    void BeforeActorDraw(Actor* actor);
+    void AfterActorDraw(Actor* actor);
+    void ForgetGuardDraw(Actor* actor);
+    void DebugGuardStep();
+    // Puts a guard that was drawn as another one back in its place.
+    void RestoreGuards();
     // Drops the saved enemy home positions. Call this when the scene or the
     // connection changes, because the saved positions then belong to another
     // set of actors.
