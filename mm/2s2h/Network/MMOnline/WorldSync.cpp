@@ -1160,14 +1160,24 @@ void ReceivePower(int power, uint32_t clientId) {
     }
     auto& data = gSaveContext.save.saveInfo.playerData;
     switch (power) {
+        // The interface builds the meter when magicLevel is 0, and fills it to
+        // the magic the player has. The Great Fairy fills the meter too, so the
+        // player gets a full one. Otherwise it stays empty, and the save keeps
+        // it empty.
         case 0:
             data.isMagicAcquired = true;
+            data.magicLevel = 0;
+            data.magic = MAGIC_NORMAL_METER;
             gSaveContext.magicFillTarget = MAGIC_NORMAL_METER;
             break;
         case 1:
+            // Double magic needs the meter itself.
+            data.isMagicAcquired = true;
+            sPowers[0] = true;
             data.isDoubleMagicAcquired = true;
-            gSaveContext.magicFillTarget = MAGIC_DOUBLE_METER;
             data.magicLevel = 0;
+            data.magic = MAGIC_DOUBLE_METER;
+            gSaveContext.magicFillTarget = MAGIC_DOUBLE_METER;
             break;
         case 2:
             SET_WEEKEVENTREG(WEEKEVENTREG_RECEIVED_GREAT_SPIN_ATTACK);
@@ -1184,6 +1194,20 @@ void ReceivePower(int power, uint32_t clientId) {
     notice.suffix = POWER_NAMES[power];
     notice.remainingTime = 6.0f;
     Notification::Emit(notice);
+}
+
+// Room saves that got the magic from another player before this fix kept an
+// empty meter. Fill it once when such a save loads.
+void FillEmptyMagicOfRoomSave() {
+    MMOnline* online = MMOnline::Instance;
+    auto& data = gSaveContext.save.saveInfo.playerData;
+    if (online == nullptr || !online->isConnected || gSaveContext.fileNum >= 0xFE || !online->IsRoomSave() ||
+        !data.isMagicAcquired || data.magic != 0) {
+        return;
+    }
+    // Sram_OpenSave set magicLevel to 0, so the interface fills the meter to this.
+    data.magic = data.isDoubleMagicAcquired ? MAGIC_DOUBLE_METER : MAGIC_NORMAL_METER;
+    SPDLOG_INFO("[MMOnline] The room's save had an empty magic meter, filled to {}", (int)data.magic);
 }
 
 void ShareOwnPickup(int getItemId, const FlagId& flag, Vec3f pos, bool fromChest) {
@@ -1652,6 +1676,7 @@ void Update() {
 }
 
 void RegisterHooks() {
+    COND_HOOK(OnSaveLoad, true, [](s16 fileNum) { FillEmptyMagicOfRoomSave(); });
     COND_HOOK(OnSceneFlagSet, true, [](s16 sceneId, FlagType type, u32 flag) { OnOwnFlag(sceneId, type, flag, true); });
     COND_HOOK(OnSceneFlagUnset, true,
               [](s16 sceneId, FlagType type, u32 flag) { OnOwnFlag(sceneId, type, flag, false); });

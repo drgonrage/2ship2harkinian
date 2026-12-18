@@ -52,8 +52,8 @@ struct RoomClock {
     uint64_t lastTickMs = 0;
     uint64_t lastSendMs = 0;
     uint64_t unitRemainder = 0;
-    // True once a client has visited South Clock Town. The clock stays stopped
-    // until that first visit.
+    // True once a client has started the clock in South Clock Town. Only
+    // kept in the state file; `valid` says if the clock runs.
     bool visited = false;
     // 0 is normal speed, -2 is the Inverted Song of Time speed (one third).
     int8_t timeSpeedOffset = 0;

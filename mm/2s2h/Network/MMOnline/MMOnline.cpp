@@ -76,8 +76,12 @@ void MMOnline::Disable() {
     remoteCarriedTimeMs.clear();
     remoteEnemyTimeMs.clear();
     ResetEnemySyncState();
+    // A new server or room may have another clock, or none yet.
     hasServerTime = false;
     serverTimeMs = 0;
+    serverTime = 0;
+    serverDay = 0;
+    serverTimeSpeedOffset = 0;
     ownClientId = 0;
     m_lastSignature.clear();
     ResetSongVoteStates();
@@ -89,15 +93,36 @@ void MMOnline::OnConnected() {
     // A new session may load different actors. The saved enemy home positions
     // of the old session must not be used.
     ResetEnemySyncState();
+    DropQueuedPackets();
+    // The clock of the old server is gone. This one sends its own, or none
+    // when its room clock has not started.
+    hasServerTime = false;
+    serverTimeMs = 0;
+    serverTime = 0;
+    serverDay = 0;
+    serverTimeSpeedOffset = 0;
     SendPacket_Handshake();
+}
+
+// Messages still queued from a closed connection are old: a clock or a world
+// state from a server that is gone. The next server sends everything again.
+void MMOnline::DropQueuedPackets() {
+    std::lock_guard<std::mutex> lock(m_incomingMutex);
+    m_incoming = {};
+    m_connection++;
 }
 
 void MMOnline::OnDisconnected() {
     SPDLOG_INFO("[MMOnline] Disconnected: {}", disconnectReason);
+    DropQueuedPackets();
     roomSaveId.clear();
     ResetEnemySyncState();
+    // A new server or room may have another clock, or none yet.
     hasServerTime = false;
     serverTimeMs = 0;
+    serverTime = 0;
+    serverDay = 0;
+    serverTimeSpeedOffset = 0;
     ResetSongVoteStates();
     WorldSync::Reset();
 }
@@ -367,12 +392,15 @@ void MMOnline::Tick() {
 
 void MMOnline::ProcessIncoming() {
     std::queue<nlohmann::json> packets;
+    uint32_t connection;
     {
         std::lock_guard<std::mutex> lock(m_incomingMutex);
         packets.swap(m_incoming);
+        connection = m_connection;
     }
 
-    while (!packets.empty()) {
+    // Stops when the connection closes or changes in the middle: the rest is old.
+    while (!packets.empty() && connection == m_connection) {
         nlohmann::json payload = std::move(packets.front());
         packets.pop();
 

@@ -2533,7 +2533,9 @@ extern "C" int MMOnline_IsConnected(void) {
 }
 
 extern "C" int MMOnline_GetServerDay(void) {
-    if (MMOnline::Instance == nullptr || !MMOnline::Instance->isConnected) {
+    // Only a clock from this server counts. Without one (the room clock has not
+    // started) the game counts the day itself, as offline.
+    if (MMOnline::Instance == nullptr || !MMOnline::Instance->isConnected || !MMOnline::Instance->hasServerTime) {
         return -1;
     }
     // Day 4 only means that the moon falls. It is not a day to play.
@@ -4753,6 +4755,12 @@ void MMOnline::DebugStoryStep() {
         // Stays with this player: a game in progress, the first view of a place.
         SET_WEEKEVENTREG(WEEKEVENTREG_PLAYING_SWORDSMAN_MINIGAME);
         SET_WEEKEVENTREG(WEEKEVENTREG_ENTERED_SNOWHEAD);
+        // Shared: magic and double magic, as the Great Fairies give them.
+        info.playerData.isMagicAcquired = true;
+        info.playerData.isDoubleMagicAcquired = true;
+        info.playerData.magicLevel = 0;
+        info.playerData.magic = MAGIC_DOUBLE_METER;
+        gSaveContext.magicFillTarget = MAGIC_DOUBLE_METER;
         MMO_DEBUG_LOG("[MMOnline] Debug story test: set the first flags alone");
     }
     if ((bits & 1) && sStep == 1 && sTogetherMs != 0 && now - sTogetherMs > TOGETHER_AFTER_MS) {
@@ -4765,20 +4773,24 @@ void MMOnline::DebugStoryStep() {
 
     if ((bits & 2) && now >= sNextLogMs) {
         sNextLogMs = now + LOG_MS;
-        MMO_DEBUG_LOG("[MMOnline] Debug story test: state woodfall {} snowhead {} swordsman {} enteredSnowhead {} "
-                      "owls {:#x} map1 {:#x} clouds {:#x} floors {:#x} greatBay {} enteredWoodfall {} grottoChest {} "
-                      "bombers {}{}{}{}{} lottery {}{}{}",
-                      CHECK_WEEKEVENTREG(WEEKEVENTREG_CLEARED_WOODFALL_TEMPLE) != 0,
-                      CHECK_WEEKEVENTREG(WEEKEVENTREG_CLEARED_SNOWHEAD_TEMPLE) != 0,
-                      CHECK_WEEKEVENTREG(WEEKEVENTREG_PLAYING_SWORDSMAN_MINIGAME) != 0,
-                      CHECK_WEEKEVENTREG(WEEKEVENTREG_ENTERED_SNOWHEAD) != 0, info.playerData.owlActivationFlags,
-                      info.scenesVisible[1], info.worldMapCloudVisibility,
-                      info.permanentSceneFlags[SCENE_MITURIN].unk_14,
-                      CHECK_WEEKEVENTREG(WEEKEVENTREG_CLEARED_GREAT_BAY_TEMPLE) != 0,
-                      CHECK_WEEKEVENTREG(WEEKEVENTREG_ENTERED_WOODFALL) != 0,
-                      (gSaveContext.cycleSceneFlags[SCENE_KAKUSIANA].chest >> 4) & 1, info.bomberCode[0],
-                      info.bomberCode[1], info.bomberCode[2], info.bomberCode[3], info.bomberCode[4],
-                      info.lotteryCodes[0][0], info.lotteryCodes[0][1], info.lotteryCodes[0][2]);
+        MMO_DEBUG_LOG(
+            "[MMOnline] Debug story test: state woodfall {} snowhead {} swordsman {} enteredSnowhead {} "
+            "owls {:#x} map1 {:#x} clouds {:#x} floors {:#x} greatBay {} enteredWoodfall {} grottoChest {} "
+            "bombers {}{}{}{}{} lottery {}{}{} magic {} double {} meter {}/{} day {} time {:#06x} server {} {:#06x} "
+            "hud {}",
+            CHECK_WEEKEVENTREG(WEEKEVENTREG_CLEARED_WOODFALL_TEMPLE) != 0,
+            CHECK_WEEKEVENTREG(WEEKEVENTREG_CLEARED_SNOWHEAD_TEMPLE) != 0,
+            CHECK_WEEKEVENTREG(WEEKEVENTREG_PLAYING_SWORDSMAN_MINIGAME) != 0,
+            CHECK_WEEKEVENTREG(WEEKEVENTREG_ENTERED_SNOWHEAD) != 0, info.playerData.owlActivationFlags,
+            info.scenesVisible[1], info.worldMapCloudVisibility, info.permanentSceneFlags[SCENE_MITURIN].unk_14,
+            CHECK_WEEKEVENTREG(WEEKEVENTREG_CLEARED_GREAT_BAY_TEMPLE) != 0,
+            CHECK_WEEKEVENTREG(WEEKEVENTREG_ENTERED_WOODFALL) != 0,
+            (gSaveContext.cycleSceneFlags[SCENE_KAKUSIANA].chest >> 4) & 1, info.bomberCode[0], info.bomberCode[1],
+            info.bomberCode[2], info.bomberCode[3], info.bomberCode[4], info.lotteryCodes[0][0],
+            info.lotteryCodes[0][1], info.lotteryCodes[0][2], (bool)info.playerData.isMagicAcquired,
+            (bool)info.playerData.isDoubleMagicAcquired, (int)info.playerData.magic, (int)gSaveContext.magicCapacity,
+            (int)gSaveContext.save.day, (int)gSaveContext.save.time, hasServerTime ? (int)serverDay : -1,
+            (int)serverTime, (int)Interface_GetClockDay(gPlayState));
     }
 }
 
@@ -4799,7 +4811,9 @@ void MMOnline::ResetEnemySyncState() {
 }
 
 void MMOnline::HandlePacket_WorldTime(nlohmann::json& payload) {
-    if (!payload.contains("time") || !payload["time"].is_number()) {
+    // A clock that was still queued from a closed connection is old. Taking
+    // it would bring back the day of a server that is gone.
+    if (!isConnected || !payload.contains("time") || !payload["time"].is_number()) {
         return;
     }
 
@@ -4812,6 +4826,18 @@ void MMOnline::HandlePacket_WorldTime(nlohmann::json& payload) {
         hasServerTime = true;
         MMO_DEBUG_LOG("[MMOnline] Server clock 0x{:04X} day {}", serverTime, (int)serverDay);
     }
+}
+
+// The game's own dawn also updates the day on the clock of the HUD and the
+// sky of the day. A day from the server must do the same, or the HUD keeps
+// the old day until the next scene.
+static void SetDayFromServer(u8 day) {
+    if (gSaveContext.save.day == day) {
+        return;
+    }
+    gSaveContext.save.day = day;
+    Interface_NewDay(gPlayState, CURRENT_DAY);
+    Environment_NewDay(&gPlayState->envCtx);
 }
 
 void MMOnline::ApplyServerTime() {
@@ -4845,7 +4871,7 @@ void MMOnline::ApplyServerTime() {
     // If the day differs, the client is desynced. Fix the day and the time
     // right away, even if the last packet is a little old.
     if (serverDay != gSaveContext.save.day) {
-        gSaveContext.save.day = serverDay;
+        SetDayFromServer(serverDay);
         gSaveContext.save.time = serverTime;
         MMO_DEBUG_LOG("[MMOnline] Server clock applied: 0x{:04X} day {}", gSaveContext.save.time,
                       (int)gSaveContext.save.day);
@@ -4870,7 +4896,7 @@ void MMOnline::ApplyServerTime() {
     if (diff <= 50 && diff >= -50) {
         return;
     }
-    gSaveContext.save.day = serverDay;
+    SetDayFromServer(serverDay);
     gSaveContext.save.time = serverTime;
     MMO_DEBUG_LOG("[MMOnline] Server clock applied: 0x{:04X} day {}", gSaveContext.save.time,
                   (int)gSaveContext.save.day);

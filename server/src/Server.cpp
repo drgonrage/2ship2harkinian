@@ -469,21 +469,20 @@ void Server::HandlePacket(Client& client, nlohmann::json& payload) {
 
         // The clock starts only when a client first reaches South Clock
         // Town. Until then every client keeps its own clock, so the intro
-        // does not use up the first day.
-        if (loaded && sceneNum == SCENE_SOUTH_CLOCK_TOWN && !clock.visited) {
+        // does not use up the first day. A new save comes out of the clock
+        // tower on day 0 at 5:59, one minute before the first dawn: the
+        // clock waits for a real day, and is not given up on before it.
+        // The server is the only source of the time: the client only says
+        // when to start. The room starts at the dawn of the first day, and
+        // the clients follow it.
+        if (loaded && sceneNum == SCENE_SOUTH_CLOCK_TOWN && !clock.valid && time >= 0 && day >= 1 && day <= LAST_DAY) {
+            StartNewCycle(clock);
             clock.visited = true;
-            if (!clock.valid && time >= 0 && day > 0) {
-                clock.valid = true;
-                clock.time = (uint16_t)time;
-                clock.day = (uint8_t)day;
-                clock.sourceId = client.id;
-                clock.lastTickMs = SteadyMs();
-                clock.unitRemainder = 0;
-                printf("MMOnlineServer: room '%s' clock started at 0x%04X day %u by client %u\n", client.room.c_str(),
-                       clock.time, (unsigned)clock.day, client.id);
-                fflush(stdout);
-                BroadcastWorldTime(client.room);
-            }
+            clock.sourceId = 0;
+            printf("MMOnlineServer: room '%s' clock started at 0x%04X day %u, client %u reached Clock Town\n",
+                   client.room.c_str(), clock.time, (unsigned)clock.day, client.id);
+            fflush(stdout);
+            BroadcastWorldTime(client.room);
             SaveState();
         }
 
@@ -1042,20 +1041,10 @@ void Server::ApplySongOfDoubleTime(const std::string& room, uint32_t requesterId
     RoomClock& clock = m_roomClocks[room];
 
     if (!clock.valid) {
-        // The room clock has not started yet. Use the time that the requester
-        // last reported, so the jump still lands on a real value.
-        auto requester = m_clients.find(requesterId);
-        if (requester != m_clients.end()) {
-            int time = JsonInt(requester->second->state, "time", -1);
-            int day = JsonInt(requester->second->state, "day", -1);
-            if (time >= 0 && day > 0) {
-                clock.time = (uint16_t)time;
-                clock.day = (uint8_t)day;
-            }
-        }
+        // The room clock has not started yet. It starts at the server's own
+        // dawn of the first day: a client never sets the time.
+        StartNewCycle(clock);
     }
-
-    clock.valid = true;
 
     // Daytime goes to night of the same day. Night goes to dawn of the next
     // day.
@@ -1089,20 +1078,11 @@ void Server::ApplyInvertedSongOfTime(const std::string& room, uint32_t requester
     RoomClock& clock = m_roomClocks[room];
 
     if (!clock.valid) {
-        // The room clock has not started yet. Use the time that the requester
-        // last reported, so the clock does not start at zero.
-        auto requester = m_clients.find(requesterId);
-        if (requester != m_clients.end()) {
-            int time = JsonInt(requester->second->state, "time", -1);
-            int day = JsonInt(requester->second->state, "day", -1);
-            if (time >= 0 && day > 0) {
-                clock.time = (uint16_t)time;
-                clock.day = (uint8_t)day;
-            }
-        }
+        // The room clock has not started yet. It starts at the server's own
+        // dawn of the first day: a client never sets the time.
+        StartNewCycle(clock);
     }
 
-    clock.valid = true;
     // Toggle between normal speed and one third speed, like the base game.
     clock.timeSpeedOffset = (clock.timeSpeedOffset == 0) ? -2 : 0;
     clock.sourceId = requesterId;

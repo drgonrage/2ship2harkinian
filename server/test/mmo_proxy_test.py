@@ -662,9 +662,16 @@ class WorldClient:
     def trade(self, slot, item):
         self.send_world({"type": "WORLD_TRADE", "slot": slot, "item": item})
 
-    def clock(self, day, clock_time=0x6000):
+    def clock(self, day, clock_time=0x6000, scene=None):
         self.send(
-            {"type": "TIME_STATE", "paused": False, "sceneNum": WORLD_SCENE, "day": day, "time": clock_time}
+            {
+                "type": "TIME_STATE",
+                "paused": False,
+                "isSaveLoaded": True,
+                "sceneNum": WORLD_SCENE if scene is None else scene,
+                "day": day,
+                "time": clock_time,
+            }
         )
 
     def close(self):
@@ -673,6 +680,12 @@ class WorldClient:
 
 PROTOCOL_VERSION = "MMO000008"
 WORLD_SCENE = 27  # Woodfall Temple
+SOUTH_CLOCK_TOWN = 0x6F
+EAST_CLOCK_TOWN = 0x6C
+# The intro: the Lost Woods, the tunnel before Clock Town, the clock tower.
+LOST_WOODS = 0x65
+OPENING_DUNGEON = 0x1A
+CLOCK_TOWER_INTERIOR = 0x63
 
 
 def valid_codes(codes):
@@ -712,7 +725,16 @@ def run_world(args):
             stdout=subprocess.DEVNULL,
             stderr=subprocess.STDOUT,
         )
-        time.sleep(1)
+        # Wait until it listens. A server run through Wine takes some seconds.
+        deadline = time.time() + 30
+        while time.time() < deadline and process.poll() is None:
+            try:
+                socket.create_connection(("127.0.0.1", port), timeout=0.5).close()
+                break
+            except OSError:
+                time.sleep(0.2)
+        # The probe was a client of its own. Let the server drop it.
+        time.sleep(0.5)
         return process
 
     def stop_server(process):
@@ -733,7 +755,13 @@ def run_world(args):
 
     try:
         with open(state_path, "w", encoding="utf-8") as handle:
-            json.dump({"version": 1, "rooms": {"default": {"visited": True, "day": 1, "time": 0x6000}}}, handle)
+            json.dump(
+                {
+                    "version": 1,
+                    "rooms": {"default": {"visited": True, "day": 1, "time": 0x6000}, "stuck": {"visited": True}},
+                },
+                handle,
+            )
         server = start_server()
         alpha = join("Alpha")
         beta = join("Beta")
@@ -749,6 +777,41 @@ def run_world(args):
         codes = alpha.load_world().get("codes", {})
         check(valid_codes(codes), "the room drew its codes: %s" % codes)
         check(beta.load_world().get("codes") == codes, "both players get the same codes")
+
+        # The intro does not start the clock: the player is on day 0 there,
+        # and not in South Clock Town. Nor does a day in another scene.
+        intro = join("Intro", scene=LOST_WOODS, room="newsave")
+        intro.expect("WORLD_TIME", 0.5)
+        for scene, day in ((LOST_WOODS, 0), (OPENING_DUNGEON, 0), (CLOCK_TOWER_INTERIOR, 0), (CLOCK_TOWER_INTERIOR, 1),
+                           (EAST_CLOCK_TOWN, 1)):
+            intro.clock(day, 0x3FFF if day == 0 else 0x4010, scene=scene)
+        check(intro.expect("WORLD_TIME", 1.5) is None, "the intro and the other scenes do not start the clock")
+        intro.close()
+
+        # A new save comes out of the clock tower on day 0 at 5:59. The room
+        # clock waits for the first dawn, then starts. A room that an older
+        # server gave up on (visited, no clock) starts too.
+        for room in ("newsave", "stuck"):
+            first = join("Clock-" + room, scene=SOUTH_CLOCK_TOWN, room=room)
+            first.expect("WORLD_TIME", 0.5)
+            first.clock(0, 0x3FFF, scene=SOUTH_CLOCK_TOWN)
+            if room == "newsave":
+                check(first.expect("WORLD_TIME", 1.0) is None, "day 0 before the first dawn does not start the clock")
+            # The server owns the time. A player on another day or hour only
+            # starts the clock; the room starts at the dawn of the first day.
+            reported = (1, 0x4010) if room == "newsave" else (2, 0x8000)
+            first.clock(reported[0], reported[1], scene=SOUTH_CLOCK_TOWN)
+            started = first.expect("WORLD_TIME", 2.0) or {}
+            check(
+                started.get("day") == 1 and 0x4000 <= started.get("time", -1) < 0x4100,
+                "room '%s': a player on day %d %#06x started the clock at the server's first dawn: %s"
+                % (room, reported[0], reported[1], started),
+            )
+            later = join("Later-" + room, scene=SOUTH_CLOCK_TOWN, room=room)
+            given = later.expect("WORLD_TIME", 2.0) or {}
+            check(given.get("day") == 1, "room '%s': a player who loads later gets the room's day" % room)
+            first.close()
+            later.close()
 
         # Flags, doors and chests
         alpha.flag(0, 17, dungeon=0)

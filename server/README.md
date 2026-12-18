@@ -124,8 +124,16 @@ python3 server/test/mmo_proxy_test.py --case clock   # one case
 The server owns the in-game clock of each room. The clock starts only when a
 client first stands in South Clock Town, at the gate by the Happy Mask
 Salesman. That is the one place where the player enters Clock Town at the
-start. The clock takes the local time of that client. Before that moment every
-client keeps its own clock, so the intro does not use up the first day.
+start. Before that moment every client keeps its own clock, so the intro does
+not use up the first day.
+
+The server is the only source of the time. A client never sets it: the client
+in South Clock Town only says when to start, and the room starts at the dawn
+of the first day (6:00, day 1), whatever day or hour that client has. Every
+client then takes the clock of the server. A Song of Double Time or an
+Inverted Song of Time before the clock has started also starts it there. The
+client must report day 1, 2 or 3 to start it: a new save comes out of the
+clock tower on day 0 at 5:59, so the clock starts a minute later.
 
 After the start the server advances the clock itself at the game rate: 60 units
 per real second (3 units per logic frame at 20 frames a second). The server

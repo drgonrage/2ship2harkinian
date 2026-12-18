@@ -655,6 +655,7 @@ class MMOnline : public Network {
     void HandlePacket_WorldTime(nlohmann::json& payload);
     // Sets the local clock to the clock of the server.
     void ApplyServerTime();
+    void DropQueuedPackets();
     // Collects the arrows, nuts and bombs of the local player, for the next packet.
     void UpdateOwnShots();
     // Finds the cutscene that the local player started, for the next packet.
@@ -707,6 +708,8 @@ class MMOnline : public Network {
 
     std::mutex m_incomingMutex;
     std::queue<nlohmann::json> m_incoming;
+    // Counts the connections and disconnections. Messages of an older one are dropped.
+    std::atomic<uint32_t> m_connection{ 0 };
 
     time_t m_lastPlayerUpdate = 0;
     int64_t m_lastNpcUpdateMs = 0;

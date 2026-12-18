@@ -1715,6 +1715,16 @@ u32 Interface_GetCompressedTimerDigits(s16 timerId) {
            (timerArr[4] << 4) | timerArr[5];
 }
 
+// 2S2H [MMOnline] The day that the three-day clock shows: 1 to 3, or 0 before it shows one.
+s32 Interface_GetClockDay(PlayState* play) {
+    for (s32 i = 0; i < 3; i++) {
+        if (play->interfaceCtx.doActionSegment[DO_ACTION_SEG_CLOCK].mainTex == sDoWeekTable[i]) {
+            return i + 1;
+        }
+    }
+    return 0;
+}
+
 void Interface_NewDay(PlayState* play, s32 day) {
     s32 pad;
     s16 i = day - 1;

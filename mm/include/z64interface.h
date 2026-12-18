@@ -316,6 +316,7 @@ Gfx* Gfx_DrawTexQuad4b(Gfx* gfx, TexturePtr texture, s32 fmt, s16 textureWidth, 
 void Interface_StartTimer(s16 timerId, s16 seconds);
 void Interface_StartPostmanTimer(s16 seconds, s16 bunnyHoodState);
 void Interface_NewDay(struct PlayState* play, s32 day);
+s32 Interface_GetClockDay(struct PlayState* play);
 void Interface_SetHudVisibility(u16 hudVisibility);
 void Interface_UpdateButtonsPart2(struct PlayState* play);
 void Interface_SetSceneRestrictions(struct PlayState* play);

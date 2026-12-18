@@ -164,6 +164,31 @@ PLACES = {
         "start_delay": 15,
         "seconds": 40,
     },
+    # The room clock is just before the dawn of the second day. Both players
+    # must reach the final day together and keep the server's clock.
+    "dawn": {
+        "entrance": entrance(0x5E),
+        "pos": (149.0, 0.0, 303.0),
+        "story": [2, 2],
+        "fresh_save": True,
+        "clock": (2, 0x3A00),
+        "start_delay": 10,
+        "seconds": 70,
+    },
+    # As "dawn", but the server restarts with no state file before the dawn, as
+    # when its file is deleted. The room has no clock then (this is not South
+    # Clock Town), so the games count the dawn themselves: day 3, not the day of
+    # the old server.
+    "dawn-fresh-server": {
+        "entrance": entrance(0x5E),
+        "pos": (149.0, 0.0, 303.0),
+        "story": [2, 2],
+        "fresh_save": True,
+        "clock": (2, 0x3400),
+        "restart_fresh_after": 12,
+        "start_delay": 10,
+        "seconds": 75,
+    },
     # Both boot to the file select. It must show the save slots of the room, and
     # the offline save in the slots of the game must stay as it was.
     "file-select": {
@@ -175,7 +200,7 @@ PLACES = {
     "inn": {"entrance": entrance(0x5E), "pos": (149.0, 0.0, 303.0), "doors": True, "seconds": 0},
     "woodfall": {"entrance": entrance(0x18), "pos": (0.0, -1185.0, 2370.0), "doors": True, "seconds": 0},
 }
-AUTO_PLACES = ["goht", "gyorg", "twinmold", "majora", "biobaba", "biobaba-late", "talk-cutscene", "talk-cutscene-follower", "cutscene-control", "story", "file-select"]
+AUTO_PLACES = ["goht", "gyorg", "twinmold", "majora", "biobaba", "biobaba-late", "talk-cutscene", "talk-cutscene-follower", "cutscene-control", "story", "dawn", "dawn-fresh-server", "file-select"]
 
 # The debug aid in the game, see MMOnlineCVar::DebugBossTest.
 DEBUG_SKIP_INTRO = 1
@@ -350,6 +375,10 @@ BOSS_NAMES = {
 # MARK: - Clients
 
 
+def is_wine_player(args, name):
+    return name in (args.wine_player or [])
+
+
 def prepare_home(args, dest, name, port, place, index, debug_bits, talk_bits=0, story_bits=0):
     os.makedirs(dest, exist_ok=True)
     with open(args.template, "r", encoding="utf-8") as handle:
@@ -405,8 +434,16 @@ def prepare_home(args, dest, name, port, place, index, debug_bits, talk_bits=0, 
     with open(os.path.join(dest, "2ship2harkinian.json"), "w", encoding="utf-8") as handle:
         json.dump(config, handle, indent=4)
 
+    if is_wine_player(args, name):
+        # The Windows game runs in this folder, with the files of its own build.
+        for entry in ("2ship.exe", "2ship.o2r", "assets", "gamecontrollerdb.txt"):
+            link = os.path.join(dest, entry)
+            if not os.path.exists(link):
+                os.symlink(os.path.join(args.wine_game, entry), link)
     for archive in ("2ship.o2r", "mm.o2r"):
         source = os.path.join(REPO, archive)
+        if os.path.lexists(os.path.join(dest, archive)):
+            continue
         if not os.path.exists(source):
             raise SystemExit("missing %s in the repository root" % source)
         link = os.path.join(dest, archive)
@@ -498,6 +535,10 @@ def run_place(args, place_name):
     handles = []
     inspector = None
     try:
+        if "clock" in place:
+            day, clock_time = place["clock"]
+            with open(os.path.join(run_dir, "server_state.json"), "w", encoding="utf-8") as handle:
+                json.dump({"version": 1, "rooms": {"boss-test": {"visited": True, "day": day, "time": clock_time}}}, handle)
         server_log = open(os.path.join(run_dir, "server.log"), "w", encoding="utf-8")
         handles.append(server_log)
         processes.append(
@@ -517,7 +558,18 @@ def run_place(args, place_name):
         for index, home in enumerate(homes):
             game_env = dict(env)
             game_env["SHIP_HOME"] = home
+            wine = is_wine_player(args, NAMES[index])
             command = [args.game]
+            if wine:
+                # Windows reads its files from the folder it starts in.
+                command = ["wine", os.path.join(home, "2ship.exe")]
+                game_env.update(
+                    {
+                        "WINEPREFIX": args.wine_prefix,
+                        "WINEDEBUG": "-all",
+                        "WINEDLLOVERRIDES": "mscoree,mshtml=",
+                    }
+                )
             if args.headless:
                 # Every game gets its own invisible Wayland screen from cage.
                 runtime = os.path.join(run_dir, "wl-%d" % index)
@@ -532,12 +584,15 @@ def run_place(args, place_name):
                         "SDL_VIDEODRIVER": "wayland",
                     }
                 )
+                if wine:
+                    # Wine draws with its Wayland driver. The Windows SDL has no "wayland".
+                    game_env.pop("SDL_VIDEODRIVER")
                 command = ["cage", "--"] + command
             out = open(os.path.join(run_dir, "%s.out" % NAMES[index].lower()), "w", encoding="utf-8")
             handles.append(out)
             # A group of its own, so the game inside cage stops with it.
             game = subprocess.Popen(
-                command, env=game_env, stdout=out, stderr=subprocess.STDOUT, start_new_session=True
+                command, env=game_env, stdout=out, stderr=subprocess.STDOUT, start_new_session=True, cwd=home
             )
             processes.append(game)
             games.append(game)
@@ -550,9 +605,27 @@ def run_place(args, place_name):
             seconds = args.seconds or place["seconds"]
             print("  the game plays the fight, up to %d s" % seconds, flush=True)
             finished_at = None
+            started_at = time.time()
+            restarted = False
             deadline = time.time() + seconds
             while time.time() < deadline:
                 time.sleep(3)
+                if not restarted and time.time() - started_at >= place.get("restart_fresh_after", 1e9):
+                    restarted = True
+                    stop_process(processes[0], signal.SIGTERM)
+                    processes[0].wait(timeout=10)
+                    state_path = os.path.join(run_dir, "server_state.json")
+                    if os.path.exists(state_path):
+                        os.remove(state_path)
+                    server_log = open(os.path.join(run_dir, "server-2.log"), "w", encoding="utf-8")
+                    handles.append(server_log)
+                    processes[0] = subprocess.Popen(
+                        [args.server, "--port", str(server_port), "--state", state_path],
+                        stdout=server_log,
+                        stderr=subprocess.STDOUT,
+                        start_new_session=True,
+                    )
+                    print("  restarted the server without its state file", flush=True)
                 if any(game.poll() is not None for game in games):
                     print("  a game closed early", flush=True)
                     break
@@ -700,6 +773,8 @@ STORY_RE = re.compile(
     r"Debug story test: state woodfall (\w+) snowhead (\w+) swordsman (\w+) enteredSnowhead (\w+) "
     r"owls (0x[0-9a-f]+) map1 (0x[0-9a-f]+) clouds (0x[0-9a-f]+) floors (0x[0-9a-f]+) "
     r"greatBay (\w+) enteredWoodfall (\w+) grottoChest (\d) bombers (\d+) lottery (\d+)"
+    # Builds before the magic fix end here.
+    r"(?: magic (\w+) double (\w+) meter (\d+)/(\d+) day (\d+) time (0x[0-9a-f]+) server (-?\d+) (0x[0-9a-f]+) hud (\d))?"
 )
 
 
@@ -725,6 +800,15 @@ def story_states(text):
                     "chest": values[10] == "1",
                     "bombers": values[11],
                     "lottery": values[12],
+                    "magic": values[13] == "true",
+                    "double": values[14] == "true",
+                    "meter": int(values[15] or -1),
+                    "capacity": int(values[16] or -1),
+                    "day": int(values[17] or -1),
+                    "clock": int(values[18] or "-1", 16),
+                    "serverDay": int(values[19] or -1),
+                    "serverClock": int(values[20] or "-1", 16),
+                    "hud": int(values[21] or -1),
                 }
             )
     return states
@@ -766,6 +850,44 @@ def check_story(place, logs):
     results.append(
         (alpha_last.get("swordsman") and alpha_last.get("entered"), "Alpha keeps its own game and first view")
     )
+    # 0x60 is the double magic meter.
+    results.append(
+        (last["magic"] and last["double"] and last["meter"] == 0x60 and last["capacity"] == 0x60,
+         "Beta got Alpha's magic with a full double meter (%d/%d)" % (last["meter"], last["capacity"]))
+    )
+    return results
+
+
+def check_dawn(place, logs):
+    results = []
+    states = [story_states(text) for text in logs[:2]]
+    if not all(states):
+        return [(False, "both players reported their clock")]
+    if place.get("restart_fresh_after"):
+        for name, player in zip(NAMES, states):
+            # After the restart the server has no clock: -1.
+            after = [s for s in player if s["serverDay"] == -1 and s["day"] > 0]
+            days = [s["day"] for s in after]
+            results.append((bool(after), "%s lost the old server's clock after the restart" % name))
+            results.append(
+                (days and days[-1] == 3 and 2 in days,
+                 "%s counted the dawn itself, from day 2 to 3 (days after the restart %s)" % (name, days))
+            )
+        return results
+    for name, player in zip(NAMES, states):
+        days = [s["day"] for s in player]
+        results.append((3 in days, "%s reached the final day (days %s)" % (name, sorted(set(days)))))
+        last = player[-1]
+        results.append(
+            (last["day"] == last["serverDay"] and abs(last["clock"] - last["serverClock"]) < 0x100,
+             "%s keeps the server's clock: day %d %#06x, server day %d %#06x"
+             % (name, last["day"], last["clock"], last["serverDay"], last["serverClock"]))
+        )
+        # The first report can come before the server clock.
+        wrong = [(s["day"], s["hud"]) for s in player[1:] if s["hud"] != s["day"]]
+        results.append((not wrong, "%s's clock shows the day of the save (day, shown: %s)" % (name, wrong or "all right")))
+    a, b = states[0][-1], states[1][-1]
+    results.append((a["day"] == b["day"], "both are on the same day (%d, %d)" % (a["day"], b["day"])))
     return results
 
 
@@ -785,6 +907,8 @@ def check_file_select(place, logs, homes):
 
 
 def check_fight(place, logs):
+    if "clock" in place:
+        return check_dawn(place, logs)
     if "story" in place:
         return check_story(place, logs)
     if "talk" in place:
@@ -861,6 +985,14 @@ def main():
         "--headless", action="store_true", help="draw the games on invisible screens (needs cage), for --auto"
     )
     parser.add_argument("--game", default=os.path.join(REPO, "build", "mm", "2s2h.elf"))
+    parser.add_argument(
+        "--wine-player", action="append", choices=NAMES,
+        help="this player runs the Windows game under Wine (repeat for more)",
+    )
+    parser.add_argument("--wine-game", help="the folder of a Windows build (2ship.exe, 2ship.o2r, assets)")
+    parser.add_argument(
+        "--wine-prefix", default=os.environ.get("WINEPREFIX") or os.path.expanduser("~/.cache/mmo-test-wineprefix")
+    )
     parser.add_argument("--server", default=os.path.join(REPO, "server", "build", "MMOnlineServer"))
     parser.add_argument("--template", default=os.path.join(REPO, "2ship2harkinian.json"))
     args = parser.parse_args()
