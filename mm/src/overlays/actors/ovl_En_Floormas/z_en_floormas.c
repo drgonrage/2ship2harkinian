@@ -6,6 +6,7 @@
 
 #include "z_en_floormas.h"
 #include "overlays/actors/ovl_En_Clear_Tag/z_en_clear_tag.h"
+#include "2s2h/Network/MMOnline/BossSync.h" // 2S2H [MMOnline]
 
 #define FLAGS (ACTOR_FLAG_ATTENTION_ENABLED | ACTOR_FLAG_HOSTILE | ACTOR_FLAG_HOOKSHOT_PULLS_PLAYER)
 
@@ -694,8 +695,10 @@ void func_808D2040(EnFloormas* this, PlayState* play) {
         func_808D1740(this);
     } else if ((this->actor.playerHeightRel < -10.0f) && (this->collider.base.ocFlags1 & OC1_HIT) &&
                (&player->actor == this->collider.base.oc)) {
-        play->grabPlayer(play, player);
-        func_808D217C(this, player);
+        // 2S2H [MMOnline] Online only when it has the player. A puppet can not be grabbed.
+        if (play->grabPlayer(play, player) || !MMOnline_IsConnected()) {
+            func_808D217C(this, player);
+        }
     }
 }
 

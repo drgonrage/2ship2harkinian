@@ -5,6 +5,7 @@
  */
 
 #include "z_en_snowman.h"
+#include "2s2h/Network/MMOnline/BossSync.h" // 2S2H [MMOnline]
 #include "overlays/actors/ovl_En_Clear_Tag/z_en_clear_tag.h"
 
 #define FLAGS (ACTOR_FLAG_ATTENTION_ENABLED | ACTOR_FLAG_HOSTILE)
@@ -1214,4 +1215,9 @@ void EnSnowman_DrawSnowPile(Actor* thisx, PlayState* play) {
 
 void EnSnowman_DrawSnowball(Actor* thisx, PlayState* play) {
     Gfx_DrawDListOpa(play, sSnowballDLs[EN_SNOWMAN_GET_TYPE(thisx) - EN_SNOWMAN_TYPE_SMALL_SNOWBALL]);
+}
+
+// 2S2H [MMOnline]
+s32 EnSnowman_IsLocalAction(const void* actionFunc) {
+    return actionFunc == (const void*)EnSnowman_Stun;
 }

@@ -155,6 +155,12 @@ Player* MMOnline_FindHeldPlayer(Actor* actor);
 s32 MMOnline_IsFoughtByOthers(s16 id, const Vec3f* home, f32 radius);
 // The boss took a hit and reacts to it.
 void MMOnline_NotifyBossHit(Actor* actor);
+// The enemy did something to the player of this machine that the others must not
+// undo, such as Takkuri after a theft. This machine runs it for that long.
+void MMOnline_NotifyEnemyEngaged(Actor* actor, s32 ms);
+// Actions of an enemy that each machine runs by itself: they are never copied.
+s32 EnDragon_IsLocalAction(const void* actionFunc);  // the grab and the death, with their cutscenes
+s32 EnSnowman_IsLocalAction(const void* actionFunc); // the stun, which keeps the action before it
 // A hit on this copy that only the room master may carry out, for an enemy that
 // loses a part. The reaction is the actor's own number.
 void MMOnline_NotifyEnemyPartHit(Actor* actor, s32 reaction);

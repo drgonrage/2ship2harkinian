@@ -189,6 +189,29 @@ PLACES = {
         "start_delay": 10,
         "seconds": 75,
     },
+    # The room master spawns an enemy that grabs, in front of Beta. Beta's game must
+    # be the one that it holds, and Alpha's game must only show it.
+    "grab-redead": {"entrance": entrance(0x5E), "pos": (149.0, 0.0, 303.0), "enemy": (0x4C, 1), "seconds": 40},
+    "grab-likelike": {"entrance": entrance(0x5E), "pos": (149.0, 0.0, 303.0), "enemy": (0x6C, 0), "seconds": 40},
+    # The big Floormaster only grabs after a hit splits it, which the test players do
+    # not do. So this checks only its synced AI and its three linked parts.
+    "grab-floormaster": {"entrance": entrance(0x5E), "pos": (149.0, 0.0, 303.0), "enemy": (0x4A, 0), "ai": True, "seconds": 45},
+    "grab-wallmaster": {"entrance": entrance(0x5E), "pos": (149.0, 0.0, 303.0), "enemy": (0x0A, 0), "seconds": 45},
+    # The same, and then Alpha sets off a bomb at the enemy (after "rescue" tenths of a
+    # second). Beta's machine must take the hit, and Beta must be free.
+    "rescue-redead": {"entrance": entrance(0x5E), "pos": (149.0, 0.0, 303.0), "enemy": (0x4C, 1), "rescue": 15, "seconds": 40},
+    "rescue-likelike": {"entrance": entrance(0x5E), "pos": (149.0, 0.0, 303.0), "enemy": (0x6C, 0), "rescue": 15, "seconds": 40},
+    "rescue-wallmaster": {"entrance": entrance(0x5E), "pos": (149.0, 0.0, 303.0), "enemy": (0x0A, 0), "rescue": 3, "seconds": 45},
+    # Enemies whose AI is synced now and that do not grab: no crash, and the
+    # follower takes the AI state.
+    "enemy-hiploop": {"entrance": entrance(0x5E), "pos": (149.0, 0.0, 303.0), "enemy": (0x1E9, 0), "ai": True, "seconds": 35},
+    "enemy-freezard": {"entrance": entrance(0x5E), "pos": (149.0, 0.0, 303.0), "enemy": (0x8F, 0), "ai": True, "seconds": 35},
+    "enemy-poe": {"entrance": entrance(0x5E), "pos": (149.0, 0.0, 303.0), "enemy": (0x1F3, 0), "ai": True, "seconds": 35},
+    "enemy-eeno": {"entrance": entrance(0x5E), "pos": (149.0, 0.0, 303.0), "enemy": (0x1E6, 0), "ai": True, "seconds": 35},
+    "enemy-takkuri": {"entrance": entrance(0x5E), "pos": (149.0, 0.0, 303.0), "enemy": (0x291, 0), "ai": True, "seconds": 35},
+    "enemy-redbubble": {"entrance": entrance(0x5E), "pos": (149.0, 0.0, 303.0), "enemy": (0x3C, 0), "ai": True, "seconds": 35},
+    # Alpha comes into Romani Ranch on Epona. Beta must draw her under Alpha's puppet.
+    "horse": {"entrance": entrance(0x32), "pos": (-1420.0, 257.0, -1285.0), "horse": [1, 2], "seconds": 30},
     # Both boot to the file select. It must show the save slots of the room, and
     # the offline save in the slots of the game must stay as it was.
     "file-select": {
@@ -379,7 +402,7 @@ def is_wine_player(args, name):
     return name in (args.wine_player or [])
 
 
-def prepare_home(args, dest, name, port, place, index, debug_bits, talk_bits=0, story_bits=0):
+def prepare_home(args, dest, name, port, place, index, debug_bits, talk_bits=0, story_bits=0, auto=False):
     os.makedirs(dest, exist_ok=True)
     with open(args.template, "r", encoding="utf-8") as handle:
         config = json.load(handle)
@@ -398,6 +421,10 @@ def prepare_home(args, dest, name, port, place, index, debug_bits, talk_bits=0, 
             "DebugBossTest": debug_bits,
             "DebugTalkTest": talk_bits,
             "DebugStoryTest": story_bits,
+            "DebugEnemyTest": place["enemy"][0] if auto and "enemy" in place else 0,
+            "DebugEnemyParams": place["enemy"][1] if auto and "enemy" in place else 0,
+            "DebugHorseTest": place["horse"][index] if auto and index < len(place.get("horse", [])) else 0,
+            "DebugRescueTest": place.get("rescue", 0) if auto else 0,
         }
     )
     # The debug save with every item, and no game over.
@@ -524,8 +551,10 @@ def run_place(args, place_name):
         if auto and "talk" in place:
             bits = 0
             talk_bits = place["talk"][index] if index < len(place["talk"]) else 0
+        if "enemy" in place or "horse" in place:
+            bits = 0
         home = os.path.join(run_dir, NAMES[index].lower())
-        prepare_home(args, home, NAMES[index], client_port, place, index, bits, talk_bits, story_bits)
+        prepare_home(args, home, NAMES[index], client_port, place, index, bits, talk_bits, story_bits, auto)
         homes.append(home)
 
     env = dict(os.environ)
@@ -697,7 +726,7 @@ def stages_of(text):
 
 
 def fight_is_over(place, logs):
-    if "talk" in place or "story" in place or place.get("file_select"):
+    if "talk" in place or "story" in place or place.get("file_select") or "enemy" in place or "horse" in place:
         return False
     if place.get("late"):
         return logs[1].count("(list)") >= 2
@@ -906,7 +935,90 @@ def check_file_select(place, logs, homes):
     return results
 
 
+def check_grab(place, logs):
+    results = []
+    alpha, beta = logs[0], logs[1]
+    enemy = place["enemy"][0]
+    spawned = re.search(r"Debug enemy test: spawned %d params -?\d+ in front of client \d+: true" % enemy, alpha)
+    results.append((bool(spawned), "the room master (Alpha) spawned enemy %d in front of Beta" % enemy))
+    seen = "Enemy spawn" in beta or re.search(r"Debug enemy test: state .* enemy true", beta) is not None
+    results.append((seen, "Beta has the enemy too"))
+    if place.get("ai"):
+        applied = [int(m) for m in re.findall(r"Enemy sync: master \d+ matched \d+ .* ai (\d+)", beta)]
+        results.append((any(applied), "Beta took the AI state of the room master (%d updates)" % sum(applied)))
+        warned = re.search(r"The AI of actor %d is not synced" % enemy, beta + alpha)
+        results.append((not warned, "both builds agree on the layout of enemy %d" % enemy))
+        return results
+    holds = "Enemy %d holds this player" % enemy
+    results.append((holds in beta, "it grabbed Beta on Beta's machine"))
+    if place.get("rescue"):
+        return results + check_rescue(enemy, alpha, beta)
+    # It may go for Alpha after it let Beta go, and then Alpha's machine runs it. It
+    # must never hold both at once.
+    def spans(text, who):
+        out, start = [], None
+        for line in text.splitlines():
+            if "Enemy %d holds %s" % (enemy, who) in line:
+                start = log_time(line)
+            elif "Enemy %d let go of %s" % (enemy, who) in line and start is not None:
+                out.append((start, log_time(line)))
+                start = None
+        if start is not None:
+            out.append((start, 1e9))
+        return out
+    both = [(a, b) for a in spans(alpha, "this player") for b in spans(beta, "this player") if a[0] < b[1] and b[0] < a[1]]
+    results.append((not both, "it never held Alpha and Beta at the same time"))
+    results.append(("Enemy %d holds another player" % enemy in alpha, "Alpha's game showed it holding another player"))
+    if enemy not in (0x0A, 0x4C):
+        # A Wallmaster takes the player out of the scene, so the hold ends with that.
+        # A ReDead holds until the player mashes the buttons, which the test does not.
+        results.append(("Enemy %d let go of this player" % enemy in beta, "it let Beta go again"))
+    return results
+
+
+def check_rescue(enemy, alpha, beta):
+    results = []
+    bombs = re.findall(r"Debug enemy test: bomb \d+ at enemy %d that holds another player: true" % enemy, alpha)
+    results.append((bool(bombs), "Alpha set off a bomb at the enemy while it held Beta (%d)" % len(bombs)))
+    sent = "Rescue hit sent: id %d " % enemy in alpha
+    results.append((sent, "Alpha's game sent the hit on its copy of the enemy to Beta"))
+    rescue = None
+    for line in beta.splitlines():
+        if re.search(r"Rescue: client \d+ hit enemy %d .*taken" % enemy, line):
+            rescue = log_time(line)
+            break
+    results.append((rescue is not None, "Beta's game put the hit on the enemy"))
+    freed = False
+    if rescue is not None:
+        for line in beta.splitlines():
+            t = log_time(line)
+            if "Enemy %d let go of this player" % enemy in line and t is not None and rescue - 0.1 <= t <= rescue + 2.5:
+                freed = True
+                break
+    results.append((freed, "Beta was free within 2.5 seconds of the hit"))
+    if enemy == 0x0A:
+        # The Wallmaster must not have taken Beta out of the scene.
+        # A void out loads the scene again, and with it the puppet of Alpha.
+        gone = "Spawned puppet for" in beta[beta.find("Rescue: client"):] if rescue else True
+        results.append((rescue is not None and not gone, "Beta stayed in the scene"))
+    return results
+
+
+def check_horse(place, logs):
+    alpha, beta = logs[0], logs[1]
+    riding = re.search(r"Debug enemy test: state .* riding true epona true", alpha) is not None
+    drawn = [int(m) for m in re.findall(r"Debug enemy test: state .* puppetHorse (\d+)", beta)]
+    return [
+        (riding, "Alpha came into the ranch on Epona"),
+        (any(drawn), "Beta drew Epona under Alpha's puppet"),
+    ]
+
+
 def check_fight(place, logs):
+    if "enemy" in place:
+        return check_grab(place, logs)
+    if "horse" in place:
+        return check_horse(place, logs)
     if "clock" in place:
         return check_dawn(place, logs)
     if "story" in place:

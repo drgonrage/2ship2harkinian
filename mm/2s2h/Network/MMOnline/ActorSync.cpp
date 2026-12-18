@@ -21,6 +21,7 @@ extern "C" {
 #include "variables.h"
 #include "functions.h"
 #include "overlays/actors/ovl_En_St/z_en_st.h"
+#include "overlays/actors/ovl_En_Rail_Skb/z_en_rail_skb.h"
 extern PlayState* gPlayState;
 int ResourceMgr_OTRSigCheck(char* imgData);
 }
@@ -733,6 +734,22 @@ bool ApplyBehavior(Actor* actor, const Behavior& behavior) {
     if (BossSync::IsCutsceneAction(actor, actionFunc)) {
         return false;
     }
+    if ((actor->id == ACTOR_EN_DRAGON && EnDragon_IsLocalAction(actionFunc)) ||
+        (actor->id == ACTOR_EN_SNOWMAN && EnSnowman_IsLocalAction(actionFunc))) {
+        return false;
+    }
+
+    // The parts of a Floormaster and of an Eeno are parent and child of each other.
+    // Their actions use that without a check, so a copy without it can not take them.
+    if ((actor->id == ACTOR_EN_FLOORMAS || actor->id == ACTOR_EN_SNOWMAN) && behavior.hasChild &&
+        (actor->child == nullptr || actor->parent == nullptr)) {
+        return false;
+    }
+    // A Skullfish swims around its Desbreko, and a Stalchild of Ikana goes to its grave.
+    if ((actor->id == ACTOR_EN_PRZ && actor->parent == nullptr) ||
+        (actor->id == ACTOR_EN_RAIL_SKB && ((EnRailSkb*)actor)->unk_22C == nullptr)) {
+        return false;
+    }
 
     // It makes its skeleton in its first update, not when it loads. Without that
     // the actions of the other one crash.
@@ -844,6 +861,116 @@ bool HasPlayerContact(Actor* actor) {
         }
     }
     return false;
+}
+
+static ColliderElement* ElementOf(Collider* collider, int index) {
+    switch (collider->shape) {
+        case COLSHAPE_JNTSPH: {
+            ColliderJntSph* jntSph = (ColliderJntSph*)collider;
+            return (index >= 0 && index < jntSph->count && jntSph->elements != nullptr) ? &jntSph->elements[index].base
+                                                                                        : nullptr;
+        }
+        case COLSHAPE_TRIS: {
+            ColliderTris* tris = (ColliderTris*)collider;
+            return (index >= 0 && index < tris->count && tris->elements != nullptr) ? &tris->elements[index].base
+                                                                                    : nullptr;
+        }
+        case COLSHAPE_CYLINDER:
+            return index == 0 ? &((ColliderCylinder*)collider)->elem : nullptr;
+        case COLSHAPE_QUAD:
+            return index == 0 ? &((ColliderQuad*)collider)->elem : nullptr;
+        case COLSHAPE_SPHERE:
+            return index == 0 ? &((ColliderSphere*)collider)->elem : nullptr;
+        default:
+            return nullptr;
+    }
+}
+
+static int ElementCount(Collider* collider) {
+    switch (collider->shape) {
+        case COLSHAPE_JNTSPH:
+            return ((ColliderJntSph*)collider)->count;
+        case COLSHAPE_TRIS:
+            return ((ColliderTris*)collider)->count;
+        case COLSHAPE_CYLINDER:
+        case COLSHAPE_QUAD:
+        case COLSHAPE_SPHERE:
+            return 1;
+        default:
+            return 0;
+    }
+}
+
+void SetRescueCollision(Actor* actor) {
+    const EnemyStateLayout* layout = LayoutOf(actor);
+    for (u32 i = 0; layout != nullptr && i < layout->colliderCount; i++) {
+        Collider* collider = (Collider*)((u8*)actor + layout->colliders[i]);
+        // A collider without an owner was never set up. The flags come from the
+        // machine that runs the enemy.
+        if (collider->actor != actor || !(collider->acFlags & AC_ON)) {
+            continue;
+        }
+        // The draw of the copy places the spheres on the skeleton. A cylinder is
+        // placed by the update, which does not run.
+        if (collider->shape == COLSHAPE_CYLINDER) {
+            Collider_UpdateCylinder(actor, (ColliderCylinder*)collider);
+        }
+        CollisionCheck_SetAC(gPlayState, &gPlayState->colChkCtx, collider);
+    }
+}
+
+bool TakeRescueHit(Actor* actor, RescueHit& hit) {
+    const EnemyStateLayout* layout = LayoutOf(actor);
+    bool found = false;
+    for (u32 i = 0; layout != nullptr && i < layout->colliderCount; i++) {
+        Collider* collider = (Collider*)((u8*)actor + layout->colliders[i]);
+        if (collider->actor != actor || !(collider->acFlags & AC_HIT)) {
+            continue;
+        }
+        collider->acFlags &= ~AC_HIT;
+        for (int e = 0; e < ElementCount(collider); e++) {
+            ColliderElement* element = ElementOf(collider, e);
+            if (element == nullptr || !(element->acElemFlags & ACELEM_HIT)) {
+                continue;
+            }
+            element->acElemFlags &= ~ACELEM_HIT;
+            if (!found && element->acHitElem != nullptr) {
+                hit.collider = (int)i;
+                hit.element = e;
+                hit.dmgFlags = element->acHitElem->atDmgInfo.dmgFlags;
+                found = true;
+            }
+        }
+    }
+    if (found) {
+        hit.damage = actor->colChkInfo.damage;
+        hit.damageEffect = actor->colChkInfo.damageEffect;
+    }
+    actor->colChkInfo.damage = 0;
+    return found;
+}
+
+bool PutRescueHit(Actor* actor, const RescueHit& hit, ColliderElement* from, Actor* attacker) {
+    const EnemyStateLayout* layout = LayoutOf(actor);
+    if (layout == nullptr || hit.collider < 0 || hit.collider >= (int)layout->colliderCount) {
+        return false;
+    }
+    Collider* collider = (Collider*)((u8*)actor + layout->colliders[hit.collider]);
+    ColliderElement* element = collider->actor == actor ? ElementOf(collider, hit.element) : nullptr;
+    if (element == nullptr) {
+        return false;
+    }
+    from->atDmgInfo.dmgFlags = hit.dmgFlags;
+    element->acHitElem = from;
+    element->acElemFlags |= ACELEM_HIT;
+    element->acDmgInfo.hitPos.x = (s16)actor->focus.pos.x;
+    element->acDmgInfo.hitPos.y = (s16)actor->focus.pos.y;
+    element->acDmgInfo.hitPos.z = (s16)actor->focus.pos.z;
+    collider->ac = attacker;
+    collider->acFlags |= AC_HIT;
+    actor->colChkInfo.damage = hit.damage;
+    actor->colChkInfo.damageEffect = hit.damageEffect;
+    return true;
 }
 
 bool CanTargetPuppet(Actor* actor) {

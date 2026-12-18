@@ -21580,7 +21580,16 @@ s32 Player_StartFishing(PlayState* play) {
 }
 
 // Player_GrabPlayerImpl? Player_GrabPlayerNoChecks?
+// #region 2S2H [MMOnline] An enemy only grabs the player of its own machine. The machine of
+// the other player grabs them with its own copy, and then runs that enemy for everybody.
+bool MMOnline_IsPuppetActor(Actor* actor);
+void MMOnline_NotifyPlayerGrabbed(void);
+// #endregion
+
 void func_8085B170(PlayState* play, Player* this) {
+    if (MMOnline_IsPuppetActor(&this->actor)) { // 2S2H [MMOnline]
+        return;
+    }
     func_8082DE50(play, this);
     Player_SetAction(play, this, Player_Action_72, 0);
     Player_Anim_PlayOnce(play, this, &gPlayerAnim_link_normal_re_dead_attack);
@@ -21590,11 +21599,15 @@ void func_8085B170(PlayState* play, Player* this) {
 }
 
 s32 Player_GrabPlayer(PlayState* play, Player* this) {
+    if (MMOnline_IsPuppetActor(&this->actor)) { // 2S2H [MMOnline]
+        return false;
+    }
     if (!Player_InBlockingCsMode(play, this) && (this->invincibilityTimer >= 0) && !func_801240DC(this)) {
         if (!(this->stateFlags1 & (PLAYER_STATE1_DEAD | PLAYER_STATE1_2000 | PLAYER_STATE1_4000 | PLAYER_STATE1_100000 |
                                    PLAYER_STATE1_200000 | PLAYER_STATE1_800000))) {
             if (!(this->stateFlags2 & PLAYER_STATE2_80) && !(this->stateFlags3 & PLAYER_STATE3_FLYING_WITH_HOOKSHOT)) {
                 func_8085B170(play, this);
+                MMOnline_NotifyPlayerGrabbed(); // 2S2H [MMOnline]
                 return true;
             }
         }
@@ -21647,6 +21660,11 @@ void func_8085B384(Player* this, PlayState* play) {
  */
 s32 Player_InflictDamage(PlayState* play, s32 damage) {
     Player* player = GET_PLAYER(play);
+
+    // 2S2H [MMOnline] The health is that of the player of this machine. A puppet takes no damage.
+    if (MMOnline_IsPuppetActor(&player->actor)) {
+        return false;
+    }
 
     if ((player->stateFlags2 & PLAYER_STATE2_80) || !Player_InBlockingCsMode(play, player)) {
         if (func_808339D4(play, player, damage) == 0) {

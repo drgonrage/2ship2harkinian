@@ -27,7 +27,10 @@ void MMOnline_StartSongOfDoubleTimePrompt(PlayState* play);
 void MMOnline_StartInvertedSongOfTimePrompt(PlayState* play);
 s32 Player_TryCsAction(PlayState* play, Player* player, PlayerCsAction csAction);
 bool MMOnline_IsPuppetActor(Actor* actor);
+extern ActorOverlay gActorOverlayTable[ACTOR_ID_MAX];
 #include "overlays/actors/ovl_En_Elf/z_en_elf.h"
+#include "overlays/actors/ovl_En_Horse/z_en_horse.h"
+#include "overlays/actors/ovl_En_Bom/z_en_bom.h"
 #include "overlays/actors/ovl_En_M_Thunder/z_en_m_thunder.h"
 #include "overlays/actors/ovl_En_Arrow/z_en_arrow.h"
 #include "overlays/actors/ovl_En_Boom/z_en_boom.h"
@@ -229,6 +232,15 @@ std::map<Actor*, uint32_t> sEnemyTargets;
 // The puppet that the next actor update sees as the player, or null.
 Actor* sUpdateTarget = nullptr;
 Actor* sSavedPlayer = nullptr;
+// The actor whose update runs now, and the freeze timer that the puppet had before.
+// A scream must not stop the puppet: only the copy of that player stuns them.
+Actor* sUpdatingActor = nullptr;
+s16 sTargetFreezeTimer = 0;
+// The enemy that grabbed the player of this machine (MMOnline_NotifyPlayerGrabbed).
+Actor* sGrabbedBy = nullptr;
+// Enemies that did something to the player of this machine that the others must
+// not undo, such as Takkuri after a theft, and until when (MMOnline_NotifyEnemyEngaged).
+std::map<Actor*, int64_t> sEngagedEnemies;
 // While a boss hurts the player of this machine (MMOnline_PauseActorTarget).
 Actor* sPausedTarget = nullptr;
 bool sPausedDistances = false;
@@ -319,6 +331,124 @@ bool IsBusyWithLocalPlayer(Actor* actor) {
     return actor->category == ACTORCAT_NPC && (IsTalkingTo(actor) || sBusyNpcs.find(actor) != sBusyNpcs.end());
 }
 
+// An enemy holds the player of this machine: it grabbed, swallowed or carries them
+// away. This machine runs it until it lets go, and the others follow. A puppet can
+// not be grabbed (Player_GrabPlayer), so this is only true on one machine.
+bool HoldsLocalPlayer(Actor* actor) {
+    if (actor->category != ACTORCAT_ENEMY || gPlayState == nullptr) {
+        return false;
+    }
+    Player* player = MMOnline_LocalPlayer(gPlayState);
+    if (player == nullptr) {
+        return false;
+    }
+    if (player->actor.parent == actor || (player->csActor == actor && player->csAction != PLAYER_CSACTION_NONE)) {
+        return true;
+    }
+    if (sGrabbedBy == actor) {
+        if (player->stateFlags2 & PLAYER_STATE2_80) {
+            return true;
+        }
+        sGrabbedBy = nullptr;
+    }
+    auto engaged = sEngagedEnemies.find(actor);
+    if (engaged != sEngagedEnemies.end()) {
+        if (NowMs() < engaged->second && actor->update != nullptr) {
+            return true;
+        }
+        sEngagedEnemies.erase(engaged);
+    }
+    return false;
+}
+
+// Logs when an enemy starts or stops to hold a player, here or on another machine.
+void LogHold(std::set<Actor*>& logged, Actor* actor, bool holds, const char* who) {
+    if (holds && logged.insert(actor).second) {
+        MMO_DEBUG_LOG("[MMOnline] Enemy {} holds {}", actor->id, who);
+    } else if (!holds && logged.erase(actor) != 0) {
+        MMO_DEBUG_LOG("[MMOnline] Enemy {} let go of {}", actor->id, who);
+    }
+}
+std::set<Actor*> sLoggedOwnHolds;
+// Rescue hits from other players on an enemy that holds the local player, for its
+// next update, with the client that hit it.
+struct PendingRescue {
+    ActorSync::RescueHit hit;
+    uint32_t clientId = 0;
+};
+std::map<Actor*, PendingRescue> sPendingRescues;
+// The last rescue hit sent for an enemy. A sword stays in the collider for a few
+// frames, and that is one hit.
+std::map<Actor*, int64_t> sRescueSentMs;
+constexpr int64_t RESCUE_REPEAT_MS = 400;
+// Test aid (DebugEnemyStep).
+bool sDebugNoise = false;
+bool sDebugEnemyNear = false;
+std::set<Actor*> sLoggedOtherHolds;
+
+// The enemies that grab the player. Most of them grab within a few frames of a
+// jump or a drop, which a copy that follows packets would miss.
+bool IsGrabber(s16 id) {
+    switch (id) {
+        case ACTOR_EN_RD:
+        case ACTOR_EN_RAILGIBUD:
+        case ACTOR_EN_TALK_GIBUD:
+        case ACTOR_EN_RR:
+        case ACTOR_EN_FLOORMAS:
+        case ACTOR_EN_WALLMAS:
+        case ACTOR_EN_WDHAND:
+        case ACTOR_EN_DRAGON:
+            return true;
+        default:
+            return false;
+    }
+}
+
+// The machine of the player that is nearest to an enemy that grabs runs it, so it
+// goes after that player and grabs them in the right frame. The margin keeps it
+// from going back and forth between two players at the same distance.
+bool RunsGrabberHere(Actor* actor, bool runsNow) {
+    constexpr f32 MAX_DIST = 600.0f;
+    constexpr f32 MARGIN = 40.0f;
+    if (!IsGrabber(actor->id) || MMOnline::Instance == nullptr || MMOnline::Instance->IsEnemyRoomMaster()) {
+        return false;
+    }
+    Player* player = GET_PLAYER(gPlayState);
+    f32 own = Math_Vec3f_DistXYZ(&player->actor.world.pos, &actor->world.pos);
+    if (own > MAX_DIST || IsLocalPlayerOccupied()) {
+        return false;
+    }
+    for (const RemoteTarget& target : sRemoteTargets) {
+        if (!target.sameRoom || target.frozen) {
+            continue;
+        }
+        f32 other = Math_Vec3f_DistXYZ((Vec3f*)&target.pos, &actor->world.pos);
+        if (runsNow ? (other < own - MARGIN) : (other < own + MARGIN)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+// Another player hit the enemy that holds the local player. The player leaves
+// the grab as by mashing the buttons (Player_Action_72), and every enemy that
+// grabs lets go when it sees that. A Wallmaster lifts the player in a cutscene
+// instead, which ends here, so the player falls.
+void FreeLocalPlayer(Actor* holder) {
+    Player* player = GET_PLAYER(gPlayState);
+    if (player->stateFlags2 & PLAYER_STATE2_80) {
+        player->av2.actionVar2 = 100;
+    } else if (holder->id == ACTOR_EN_WALLMAS && player->csActor == holder) {
+        Player_SetCsAction(gPlayState, holder, PLAYER_CSACTION_END);
+    }
+    sGrabbedBy = nullptr;
+    sEngagedEnemies.erase(holder);
+}
+
+bool IsHeldCarry(u8 carry) {
+    return carry == MMONLINE_CARRY_HELD || carry == MMONLINE_CARRY_HOLDS_PLAYER;
+}
+
 // The actors that this player carries or has just let go of, and until when this
 // machine controls them.
 std::map<Actor*, int64_t> sOwnCarried;
@@ -333,7 +463,7 @@ bool IsHeldByLocalPlayer(Actor* actor) {
 }
 
 bool IsOwnCarried(Actor* actor) {
-    return IsHeldByLocalPlayer(actor) || sOwnCarried.find(actor) != sOwnCarried.end();
+    return IsHeldByLocalPlayer(actor) || HoldsLocalPlayer(actor) || sOwnCarried.find(actor) != sOwnCarried.end();
 }
 
 // The categories with synced actors. NPCs and props have their own lists in the
@@ -391,6 +521,8 @@ void UpdateOwnCarried() {
     constexpr int64_t CUCCO_RELEASE_MS = 2000;
     constexpr int64_t TALK_RELEASE_MS = 1000;
     constexpr int64_t HELD_BY_OTHERS_MS = 500;
+    constexpr int64_t HOLD_RELEASE_MS = 1500;
+    constexpr int64_t GRABBER_RELEASE_MS = 300;
 
     int64_t now = NowMs();
     bool occupied = IsLocalPlayerOccupied();
@@ -419,6 +551,16 @@ void UpdateOwnCarried() {
                     auto until = sOwnCarried.try_emplace(actor, 0).first;
                     until->second = std::max(until->second, now + 1);
                 }
+            } else if (HoldsLocalPlayer(actor)) {
+                // What it does after it lets go comes from here too, until it is
+                // back to its usual moves.
+                sOwnCarried[actor] = now + HOLD_RELEASE_MS;
+                LogHold(sLoggedOwnHolds, actor, true, "this player");
+            } else if (category == ACTORCAT_ENEMY && RunsGrabberHere(actor, sOwnCarried.count(actor) != 0)) {
+                sOwnCarried[actor] = now + GRABBER_RELEASE_MS;
+            } else if (category == ACTORCAT_ENEMY && IsTalkingTo(actor)) {
+                // The Gibdos under the well talk. The text stays with this player.
+                sOwnCarried[actor] = now + TALK_RELEASE_MS;
             } else if (IsHeldByLocalPlayer(actor)) {
                 if (category == ACTORCAT_ENEMY) {
                     sOwnCarried[actor] = now + CARRY_RELEASE_MS;
@@ -431,6 +573,12 @@ void UpdateOwnCarried() {
 
     for (auto it = sOwnCarried.begin(); it != sOwnCarried.end();) {
         it = (now >= it->second || live.find(it->first) == live.end()) ? sOwnCarried.erase(it) : std::next(it);
+    }
+    for (auto it = sLoggedOwnHolds.begin(); it != sLoggedOwnHolds.end();) {
+        Actor* actor = *it++;
+        if (live.find(actor) == live.end() || !HoldsLocalPlayer(actor)) {
+            LogHold(sLoggedOwnHolds, actor, false, "this player");
+        }
     }
     for (auto it = sNpcStand.begin(); it != sNpcStand.end();) {
         it = (live.find(it->first) == live.end()) ? sNpcStand.erase(it) : std::next(it);
@@ -789,7 +937,10 @@ nlohmann::json EnemyToJson(Actor* actor, const Vec3f& homePos) {
         { actor->xzDistToPlayer, actor->playerHeightRel, (int)actor->yawTowardsPlayer, targetId }));
     item.push_back(std::move(behavior));
     int carry = MMONLINE_CARRY_NONE;
-    if (IsHeldByLocalPlayer(actor) || IsBusyWithLocalPlayer(actor)) {
+    if (HoldsLocalPlayer(actor)) {
+        carry = MMONLINE_CARRY_HOLDS_PLAYER;
+    } else if (IsHeldByLocalPlayer(actor) || IsBusyWithLocalPlayer(actor) ||
+               (actor->category == ACTORCAT_ENEMY && IsTalkingTo(actor))) {
         carry = MMONLINE_CARRY_HELD;
     } else if (sOwnCarried.find(actor) != sOwnCarried.end()) {
         carry = MMONLINE_CARRY_RELEASED;
@@ -1216,7 +1367,50 @@ static void AddOwnShots(nlohmann::json& payload) {
     }
 }
 
+// Epona after the player of this machine got on her in this scene, or null. She
+// stays where they got off, so the others see her there too.
+static EnHorse* OwnEpona(Player* player) {
+    static Actor* sEpona = nullptr;
+    static s16 sScene = -1;
+    if (sScene != gPlayState->sceneId) {
+        sEpona = nullptr;
+        sScene = gPlayState->sceneId;
+    }
+    Actor* ride = player->rideActor;
+    if (ride != nullptr && ride->id == ACTOR_EN_HORSE && ((EnHorse*)ride)->type == HORSE_TYPE_2) {
+        sEpona = ride;
+    }
+    if (sEpona == nullptr) {
+        return nullptr;
+    }
+    // The address only counts while that actor is still in the list.
+    for (Actor* actor = gPlayState->actorCtx.actorLists[ACTORCAT_BG].first; actor != nullptr; actor = actor->next) {
+        if (actor == sEpona) {
+            EnHorse* horse = (EnHorse*)actor;
+            bool shown = actor->update != nullptr && actor->id == ACTOR_EN_HORSE && horse->type == HORSE_TYPE_2 &&
+                         !(horse->stateFlags & ENHORSE_INACTIVE) && actor->draw != nullptr;
+            return shown ? horse : nullptr;
+        }
+    }
+    sEpona = nullptr;
+    return nullptr;
+}
+
 static void AddPlayerEffects(nlohmann::json& payload, Player* player) {
+    EnHorse* epona = OwnEpona(player);
+    if (epona != nullptr && epona->skin.skelAnime.jointTable != nullptr &&
+        epona->skin.skelAnime.limbCount <= MMOnlineHorseState::MAX_LIMBS) {
+        const SkelAnime& skel = epona->skin.skelAnime;
+        payload["horse"] = nlohmann::json{
+            { "pos", Vec3fToJson(epona->actor.world.pos) },
+            { "rot", Vec3sToJson(epona->actor.shape.rot) },
+            { "scale", epona->actor.scale.x },
+            { "jumping", (epona->stateFlags & ENHORSE_JUMPING) != 0 },
+            { "limbs", (int)skel.limbCount },
+            { "joints", ActorSync::EncodeBytes(skel.jointTable, skel.limbCount * sizeof(Vec3s)) },
+        };
+    }
+
     EnElf* tatl = (EnElf*)player->tatlActor;
     // 8: the fairy is hidden.
     if (tatl != nullptr && tatl->actor.id == ACTOR_EN_ELF && tatl->actor.update != nullptr && !(tatl->fairyFlags & 8)) {
@@ -1373,7 +1567,23 @@ static void ReadFloats(const nlohmann::json& object, const char* key, f32 (&out)
 
 static void ReadPlayerEffects(const nlohmann::json& payload, MMOnlineClientState& client) {
     client.fairy.visible = false;
+    client.horse.visible = false;
     client.thunder.clear();
+
+    if (payload.contains("horse") && payload["horse"].is_object()) {
+        const auto& horse = payload["horse"];
+        int limbs = horse.value("limbs", 0);
+        if (limbs > 0 && limbs <= MMOnlineHorseState::MAX_LIMBS && horse.contains("joints")) {
+            client.horse.joints.resize(limbs);
+            if (ActorSync::DecodeBytes(horse["joints"], client.horse.joints.data(), limbs * sizeof(Vec3s))) {
+                client.horse.pos = JsonToVec3f(horse.at("pos"), client.posRot.pos);
+                client.horse.rot = JsonToVec3s(horse.at("rot"), Vec3s{});
+                client.horse.scale = std::clamp(horse.value("scale", 0.01f), 0.001f, 0.05f);
+                client.horse.jumping = horse.value("jumping", false);
+                client.horse.visible = true;
+            }
+        }
+    }
 
     if (payload.contains("fairy") && payload["fairy"].is_object()) {
         const auto& fairy = payload["fairy"];
@@ -2092,6 +2302,7 @@ void MMOnline::SendPacket_PlayerUpdate() {
     // draw changes them (see CaptureLocalDrawState).
     payload["pose"] = nlohmann::json{
         { "flags1", (u32)(player->stateFlags1 & MMOnline::DrawStateFlags1) },
+        { "noise", (player->stateFlags2 & PLAYER_STATE2_8) != 0 || sDebugNoise },
         { "flags3", (u32)(player->stateFlags3 & MMOnline::DrawStateFlags3) },
         { "trail", (int)capturedTrail },
         { "sink", player->unk_ABC },
@@ -3029,6 +3240,7 @@ void MMOnline::HandlePacket_PlayerUpdate(nlohmann::json& payload) {
     if (payload.contains("pose") && payload["pose"].is_object()) {
         const auto& pose = payload["pose"];
         client.pose.flags1 = pose.value("flags1", 0u) & MMOnline::DrawStateFlags1;
+        client.pose.noise = pose.value("noise", false);
         client.pose.flags3 = pose.value("flags3", 0u) & MMOnline::DrawStateFlags3;
         client.pose.trail = (u8)pose.value("trail", 0);
         client.pose.sink = pose.value("sink", 0.0f);
@@ -3275,13 +3487,13 @@ static bool YieldsToOwnPlayer(Actor* actor, const MMOnlineEnemyState& state) {
     if (state.carry == MMONLINE_CARRY_HELD && actor->category == ACTORCAT_NPC) {
         sHeldByOthersMs[actor] = NowMs();
     }
-    if (IsHeldByLocalPlayer(actor) || IsBusyWithLocalPlayer(actor)) {
+    if (IsHeldByLocalPlayer(actor) || IsBusyWithLocalPlayer(actor) || HoldsLocalPlayer(actor)) {
         return true;
     }
     if (sOwnCarried.find(actor) == sOwnCarried.end()) {
         return false;
     }
-    if (state.carry != MMONLINE_CARRY_HELD) {
+    if (!IsHeldCarry(state.carry)) {
         return true;
     }
     sOwnCarried.erase(actor);
@@ -3821,6 +4033,7 @@ extern "C" void MMOnline_BeginActorTarget(PlayState* play) {
     if (sUpdateTarget != nullptr) {
         sSavedPlayer = play->actorCtx.actorLists[ACTORCAT_PLAYER].first;
         play->actorCtx.actorLists[ACTORCAT_PLAYER].first = sUpdateTarget;
+        sTargetFreezeTimer = sUpdateTarget->freezeTimer;
     }
 }
 
@@ -3829,8 +4042,25 @@ extern "C" void MMOnline_EndActorTarget(PlayState* play) {
         play->actorCtx.actorLists[ACTORCAT_PLAYER].first = sSavedPlayer;
         sSavedPlayer = nullptr;
     }
+    if (sUpdateTarget != nullptr) {
+        sUpdateTarget->freezeTimer = sTargetFreezeTimer;
+    }
     sUpdateTarget = nullptr;
     sUpdatingNpc = nullptr;
+    sUpdatingActor = nullptr;
+}
+
+// Player_GrabPlayer took the player of this machine.
+extern "C" void MMOnline_NotifyPlayerGrabbed(void) {
+    if (sUpdatingActor != nullptr && sUpdatingActor->category == ACTORCAT_ENEMY) {
+        sGrabbedBy = sUpdatingActor;
+    }
+}
+
+extern "C" void MMOnline_NotifyEnemyEngaged(Actor* actor, s32 ms) {
+    if (MMOnline::Instance != nullptr && MMOnline::Instance->isConnected) {
+        sEngagedEnemies[actor] = NowMs() + ms;
+    }
 }
 
 extern "C" void MMOnline_PauseActorTarget(PlayState* play, Actor* actor) {
@@ -3962,6 +4192,7 @@ void MMOnline::DrawRemoteText(PlayState* play, Gfx** gfxP) {
 bool MMOnline::BeforeActorUpdate(Actor* actor) {
     sUpdateTarget = nullptr;
     sUpdatingNpc = nullptr;
+    sUpdatingActor = actor;
     sReportedHit = nullptr;
     sReportedPartActor = nullptr;
 
@@ -4004,10 +4235,57 @@ bool MMOnline::BeforeActorUpdate(Actor* actor) {
     bool canTarget = ActorSync::CanTargetPuppet(actor) && !ActorSync::HasPlayerContact(actor) &&
                      BossSync::Stage(actor) == BOSS_STAGE_NONE;
 
+    // Another player hit the enemy that holds this player. Its update reacts to the
+    // hit by its own code, and this player breaks free.
+    auto rescue = sPendingRescues.find(actor);
+    if (rescue != sPendingRescues.end()) {
+        PendingRescue pending = rescue->second;
+        sPendingRescues.erase(rescue);
+        if (HoldsLocalPlayer(actor)) {
+            Actor* attacker = &GET_PLAYER(gPlayState)->actor;
+            for (const RemoteTarget& target : sRemoteTargets) {
+                if (target.clientId == pending.clientId && target.puppet != nullptr) {
+                    attacker = target.puppet;
+                }
+            }
+            ColliderElement& from = sRemoteHits[sNextRemoteHit++ % ARRAY_COUNT(sRemoteHits)];
+            bool put = ActorSync::PutRescueHit(actor, pending.hit, &from, attacker);
+            FreeLocalPlayer(actor);
+            MMO_DEBUG_LOG("[MMOnline] Rescue: client {} hit enemy {} (damage {} effect {} {}), this player is free",
+                          pending.clientId, actor->id, (int)pending.hit.damage, (int)pending.hit.damageEffect,
+                          put ? "taken" : "no collider");
+        }
+    }
+
     // Nobody can take an actor out of the hands of another player.
     auto carried = sFollowedEnemies.find(actor);
     if (carried != sFollowedEnemies.end() && carried->second.id == actor->id &&
-        carried->second.state.carry == MMONLINE_CARRY_HELD) {
+        carried->second.state.carry == MMONLINE_CARRY_HOLDS_PLAYER && !HoldsLocalPlayer(actor)) {
+        // It holds another player. Its AI here would hold the puppet, and the
+        // damage of that would go to the player of this machine. It only shows
+        // what the machine of that player sends.
+        LogHold(sLoggedOtherHolds, actor, true, "another player");
+        // The player of this machine can hit it to free the other one. The hit goes
+        // to the machine that runs it.
+        ActorSync::RescueHit hit;
+        if (ActorSync::TakeRescueHit(actor, hit)) {
+            int64_t now = NowMs();
+            auto sent = sRescueSentMs.find(actor);
+            if (sent == sRescueSentMs.end() || now - sent->second >= RESCUE_REPEAT_MS) {
+                sRescueSentMs[actor] = now;
+                SendPacket_RescueHit(actor, hit);
+            }
+        }
+        ApplyEnemyState(actor, carried->second.state, actor->prevPos);
+        ActorSync::SetRescueCollision(actor);
+        carried->second.posed = carried->second.updated = true;
+        return false;
+    }
+    if (!sLoggedOtherHolds.empty()) {
+        LogHold(sLoggedOtherHolds, actor, false, "another player");
+    }
+    if (carried != sFollowedEnemies.end() && carried->second.id == actor->id &&
+        IsHeldCarry(carried->second.state.carry)) {
         constexpr f32 OUT_OF_REACH = 30000.0f;
         actor->xzDistToPlayer = OUT_OF_REACH;
         actor->xyzDistToPlayerSq = SQ(OUT_OF_REACH);
@@ -4042,6 +4320,11 @@ bool MMOnline::BeforeActorUpdate(Actor* actor) {
 
     auto it = sFollowedEnemies.find(actor);
     if (it == sFollowedEnemies.end() || it->second.id != actor->id) {
+        return true;
+    }
+
+    // This machine runs it (RunsGrabberHere): its own player and distances.
+    if (sOwnCarried.count(actor) != 0) {
         return true;
     }
 
@@ -4271,6 +4554,53 @@ void MMOnline::SendPacket_PropHit(Actor* actor, u32 dmgFlags) {
     SendJsonToRemote(payload);
 }
 
+void MMOnline::SendPacket_RescueHit(Actor* actor, const ActorSync::RescueHit& hit) {
+    auto home = sEnemyHome.find(actor);
+    if (!isConnected || !IsSaveLoaded() || ownClientId == 0 || home == sEnemyHome.end()) {
+        return;
+    }
+    // The server only passes on the types it knows, so this goes out as a hit on
+    // an enemy with a mark. The room master does not apply it.
+    nlohmann::json payload;
+    payload["type"] = ENEMY_HIT;
+    payload["rescue"] = true;
+    payload["clientId"] = ownClientId;
+    payload["sceneNum"] = (int)gPlayState->sceneId;
+    payload["roomNum"] = (int)gPlayState->roomCtx.curRoom.num;
+    payload["id"] = (int)actor->id;
+    payload["params"] = (int)BossSync::SyncParams(actor);
+    payload["home"] = Vec3fToJson(home->second.pos);
+    payload["collider"] = hit.collider;
+    payload["element"] = hit.element;
+    payload["dmgFlags"] = hit.dmgFlags;
+    payload["damage"] = (int)hit.damage;
+    payload["effect"] = (int)hit.damageEffect;
+    MMO_DEBUG_LOG("[MMOnline] Rescue hit sent: id {} damage {} effect {} flags 0x{:X}", actor->id, (int)hit.damage,
+                  (int)hit.damageEffect, hit.dmgFlags);
+    SendJsonToRemote(payload);
+}
+
+void MMOnline::HandlePacket_RescueHit(nlohmann::json& payload) {
+    uint32_t clientId = payload.value("clientId", 0u);
+    Vec3f home;
+    if (clientId == 0 || clientId == ownClientId || !SameRoom(payload) || !JsonVec3(payload, "home", home)) {
+        return;
+    }
+    s16 id = (s16)payload.value("id", -1);
+    Actor* actor = FindEnemyByHome(id, (s16)payload.value("params", 0), home);
+    // Only the machine of the player that it holds runs it.
+    if (actor == nullptr || !HoldsLocalPlayer(actor)) {
+        return;
+    }
+    PendingRescue& pending = sPendingRescues[actor];
+    pending.clientId = clientId;
+    pending.hit.collider = payload.value("collider", 0);
+    pending.hit.element = payload.value("element", 0);
+    pending.hit.dmgFlags = payload.value("dmgFlags", 0u);
+    pending.hit.damage = (u8)std::clamp(payload.value("damage", 0), 0, 255);
+    pending.hit.damageEffect = (u8)std::clamp(payload.value("effect", 0), 0, 255);
+}
+
 void MMOnline::HandlePacket_PropHit(nlohmann::json& payload) {
     uint32_t clientId = payload.value("clientId", 0u);
     Vec3f home;
@@ -4311,6 +4641,11 @@ void MMOnline::HandlePacket_EnemyHit(nlohmann::json& payload) {
 
     if (payload.value("prop", false)) {
         HandlePacket_PropHit(payload);
+        return;
+    }
+
+    if (payload.value("rescue", false)) {
+        HandlePacket_RescueHit(payload);
         return;
     }
 
@@ -4478,7 +4813,7 @@ void MMOnline::HandlePacket_EnemySpawn(nlohmann::json& payload) {
     }
 
     s16 id = (s16)IntOf(payload.contains("id") ? payload["id"] : nlohmann::json(), -1);
-    if (id <= 0 || id >= 0x200) {
+    if (id <= 0 || id >= ACTOR_ID_MAX) {
         return;
     }
 
@@ -4631,6 +4966,121 @@ void MMOnline::DebugBossStep() {
         MMOnline_NotifyEnemyPartHit(pad, BOSS05_REACTION_DETACH);
         SendPacket_EnemyHit(pad, pad->colChkInfo.health, true);
         sReportedPartActor = nullptr;
+    }
+}
+
+void MMOnline::DebugEnemyStep() {
+    // The test players stand still. A follower makes noise once the enemy is there,
+    // as from steps, so that a ReDead wakes up.
+    sDebugNoise = false;
+    constexpr int64_t SPAWN_AFTER_MS = 8000;
+    constexpr f32 SPAWN_DIST = 120.0f;
+    static int64_t sStartMs = 0;
+    static int64_t sNextLogMs = 0;
+    static bool sSpawned = false;
+
+    if (gPlayState == nullptr || !IsSaveLoaded()) {
+        return;
+    }
+    s16 id = (s16)CVarGetInteger(MMOnlineCVar::DebugEnemyTest, 0);
+    Player* player = GET_PLAYER(gPlayState);
+    int64_t now = NowMs();
+
+    // Both machines need the object of the enemy: the spawn packet fails without it.
+    s16 objectId = OBJECT_UNSET_0;
+    if (id > 0 && id < ACTOR_ID_MAX && gActorOverlayTable[id].profile != nullptr) {
+        objectId = gActorOverlayTable[id].profile->objectId;
+        if (objectId > GAMEPLAY_DANGEON_KEEP && Object_GetSlot(&gPlayState->objectCtx, objectId) <= OBJECT_SLOT_NONE) {
+            Object_SpawnPersistent(&gPlayState->objectCtx, objectId);
+        }
+    }
+
+    if (now >= sNextLogMs) {
+        sNextLogMs = now + 1000;
+        Actor* enemy = nullptr;
+        for (Actor* actor = gPlayState->actorCtx.actorLists[ACTORCAT_ENEMY].first; actor != nullptr && id > 0;
+             actor = actor->next) {
+            if (actor->id == id && actor->update != nullptr) {
+                enemy = actor;
+                break;
+            }
+        }
+        sDebugEnemyNear = enemy != nullptr;
+        EnHorse* epona = OwnEpona(player);
+        MMO_DEBUG_LOG("[MMOnline] Debug enemy test: state master {} grabbed {} parent {} cs {} enemy {} dist {:.0f} "
+                      "riding {} epona {} puppetHorse {}",
+                      IsEnemyRoomMaster(), (player->stateFlags2 & PLAYER_STATE2_80) != 0,
+                      player->actor.parent != nullptr ? (int)player->actor.parent->id : -1, (int)player->csAction,
+                      enemy != nullptr, enemy != nullptr ? Actor_WorldDistXYZToActor(enemy, &player->actor) : -1.0f,
+                      player->rideActor != nullptr, epona != nullptr, MMOnline_DebugPuppetHorses());
+    }
+
+    if (id <= 0 || !HasOtherPlayerInScene()) {
+        return;
+    }
+    sDebugNoise = sDebugEnemyNear && !IsEnemyRoomMaster();
+
+    // A rescue: a bomb of this player goes off at the enemy that holds the other one.
+    int rescueTest = CVarGetInteger(MMOnlineCVar::DebugRescueTest, 0);
+    if (rescueTest > 0 && IsEnemyRoomMaster()) {
+        const int64_t HELD_BEFORE_MS = rescueTest * 100;
+        constexpr int64_t BOMB_REPEAT_MS = 3000;
+        constexpr int MAX_BOMBS = 3;
+        static int64_t sHeldSinceMs = 0;
+        static int64_t sNextBombMs = 0;
+        static int sBombs = 0;
+        Actor* holder = nullptr;
+        for (Actor* actor = gPlayState->actorCtx.actorLists[ACTORCAT_ENEMY].first; actor != nullptr;
+             actor = actor->next) {
+            if (actor->id == id && actor->update != nullptr && sLoggedOtherHolds.count(actor) != 0) {
+                holder = actor;
+            }
+        }
+        if (holder == nullptr) {
+            sHeldSinceMs = 0;
+        } else if (sHeldSinceMs == 0) {
+            sHeldSinceMs = now;
+        } else if (now - sHeldSinceMs >= HELD_BEFORE_MS && now >= sNextBombMs && sBombs < MAX_BOMBS) {
+            sNextBombMs = now + BOMB_REPEAT_MS;
+            sBombs++;
+            Actor* bomb = Actor_Spawn(&gPlayState->actorCtx, gPlayState, ACTOR_EN_BOM, holder->world.pos.x,
+                                      holder->world.pos.y + 20.0f, holder->world.pos.z, 0, 0, 0, BOMB_TYPE_BODY);
+            if (bomb != nullptr) {
+                ((EnBom*)bomb)->timer = 1;
+            }
+            MMO_DEBUG_LOG("[MMOnline] Debug enemy test: bomb {} at enemy {} that holds another player: {}", sBombs,
+                          holder->id, bomb != nullptr);
+        }
+    }
+
+    if (sStartMs == 0) {
+        sStartMs = now;
+    }
+    if (sSpawned || now - sStartMs < SPAWN_AFTER_MS || !IsEnemyRoomMaster()) {
+        return;
+    }
+    if (objectId > GAMEPLAY_DANGEON_KEEP) {
+        s32 slot = Object_GetSlot(&gPlayState->objectCtx, objectId);
+        if (slot <= OBJECT_SLOT_NONE || !Object_IsLoaded(&gPlayState->objectCtx, slot)) {
+            return;
+        }
+    }
+    for (auto& [clientId, client] : clients) {
+        if (client.self || clientId == ownClientId || !client.online || client.sceneNum != gPlayState->sceneId ||
+            client.puppet == nullptr || !MMOnline_IsPuppetActor(client.puppet)) {
+            continue;
+        }
+        Actor* puppet = client.puppet;
+        s16 yaw = puppet->shape.rot.y;
+        f32 x = puppet->world.pos.x + Math_SinS(yaw) * SPAWN_DIST;
+        f32 z = puppet->world.pos.z + Math_CosS(yaw) * SPAWN_DIST;
+        s16 params = (s16)CVarGetInteger(MMOnlineCVar::DebugEnemyParams, 0);
+        Actor* spawned = Actor_Spawn(&gPlayState->actorCtx, gPlayState, id, x, puppet->world.pos.y, z, 0,
+                                     (s16)(yaw + 0x8000), 0, params);
+        MMO_DEBUG_LOG("[MMOnline] Debug enemy test: spawned {} params {} in front of client {}: {}", id, params,
+                      clientId, spawned != nullptr);
+        sSpawned = true;
+        return;
     }
 }
 
@@ -4804,6 +5254,10 @@ void MMOnline::ResetEnemySyncState() {
     sEnemyTargets.clear();
     sOwnCarried.clear();
     sSentCarried = false;
+    sGrabbedBy = nullptr;
+    sEngagedEnemies.clear();
+    sPendingRescues.clear();
+    sRescueSentMs.clear();
     sRemoteProps.clear();
     sNpcStand.clear();
     sHeldByOthersMs.clear();

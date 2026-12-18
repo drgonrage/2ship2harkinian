@@ -9,6 +9,7 @@
 #include "2s2h/Enhancements/FrameInterpolation/FrameInterpolation.h"
 
 #include "2s2h/GameInteractor/GameInteractor.h"
+#include "2s2h/Network/MMOnline/BossSync.h" // 2S2H [MMOnline]
 
 #define FLAGS                                                                                                        \
     (ACTOR_FLAG_ATTENTION_ENABLED | ACTOR_FLAG_HOSTILE | ACTOR_FLAG_HOOKSHOT_PULLS_ACTOR | ACTOR_FLAG_IGNORE_QUAKE | \
@@ -582,9 +583,13 @@ void func_80C1193C(EnThiefbird* this, PlayState* play) {
                 if (D_80C1392C && (CUR_UPG_VALUE(UPG_QUIVER) != 0) &&
                     ((STOLEN_ITEM_1 == STOLEN_ITEM_NONE) || (STOLEN_ITEM_2 == STOLEN_ITEM_NONE)) &&
                     GameInteractor_Should(VB_THIEF_BIRD_STEAL, Rand_ZeroOne() < 0.5f) && func_80C10B0C(this, play)) {
+                    // 2S2H [MMOnline] It flies off with the item of this player. This machine runs it.
+                    MMOnline_NotifyEnemyEngaged(&this->actor, 60000);
                     func_80C1242C(this);
                 } else if (func_80C10E98(play)) {
                     func_80C11338(this, play);
+                    // 2S2H [MMOnline] It picks up what this player dropped. This machine runs it.
+                    MMOnline_NotifyEnemyEngaged(&this->actor, 15000);
                     func_80C12744(this);
                 } else {
                     func_80C11538(this);

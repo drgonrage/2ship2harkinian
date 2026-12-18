@@ -69,6 +69,17 @@ inline constexpr const char* DebugTalkTest = "gMMOnline.DebugTalkTest";
 // 4: as the save loads, before the room's save comes, the player writes some
 //    progress of its own straight into the save, as if it played alone before.
 inline constexpr const char* DebugStoryTest = "gMMOnline.DebugStoryTest";
+// Test aid for the enemies that grab the player. The actor id that the room master
+// spawns 8 s after another player came, in front of that player, with the params of
+// DebugEnemyParams. Every player logs what holds them every second.
+inline constexpr const char* DebugEnemyTest = "gMMOnline.DebugEnemyTest";
+inline constexpr const char* DebugEnemyParams = "gMMOnline.DebugEnemyParams";
+// Test aid for Epona: with 1 the player comes into the scene on her, with 2 the player
+// only logs what it sees of her.
+inline constexpr const char* DebugHorseTest = "gMMOnline.DebugHorseTest";
+// Test aid for a rescue: the room master lets a bomb go off at the test enemy
+// (DebugEnemyTest) when it has held another player for this many tenths of a second.
+inline constexpr const char* DebugRescueTest = "gMMOnline.DebugRescueTest";
 } // namespace MMOnlineCVar
 
 // Draw state of the form-specific player poses. A puppet draws with the local
@@ -77,6 +88,9 @@ inline constexpr const char* DebugStoryTest = "gMMOnline.DebugStoryTest";
 struct MMOnlinePoseState {
     u32 flags1 = 0;      // stateFlags1 bits in MMOnline::DrawStateFlags1
     u32 flags3 = 0;      // stateFlags3 bits in MMOnline::DrawStateFlags3
+    // PLAYER_STATE2_8: the player made a noise, such as a fast step. A ReDead or a
+    // Gibdo of the room master wakes up from that of a puppet too.
+    bool noise = false;
     u8 trail = 0;        // player->unk_3D0.unk_00: Goron roll trail kind (1, 2, 3)
     f32 sink = 0.0f;     // player->unk_ABC: Deku flower burrow depth, Goron roll height
     s16 barrier = 0;     // player->unk_B62: Zora barrier strength
@@ -119,6 +133,17 @@ struct MMOnlineFairyState {
     s16 glowRadius = 0;
     Color_RGB8 inner{};
     Color_RGB8 outer{};
+};
+
+// Epona of a player: while they ride her, and after they got off in that scene.
+struct MMOnlineHorseState {
+    static constexpr int MAX_LIMBS = 64;
+    bool visible = false;
+    bool jumping = false;
+    Vec3f pos{};
+    Vec3s rot{};
+    f32 scale = 0.01f;
+    std::vector<Vec3s> joints;
 };
 
 // The light of a spin attack or the beam of a sword (ACTOR_EN_M_THUNDER).
@@ -282,6 +307,7 @@ struct MMOnlineClientState {
     // Draw state of the form-specific player poses, from the remote player.
     MMOnlinePoseState pose;
     MMOnlineFairyState fairy;
+    MMOnlineHorseState horse;
     std::vector<MMOnlineThunderState> thunder;
     std::vector<MMOnlineBubbleState> bubbles;
     MMOnlineFinState fins[2]; // by the params of EN_BOOM
@@ -323,6 +349,9 @@ enum MMOnlineCarryState : u8 {
     MMONLINE_CARRY_NONE,
     MMONLINE_CARRY_HELD,
     MMONLINE_CARRY_RELEASED,
+    // An enemy that holds the player of the sender: it grabbed, swallowed or carries
+    // them away. Exclusive like HELD, and the others do not run its AI meanwhile.
+    MMONLINE_CARRY_HOLDS_PLAYER,
 };
 
 struct MMOnlineEnemyState {
@@ -394,6 +423,7 @@ extern bool gMMOnlineSpawnsRemoteShot;
 
 // Puppets stand in for the other players (RemotePlayer.cpp).
 extern "C" bool MMOnline_IsPuppetActor(Actor* actor);
+extern "C" int MMOnline_DebugPuppetHorses(void);
 // An enemy, or a boss that is synced like one.
 bool MMOnline_IsSyncedEnemy(const Actor* actor);
 // The spawn point that names an actor in the packets.
@@ -652,6 +682,8 @@ class MMOnline : public Network {
     void DebugTalkStep();
     // See MMOnlineCVar::DebugStoryTest.
     void DebugStoryStep();
+    // See MMOnlineCVar::DebugEnemyTest and DebugHorseTest.
+    void DebugEnemyStep();
     void HandlePacket_WorldTime(nlohmann::json& payload);
     // Sets the local clock to the clock of the server.
     void ApplyServerTime();
@@ -683,6 +715,9 @@ class MMOnline : public Network {
     void ApplyRemoteCarried();
     void SendPacket_Carried();
     void SendPacket_PropHit(Actor* actor, u32 dmgFlags);
+    // A hit on an enemy that holds another player, for the machine of that player.
+    void SendPacket_RescueHit(Actor* actor, const ActorSync::RescueHit& hit);
+    void HandlePacket_RescueHit(nlohmann::json& payload);
     void HandlePacket_PropHit(nlohmann::json& payload);
     bool BeforeActorUpdate(Actor* actor);
     void AfterActorUpdate(Actor* actor);

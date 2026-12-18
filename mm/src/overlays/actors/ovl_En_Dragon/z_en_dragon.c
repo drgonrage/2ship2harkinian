@@ -5,6 +5,7 @@
  */
 
 #include "z_en_dragon.h"
+#include "2s2h/Network/MMOnline/BossSync.h" // 2S2H [MMOnline]
 #include "overlays/actors/ovl_En_Ot/z_en_ot.h"
 
 #define FLAGS                                                                                 \
@@ -463,6 +464,7 @@ void EnDragon_SetSubCamEyeAt(EnDragon* this, PlayState* play, Vec3f subCamEye, V
 }
 
 void EnDragon_SetupGrab(EnDragon* this, PlayState* play) {
+    MMOnline_NotifyEnemyEngaged(&this->actor, 1000); // 2S2H [MMOnline] It goes for the player of this machine
     Player* player = GET_PLAYER(play);
     Vec3f extendedPos;
     s16 yaw;
@@ -501,6 +503,7 @@ static s16 sZRotPerPython[] = { 0x07D0, 0x07D0, 0x07D0, 0x07D0, 0x07D0, 0x0BB8, 
 static s32 sMaxGrabTimerPerPython[] = { 5, 5, 5, 4, 5, 8, 5, 5 };
 
 void EnDragon_Grab(EnDragon* this, PlayState* play) {
+    MMOnline_NotifyEnemyEngaged(&this->actor, 1000); // 2S2H [MMOnline]
     Player* player = GET_PLAYER(play);
     Vec3f pos; // used as both the extended position and the camera eye
     Vec3f subCamAt;
@@ -569,6 +572,7 @@ void EnDragon_SetupAttack(EnDragon* this) {
 }
 
 void EnDragon_Attack(EnDragon* this, PlayState* play) {
+    MMOnline_NotifyEnemyEngaged(&this->actor, 1000); // 2S2H [MMOnline]
     Player* player = GET_PLAYER(play);
     f32 curFrame = this->skelAnime.curFrame;
     Vec3f pos; // used as both the extended position and the camera eye
@@ -769,6 +773,7 @@ void EnDragon_UpdateDamage(EnDragon* this, PlayState* play) {
         this->action = DEEP_PYTHON_ACTION_GRAB;
         this->actor.flags |= ACTOR_FLAG_FREEZE_EXCEPTION;
         this->actionFunc = EnDragon_SetupGrab;
+        MMOnline_NotifyEnemyEngaged(&this->actor, 1000); // 2S2H [MMOnline] From now on this machine runs it
     }
 }
 
@@ -853,4 +858,11 @@ void EnDragon_Draw(Actor* thisx, PlayState* play) {
 
 void EnDragon_Reset(void) {
     sNumPythonsDead = 0;
+}
+
+// 2S2H [MMOnline]
+s32 EnDragon_IsLocalAction(const void* actionFunc) {
+    return (actionFunc == (const void*)EnDragon_SetupGrab) || (actionFunc == (const void*)EnDragon_Grab) ||
+           (actionFunc == (const void*)EnDragon_Attack) || (actionFunc == (const void*)EnDragon_SetupDead) ||
+           (actionFunc == (const void*)EnDragon_Dead);
 }

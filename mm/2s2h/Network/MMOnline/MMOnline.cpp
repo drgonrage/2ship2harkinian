@@ -373,6 +373,9 @@ void MMOnline::Tick() {
     if (CVarGetInteger(MMOnlineCVar::DebugStoryTest, 0) != 0) {
         DebugStoryStep();
     }
+    if (CVarGetInteger(MMOnlineCVar::DebugEnemyTest, 0) != 0 || CVarGetInteger(MMOnlineCVar::DebugHorseTest, 0) != 0) {
+        DebugEnemyStep();
+    }
 
     ApplyServerTime();
     ApplySongOfTimeState();
@@ -553,6 +556,10 @@ static RegisterShipInitFunc initFunc([]() {
     CVarRegisterInteger(MMOnlineCVar::DebugBossTest, 0);
     CVarRegisterInteger(MMOnlineCVar::DebugTalkTest, 0);
     CVarRegisterInteger(MMOnlineCVar::DebugStoryTest, 0);
+    CVarRegisterInteger(MMOnlineCVar::DebugEnemyTest, 0);
+    CVarRegisterInteger(MMOnlineCVar::DebugEnemyParams, 0);
+    CVarRegisterInteger(MMOnlineCVar::DebugHorseTest, 0);
+    CVarRegisterInteger(MMOnlineCVar::DebugRescueTest, 0);
 
     if (MMOnline::Instance != nullptr) {
         return;

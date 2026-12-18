@@ -14,6 +14,7 @@
 #include "2s2h/Rando/StaticData/StaticData.h"
 
 extern "C" {
+#include "z64horse.h"
 #include "overlays/actors/ovl_En_Akindonuts/z_en_akindonuts.h"
 #include "overlays/actors/ovl_En_Elforg/z_en_elforg.h"
 #include "overlays/actors/ovl_Obj_Syokudai/z_obj_syokudai.h"
@@ -1676,7 +1677,13 @@ void Update() {
 }
 
 void RegisterHooks() {
-    COND_HOOK(OnSaveLoad, true, [](s16 fileNum) { FillEmptyMagicOfRoomSave(); });
+    COND_HOOK(OnSaveLoad, true, [](s16 fileNum) {
+        FillEmptyMagicOfRoomSave();
+        // Test aid: Horse_SpawnOverworld puts the player on Epona.
+        if (CVarGetInteger(MMOnlineCVar::DebugHorseTest, 0) == 1) {
+            gHorseIsMounted = true;
+        }
+    });
     COND_HOOK(OnSceneFlagSet, true, [](s16 sceneId, FlagType type, u32 flag) { OnOwnFlag(sceneId, type, flag, true); });
     COND_HOOK(OnSceneFlagUnset, true,
               [](s16 sceneId, FlagType type, u32 flag) { OnOwnFlag(sceneId, type, flag, false); });

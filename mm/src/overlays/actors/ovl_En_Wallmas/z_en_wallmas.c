@@ -9,6 +9,7 @@
 #include "overlays/actors/ovl_En_Encount1/z_en_encount1.h"
 #include "overlays/actors/ovl_Obj_Ice_Poly/z_obj_ice_poly.h"
 #include "objects/gameplay_keep/gameplay_keep.h"
+#include "2s2h/Network/MMOnline/BossSync.h" // 2S2H [MMOnline]
 
 #define FLAGS                                                                                 \
     (ACTOR_FLAG_ATTENTION_ENABLED | ACTOR_FLAG_HOSTILE | ACTOR_FLAG_UPDATE_CULLING_DISABLED | \
@@ -284,7 +285,8 @@ void EnWallmas_Drop(EnWallmas* this, PlayState* play) {
         EnWallmas_SetupReturnToCeiling(this);
     } else if (!Play_InCsMode(play) && !(player->stateFlags2 & PLAYER_STATE2_10) && (player->invincibilityTimer >= 0) &&
                (this->actor.xzDistToPlayer < 30.0f) && (this->actor.playerHeightRel < -5.0f) &&
-               (-(f32)(player->cylinder.dim.height + 10) < this->actor.playerHeightRel)) {
+               (-(f32)(player->cylinder.dim.height + 10) < this->actor.playerHeightRel) &&
+               (player == MMOnline_LocalPlayer(play))) { // 2S2H [MMOnline] The machine of a player takes them
         EnWallmas_SetupTakePlayer(this, play);
     } else if (this->actor.world.pos.y <= this->yTarget) {
         this->actor.world.pos.y = this->yTarget;
@@ -464,6 +466,13 @@ void EnWallmas_SetupTakePlayer(EnWallmas* this, PlayState* play) {
 
 void EnWallmas_TakePlayer(EnWallmas* this, PlayState* play) {
     Player* player = GET_PLAYER(play);
+
+    // 2S2H [MMOnline] It took another player, whose machine sent this action. Here it must not take this player
+    // out of the scene. It goes back up.
+    if (MMOnline_IsConnected() && (player->csActor != &this->actor)) {
+        EnWallmas_SetupReturnToCeiling(this);
+        return;
+    }
 
     if (Animation_OnFrame(&this->skelAnime, 1.0f)) {
         Player_PlaySfx(player, player->ageProperties->voiceSfxIdOffset + NA_SE_VO_LI_DAMAGE_S);

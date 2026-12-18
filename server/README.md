@@ -362,6 +362,27 @@ authority too. This is used for:
 - an actor in the hands of a player, and a dog until five seconds after the throw
 - an NPC that talks to a player
 - an NPC that stands still, for the nearest player within 200 units
+- an enemy that holds the local player: a Like Like, ReDead or Gibdo, a Floormaster,
+  a Wallmaster, a Dexihand, a Deep Python, or a Takkuri until a minute after it stole
+  an item. Its `carry` is `HOLDS_PLAYER`. The other clients do not run it, they only
+  copy its state, so the enemy never acts on a puppet with a player function. Those
+  change the save of the machine that runs them.
+- an enemy that grabs, for the machine of the nearest player within 600 units, so it
+  grabs that player in the right frame. A 40 unit margin keeps it from going back
+  and forth between two players.
+
+Another player can free a held player by hitting the enemy. The copy of the enemy
+on the other machines does not update, but it keeps its colliders in the collision
+check. A hit on such a copy goes out as an `ENEMY_HIT` with `rescue` set, the collider,
+the element, the damage flags, the damage and the effect. The room master does not
+apply it. The machine of the held player puts the hit on its enemy right before the
+next update, so the enemy reacts by its own code, and the player breaks free as by
+mashing the buttons. Every enemy that grabs lets go when it sees that. A Wallmaster
+lifts the player in a cutscene instead: that ends, and the player falls.
+
+Enemies of the room master see a puppet the way they see the local player: the
+puppet has the `PLAYER_STATE2_8` bit (`pose.noise`, a loud step) of its player, so a
+ReDead wakes up from it too.
 
 Cuccos are driven by the room master like enemies. Small rocks, grass, pots,
 crates and snowballs (`PropTable` in `EnemyStateTable.c`) are separate copies on
@@ -401,6 +422,13 @@ enemy and report it back as a new one.
 
 ## Test aid
 
+`gMMOnline.DebugEnemyTest` is an actor id: the room master spawns that enemy, with
+the params of `gMMOnline.DebugEnemyParams`, in front of the puppet of another player.
+`gMMOnline.DebugHorseTest` 1 puts the player on Epona at save load, and 2 only logs.
+`gMMOnline.DebugRescueTest` is a time in tenths of a second: the room master sets off a
+bomb at that enemy when it has held another player that long.
+`debug_scripts/boss_test.py` uses them in the `grab-*`, `rescue-*`, `enemy-*` and `horse` places.
+
 `gMMOnline.DebugKillEnemies` is for the two-client test only. With value 1, the
 client kills the enemies within 2000 units of the local player, eight seconds
 after another player enters the scene. It uses the normal kill path, so the
@@ -424,6 +452,9 @@ takes part in the targeting on the follower:
   so `pose.anim` names it for the animations in `sDrawAnims` (`RemotePlayer.cpp`).
 - Tatl (`fairy`): position, size, colours and glow. She belongs to the puppet and
   is not an actor.
+- Epona (`horse`): position, rotation, scale, the jump flag and the joints of her
+  skeleton, while the player rides her. The puppet draws her itself, she is not an
+  actor on the follower.
 - The Deku bubble (`bubbles`), in front of the mouth and in flight, and the thrown
   Zora fins (`fins`). A fin on its way is not drawn on the arm.
 

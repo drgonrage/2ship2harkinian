@@ -51,6 +51,27 @@
 #include "overlays/actors/ovl_En_Vm/z_en_vm.h"
 #include "overlays/actors/ovl_En_Wf/z_en_wf.h"
 #include "overlays/actors/ovl_En_Wiz/z_en_wiz.h"
+#include "overlays/actors/ovl_En_Bbfall/z_en_bbfall.h"
+#include "overlays/actors/ovl_En_Dragon/z_en_dragon.h"
+#include "overlays/actors/ovl_En_Famos/z_en_famos.h"
+#include "overlays/actors/ovl_En_Floormas/z_en_floormas.h"
+#include "overlays/actors/ovl_En_Fz/z_en_fz.h"
+#include "overlays/actors/ovl_En_Mkk/z_en_mkk.h"
+#include "overlays/actors/ovl_En_Poh/z_en_poh.h"
+#include "overlays/actors/ovl_En_Pp/z_en_pp.h"
+#include "overlays/actors/ovl_En_Pr/z_en_pr.h"
+#include "overlays/actors/ovl_En_Pr2/z_en_pr2.h"
+#include "overlays/actors/ovl_En_Prz/z_en_prz.h"
+#include "overlays/actors/ovl_En_Rail_Skb/z_en_rail_skb.h"
+#include "overlays/actors/ovl_En_Railgibud/z_en_railgibud.h"
+#include "overlays/actors/ovl_En_Rd/z_en_rd.h"
+#include "overlays/actors/ovl_En_Rr/z_en_rr.h"
+#include "overlays/actors/ovl_En_Ruppecrow/z_en_ruppecrow.h"
+#include "overlays/actors/ovl_En_Snowman/z_en_snowman.h"
+#include "overlays/actors/ovl_En_Talk_Gibud/z_en_talk_gibud.h"
+#include "overlays/actors/ovl_En_Thiefbird/z_en_thiefbird.h"
+#include "overlays/actors/ovl_En_Wallmas/z_en_wallmas.h"
+#include "overlays/actors/ovl_En_Wdhand/z_en_wdhand.h"
 #include "overlays/actors/ovl_En_Ishi/z_en_ishi.h"
 #include "overlays/actors/ovl_En_Kusa/z_en_kusa.h"
 #include "overlays/actors/ovl_En_Niw/z_en_niw.h"
@@ -67,9 +88,10 @@
 #define COL(type, member) offsetof(type, member.base)
 
 // Enemies that are not here still sync their transform, pose, health and hit
-// flash. They are left out when their state grabs the player (ReDead,
-// Wallmaster, Floormaster, Like Like), needs another actor (Eeno, Freezard) or
-// drives a light (Poe).
+// flash. An enemy that grabs the player (ReDead, Gibdo, Like Like, Floormaster,
+// Wallmaster, Dexihand, Deep Python) is run by the machine of the player it holds
+// while it holds them (HoldsLocalPlayer in Packets.cpp). Pointers, cameras,
+// cutscenes, lights and effects of one machine are left out.
 static const EnemyStateLayout sLayouts[] = {
     // Odolwa and his bugs. The cameras of the cutscenes are left out.
     { HEAD(ACTOR_BOSS_01, Boss01), 4,
@@ -261,6 +283,82 @@ static const EnemyStateLayout sLayouts[] = {
         RANGE(EnWiz, animLoopCounter, animLoopCounter), RANGE(EnWiz, platformCount, curPlatformIndex),
         RANGE(EnWiz, isDead, drawDmgEffFrozenSteamScale), RANGE(EnWiz, ghostAlpha, ghostRot) },
       2, { COL(EnWiz, collider), COL(EnWiz, ghostColliders) } },
+    // Red Bubble. bodyPartDrawStatus goes with limbDList, which only the local draw sets.
+    { HEAD(ACTOR_EN_BBFALL, EnBbfall), 2,
+      { RANGE(EnBbfall, flameOpacity, isBgCheckCollisionEnabled),
+        RANGE(EnBbfall, drawDmgEffType, drawDmgEffFrozenSteamScale) },
+      1, { COL(EnBbfall, collider) } },
+    // Deep Python. The cutscenes of the grab and of the death stay with one machine
+    // (EnDragon_IsLocalAction), and so do their ids and the camera.
+    { HEAD(ACTOR_EN_DRAGON, EnDragon), 3,
+      { RANGE(EnDragon, animIndex, action), RANGE(EnDragon, state, state), RANGE(EnDragon, grabTimer, scale) },
+      1, { COL(EnDragon, collider) } },
+    // Death Armos. cratorDespawnTimer goes with the crater, which is the child of
+    // this machine's copy. The falling rocks are effects.
+    { HEAD(ACTOR_EN_FAMOS, EnFamos), 3,
+      { RANGE(EnFamos, animatedMaterialIndex, flippedTimer), RANGE(EnFamos, targetYaw, flipRot),
+        RANGE(EnFamos, baseHeight, calmPos) },
+      3, { COL(EnFamos, collider1), COL(EnFamos, collider2), COL(EnFamos, emblemCollider) } },
+    // Floormaster. The three parts are parent and child of each other on every machine.
+    { HEAD(ACTOR_EN_FLOORMAS, EnFloormas), 2,
+      { RANGE(EnFloormas, drawDmgEffType, unk_194), RANGE(EnFloormas, drawDmgEffAlpha, drawDmgEffFrozenSteamScale) },
+      1, { COL(EnFloormas, collider) } },
+    // Freezard. The breath is effects that each machine makes by itself.
+    { HEAD(ACTOR_EN_FZ, EnFz), 3,
+      { RANGE(EnFz, wallHitPos, distToTargetSq), RANGE(EnFz, drawDmgEffAlpha, drawDmgEffTimer),
+        RANGE(EnFz, originPos, attackTimer) },
+      3, { COL(EnFz, collider1), COL(EnFz, collider2), COL(EnFz, collider3) } },
+    // Boe.
+    { HEAD(ACTOR_EN_MKK, EnMkk), 1, { RANGE(EnMkk, primColorSelect, unk_178) }, 1, { COL(EnMkk, collider) } },
+    // Poe. Its light belongs to each machine.
+    { HEAD(ACTOR_EN_POH, EnPoh), 2, { RANGE(EnPoh, unk_18C, unk_19B), RANGE(EnPoh, drawDmgEffAlpha, drawDmgEffScale) },
+      2, { COL(EnPoh, colliderCylinder), COL(EnPoh, colliderSph) } },
+    // Hiploop. The floor of the shadow and the sword trail stay local.
+    { HEAD(ACTOR_EN_PP, EnPp), 2, { RANGE(EnPp, chargesInStraightLines, maskAccelY), RANGE(EnPp, animIndex, damagedVelocity) },
+      3, { COL(EnPp, maskCollider), COL(EnPp, bodyCollider), COL(EnPp, hornCollider) } },
+    // Desbreko. unk_2F8 is the last Skullfish that this machine made.
+    { HEAD(ACTOR_EN_PR, EnPr), 1, { RANGE(EnPr, unk_204, unk_2E0) }, 1, { COL(EnPr, collider) } },
+    // Skullfish. The path is the same scene path on every machine.
+    { HEAD(ACTOR_EN_PR2, EnPr2), 2, { RANGE(EnPr2, waypoint, randomTargetHeightOffset), RANGE(EnPr2, animIndex, newHome) },
+      1, { COL(EnPr2, collider) } },
+    // The Skullfish of a Desbreko. unk_220 is the next one in the swarm of this machine.
+    { HEAD(ACTOR_EN_PRZ, EnPrz), 1, { RANGE(EnPrz, unk_1C8, unk_218) }, 1, { COL(EnPrz, collider) } },
+    // The Stalchildren around the graves of Ikana. The grave is found by each machine.
+    { HEAD(ACTOR_EN_RAIL_SKB, EnRailSkb), 2,
+      { RANGE(EnRailSkb, bodyPartsCount, drawDmgEffScale), RANGE(EnRailSkb, drawDmgEffTimer, drawDmgEffType) },
+      1, { COL(EnRailSkb, collider) } },
+    // The Gibdos of the Music Box House.
+    { HEAD(ACTOR_EN_RAILGIBUD, EnRailgibud), 2,
+      { RANGE(EnRailgibud, currentPoint, drawDmgEffScale), RANGE(EnRailgibud, headRot, unk_405) },
+      1, { COL(EnRailgibud, collider) } },
+    // ReDead and Gibdo. setupDanceFunc comes from the params.
+    { HEAD(ACTOR_EN_RD, EnRd), 2, { RANGE(EnRd, bodyPartIndex, drawDmgEffScale), RANGE(EnRd, headShakeTimer, unk_3F1) },
+      1, { COL(EnRd, collider) } },
+    // Like Like. unk_324 is the wobble of its body, which each machine draws.
+    { HEAD(ACTOR_EN_RR, EnRr), 1, { RANGE(EnRr, drawDmgEffType, unk_228) },
+      2, { COL(EnRr, collider1), COL(EnRr, collider2) } },
+    // The Guay that circles Clock Town. The rupees it drops are pointers of each machine.
+    { HEAD(ACTOR_EN_RUPPECROW, EnRuppecrow), 2,
+      { RANGE(EnRuppecrow, currentPoint, currentPoint), RANGE(EnRuppecrow, isGoingCounterClockwise, iceSfxTimer) },
+      1, { COL(EnRuppecrow, collider) } },
+    // Eeno. The three small ones are parent and child of each other. The stun keeps
+    // the action from before, which only this machine has (EnSnowman_IsLocalAction).
+    { HEAD(ACTOR_EN_SNOWMAN, EnSnowman), 1, { RANGE(EnSnowman, isHoldingSnowball, snowballPos) },
+      1, { COL(EnSnowman, collider) } },
+    // The Gibdos under the well that ask for items.
+    { HEAD(ACTOR_EN_TALK_GIBUD, EnTalkGibud), 2,
+      { RANGE(EnTalkGibud, requestedItemIndex, drawDmgEffScale), RANGE(EnTalkGibud, textId, unk_3F7) },
+      1, { COL(EnTalkGibud, collider) } },
+    // Takkuri. unk_3EC is the item on the ground that it goes for on this machine.
+    { HEAD(ACTOR_EN_THIEFBIRD, EnThiefbird), 2,
+      { RANGE(EnThiefbird, drawDmgEffType, unk_196), RANGE(EnThiefbird, drawDmgEffAlpha, unk_3E0) },
+      1, { COL(EnThiefbird, collider) } },
+    { HEAD(ACTOR_EN_WALLMAS, EnWallmas), 2,
+      { RANGE(EnWallmas, drawDmgEffType, switchFlag), RANGE(EnWallmas, yTarget, drawDmgEffFrozenSteamScale) },
+      1, { COL(EnWallmas, collider) } },
+    // Dexihand.
+    { HEAD(ACTOR_EN_WDHAND, EnWdhand), 1, { RANGE(EnWdhand, limbIndexBeforeCut, endPoints) },
+      1, { COL(EnWdhand, collider) } },
 };
 
 const EnemyStateLayout* EnemyStateTable_Find(s16 actorId) {

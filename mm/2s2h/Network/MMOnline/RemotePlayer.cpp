@@ -13,6 +13,7 @@
 #include "2s2h/Enhancements/FrameInterpolation/FrameInterpolation.h"
 
 #include "objects/gameplay_keep/gameplay_keep.h"
+#include "objects/object_horse_link_child/object_horse_link_child.h"
 
 extern "C" {
 #include "z64.h"
@@ -134,6 +135,14 @@ struct PuppetExtras {
     bool finShown[2] = {};
     s32 finTrail[2] = { NO_EFFECT, NO_EFFECT };
     std::unordered_map<u32, std::unique_ptr<PuppetShot>> shots;
+    // Epona. Not an actor of this game either: the local player could get on an
+    // EN_HORSE. Only the transform of `horseActor` is used, by the skin draw.
+    Actor horseActor{};
+    Skin horseSkin{};
+    bool horseReady = false;
+    bool horseShown = false;
+    bool horseJumping = false;
+    s8 horseObjectSlot = OBJECT_SLOT_NONE;
 };
 std::unordered_map<Actor*, std::unique_ptr<PuppetExtras>> sPuppetExtras;
 
@@ -310,6 +319,10 @@ void Puppet_Destroy(Actor* thisx, PlayState* play) {
         for (auto& [id, shot] : extras->second->shots) {
             FreeShot(*shot, play);
         }
+        if (extras->second->horseReady) {
+            ResourceMgr_UnregisterSkeleton(&extras->second->horseSkin.skelAnime);
+            Skin_Free(&play->state, &extras->second->horseSkin);
+        }
         sPuppetExtras.erase(extras);
     }
     FreeTrails(player, play);
@@ -475,6 +488,38 @@ void UpdateTrails(Player* player, PlayState* play, const MMOnlinePoseState& pose
     if (isNew || blure->elemDuration != pose.trailDuration) {
         Player_OverrideBlureColors(play, player, swimTrail ? 1 : 0, swimTrail ? 8 : 4);
     }
+}
+
+void UpdateHorse(PuppetExtras& extras, PlayState* play, const MMOnlineHorseState& state) {
+    extras.horseShown = false;
+    if (!state.visible || !IsFinite(state.pos)) {
+        return;
+    }
+
+    if (!extras.horseReady) {
+        // The scene may not have her object. It loads in the next frames.
+        s32 slot = Object_GetSlot(&play->objectCtx, OBJECT_HORSE_LINK_CHILD);
+        if (slot <= OBJECT_SLOT_NONE) {
+            slot = Object_SpawnPersistent(&play->objectCtx, OBJECT_HORSE_LINK_CHILD);
+        }
+        if (slot <= OBJECT_SLOT_NONE || !Object_IsLoaded(&play->objectCtx, slot)) {
+            return;
+        }
+        extras.horseObjectSlot = (s8)slot;
+        Skin_Init(&play->state, &extras.horseSkin, (SkeletonHeader*)gEponaSkel, (AnimationHeader*)gEponaIdleAnim);
+        extras.horseReady = true;
+    }
+
+    SkelAnime& skel = extras.horseSkin.skelAnime;
+    if ((size_t)skel.limbCount != state.joints.size() || skel.jointTable == nullptr) {
+        return;
+    }
+    memcpy(skel.jointTable, state.joints.data(), state.joints.size() * sizeof(Vec3s));
+    extras.horseActor.world.pos = state.pos;
+    extras.horseActor.shape.rot = state.rot;
+    Actor_SetScale(&extras.horseActor, state.scale);
+    extras.horseJumping = state.jumping;
+    extras.horseShown = true;
 }
 
 void UpdateFairy(PuppetExtras& extras, PlayState* play, const MMOnlineFairyState& state) {
@@ -857,6 +902,7 @@ void Puppet_Update(Actor* actor, PlayState* play) {
                           (pose.flags1 & MMOnline::DrawStateFlags1);
     player->stateFlags3 = (player->stateFlags3 & ~MMOnline::DrawStateFlags3) |
                           (pose.flags3 & MMOnline::DrawStateFlags3);
+    player->stateFlags2 = (player->stateFlags2 & ~PLAYER_STATE2_8) | (pose.noise ? PLAYER_STATE2_8 : 0);
 
     // Copy the remote pose straight into the skeleton. The table belongs to
     // this actor, and limbCount comes from this actor, so the copy stays in
@@ -899,6 +945,7 @@ void Puppet_Update(Actor* actor, PlayState* play) {
     auto extras = sPuppetExtras.find(actor);
     if (extras != sPuppetExtras.end()) {
         UpdateFairy(*extras->second, play, client.fairy);
+        UpdateHorse(*extras->second, play, client.horse);
         UpdateFins(*extras->second, player, play, client.fins);
         UpdateShots(*extras->second, play, client.shots);
     }
@@ -1043,6 +1090,46 @@ static void DrawEffectActor(Player* puppet, int id, Actor* actor, PlayState* pla
     Matrix_SetTranslateRotateYXZ(actor->world.pos.x, actor->world.pos.y, actor->world.pos.z, &actor->shape.rot);
     Matrix_Scale(actor->scale.x, actor->scale.y, actor->scale.z, MTXMODE_APPLY);
     draw(actor, play);
+    FrameInterpolation_RecordCloseChild();
+}
+
+// Her eye, as EnHorse_OverrideLimbDraw draws it, without the blink.
+static s32 PuppetHorse_OverrideLimbDraw(Actor* actor, PlayState* play, s32 limbIndex, Skin* skin) {
+    if (limbIndex == 13) {
+        OPEN_DISPS(play->state.gfxCtx);
+        gSPSegment(POLY_OPA_DISP++, 0x08, Lib_SegmentedToVirtual((void*)gEponaEyeOpenTex));
+        CLOSE_DISPS(play->state.gfxCtx);
+    }
+    return true;
+}
+
+// Test aid: how many puppets have Epona to draw.
+extern "C" int MMOnline_DebugPuppetHorses(void) {
+    int count = 0;
+    for (const auto& [actor, extras] : sPuppetExtras) {
+        count += (extras->horseReady && extras->horseShown) ? 1 : 0;
+    }
+    return count;
+}
+
+static void DrawPuppetHorse(Player* puppet, PlayState* play) {
+    auto it = sPuppetExtras.find(&puppet->actor);
+    if (it == sPuppetExtras.end() || !it->second->horseReady || !it->second->horseShown) {
+        return;
+    }
+    PuppetExtras& extras = *it->second;
+    s32 slot = extras.horseObjectSlot;
+    if (slot <= OBJECT_SLOT_NONE || !Object_IsLoaded(&play->objectCtx, slot)) {
+        return;
+    }
+
+    FrameInterpolation_RecordOpenChild(puppet, 300);
+    OPEN_DISPS(play->state.gfxCtx);
+    gSPSegment(POLY_OPA_DISP++, 0x06, play->objectCtx.slots[slot].segment);
+    CLOSE_DISPS(play->state.gfxCtx);
+    Gfx_SetupDL25_Opa(play->state.gfxCtx);
+    func_80138258(&extras.horseActor, play, &extras.horseSkin, NULL, PuppetHorse_OverrideLimbDraw,
+                  !extras.horseJumping);
     FrameInterpolation_RecordCloseChild();
 }
 
@@ -1400,6 +1487,7 @@ void Puppet_Draw(Actor* actor, PlayState* play) {
         PlayerCall_Draw(actor, play);
     }
 
+    DrawPuppetHorse((Player*)actor, play);
     DrawPuppetFairy((Player*)actor, play);
     DrawPuppetThunder((Player*)actor, play, it->second.thunder);
     DrawPuppetBubbles((Player*)actor, play, it->second.bubbles);

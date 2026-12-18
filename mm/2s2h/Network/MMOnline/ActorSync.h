@@ -87,6 +87,24 @@ bool HasPendingHit(Actor* actor);
 bool ReportsHits(Actor* actor);
 // True when the enemy touched or hit the player of this machine.
 bool HasPlayerContact(Actor* actor);
+
+// A hit on one collider element of an enemy, for a rescue (see the README).
+struct RescueHit {
+    int collider = 0; // index in the layout of the enemy
+    int element = 0;  // index in a collider with more than one element
+    u32 dmgFlags = 0;
+    u8 damage = 0;
+    u8 damageEffect = 0;
+};
+// The copy of an enemy that holds another player does not update here. This puts
+// its colliders that can be hit into the collision check of this frame.
+void SetRescueCollision(Actor* actor);
+// Takes the hit that the collision check of the last frame found on those
+// colliders, and clears it. False when there was none.
+bool TakeRescueHit(Actor* actor, RescueHit& hit);
+// Puts a hit of another machine on the enemy, so that its next update reacts to it
+// like to a hit of the local player. The element must stay valid until then.
+bool PutRescueHit(Actor* actor, const RescueHit& hit, ColliderElement* from, Actor* attacker);
 // True when the AI may look at a remote player in place of the local one. The
 // enemies with synced AI state qualify, because none of them grabs the player.
 bool CanTargetPuppet(Actor* actor);
