@@ -470,8 +470,10 @@ with collision on the follower, so everybody can stand on it.
 ## Bosses
 
 Odolwa is synced (`BossSync.cpp`, and the hooks in `z_boss_01.c` that are marked
-`2S2H [MMOnline]`), and so are the [minibosses](#minibosses) below. Goht, Gyorg,
-Twinmold and Majora are not: each client fights its own.
+`2S2H [MMOnline]`). Goht, Gyorg, Twinmold and Majora are synced the way of the
+[minibosses](#minibosses) below: the room master runs the fight, and the stages,
+cutscenes and death are shared. Majora's forms come from the cutscene of the form
+before (`Boss07_SyncPhase`).
 
 In the fight, Odolwa and his bugs are synced like enemies: the room master runs
 them, and the hits of everybody count. Damage to a player is worked out on that
