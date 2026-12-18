@@ -16,6 +16,7 @@
 #include <libultraship/bridge/consolevariablebridge.h>
 #include <spdlog/spdlog.h>
 
+#include "2s2h/BenGui/Notification.h"
 #include "2s2h/BenPort.h"
 
 extern "C" {
@@ -2855,6 +2856,23 @@ void MMOnline::HandlePacket_AllClientState(nlohmann::json& payload) {
             client.cutscene = existing->second.cutscene;
             client.cutsceneExit = existing->second.cutsceneExit;
             client.cutsceneTimeMs = existing->second.cutsceneTimeMs;
+        }
+    }
+
+    // The first list after a connection names everybody who was there already.
+    // After that, a new entry joined and a missing one left.
+    if (!clients.empty()) {
+        for (const auto& [clientId, client] : updated) {
+            if (!client.self && clients.find(clientId) == clients.end()) {
+                SPDLOG_INFO("[MMOnline] Notice: {} joined", client.name);
+                Notification::Emit({ .prefix = client.name, .message = "joined the room", .remainingTime = 5.0f });
+            }
+        }
+        for (const auto& [clientId, client] : clients) {
+            if (!client.self && clientId != ownClientId && updated.find(clientId) == updated.end()) {
+                SPDLOG_INFO("[MMOnline] Notice: {} left", client.name);
+                Notification::Emit({ .prefix = client.name, .message = "left the room", .remainingTime = 5.0f });
+            }
         }
     }
 

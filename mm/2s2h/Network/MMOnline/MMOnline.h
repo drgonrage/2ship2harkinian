@@ -498,6 +498,9 @@ class MMOnline : public Network {
     uint32_t ownClientId = 0;
     // From ROOM_INFO. Empty without a connection.
     std::string roomSaveId;
+    // The connection as the game thread saw it last, for the notifications.
+    bool wasConnected = false;
+    bool hasLostConnection = false;
     std::map<uint32_t, MMOnlineClientState> clients;
     // Latest NPC list per client. Only the authority client is applied.
     std::map<uint32_t, std::vector<MMOnlineEnemyState>> remoteNpcs;
@@ -562,6 +565,8 @@ class MMOnline : public Network {
     void KillPuppetForClient(uint32_t clientId);
 
     bool IsSaveLoaded() const;
+    // Tells the player when the connection goes or comes back.
+    void NotifyConnection();
     // True when the loaded save is one of the room's save slots. Only then the
     // world, the quests and the story are shared, so a save that is played
     // offline never takes the room's progress. A debug save counts too.

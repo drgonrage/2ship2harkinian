@@ -100,6 +100,26 @@ void MMOnline::OnIncomingJson(nlohmann::json payload) {
     m_incoming.push(std::move(payload));
 }
 
+// The network thread sets isConnected. The notifications are made here, on the
+// game thread.
+void MMOnline::NotifyConnection() {
+    bool connected = isConnected;
+    if (connected == wasConnected) {
+        return;
+    }
+    wasConnected = connected;
+    if (!connected) {
+        hasLostConnection = true;
+        SPDLOG_INFO("[MMOnline] Notice: disconnected");
+        Notification::Emit(
+            { .message = "Disconnected from the server.", .suffix = "Trying to reconnect...", .remainingTime = 8.0f });
+    } else if (hasLostConnection) {
+        hasLostConnection = false;
+        SPDLOG_INFO("[MMOnline] Notice: reconnected");
+        Notification::Emit({ .message = "Reconnected to the server.", .remainingTime = 5.0f });
+    }
+}
+
 bool MMOnline::IsRoomSave() const {
     // The debug saves and the boot to a warp point are never written.
     if (gSaveContext.fileNum >= 0xFE) {
@@ -198,6 +218,9 @@ void MMOnline::Tick() {
         Enable();
     } else if (!wantEnabled && isEnabled) {
         Disable();
+        // The player turned it off, so there is nothing to tell.
+        wasConnected = false;
+        hasLostConnection = false;
         return;
     }
 
@@ -213,6 +236,7 @@ void MMOnline::Tick() {
         return;
     }
 
+    NotifyConnection();
     ProcessIncoming();
     UpdateSaveFolder();
     // Once for each save and room.
