@@ -159,15 +159,23 @@ PLACES = {
     "story": {
         "entrance": entrance(0x5E),
         "pos": (149.0, 0.0, 303.0),
-        "story": [3, 2],
+        "story": [3, 6],
         "fresh_save": True,
         "start_delay": 15,
         "seconds": 40,
     },
+    # Both boot to the file select. It must show the save slots of the room, and
+    # the offline save in the slots of the game must stay as it was.
+    "file-select": {
+        "entrance": entrance(0x5E),
+        "pos": (149.0, 0.0, 303.0),
+        "file_select": True,
+        "seconds": 20,
+    },
     "inn": {"entrance": entrance(0x5E), "pos": (149.0, 0.0, 303.0), "doors": True, "seconds": 0},
     "woodfall": {"entrance": entrance(0x18), "pos": (0.0, -1185.0, 2370.0), "doors": True, "seconds": 0},
 }
-AUTO_PLACES = ["goht", "gyorg", "twinmold", "majora", "biobaba", "biobaba-late", "talk-cutscene", "talk-cutscene-follower", "cutscene-control", "story"]
+AUTO_PLACES = ["goht", "gyorg", "twinmold", "majora", "biobaba", "biobaba-late", "talk-cutscene", "talk-cutscene-follower", "cutscene-control", "story", "file-select"]
 
 # The debug aid in the game, see MMOnlineCVar::DebugBossTest.
 DEBUG_SKIP_INTRO = 1
@@ -379,9 +387,15 @@ def prepare_home(args, dest, name, port, place, index, debug_bits, talk_bits=0, 
         pos = place["pos"]
         # Side by side, so the players do not stand in each other.
         offset = 60.0 * index
+    if place.get("file_select"):
+        cvars.setdefault("gEnhancements", {}).setdefault("Cutscenes", {})["SkipToFileSelect"] = 1
+        # An offline save that the room must not touch.
+        os.makedirs(os.path.join(dest, "saves"), exist_ok=True)
+        with open(os.path.join(dest, "saves", "file1.json"), "w", encoding="utf-8") as handle:
+            json.dump({"offline": name}, handle)
     config["WarpPoints"] = {
         "BossTest": {
-            "bootToPoint": True,
+            "bootToPoint": not place.get("file_select"),
             "entranceId": place["entrance"],
             "pos": {"x": pos[0] + offset, "y": pos[1], "z": pos[2]},
             "roomNum": place.get("room", 0),
@@ -577,7 +591,7 @@ def run_place(args, place_name):
     print_summary(logs)
     results = []
     if auto:
-        results = check_fight(place, logs)
+        results = check_file_select(place, logs, homes) if place.get("file_select") else check_fight(place, logs)
         results.append((not crashed_auto, "every game ran to the end (%s)" % (", ".join(crashed_auto) or "no crash")))
     elif crashed:
         print("  %s closed with an error, see %s" % (", ".join(crashed), run_dir))
@@ -610,7 +624,7 @@ def stages_of(text):
 
 
 def fight_is_over(place, logs):
-    if "talk" in place or "story" in place:
+    if "talk" in place or "story" in place or place.get("file_select"):
         return False
     if place.get("late"):
         return logs[1].count("(list)") >= 2
@@ -684,7 +698,8 @@ def check_talk(place, logs):
 
 STORY_RE = re.compile(
     r"Debug story test: state woodfall (\w+) snowhead (\w+) swordsman (\w+) enteredSnowhead (\w+) "
-    r"owls (0x[0-9a-f]+) map1 (0x[0-9a-f]+) clouds (0x[0-9a-f]+) floors (0x[0-9a-f]+)"
+    r"owls (0x[0-9a-f]+) map1 (0x[0-9a-f]+) clouds (0x[0-9a-f]+) floors (0x[0-9a-f]+) "
+    r"greatBay (\w+) enteredWoodfall (\w+) grottoChest (\d) bombers (\d+) lottery (\d+)"
 )
 
 
@@ -705,6 +720,11 @@ def story_states(text):
                     "map1": int(values[5], 16),
                     "clouds": int(values[6], 16),
                     "floors": int(values[7], 16),
+                    "greatBay": values[8] == "true",
+                    "enteredWoodfall": values[9] == "true",
+                    "chest": values[10] == "1",
+                    "bombers": values[11],
+                    "lottery": values[12],
                 }
             )
     return states
@@ -733,10 +753,34 @@ def check_story(place, logs):
     results.append((last["floors"] & 0x04 != 0, "Beta has the floor of Woodfall Temple (floors %#x)" % last["floors"]))
     results.append((not last["swordsman"], "Beta is not in Alpha's swordsman game"))
     results.append((not last["entered"], "Beta can still see the first view of Snowhead"))
+    results.append((not last["greatBay"], "the room's save took away the temple Beta cleared alone"))
+    results.append((last["owls"] & 0x02 == 0, "and the owl statue Beta found alone"))
+    results.append((not last["chest"], "and the chest Beta opened alone"))
+    results.append((last["enteredWoodfall"], "Beta keeps its own first view of Woodfall"))
     alpha_last = alpha[-1] if alpha else {}
+    results.append(
+        (alpha_last and alpha_last["bombers"] == last["bombers"] and alpha_last["lottery"] == last["lottery"]
+         and sorted(last["bombers"]) == list("12345"),
+         "both have the room's codes (Bombers %s, lottery %s)" % (last["bombers"], last["lottery"]))
+    )
     results.append(
         (alpha_last.get("swordsman") and alpha_last.get("entered"), "Alpha keeps its own game and first view")
     )
+    return results
+
+
+def check_file_select(place, logs, homes):
+    results = []
+    folders = []
+    for name, text, home in zip(NAMES, logs, homes):
+        lines = [l for l in text.splitlines() if "The file select reads the" in l]
+        last = lines[-1].split("save slots")[-1].strip() if lines else ""
+        folders.append(last)
+        results.append((len(last) == 32, "%s's file select shows the room's slots %s" % (name, last)))
+        with open(os.path.join(home, "saves", "file1.json"), "r", encoding="utf-8") as handle:
+            kept = json.load(handle) == {"offline": name}
+        results.append((kept, "%s's offline save is untouched" % name))
+    results.append((len(set(folders)) == 1, "both players have the same room slots"))
     return results
 
 

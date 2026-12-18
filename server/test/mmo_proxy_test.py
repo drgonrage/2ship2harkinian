@@ -600,7 +600,7 @@ def run_death(args, repo):
 class WorldClient:
     """A player without a game. It speaks the wire protocol of the server."""
 
-    def __init__(self, port, name, scene):
+    def __init__(self, port, name, scene, room="default"):
         self.name = name
         self.cycle = 0
         self.sock = socket.create_connection(("127.0.0.1", port), timeout=5)
@@ -611,7 +611,8 @@ class WorldClient:
             "isSaveLoaded": True,
             "sceneNum": scene,
         }
-        self.send({"type": "HANDSHAKE", "room": "default", "clientId": 0, "state": self.state})
+        self.send({"type": "HANDSHAKE", "room": room, "clientId": 0, "state": self.state})
+        self.room_info = self.expect("ROOM_INFO") or {}
         self.expect("ALL_CLIENT_STATE")
 
     def send(self, packet):
@@ -670,8 +671,23 @@ class WorldClient:
         self.sock.close()
 
 
-PROTOCOL_VERSION = "MMO000007"
+PROTOCOL_VERSION = "MMO000008"
 WORLD_SCENE = 27  # Woodfall Temple
+
+
+def valid_codes(codes):
+    """The rules of the game for the codes of a save."""
+    lottery = codes.get("lottery", [])
+    spiders = codes.get("spiders", [])
+    bombers = codes.get("bombers", [])
+    return (
+        len(lottery) == 9
+        and all(0 <= n <= 9 for n in lottery)
+        and len(spiders) == 6
+        and all(0 <= n <= 3 for n in spiders)
+        and all(a != b for a, b in zip(spiders, spiders[1:]))
+        and sorted(bombers) == [1, 2, 3, 4, 5]
+    )
 
 
 def world_flags(world, part="scenes"):
@@ -703,8 +719,8 @@ def run_world(args):
         process.terminate()
         process.wait(timeout=10)
 
-    def join(name, scene=WORLD_SCENE):
-        client = WorldClient(port, name, scene)
+    def join(name, scene=WORLD_SCENE, room="default"):
+        client = WorldClient(port, name, scene, room)
         clients.append(client)
         return client
 
@@ -721,8 +737,18 @@ def run_world(args):
         server = start_server()
         alpha = join("Alpha")
         beta = join("Beta")
-        alpha.load_world()
-        beta.load_world()
+        save_id = alpha.room_info.get("saveId", "")
+        check(
+            len(save_id) == 32 and all(c in "0123456789abcdef" for c in save_id)
+            and beta.room_info.get("saveId") == save_id,
+            "the room has one id for its save slots: %s" % save_id,
+        )
+        other = join("Other", room="other")
+        check(other.room_info.get("saveId") not in ("", save_id), "another room has other save slots")
+        other.close()
+        codes = alpha.load_world().get("codes", {})
+        check(valid_codes(codes), "the room drew its codes: %s" % codes)
+        check(beta.load_world().get("codes") == codes, "both players get the same codes")
 
         # Flags, doors and chests
         alpha.flag(0, 17, dungeon=0)
@@ -781,6 +807,7 @@ def run_world(args):
 
         late = join("Late")
         world = late.load_world()
+        check(world.get("codes") == codes, "a late player gets the codes of the room")
         check(world.get("trades") == {"0": 0x29, "2": 255}, "a late player gets the traded items")
         check("6:7" in world.get("scenes", {}).get("17", {}), "a late player knows about the scrub")
         check(
@@ -820,6 +847,7 @@ def run_world(args):
             "the owl statue and the map stay, the floors of the temple are reset",
         )
         check(sorted(world.get("items", {})) == ["f:27:2:5"], "only the lasting items are left")
+        check(world.get("codes") == codes, "the codes stay after the Song of Time")
 
         # A restart keeps the world
         alpha.flag(0, 23, keep=True)
@@ -836,6 +864,8 @@ def run_world(args):
         check(world_flags(world) == ["0:22", "0:23"], "a restart keeps the flags: %s" % world_flags(world))
         check(len(world.get("items", {})) == 2 and world.get("cycle") == 2, "a restart keeps the items and the cycle")
         check(world.get("trades") == {"0": 0x28}, "a restart keeps the traded items")
+        check(world.get("codes") == codes, "a restart keeps the codes")
+        check(alpha.room_info.get("saveId") == save_id, "a restart keeps the id of the save slots")
 
         # Moon crash: the clock runs to day 4, then the player is back on day 1
         alpha.clock(3, 0x3F80)

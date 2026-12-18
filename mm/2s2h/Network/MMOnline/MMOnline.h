@@ -66,6 +66,8 @@ inline constexpr const char* DebugTalkTest = "gMMOnline.DebugTalkTest";
 // 1: 5 s after the save loads, the player sets some of them, shared ones and ones
 //    that stay with each player. It sets more 5 s after another player is there.
 // 2: the player logs what it has of them every 2 s.
+// 4: as the save loads, before the room's save comes, the player writes some
+//    progress of its own straight into the save, as if it played alone before.
 inline constexpr const char* DebugStoryTest = "gMMOnline.DebugStoryTest";
 } // namespace MMOnlineCVar
 
@@ -445,7 +447,7 @@ class MMOnline : public Network {
   public:
     static MMOnline* Instance;
 
-    static constexpr const char* ClientVersion = "MMO000007";
+    static constexpr const char* ClientVersion = "MMO000008";
 
     // The state bits that change the player draw code. A puppet copies only
     // these:
@@ -489,9 +491,13 @@ class MMOnline : public Network {
     inline static const std::string IST_CANCEL = "IST_CANCEL";
     inline static const std::string IST_APPLY = "IST_APPLY";
     inline static const std::string SERVER_MESSAGE = "SERVER_MESSAGE";
+    // The id of the save slots of the room. Sent after the handshake.
+    inline static const std::string ROOM_INFO = "ROOM_INFO";
     inline static const std::string HEARTBEAT = "HEARTBEAT";
 
     uint32_t ownClientId = 0;
+    // From ROOM_INFO. Empty without a connection.
+    std::string roomSaveId;
     std::map<uint32_t, MMOnlineClientState> clients;
     // Latest NPC list per client. Only the authority client is applied.
     std::map<uint32_t, std::vector<MMOnlineEnemyState>> remoteNpcs;
@@ -556,6 +562,14 @@ class MMOnline : public Network {
     void KillPuppetForClient(uint32_t clientId);
 
     bool IsSaveLoaded() const;
+    // True when the loaded save is one of the room's save slots. Only then the
+    // world, the quests and the story are shared, so a save that is played
+    // offline never takes the room's progress. A debug save counts too.
+    bool IsRoomSave() const;
+    // Picks the save slots that the file select shows: the room's while online
+    // with something to share, else the slots of the game.
+    void UpdateSaveFolder();
+    std::string WantedSaveFolder() const;
 
     void SendPacket_Handshake();
     void SendPacket_UpdateClientState();

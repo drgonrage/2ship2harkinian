@@ -61,6 +61,7 @@ Each JSON object has a `type` field:
 | `ENEMY_UPDATE` | both | Enemy positions, angles, velocity, health and the colour filter of the last hit, ten times a second. Each enemy also carries the spawn point that names it. The server forwards it to the rest of the room. |
 | `ENEMY_DEATH` | both | One enemy died: id, params and the spawn point that names it. Any client sends it for an enemy that it killed, and the other clients kill their copy. The server relays it to the rest of the room. |
 | `ENEMY_SPAWN` | both | One client made an enemy that the other clients may not have: id, params, home position, world position, rotation and health. The server sends it only to the clients that are in the same scene and within 4000 units of the spawn point. |
+| `ROOM_INFO` | server → client | `room` and `saveId`, the id of the room's save slots. Sent after the handshake. |
 | `WORLD_STATE_REQUEST` | client → server | Asks for the shared world. Sent on join and after a new cycle. |
 | `WORLD_STATE` | server → client | The shared world of the room: `cycle`, the scene flags (`scenes`), the flags that only last while a player is in the scene (`temp`), the lit `torches`, the `items` and the `trades`. |
 | `WORLD_FLAG` | both | Scene flags that changed: `changes`, a list of `scene`, `word`, `bit`, `on`, `keep` and `dungeon`. `keep` is set when the Song of Time does not reset the flag. `dungeon` is set when a small key was used. |
@@ -75,7 +76,7 @@ Each JSON object has a `type` field:
 | `HEARTBEAT` | client → server | Keeps an idle client connected. |
 | `SERVER_MESSAGE` | server → client | Info or error, for example a version mismatch. |
 
-The protocol version is `MMO000007`. The server refuses other versions.
+The protocol version is `MMO000008`. The server refuses other versions.
 
 ## Tests
 
@@ -226,12 +227,17 @@ Each player keeps some flags for themselves (`LOCAL_EVENTS` in `WorldSync.cpp`):
   progress, such as the swordsman's game, the bomber's hide and seek or Cremia's
   cart while it rolls. `tools/find_local_events.py` lists them.
 - The first view of each place and the first transformation into each form.
+- What each Great Fairy said to the player the first time.
 - The texts of the dog race and the state of the horse race. These bytes hold
   numbers, not flags.
 
-The scarecrow song is not an event flag, so each player keeps their own. Numbers
-that the game draws for each save, such as the code of the Bombers and the
-lottery, are not shared either.
+The scarecrow song is not an event flag, so each player keeps their own.
+
+The game draws some codes for each save: the lottery numbers, the colors of the
+masks in the Oceanside Spider House and the Bombers' code. The server draws them
+once for each room, with the same rules, keeps them in its state file and sends
+them in `WORLD_STATE`. A player who joins takes them, so they are the same for
+everybody.
 
 A new cycle resets the same things as the base game:
 
@@ -247,8 +253,43 @@ A new cycle resets the same things as the base game:
 `cycle` counts the cycles. The server ignores a `WORLD_` packet with an old
 number, so a late packet cannot bring back something from the last cycle.
 
-Progress from before a player joined is not uploaded. Only changes made while
-online are shared.
+### The save slots of a room
+
+Each room has its own save slots. The server gives the room a random id the
+first time somebody joins it, keeps it in its state file and sends it in
+`ROOM_INFO` after the handshake. While a client is online with Share World,
+Sync Quests or Sync Story on, its file select shows the slots in
+`saves/online/<id>/` instead of `saves/`. Slot 1 of the room is a different file
+from slot 1 offline, so the offline saves are never changed by a room, and the
+room's saves are never played offline by mistake.
+
+- The file select picks the slots when it starts. When the connection comes or
+  goes while it is open, it starts again, but not while a file is named or
+  copied.
+- A loaded save keeps its slots until the next file select, so it is always
+  written where it came from, even after the connection is lost.
+- A save that is not the room's (one loaded offline before connecting) shares
+  nothing of the world, the quests or the story. The player is told so. Players
+  still see each other.
+- A new state file gives the room a new id, so it starts with new saves too.
+- The debug save and the boot to a warp point are never written, so they count
+  as the room's save.
+
+### The room is the save
+
+The server is the only record of what was done in a room. Only changes made in
+the room are sent; the progress that a save had before it joined never goes to
+the server. A client that joins, or comes back after a new cycle or a lost
+connection, takes the room as it is (`ClearWhatRoomLacks` in `WorldSync.cpp`):
+
+- each shared story or quest flag, scene flag, owl statue, map or temple floor
+  that the room does not have goes off, then the room's flags come on.
+- the flags that stay with each player are not touched.
+- the inventory is not touched. An item of the room that the player already
+  has from before is not given twice.
+
+Only the room's own saves get here, so this changes nothing that was played
+offline. Changes made in the room while the connection is down are lost.
 
 ## Enemy sync
 

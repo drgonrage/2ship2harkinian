@@ -1,17 +1,22 @@
 #include "MMOnline.h"
 #include "WorldSync.h"
 
+#include <algorithm>
 #include <chrono>
 
 #include <libultraship/bridge/consolevariablebridge.h>
 #include <spdlog/spdlog.h>
 
+#include "2s2h/BenGui/Notification.h"
 #include "2s2h/GameInteractor/GameInteractor.h"
+#include "2s2h/SaveManager/SaveManager.h"
 #include "2s2h/ShipInit.hpp"
 
 extern "C" {
 #include "z64.h"
+#include "overlays/gamestates/ovl_file_choose/z_file_select.h"
 extern PlayState* gPlayState;
+extern FileSelectState* gFileSelectState;
 }
 
 MMOnline* MMOnline::Instance = nullptr;
@@ -77,6 +82,7 @@ void MMOnline::OnConnected() {
 
 void MMOnline::OnDisconnected() {
     SPDLOG_INFO("[MMOnline] Disconnected: {}", disconnectReason);
+    roomSaveId.clear();
     ResetEnemySyncState();
     hasServerTime = false;
     serverTimeMs = 0;
@@ -92,6 +98,47 @@ void MMOnline::OnIncomingJson(nlohmann::json payload) {
     // The network thread only queues. The game thread parses the contents.
     std::lock_guard<std::mutex> lock(m_incomingMutex);
     m_incoming.push(std::move(payload));
+}
+
+bool MMOnline::IsRoomSave() const {
+    // The debug saves and the boot to a warp point are never written.
+    if (gSaveContext.fileNum >= 0xFE) {
+        return true;
+    }
+    return !roomSaveId.empty() && SaveManager_GetRoomSaves() == roomSaveId;
+}
+
+std::string MMOnline::WantedSaveFolder() const {
+    bool sharesProgress = CVarGetInteger(MMOnlineCVar::FlagSync, 1) != 0 ||
+                          CVarGetInteger(MMOnlineCVar::QuestSync, 1) != 0 ||
+                          CVarGetInteger(MMOnlineCVar::StorySync, 1) != 0;
+    return isEnabled && isConnected && sharesProgress ? roomSaveId : "";
+}
+
+extern "C" void MMOnline_ChooseSaveSlots(void) {
+    std::string folder = MMOnline::Instance != nullptr ? MMOnline::Instance->WantedSaveFolder() : "";
+    SaveManager_SetRoomSaves(folder);
+    SPDLOG_INFO("[MMOnline] The file select reads the {} save slots {}", folder.empty() ? "offline" : "room's", folder);
+}
+
+void MMOnline::UpdateSaveFolder() {
+    std::string wanted = WantedSaveFolder();
+    if (wanted == SaveManager_GetRoomSaves()) {
+        return;
+    }
+    // A loaded save keeps its slots, so it is written where it came from. The
+    // file select reads the slots when it starts, so it starts again, but not
+    // while the player names a file or copies one.
+    // Only the file select changes them. Between scenes and on the screens of a
+    // new day a save is still loaded.
+    if (gFileSelectState == nullptr) {
+        return;
+    }
+    if (gFileSelectState->menuMode != FS_MENU_MODE_CONFIG || gFileSelectState->configMode != CM_MAIN_MENU) {
+        return;
+    }
+    STOP_GAMESTATE(&gFileSelectState->state);
+    SET_NEXT_GAMESTATE(&gFileSelectState->state, FileSelect_Init, sizeof(FileSelectState));
 }
 
 bool MMOnline::IsSaveLoaded() const {
@@ -162,10 +209,21 @@ void MMOnline::Tick() {
     UpdateRemoteCutsceneExit();
 
     if (!isEnabled) {
+        UpdateSaveFolder();
         return;
     }
 
     ProcessIncoming();
+    UpdateSaveFolder();
+    // Once for each save and room.
+    static std::string sWarnedFor;
+    std::string warnKey = roomSaveId + ":" + std::to_string(gSaveContext.fileNum);
+    if (IsSaveLoaded() && !WantedSaveFolder().empty() && !IsRoomSave() && sWarnedFor != warnKey) {
+        sWarnedFor = warnKey;
+        Notification::Emit({ .message = "This save is not the room's. The world, the quests and the story are not "
+                                        "shared. Pick a file on the file select while online to play the room's save.",
+                             .remainingTime = 12.0f });
+    }
 
     if (!isConnected) {
         // Drop stale puppets once after a disconnect. Keep ownClientId so the
@@ -334,6 +392,12 @@ void MMOnline::ProcessIncoming() {
                 HandleSongVoteApply(istVote, OCARINA_MODE_PROCESS_INVERTED_TIME, OCARINA_MODE_PROCESS_IST_MMO);
             } else if (type == SERVER_MESSAGE) {
                 HandlePacket_ServerMessage(payload);
+            } else if (type == ROOM_INFO) {
+                std::string id = payload.value("saveId", std::string());
+                bool isValid = id.size() == 32 && std::all_of(id.begin(), id.end(), [](char c) {
+                                   return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f');
+                               });
+                roomSaveId = isValid ? id : "";
             }
         } catch (const std::exception& e) {
             SPDLOG_ERROR("[MMOnline] Failed to handle {}: {}", type, e.what());

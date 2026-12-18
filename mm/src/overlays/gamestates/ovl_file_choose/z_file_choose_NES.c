@@ -14,6 +14,7 @@
 #include "misc/title_static/title_static.h"
 #include "2s2h/Enhancements/FrameInterpolation/FrameInterpolation.h"
 #include "2s2h/GameInteractor/GameInteractor.h"
+#include "2s2h/Network/MMOnline/WorldSync.h"
 #include "2s2h_assets.h"
 #include <string.h>
 #include "BenPort.h"
@@ -2506,6 +2507,8 @@ void FileSelect_InitContext(GameState* thisx) {
     EnvironmentContext* envCtx = &this->envCtx;
 
     Sram_Alloc(&this->state, &this->sramCtx);
+    // 2S2H [MMOnline] The slots of the online room, or the slots of the game.
+    MMOnline_ChooseSaveSlots();
     func_801457CC(&this->state, &this->sramCtx);
 
     this->menuMode = FS_MENU_MODE_INIT;

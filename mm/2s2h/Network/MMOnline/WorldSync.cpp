@@ -103,6 +103,7 @@ bool sWasReady = false;
 // The parts that were on when this player asked for the state.
 bool sHadWorld = false;
 bool sHadQuests = false;
+bool sHadStory = false;
 // The number of the three days that the server gave. 0 until its state is here;
 // the packets wait for that.
 int sCycle = 0;
@@ -142,12 +143,14 @@ bool IsQuestOn() {
     return CVarGetInteger(MMOnlineCVar::QuestSync, 1) != 0 && !IS_RANDO;
 }
 
+bool IsStoryOn();
+
 bool IsReady() {
     MMOnline* online = MMOnline::Instance;
     // After the Song of Time or a moon crash the game first resets its own save.
     return online != nullptr && online->isConnected && online->ownClientId != 0 && online->IsSaveLoaded() &&
-           (IsWorldOn() || IsQuestOn()) && online->timeSong != MMOnline::TimeSong::Reset &&
-           online->moonCrash == MMOnline::MoonCrash::None;
+           (IsWorldOn() || IsQuestOn() || IsStoryOn()) && online->IsRoomSave() &&
+           online->timeSong != MMOnline::TimeSong::Reset && online->moonCrash == MMOnline::MoonCrash::None;
 }
 
 bool SharesWorld() {
@@ -463,6 +466,13 @@ constexpr int LOCAL_EVENTS[] = {
     WEEKEVENTREG_90_40,                                 // Bg_Ingate, En_Dnh, En_Shn
     WEEKEVENTREG_92_80,                                 // z_play.c
     // The first transformation into each form shows a scene to that player.
+    // Each Great Fairy has talked to this player once. Their rewards are for
+    // each player too. The fairy writes these without the hook (z_en_elfgrp.c).
+    WEEKEVENTREG_09_01,
+    WEEKEVENTREG_09_02,
+    WEEKEVENTREG_09_04,
+    WEEKEVENTREG_09_08,
+    WEEKEVENTREG_09_10,
     WEEKEVENTREG_30_10,
     WEEKEVENTREG_30_20,
     WEEKEVENTREG_30_40,
@@ -660,7 +670,7 @@ u32& FloorWord(int index) {
     return gSaveContext.save.saveInfo.permanentSceneFlags[FLOOR_SCENES[index]].unk_14;
 }
 
-// What this player had before it joined stays its own, like the other progress.
+// What the room has now. Later changes are sent.
 void ReadOwnProgress() {
     sKnownOwls = gSaveContext.save.saveInfo.playerData.owlActivationFlags;
     for (int i = 0; i < MAP_WORD_COUNT; i++) {
@@ -1297,6 +1307,135 @@ void ReceiveTorch(int scene, const std::string& key, int lastsMs) {
     }
 }
 
+// MARK: - The room is the save
+
+// The words of a scene that the room keeps. The temporary switches are not here:
+// they belong to the players in the scene.
+constexpr int ROOM_SCENE_WORDS[] = { WORD_SWITCH0, WORD_SWITCH1, WORD_CHEST, WORD_CLEARED_ROOM, WORD_COLLECTIBLE };
+
+// The flags that are on in the room: its flags, and the flags of its items.
+std::set<FlagId> RoomFlags(const nlohmann::json& payload) {
+    std::set<FlagId> flags;
+    for (const auto& [sceneText, entries] : payload.at("scenes").items()) {
+        for (const auto& [name, entry] : entries.items()) {
+            size_t split = name.find(':');
+            if (split != std::string::npos && entry.value("on", false)) {
+                flags.insert(
+                    { std::stoi(sceneText), std::stoi(name.substr(0, split)), std::stoi(name.substr(split + 1)) });
+            }
+        }
+    }
+    for (const auto& [key, item] : payload.at("items").items()) {
+        FlagId flag{ Int(item, "flagScene", -1), Int(item, "word", WORD_NONE), Int(item, "bit", -1) };
+        if (flag.word != WORD_NONE) {
+            flags.insert(flag);
+        }
+    }
+    return flags;
+}
+
+// The server keeps what was done in the room. What this player did elsewhere is
+// gone: each flag that the room shares and does not have goes off. The flags
+// that stay with each player are kept. The flags of the room come on after this.
+void ClearWhatRoomLacks(const nlohmann::json& payload) {
+    std::set<FlagId> room = RoomFlags(payload);
+    auto isOn = [&room](int scene, int word, int bit) { return room.contains(FlagId{ scene, word, bit }); };
+    int cleared = 0;
+
+    for (int byte = 0; byte < (int)ARRAY_COUNT(gSaveContext.save.saveInfo.weekEventReg); byte++) {
+        for (int bit = 0; bit < 8; bit++) {
+            int event = (byte << 8) | (1 << bit);
+            if (CHECK_WEEKEVENTREG(event) && IsSharedEvent(event) && !isOn(byte, WORD_EVENT, bit)) {
+                WEEKEVENTREG(byte) &= ~(1 << bit);
+                cleared++;
+            }
+        }
+    }
+    if (!IsWorldOn()) {
+        SPDLOG_INFO("[MMOnline] The room's save cleared {} flags of this player", cleared);
+        return;
+    }
+
+    for (int scene = 0; scene < SCENE_MAX; scene++) {
+        for (int word : ROOM_SCENE_WORDS) {
+            FlagId flag{ scene, word, 0 };
+            if (!IsValidFlag(flag) || StorageScene(scene, word) != scene) {
+                continue;
+            }
+            for (flag.bit = 0; flag.bit < 32; flag.bit++) {
+                if (IsSet(flag) && !room.contains(flag)) {
+                    SetFlag(flag, false);
+                    cleared++;
+                }
+            }
+        }
+    }
+
+    auto clearBits = [&](u32 value, int scene, int word, u32 mask) {
+        u32 kept = 0;
+        for (int bit = 0; bit < 32; bit++) {
+            if ((mask & (1u << bit)) != 0 && (value & (1u << bit)) != 0) {
+                if (isOn(scene, word, bit)) {
+                    kept |= 1u << bit;
+                } else {
+                    cleared++;
+                }
+            }
+        }
+        return (value & ~mask) | kept;
+    };
+    u16& owls = gSaveContext.save.saveInfo.playerData.owlActivationFlags;
+    owls = (u16)clearBits(owls, 0, WORD_OWL, 0xFFFF);
+    for (int i = 0; i < MAP_WORD_COUNT; i++) {
+        *MapWord(i) = clearBits(*MapWord(i), i, WORD_MAP, 0xFFFFFFFF);
+    }
+    for (int i = 0; i < (int)ARRAY_COUNT(FLOOR_SCENES); i++) {
+        FloorWord(i) = clearBits(FloorWord(i), FLOOR_SCENES[i], WORD_FLOOR, FLOOR_BITS);
+    }
+    SPDLOG_INFO("[MMOnline] The room's save cleared {} flags of this player", cleared);
+}
+
+// The codes that the game draws for each save. The server draws them once for
+// the room, so the Bombers, the lottery and the Oceanside Spider House are the
+// same for everybody.
+void ApplyRoomCodes(const nlohmann::json& codes) {
+    if (!IsStoryOn() || !codes.is_object()) {
+        return;
+    }
+    auto read = [&codes](const char* name, size_t count, int low, int high, std::vector<int>& out) {
+        auto it = codes.find(name);
+        if (it == codes.end() || !it->is_array() || it->size() != count) {
+            return false;
+        }
+        for (const auto& value : *it) {
+            if (!value.is_number_integer() || value.get<int>() < low || value.get<int>() > high) {
+                return false;
+            }
+            out.push_back(value.get<int>());
+        }
+        return true;
+    };
+    std::vector<int> lottery;
+    std::vector<int> spiders;
+    std::vector<int> bombers;
+    SaveInfo& info = gSaveContext.save.saveInfo;
+    if (read("lottery", 9, 0, 9, lottery)) {
+        for (int i = 0; i < 9; i++) {
+            info.lotteryCodes[i / 3][i % 3] = (s8)lottery[i];
+        }
+    }
+    if (read("spiders", ARRAY_COUNT(info.spiderHouseMaskOrder), 0, 3, spiders)) {
+        for (size_t i = 0; i < spiders.size(); i++) {
+            info.spiderHouseMaskOrder[i] = (s8)spiders[i];
+        }
+    }
+    if (read("bombers", ARRAY_COUNT(info.bomberCode), 1, 5, bombers)) {
+        for (size_t i = 0; i < bombers.size(); i++) {
+            info.bomberCode[i] = (s8)bombers[i];
+        }
+    }
+}
+
 // MARK: - Packets
 
 void ReceiveFlags(const nlohmann::json& scenes) {
@@ -1315,11 +1454,14 @@ void ReceiveFlags(const nlohmann::json& scenes) {
 void Handle(const std::string& type, const nlohmann::json& payload) {
     if (type == "WORLD_STATE") {
         sCycle = Int(payload, "cycle", 0);
-        // The items first: their flags tell if this player has them already.
+        // The items first: their flags tell if this player has them already. The
+        // inventory stays, so an item that this player found elsewhere is not
+        // given twice.
         for (const auto& [key, item] : payload.at("items").items()) {
             ReceiveItem(item, true);
         }
-        // What this player has now is its own. The flags of the others come on top.
+        ApplyRoomCodes(payload.value("codes", nlohmann::json::object()));
+        ClearWhatRoomLacks(payload);
         ReadOwnProgress();
         ReceiveFlags(payload.at("scenes"));
         ReceiveFlags(payload.at("temp"));
@@ -1445,16 +1587,17 @@ void Update() {
         return;
     }
     if (!IsReady()) {
-        if (!IsWorldOn() && !IsQuestOn()) {
+        if (!IsWorldOn() && !IsQuestOn() && !IsStoryOn()) {
             sWaiting.clear();
             sWasReady = false;
         }
         return;
     }
     // A part that comes on later needs the state too.
-    bool isPartNew = (IsWorldOn() && !sHadWorld) || (IsQuestOn() && !sHadQuests);
+    bool isPartNew = (IsWorldOn() && !sHadWorld) || (IsQuestOn() && !sHadQuests) || (IsStoryOn() && !sHadStory);
     sHadWorld = IsWorldOn();
     sHadQuests = IsQuestOn();
+    sHadStory = IsStoryOn();
     if (!sWasReady || isPartNew) {
         sWasReady = true;
         sWaiting.clear();

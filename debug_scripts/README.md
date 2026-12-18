@@ -37,6 +37,15 @@ with a new save for each player. Alpha sets a cleared temple, an owl statue, a
 Tingle map and a temple floor alone. Beta comes in 15 s later and must get them
 from the server. Then Alpha sets a second temple, owl and cloud, which Beta must
 get at once. Alpha's swordsman game and first view of Snowhead must stay Alpha's.
+Before it joins, Beta writes some progress of its own into its save: a cleared
+Great Bay Temple, an owl statue, a chest and its first view of Woodfall. The
+room's save must take away all but the first view. Both must end up with the
+room's Bombers' code and lottery numbers.
+
+`file-select` boots both games to the file select, each with an offline save in
+slot 1. Online, the file select must read the room's slots in
+`saves/online/<id>/`, the same for both players, and the offline save must stay
+as it was.
 
 Each window is one player. The second one starts 12 s after the first
 (`--start-delay`), like a player who joins a fight that already runs. Close

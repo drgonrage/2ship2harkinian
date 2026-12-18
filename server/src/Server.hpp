@@ -78,6 +78,12 @@ struct RoomWorld {
     // Goes up with every new cycle. The clients send it back, so a late packet of
     // the old cycle cannot change the new one.
     int cycle = 1;
+    // The codes that the game draws for each save: "lottery", "spiders" and
+    // "bombers". Drawn once for the room, and the same for every player.
+    nlohmann::json codes = nlohmann::json::object();
+    // Names the save slots of the room on the clients (saves/online/<id>). A new
+    // state file starts new saves.
+    std::string saveId;
 };
 
 enum class TimeVoteKind {
@@ -145,6 +151,8 @@ class Server {
 
     // Handles the WORLD_ packets. False for another type.
     bool HandleWorldPacket(Client& client, const std::string& type, const nlohmann::json& payload);
+    // Tells a client that joined the id of its room's save slots.
+    void SendRoomInfo(Client& client);
     void SendWorldState(Client& client);
     // The flags that only last while somebody is in the scene.
     void ForgetEmptyScene(const std::string& room, int sceneNum, uint32_t exceptId = 0);

@@ -15,6 +15,8 @@ extern "C" {
 
 // True while this machine shares its world with others.
 s32 MMOnline_SharesWorld(void);
+// The file select reads its slots after this: the room's slots while online.
+void MMOnline_ChooseSaveSlots(void);
 // Call these before the flag of the item is set. The others get the item too.
 void MMOnline_OnChestOpened(Actor* chest, s32 getItemId, s32 chestFlag, s32 collectibleFlag, s32 slow);
 void MMOnline_OnPickup(Actor* actor, s32 getItemId, s32 collectibleFlag);

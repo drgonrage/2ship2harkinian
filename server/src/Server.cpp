@@ -8,7 +8,7 @@
 #include <vector>
 
 namespace {
-constexpr const char* ALLOWED_VERSION = "MMO000007";
+constexpr const char* ALLOWED_VERSION = "MMO000008";
 constexpr int IDLE_TIMEOUT_SECONDS = 20;
 constexpr int POLL_TIMEOUT_US = 20000;
 constexpr int RECV_CHUNK = 8192;
@@ -382,6 +382,7 @@ void Server::HandlePacket(Client& client, nlohmann::json& payload) {
                joined.state.value("name", std::string("Player")).c_str());
         fflush(stdout);
 
+        SendRoomInfo(joined);
         BroadcastState(joined.room);
         // Give the new client the clock at once, so it does not run on its own
         // clock until the next NPC update.
@@ -811,11 +812,13 @@ void Server::LoadState() {
             RoomWorld& world = m_worlds[room];
             world.cycle = JsonInt(entry["world"], "cycle", 1);
             for (auto [key, target] : { std::pair{ "scenes", &world.scenes }, std::pair{ "items", &world.items },
-                                        std::pair{ "saved", &world.saved }, std::pair{ "trades", &world.trades } }) {
+                                        std::pair{ "saved", &world.saved }, std::pair{ "trades", &world.trades },
+                                        std::pair{ "codes", &world.codes } }) {
                 if (entry["world"].contains(key) && entry["world"][key].is_object()) {
                     *target = entry["world"][key];
                 }
             }
+            world.saveId = entry["world"].value("saveId", std::string());
         }
 
         RoomClock& clock = m_roomClocks[room];
@@ -873,9 +876,10 @@ void Server::SaveState() {
 
     for (auto& [room, world] : m_worlds) {
         if (!world.scenes.empty() || !world.items.empty() || !world.saved.empty() || !world.trades.empty() ||
-            world.cycle > 1) {
+            !world.codes.empty() || !world.saveId.empty() || world.cycle > 1) {
             rooms[room]["world"] = { { "scenes", world.scenes }, { "items", world.items }, { "saved", world.saved },
-                                     { "trades", world.trades }, { "cycle", world.cycle } };
+                                     { "trades", world.trades }, { "codes", world.codes }, { "cycle", world.cycle },
+                                     { "saveId", world.saveId } };
         }
     }
 

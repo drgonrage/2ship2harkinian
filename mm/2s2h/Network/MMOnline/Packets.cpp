@@ -4706,6 +4706,14 @@ void MMOnline::DebugStoryStep() {
     SaveInfo& info = gSaveContext.save.saveInfo;
     if (sLoadedMs == 0) {
         sLoadedMs = now;
+        if (bits & 4) {
+            // Without the hooks: progress made before this player joined.
+            WEEKEVENTREG(WEEKEVENTREG_CLEARED_GREAT_BAY_TEMPLE >> 8) |= WEEKEVENTREG_CLEARED_GREAT_BAY_TEMPLE & 0xFF;
+            WEEKEVENTREG(WEEKEVENTREG_ENTERED_WOODFALL >> 8) |= WEEKEVENTREG_ENTERED_WOODFALL & 0xFF;
+            info.playerData.owlActivationFlags |= 1 << 1;
+            gSaveContext.cycleSceneFlags[SCENE_KAKUSIANA].chest |= 1 << 4;
+            MMO_DEBUG_LOG("[MMOnline] Debug story test: set own progress before joining");
+        }
     }
     if (sTogetherMs == 0 && HasOtherPlayerInScene()) {
         sTogetherMs = now;
@@ -4734,13 +4742,19 @@ void MMOnline::DebugStoryStep() {
     if ((bits & 2) && now >= sNextLogMs) {
         sNextLogMs = now + LOG_MS;
         MMO_DEBUG_LOG("[MMOnline] Debug story test: state woodfall {} snowhead {} swordsman {} enteredSnowhead {} "
-                      "owls {:#x} map1 {:#x} clouds {:#x} floors {:#x}",
+                      "owls {:#x} map1 {:#x} clouds {:#x} floors {:#x} greatBay {} enteredWoodfall {} grottoChest {} "
+                      "bombers {}{}{}{}{} lottery {}{}{}",
                       CHECK_WEEKEVENTREG(WEEKEVENTREG_CLEARED_WOODFALL_TEMPLE) != 0,
                       CHECK_WEEKEVENTREG(WEEKEVENTREG_CLEARED_SNOWHEAD_TEMPLE) != 0,
                       CHECK_WEEKEVENTREG(WEEKEVENTREG_PLAYING_SWORDSMAN_MINIGAME) != 0,
                       CHECK_WEEKEVENTREG(WEEKEVENTREG_ENTERED_SNOWHEAD) != 0, info.playerData.owlActivationFlags,
                       info.scenesVisible[1], info.worldMapCloudVisibility,
-                      info.permanentSceneFlags[SCENE_MITURIN].unk_14);
+                      info.permanentSceneFlags[SCENE_MITURIN].unk_14,
+                      CHECK_WEEKEVENTREG(WEEKEVENTREG_CLEARED_GREAT_BAY_TEMPLE) != 0,
+                      CHECK_WEEKEVENTREG(WEEKEVENTREG_ENTERED_WOODFALL) != 0,
+                      (gSaveContext.cycleSceneFlags[SCENE_KAKUSIANA].chest >> 4) & 1, info.bomberCode[0],
+                      info.bomberCode[1], info.bomberCode[2], info.bomberCode[3], info.bomberCode[4],
+                      info.lotteryCodes[0][0], info.lotteryCodes[0][1], info.lotteryCodes[0][2]);
     }
 }
 

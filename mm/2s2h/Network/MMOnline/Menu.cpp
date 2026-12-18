@@ -74,9 +74,9 @@ void BenMenu::AddNetwork() {
                      .Tooltip("Share switches, unlocked doors, small keys, chests, lit torches, owl statues, the "
                               "map, the items that come only once, such as masks and songs, and the powers of the "
                               "Great Fairies with the other players. What you buy is only for you. The server keeps "
-                              "them, so a player who joins "
-                              "later gets them "
-                              "too.\n"
+                              "them for the room, and the room has its own "
+                              "save slots: online, the file select shows the room's slots, and your offline saves "
+                              "stay as they are.\n"
                               "What the Song of Time resets is also reset on the server.\n"
                               "This is off in a randomizer save.")
                      .DefaultValue(true));
@@ -94,7 +94,10 @@ void BenMenu::AddNetwork() {
         .CVar(MMOnlineCVar::StorySync)
         .Options(UIWidgets::CheckboxOptions()
                      .Tooltip("Share the progress of the story with the other players: the cleared temples, the side "
-                              "quests and what the characters remember. A player who joins later gets it too.\n"
+                              "quests and what the characters remember. The server keeps the story of the room in "
+                              "the room's own save slots, apart from your offline saves.\n"
+                              "The codes of the Bombers, the lottery and the Oceanside Spider House are the same for "
+                              "everybody.\n"
                               "Each player keeps their own scarecrow song, the first views of places and the games "
                               "in progress. The Song of Time resets the story for everybody.\n"
                               "Owl statues and the map go with Share World. This is off in a randomizer save.")

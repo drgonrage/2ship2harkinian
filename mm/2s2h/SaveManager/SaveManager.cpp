@@ -32,6 +32,27 @@ extern FileSelectState* gFileSelectState;
 
 const std::filesystem::path savesFolderPath(Ship::Context::GetPathRelativeToAppDirectory("saves", appShortName));
 
+// #region 2S2H [MMOnline]
+// The save slots of an online room are its own, in saves/online/<room>. The
+// slots of the game stay for playing offline. The global options stay outside.
+static std::string sRoomSaves;
+
+std::filesystem::path SaveManager_FolderOf(const std::filesystem::path& fileName) {
+    if (sRoomSaves.empty() || !fileName.filename().string().starts_with("file")) {
+        return savesFolderPath;
+    }
+    return savesFolderPath / "online" / sRoomSaves;
+}
+
+void SaveManager_SetRoomSaves(const std::string& room) {
+    sRoomSaves = room;
+}
+
+const std::string& SaveManager_GetRoomSaves() {
+    return sRoomSaves;
+}
+// #endregion
+
 // Migrations
 // The idea here is that we can read in any version of the save as generic JSON, then apply migrations
 // to the JSON to ensure it's in the correct shape for the current to_json/from_json helpers to convert
@@ -109,10 +130,11 @@ int SaveManager_MigrateSave(nlohmann::json& j) {
 }
 
 void SaveManager_WriteSaveFile(const std::filesystem::path& fileName, nlohmann::json j) {
-    const std::filesystem::path filePath = savesFolderPath / fileName;
+    const std::filesystem::path folder = SaveManager_FolderOf(fileName);
+    const std::filesystem::path filePath = folder / fileName;
 
-    if (!std::filesystem::exists(savesFolderPath)) {
-        std::filesystem::create_directory(savesFolderPath);
+    if (!std::filesystem::exists(folder)) {
+        std::filesystem::create_directories(folder);
     }
 
     try {
@@ -123,7 +145,7 @@ void SaveManager_WriteSaveFile(const std::filesystem::path& fileName, nlohmann::
 }
 
 void SaveManager_DeleteSaveFile(const std::filesystem::path& fileName) {
-    const std::filesystem::path filePath = savesFolderPath / fileName;
+    const std::filesystem::path filePath = SaveManager_FolderOf(fileName) / fileName;
 
     try {
         if (std::filesystem::exists(filePath)) {
@@ -133,7 +155,7 @@ void SaveManager_DeleteSaveFile(const std::filesystem::path& fileName) {
 }
 
 int SaveManager_ReadSaveFile(const std::filesystem::path& fileName, nlohmann::json& j) {
-    const std::filesystem::path filePath = savesFolderPath / fileName;
+    const std::filesystem::path filePath = SaveManager_FolderOf(fileName) / fileName;
 
     if (!std::filesystem::exists(filePath)) {
         return -1;
@@ -179,9 +201,10 @@ void SaveManager_PersistSariaHintsAvailable() {
 }
 
 void SaveManager_MoveInvalidSaveFile(const std::filesystem::path& fileName, const std::string& message) {
-    const std::filesystem::path filePath = savesFolderPath / fileName;
+    const std::filesystem::path filePath = SaveManager_FolderOf(fileName) / fileName;
     const std::filesystem::path backupFilePath =
-        savesFolderPath / (fileName.stem().string() + "_invalid_" + std::to_string(std::time(nullptr)) + ".json");
+        SaveManager_FolderOf(fileName) /
+        (fileName.stem().string() + "_invalid_" + std::to_string(std::time(nullptr)) + ".json");
 
     try {
         if (std::filesystem::exists(filePath)) {
@@ -195,17 +218,17 @@ void SaveManager_MoveInvalidSaveFile(const std::filesystem::path& fileName, cons
 
 int SaveManager_GetOpenFileSlot() {
     std::string fileName = "file1.json";
-    if (!std::filesystem::exists(savesFolderPath / fileName)) {
+    if (!std::filesystem::exists(SaveManager_FolderOf(fileName) / fileName)) {
         return 1;
     }
 
     fileName = "file2.json";
-    if (!std::filesystem::exists(savesFolderPath / fileName)) {
+    if (!std::filesystem::exists(SaveManager_FolderOf(fileName) / fileName)) {
         return 2;
     }
 
     fileName = "file3.json";
-    if (!std::filesystem::exists(savesFolderPath / fileName)) {
+    if (!std::filesystem::exists(SaveManager_FolderOf(fileName) / fileName)) {
         return 3;
     }
 

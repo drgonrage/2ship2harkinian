@@ -1,9 +1,12 @@
 #include "Server.hpp"
 
+#include <algorithm>
 #include <chrono>
 #include <cstdio>
+#include <random>
 
-// The shared world of a room: scene flags, torches and items.
+// The shared world of a room: scene flags, torches, items and the codes of the
+// save. It is the save of the room: a client that joins takes it as it is.
 namespace {
 
 // The flag words of a scene. They match the client (WorldSync.cpp).
@@ -64,6 +67,32 @@ void DropCycleEntries(nlohmann::json& entries) {
             it = entries.erase(it);
         }
     }
+}
+
+// The same rules as Sram_GenerateRandomSaveFields in the game: three lottery
+// numbers for each day, the colors of the masks in the Oceanside Spider House,
+// where two in a row differ, and the Bombers' code, five different digits 1 to 5.
+nlohmann::json DrawCodes() {
+    std::random_device device;
+    std::mt19937 random(device());
+    auto draw = [&random](int low, int high) { return std::uniform_int_distribution<int>(low, high)(random); };
+
+    nlohmann::json lottery = nlohmann::json::array();
+    for (int i = 0; i < 9; i++) {
+        lottery.push_back(draw(0, 9));
+    }
+    nlohmann::json spiders = nlohmann::json::array();
+    int last = draw(0, 3);
+    while (spiders.size() < 6) {
+        int color = draw(0, 3);
+        if (color != last) {
+            spiders.push_back(color);
+            last = color;
+        }
+    }
+    std::vector<int> bombers = { 1, 2, 3, 4, 5 };
+    std::shuffle(bombers.begin(), bombers.end(), random);
+    return { { "lottery", lottery }, { "spiders", spiders }, { "bombers", bombers } };
 }
 
 } // namespace
@@ -193,9 +222,26 @@ bool Server::HandleWorldPacket(Client& client, const std::string& type, const nl
     return false;
 }
 
+void Server::SendRoomInfo(Client& client) {
+    RoomWorld& world = m_worlds[client.room];
+    if (world.saveId.empty()) {
+        std::random_device device;
+        std::mt19937_64 random(((uint64_t)device() << 32) ^ device());
+        char text[33];
+        snprintf(text, sizeof(text), "%016llx%016llx", (unsigned long long)random(), (unsigned long long)random());
+        world.saveId = text;
+        SaveState();
+    }
+    Send(client, nlohmann::json{ { "type", "ROOM_INFO" }, { "room", client.room }, { "saveId", world.saveId } });
+}
+
 void Server::SendWorldState(Client& client) {
     RoomWorld& world = m_worlds[client.room];
     int64_t now = NowMs();
+    if (world.codes.empty()) {
+        world.codes = DrawCodes();
+        SaveState();
+    }
 
     nlohmann::json torches = nlohmann::json::object();
     for (auto& [scene, list] : world.torches) {
@@ -215,7 +261,8 @@ void Server::SendWorldState(Client& client) {
                                  { "temp", world.temp },
                                  { "torches", torches },
                                  { "items", world.items },
-                                 { "trades", world.trades } });
+                                 { "trades", world.trades },
+                                 { "codes", world.codes } });
     FlushClient(client);
 }
 
