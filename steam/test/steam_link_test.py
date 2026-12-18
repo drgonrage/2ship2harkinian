@@ -1,0 +1,351 @@
+#!/usr/bin/env python3
+"""Tests MMSteamLink on one machine, with a stand-in for Steam.
+
+The stand-in (mock_steam_api.c) plays two Steam users on this machine. A host
+helper runs the real MMOnlineServer and a friend's helper relays to it.
+
+  relay: clients that speak the protocol of the server, one connected straight
+         to the server and one through the friend's helper.
+  games: two headless games, each started by its helper. Needs cage.
+
+Build first:
+  cmake -S steam -B steam/build && cmake --build steam/build
+  cmake --build server/build
+  python3 steam/test/steam_link_test.py [--case relay|games|all]
+"""
+
+import argparse
+import os
+import re
+import shutil
+import signal
+import socket
+import struct
+import subprocess
+import sys
+import tempfile
+import time
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+REPO = os.path.dirname(os.path.dirname(HERE))
+sys.path.insert(0, os.path.join(REPO, "server", "test"))
+sys.path.insert(0, os.path.join(REPO, "debug_scripts"))
+
+from mmo_proxy_test import WorldClient  # noqa: E402
+
+HOST_ID = 76561197960265729
+FRIEND_ID = 76561197960265730
+STRANGER_ID = 76561197960265731
+
+
+class Side:
+    """One helper in its own folder, as one Steam user."""
+
+    def __init__(self, root, name, steam_id, args):
+        self.name = name
+        self.dir = os.path.join(root, name.lower())
+        os.makedirs(self.dir, exist_ok=True)
+        self.exe = os.path.join(self.dir, "MMSteamLink")
+        shutil.copy(args.helper, self.exe)
+        self.env = dict(os.environ)
+        self.env.update(
+            {
+                "MMSTEAMLINK_STEAM_LIB": args.mock,
+                "MOCK_STEAM_DIR": root,
+                "MOCK_STEAM_ID": str(steam_id),
+                "MOCK_STEAM_NAME": name,
+            }
+        )
+        self.process = None
+        self.out_path = os.path.join(self.dir, "helper.out")
+
+    def start(self, arguments, busy=0):
+        env = dict(self.env)
+        if busy:
+            env["MOCK_STEAM_BUSY"] = str(busy)
+        self.out = open(self.out_path, "w", encoding="utf-8")
+        self.process = subprocess.Popen(
+            [self.exe] + arguments + ["--quiet-errors"],
+            env=env,
+            stdin=subprocess.DEVNULL,
+            stdout=self.out,
+            stderr=subprocess.STDOUT,
+            start_new_session=True,
+        )
+
+    def output(self):
+        with open(self.out_path, "r", encoding="utf-8", errors="replace") as handle:
+            return handle.read()
+
+    def wait_for(self, pattern, seconds=10.0):
+        deadline = time.time() + seconds
+        while time.time() < deadline:
+            match = re.search(pattern, self.output())
+            if match:
+                return match
+            if self.process.poll() is not None:
+                return re.search(pattern, self.output())
+            time.sleep(0.1)
+        return None
+
+    def stop(self):
+        if self.process is None or self.process.poll() is not None:
+            return
+        os.killpg(self.process.pid, signal.SIGTERM)
+        try:
+            self.process.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            os.killpg(self.process.pid, signal.SIGKILL)
+            self.process.wait()
+
+
+def free_port():
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        return sock.getsockname()[1]
+
+
+def send_as_stranger(root, host_id, frame):
+    """A Steam user who is not in the lobby sends straight to the host."""
+    sock = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
+    data = struct.pack("<QI", STRANGER_ID, 0) + frame
+    sock.sendto(data, os.path.join(root, "%d.sock" % host_id))
+    sock.close()
+
+
+def run_relay(args):
+    results = []
+
+    def check(ok, message):
+        results.append((bool(ok), message))
+
+    root = tempfile.mkdtemp(prefix="mmsl")
+    server_port = free_port()
+    local_port = free_port()
+    host = Side(root, "Hosty", HOST_ID, args)
+    friend = Side(root, "Friendo", FRIEND_ID, args)
+    clients = []
+    try:
+        host.start(["host", "--no-game", "--port", str(server_port), "--server-exe", args.server])
+        lobby_match = host.wait_for(r"\n    (\d+)\n")
+        check(lobby_match, "the host made a lobby")
+        if not lobby_match:
+            print(host.output())
+            return results
+        lobby = lobby_match.group(1)
+        check("Server running on port %d" % server_port in host.output(), "the host started the server")
+        with open(os.path.join(root, "presence_%d.txt" % HOST_ID), encoding="utf-8") as handle:
+            presence = handle.read()
+        check("connect=+connect_lobby %s" % lobby in presence, "Steam friends see Join Game (rich presence)")
+
+        # Steam is busy for every 7th message, so the friend's helper must retry.
+        friend.start(["join", lobby, "--no-game", "--local-port", str(local_port)], busy=7)
+        check(friend.wait_for(r"Joined .*'s game"), "the friend joined the lobby")
+        check(friend.wait_for(r"Start the game yourself.*port %d" % local_port), "the friend listens for the game")
+
+        alpha = WorldClient(server_port, "Alpha", 0x6F)
+        clients.append(alpha)
+        beta = WorldClient(local_port, "Beta", 0x6F)
+        clients.append(beta)
+        save_id = alpha.room_info.get("saveId")
+        check(save_id and beta.room_info.get("saveId") == save_id, "the friend got the room from the server: %s" % save_id)
+        check(host.wait_for(r"Friend 730 connected"), "the host let the lobby member in")
+
+        world = beta.load_world()
+        check("codes" in world, "the friend got the whole world through Steam")
+        alpha.load_world()
+        alpha.flag(0, 5, keep=True)
+        flag = beta.expect("WORLD_FLAG")
+        check(flag and flag["changes"][0]["bit"] == 5, "a flag of the host reached the friend")
+        beta.flag(0, 6, keep=True)
+        flag = alpha.expect("WORLD_FLAG")
+        check(flag and flag["changes"][0]["bit"] == 6, "a flag of the friend reached the host")
+
+        # Many messages in a row, bigger than one Steam frame together.
+        for bit in range(7, 32):
+            beta.flag(1, bit, keep=True)
+        got = set()
+        deadline = time.time() + 10
+        while len(got) < 25 and time.time() < deadline:
+            packet = alpha.expect("WORLD_FLAG", 1.0)
+            if packet:
+                got.update(change["bit"] for change in packet["changes"] if change["word"] == 1)
+        check(len(got) == 25, "25 flags in a row arrived in full, with Steam busy now and then (%d)" % len(got))
+
+        # A second connection of the friend's game is a second stream.
+        gamma = WorldClient(local_port, "Gamma", 0x6F)
+        clients.append(gamma)
+        check(gamma.room_info.get("saveId") == save_id, "a second stream of the friend works next to the first")
+        gamma.close()
+        clients.remove(gamma)
+        time.sleep(1.0)
+        state = None
+        deadline = time.time() + 5
+        while time.time() < deadline:
+            packet = alpha.expect("ALL_CLIENT_STATE", 1.0)
+            if packet:
+                state = packet
+                if not any(entry.get("name") == "Gamma" for entry in packet["state"]):
+                    break
+        names = sorted(entry.get("name") for entry in (state or {}).get("state", []))
+        check(names == ["Alpha", "Beta"], "the server saw the closed stream go: %s" % names)
+
+        # Somebody who is not in the lobby is ignored.
+        with open(os.path.join(host.dir, "MMOnlineServer.log"), encoding="utf-8") as handle:
+            before = handle.read().count("connection from client")
+        send_as_stranger(root, HOST_ID, struct.pack("<BI", 1, 99))
+        check(host.wait_for(r"Ignored a connection from %d" % STRANGER_ID), "the host ignored a stranger")
+        time.sleep(0.5)
+        with open(os.path.join(host.dir, "MMOnlineServer.log"), encoding="utf-8") as handle:
+            after = handle.read().count("connection from client")
+        check(after == before, "the stranger got no connection to the server")
+
+        for client in clients:
+            client.close()
+        clients.clear()
+        friend.stop()
+        check(re.search(r"Sent \d+ bytes, received \d+ bytes", friend.output()), "the friend's helper stopped cleanly")
+        host.stop()
+        with open(os.path.join(host.dir, "MMOnlineServer.log"), encoding="utf-8") as handle:
+            check("stopped, state saved" in handle.read(), "the host stopped the server and it saved the room")
+        check(host.process.returncode == 0, "the host's helper ended without an error")
+    finally:
+        for client in clients:
+            client.close()
+        friend.stop()
+        host.stop()
+        if args.keep:
+            print("  files: %s" % root)
+        else:
+            shutil.rmtree(root, ignore_errors=True)
+    return results
+
+
+def write_game_wrapper(side, home, run_dir, index):
+    """The helper starts this as the game: a headless game in cage."""
+    runtime = os.path.join(run_dir, "wl-%d" % index)
+    os.makedirs(runtime, mode=0o700, exist_ok=True)
+    path = os.path.join(side.dir, "game.sh")
+    with open(path, "w", encoding="utf-8") as handle:
+        handle.write(
+            "#!/bin/sh\n"
+            "echo $$ > '%s/game.pid'\n"
+            "unset DISPLAY WAYLAND_DISPLAY\n"
+            "export SHIP_HOME='%s' XDG_RUNTIME_DIR='%s' WLR_BACKENDS=headless WLR_LIBINPUT_NO_DEVICES=1 "
+            "SDL_VIDEODRIVER=wayland\n"
+            "exec cage -- '%s' > '%s/game.out' 2>&1\n" % (side.dir, home, runtime, args_game(), side.dir)
+        )
+    os.chmod(path, 0o755)
+    return path
+
+
+def args_game():
+    return os.path.join(REPO, "build", "mm", "2s2h.elf")
+
+
+def stop_game(side):
+    try:
+        with open(os.path.join(side.dir, "game.pid"), encoding="utf-8") as handle:
+            pid = int(handle.read().strip())
+        os.killpg(pid, signal.SIGTERM)
+        time.sleep(2)
+        os.killpg(pid, signal.SIGKILL)
+    except (OSError, ValueError):
+        pass
+
+
+def run_games(args):
+    import boss_test
+
+    results = []
+
+    def check(ok, message):
+        results.append((bool(ok), message))
+
+    if shutil.which("cage") is None:
+        return [(False, "cage is needed for the games")]
+    root = tempfile.mkdtemp(prefix="mmsg")
+    server_port = free_port()
+    local_port = free_port()
+    host = Side(root, "Hosty", HOST_ID, args)
+    friend = Side(root, "Friendo", FRIEND_ID, args)
+
+    class Options:
+        template = os.path.join(REPO, "2ship2harkinian.json")
+        mute = True
+
+    place = dict(boss_test.PLACES["story"])
+    homes = []
+    try:
+        for index, side in enumerate((host, friend)):
+            home = os.path.join(root, "home-%d" % index)
+            # The address in the settings is wrong on purpose: MMO_SERVER wins.
+            boss_test.prepare_home(Options, home, "Wrong", 1, place, index, 0)
+            homes.append(home)
+        host_game = write_game_wrapper(host, homes[0], root, 0)
+        friend_game = write_game_wrapper(friend, homes[1], root, 1)
+
+        host.start(["host", "--port", str(server_port), "--server-exe", args.server, "--game-exe", host_game])
+        lobby_match = host.wait_for(r"\n    (\d+)\n")
+        check(lobby_match, "the host made a lobby and started its game")
+        if not lobby_match:
+            print(host.output())
+            return results
+        time.sleep(8)
+        friend.start(["join", lobby_match.group(1), "--local-port", str(local_port), "--game-exe", friend_game])
+        check(friend.wait_for(r"Started the game"), "the friend's helper started the game")
+
+        deadline = time.time() + 60
+        host_log = friend_log = ""
+        while time.time() < deadline:
+            time.sleep(3)
+            host_log = boss_test.read_game_log(homes[0])
+            friend_log = boss_test.read_game_log(homes[1])
+            if "Notice: Friendo joined" in host_log:
+                break
+        check("Connecting to 127.0.0.1:%d" % server_port in host_log, "the host's game used MMO_SERVER")
+        check("Connecting to 127.0.0.1:%d" % local_port in friend_log, "the friend's game went to its helper")
+        check("Notice: Friendo joined" in host_log, "the host's game saw the friend join, with the Steam name")
+        with open(os.path.join(host.dir, "MMOnlineServer.log"), encoding="utf-8") as handle:
+            server_log = handle.read()
+        check("as Hosty" in server_log and "as Friendo" in server_log, "the server knows both by their Steam names")
+    finally:
+        for side in (friend, host):
+            side.stop()
+            stop_game(side)
+        if args.keep:
+            print("  files: %s" % root)
+        else:
+            shutil.rmtree(root, ignore_errors=True)
+    return results
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--case", choices=("relay", "games", "all"), default="relay")
+    parser.add_argument("--helper", default=os.path.join(REPO, "steam", "build", "MMSteamLink"))
+    parser.add_argument("--mock", default=os.path.join(REPO, "steam", "build", "libsteam_api_mock.so"))
+    parser.add_argument("--server", default=os.path.join(REPO, "server", "build", "MMOnlineServer"))
+    parser.add_argument("--keep", action="store_true", help="keep the files of the run")
+    args = parser.parse_args()
+
+    results = []
+    if args.case in ("relay", "all"):
+        print("== relay ==", flush=True)
+        part = run_relay(args)
+        for ok, message in part:
+            print("  %s %s" % ("PASS" if ok else "FAIL", message), flush=True)
+        results += part
+    if args.case in ("games", "all"):
+        print("== games ==", flush=True)
+        part = run_games(args)
+        for ok, message in part:
+            print("  %s %s" % ("PASS" if ok else "FAIL", message), flush=True)
+        results += part
+    failed = [message for ok, message in results if not ok]
+    print("\n%s" % ("all checks passed" if not failed else "%d failed" % len(failed)))
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

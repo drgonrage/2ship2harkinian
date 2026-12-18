@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cstdlib>
 #include <cmath>
 #include <filesystem>
 #include <fstream>
@@ -115,6 +116,11 @@ Vec3s JsonToVec3s(const nlohmann::json& j, const Vec3s& fallback) {
 }
 
 const char* CVarName() {
+    // MMSteamLink gives the Steam name of the player.
+    const char* steamName = getenv("MMO_NAME");
+    if (steamName != nullptr && steamName[0] != '\0') {
+        return steamName;
+    }
     return CVarGetString(MMOnlineCVar::Name, "Link");
 }
 

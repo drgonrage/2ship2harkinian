@@ -1,3 +1,4 @@
+#include <csignal>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -11,7 +12,22 @@
 #define MMONLINE_SERVER_DIR "."
 #endif
 
+namespace {
+volatile std::sig_atomic_t sStop = 0;
+
+void OnStopSignal(int) {
+    sStop = 1;
+}
+} // namespace
+
+bool MMOnline::StopRequested() {
+    return sStop != 0;
+}
+
 int main(int argc, char** argv) {
+    std::signal(SIGINT, OnStopSignal);
+    std::signal(SIGTERM, OnStopSignal);
+
     int port = 21051;
     std::string statePath = std::string(MMONLINE_SERVER_DIR) + "/mmo_server_state.json";
 

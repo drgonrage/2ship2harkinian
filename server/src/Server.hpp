@@ -14,6 +14,9 @@
 
 namespace MMOnline {
 
+// Set by SIGINT and SIGTERM (main.cpp). The server saves its state and stops.
+bool StopRequested();
+
 struct Client {
     uint32_t id = 0;
     SoxHandle socket = INVALID_SOCKET;

@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cstdlib>
 
 #include <libultraship/bridge/consolevariablebridge.h>
 #include <spdlog/spdlog.h>
@@ -36,6 +37,17 @@ void MMOnline::Enable() {
 
     std::string host = CVarGetString(MMOnlineCVar::Host, "127.0.0.1");
     uint16_t port = (uint16_t)CVarGetInteger(MMOnlineCVar::Port, 21051);
+    // MMSteamLink starts the game with the address of its relay on this machine.
+    // It is only for this run: the settings keep their own address.
+    const char* server = getenv("MMO_SERVER");
+    if (server != nullptr && server[0] != '\0') {
+        std::string address = server;
+        size_t colon = address.rfind(':');
+        host = address.substr(0, colon);
+        if (colon != std::string::npos) {
+            port = (uint16_t)atoi(address.c_str() + colon + 1);
+        }
+    }
 
     if (host.empty()) {
         host = "127.0.0.1";
@@ -212,7 +224,9 @@ void MMOnline::CaptureLocalDrawState(Player* player) {
 void MMOnline::Tick() {
     BeginActorSyncFrame();
 
-    bool wantEnabled = CVarGetInteger(MMOnlineCVar::Enabled, 0) != 0;
+    // A game started by MMSteamLink plays online without the setting.
+    static const bool sStartedOnline = getenv("MMO_SERVER") != nullptr && getenv("MMO_SERVER")[0] != '\0';
+    bool wantEnabled = sStartedOnline || CVarGetInteger(MMOnlineCVar::Enabled, 0) != 0;
 
     if (wantEnabled && !isEnabled) {
         Enable();

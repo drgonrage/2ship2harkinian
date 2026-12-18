@@ -161,7 +161,7 @@ int Server::Run() {
 
     m_running = true;
 
-    while (m_running) {
+    while (m_running && !StopRequested()) {
         AcceptClients();
         PollClients();
         ReapClients();
@@ -170,6 +170,10 @@ int Server::Run() {
         std::this_thread::sleep_for(std::chrono::milliseconds(1));
     }
 
+    // Stopped by a signal (the Steam helper, Ctrl+C): keep the last changes.
+    SaveState();
+    printf("MMOnlineServer: stopped, state saved\n");
+    fflush(stdout);
     return 0;
 }
 

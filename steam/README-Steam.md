@@ -1,0 +1,103 @@
+# MM Online over Steam (MMSteamLink)
+
+Play MM Online with Steam friends: no IP address, no open port. The host runs
+the server, and Steam's relay network carries the game between the machines.
+Friends join from the Steam friends list.
+
+Linux only for now.
+
+## What you need
+
+In one folder:
+
+- `2ship.appimage`, the game
+- `MMOnlineServer`, the server (only the host uses it)
+- `MMSteamLink`, `Host over Steam.sh` and `Join over Steam.sh`
+- `libsteam_api.so`. This file is not in the download. Copy it from the
+  Steamworks SDK (`redistributable_bin/linux64/libsteam_api.so`) or from the
+  folder of a Steam game that has one. Without it, MMSteamLink looks for a copy
+  in your Steam games itself.
+
+Steam must be running and logged in. MMSteamLink runs as Valve's free test
+app Spacewar (AppID 480, `steam_appid.txt`), so your friends see you
+"playing Spacewar" while it runs. You do not need to own anything.
+
+## Host
+
+Run `Host over Steam.sh`. It:
+
+1. starts `MMOnlineServer` on port 21051. The room is kept in
+   `mmo_server_state.json` next to it, so the next session goes on from there.
+2. makes a friends-only Steam lobby and shows its id.
+3. starts the game, connected to the server.
+
+Type `i` and Enter to invite a friend through Steam, `q` and Enter to stop.
+Closing the game stops it too. The server saves the room when it stops.
+
+## Join
+
+Run `Join over Steam.sh`. It lists the friends who host. Type the number, or
+the lobby id that the host gives you, or accept a Steam invite. You can also
+right-click the host in the Steam friends list and choose **Join Game**.
+
+The game starts and connects to MMSteamLink on `127.0.0.1:21061`, which sends
+everything to the host. Saves work as with any MM Online room: the room has its
+own save slots on your machine, apart from your offline saves.
+
+The game takes the address and your Steam name from MMSteamLink for this run
+(`MMO_SERVER`, `MMO_NAME`). Your MM Online settings stay as they are.
+
+## Steam Deck and Steam shortcuts
+
+Add `Host over Steam.sh` or `Join over Steam.sh` to Steam as a non-Steam game.
+Started by Steam without a terminal, the output goes to `MMSteamLink.log`, and
+errors show in a window (zenity or kdialog). A joiner started this way waits
+for a Steam invite.
+
+## Options
+
+```
+MMSteamLink [host | join [lobby id]]
+  --port <n>         port of the server on the host (default 21051)
+  --local-port <n>   port that the game of a friend uses (default 21061)
+  --server-exe <p>   the server (default: MMOnlineServer next to MMSteamLink)
+  --state <p>        the state file of the server
+  --game-exe <p>     the game (default: 2ship.appimage next to MMSteamLink)
+  --no-server        use a server that already runs on --port
+  --no-game          do not start the game; start it yourself
+  --quiet-errors     no error windows
+```
+
+## How it works
+
+The game and the server only speak TCP on `127.0.0.1`. MMSteamLink sits
+between them and Steam:
+
+- **Host.** It accepts Steam connections only from members of its lobby. Each
+  TCP stream of a friend becomes one TCP connection to the local server.
+- **Join.** It listens on the local port. Each connection of the game becomes a
+  stream to the host.
+- **Relay.** `ISteamNetworkingMessages`, addressed by Steam ID, reliable and in
+  order, channel 0. Each message is `[u8 type][u32 stream id][payload]`: 1 opens
+  a stream, 2 carries up to 16 KB of it, 3 closes it. When Steam is busy
+  (`k_EResultLimitExceeded`) it retries for up to 3 s.
+- **Steam.** `libsteam_api.so` is opened at run time and only its flat C API is
+  used, with manual callback dispatch, so the helper builds without the
+  Steamworks SDK. The lobby carries `mmsteamlink` = the link version; a friend
+  with another version is told so. Rich presence `connect` =
+  `+connect_lobby <id>` gives the Join Game button.
+
+The design follows OOTSteamLink of Ocarina of Time Story Co-op, rewritten for
+MM Online.
+
+## Build and test
+
+```
+cmake -S steam -B steam/build && cmake --build steam/build
+python3 steam/test/steam_link_test.py --case relay   # no Steam, no game
+python3 steam/test/steam_link_test.py --case games   # two headless games (cage)
+```
+
+The tests use `test/mock_steam_api.c`, a stand-in for `libsteam_api.so` that
+plays two Steam users on one machine. It checks the relay, the lobby rules and
+the programs, not Steam itself: a real test needs two Steam accounts.
