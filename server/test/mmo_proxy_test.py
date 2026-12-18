@@ -44,6 +44,7 @@ import sys
 import tempfile
 import threading
 import time
+import zlib
 
 SYNC_RE = re.compile(
     r"^\[(\d+):(\d+):(\d+)\.(\d+)\].*NPC sync: client (\d+) matched (\d+) moved (\d+) "
@@ -91,6 +92,34 @@ def recv_exact(sock, count):
             return None
         data += chunk
     return data
+
+
+# A compressed frame has the top bit of its length set. It is a piece of one raw
+# deflate stream per connection and direction, sent without the last 4 bytes of
+# its sync flush (see mm/2s2h/Network/FrameCodec.h).
+COMPRESSED_BIT = 0x80000000
+SYNC_TAIL = b"\x00\x00\xff\xff"
+MAX_FRAME = 4 * 1024 * 1024
+
+
+def new_inflater():
+    return zlib.decompressobj(-15)
+
+
+def recv_frame(sock, inflater):
+    """Returns the JSON text of the next frame, or None when the connection ends."""
+    head = recv_exact(sock, 4)
+    if head is None:
+        return None
+    (length,) = struct.unpack("<I", head)
+    compressed = bool(length & COMPRESSED_BIT)
+    length &= ~COMPRESSED_BIT
+    if length > MAX_FRAME or (length == 0 and not compressed):
+        return None
+    body = recv_exact(sock, length)
+    if body is None:
+        return None
+    return inflater.decompress(body + SYNC_TAIL) if compressed else body
 
 
 class Proxy:
@@ -190,15 +219,11 @@ class Proxy:
         threading.Thread(target=self._pump, args=(upstream, client, False), daemon=True).start()
 
     def _pump(self, src, dst, rewrite):
+        # The proxy sends everything on as plain frames. Both sides accept them.
+        inflater = new_inflater()
         try:
             while True:
-                head = recv_exact(src, 4)
-                if head is None:
-                    break
-                (length,) = struct.unpack("<I", head)
-                if length == 0 or length > 4 * 1024 * 1024:
-                    break
-                body = recv_exact(src, length)
+                body = recv_frame(src, inflater)
                 if body is None:
                     break
                 if rewrite and self.rewrite is not None:
@@ -579,6 +604,7 @@ class WorldClient:
         self.name = name
         self.cycle = 0
         self.sock = socket.create_connection(("127.0.0.1", port), timeout=5)
+        self.inflater = new_inflater()
         self.state = {
             "name": name,
             "version": PROTOCOL_VERSION,
@@ -601,10 +627,9 @@ class WorldClient:
         while time.time() < deadline:
             self.sock.settimeout(max(0.05, deadline - time.time()))
             try:
-                head = recv_exact(self.sock, 4)
-                if head is None:
+                body = recv_frame(self.sock, self.inflater)
+                if body is None:
                     return None
-                body = recv_exact(self.sock, struct.unpack("<I", head)[0])
             except (socket.timeout, OSError):
                 return None
             packet = json.loads(body)
@@ -641,7 +666,7 @@ class WorldClient:
         self.sock.close()
 
 
-PROTOCOL_VERSION = "MMO000004"
+PROTOCOL_VERSION = "MMO000005"
 WORLD_SCENE = 27  # Woodfall Temple
 
 

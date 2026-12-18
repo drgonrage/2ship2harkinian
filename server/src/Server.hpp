@@ -9,6 +9,7 @@
 
 #include <nlohmann/json.hpp>
 
+#include "FrameCodec.h"
 #include "sox.hpp"
 
 namespace MMOnline {
@@ -18,6 +19,8 @@ struct Client {
     SoxHandle socket = INVALID_SOCKET;
     std::string recvBuffer;
     std::string sendBuffer;
+    // The compression streams of this connection.
+    FrameCodec codec;
     std::string room = "default";
     nlohmann::json state = nlohmann::json::object();
     time_t connectedAt = 0;

@@ -14,7 +14,18 @@ cmake --build server/build -j
 ```
 
 The build also compiles `mm/2s2h/Network/sox.cpp`, the socket wrapper that the
-game client uses. Keep the `server` folder inside the repository.
+game client uses, and `FrameCodec.cpp` next to it. Keep the `server` folder
+inside the repository.
+
+The server needs zlib. Linux and macOS use the system zlib (on Linux the
+`zlib` development package). On Windows the build downloads zlib 1.3.1 and
+links it in, with the C++ runtime, so `MMOnlineServer.exe` runs on its own.
+`-DMMONLINE_BUNDLED_ZLIB=ON` does the same on other systems.
+
+The Windows download from GitHub (`2ship-windows`) contains
+`MMOnlineServer.exe` next to the game. A server built with
+`-DMMONLINE_PORTABLE=ON`, as that one is, keeps its state file in the folder
+it is started from.
 
 The server keeps the clock of each room in `server/mmo_server_state.json`. The
 file stays in the server folder, so a clean rebuild does not reset the clock.
@@ -28,6 +39,15 @@ port, then tick **Enable MM Online**.
 
 Every message is a 4 byte little endian length, then that many bytes of JSON
 text. The same framing is used in both directions.
+
+When the top bit of the length is set, the bytes are compressed: a piece of one
+raw deflate stream (zlib, window bits -15) per connection and direction, ended
+with a sync flush whose last 4 bytes (`00 00 FF FF`) are left out, as in
+WebSocket compression. Each message is compressed against the ones before it,
+which makes the traffic about 7 times smaller. The client sends its
+`HANDSHAKE` plain and the server answers plain until it accepts the handshake,
+so a client or server of another version still reads the version error. Both
+sides accept plain and compressed frames. See `mm/2s2h/Network/FrameCodec.h`.
 
 Each JSON object has a `type` field:
 
@@ -55,7 +75,7 @@ Each JSON object has a `type` field:
 | `HEARTBEAT` | client → server | Keeps an idle client connected. |
 | `SERVER_MESSAGE` | server → client | Info or error, for example a version mismatch. |
 
-The protocol version is `MMO000004`. The server refuses other versions.
+The protocol version is `MMO000005`. The server refuses other versions.
 
 ## Tests
 

@@ -12,13 +12,14 @@
 
 #include <nlohmann/json.hpp>
 
+#include "FrameCodec.h"
 #include "sox.hpp"
 
 // Threaded TCP client that exchanges newline-free JSON documents.
 //
 // Every message on the wire is: 4 byte little endian length, then that many
-// bytes of JSON text. The receive thread never touches game state. It parses
-// the JSON and hands whole payloads to the game thread through the virtual
+// bytes of JSON text, mostly compressed (see FrameCodec.h). The receive thread
+// never touches game state. It parses the JSON and hands whole payloads to the game thread through the virtual
 // OnIncomingJson(), which subclasses must forward to their own queue.
 class Network {
   public:
@@ -42,7 +43,8 @@ class Network {
     void ThreadMain();
     bool TryConnect();
     void ReadAvailable();
-    void DeliverFrames();
+    // False when the connection was closed.
+    bool DeliverFrames();
     void FlushSendQueue();
     void CloseConnection(const std::string& reason);
     void CloseSocket();
@@ -55,7 +57,13 @@ class Network {
     std::atomic<bool> m_stopRequested{ false };
 
     std::mutex m_sendMutex;
-    std::vector<std::string> m_sendQueue;
+    struct OutgoingMessage {
+        std::string text;
+        bool compress = true;
+    };
+    std::vector<OutgoingMessage> m_sendQueue;
+    // Only the network thread uses it.
+    FrameCodec m_codec;
 
     std::string m_recvBuffer;
     time_t m_lastConnectAttempt = 0;

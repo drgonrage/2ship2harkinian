@@ -8,11 +8,10 @@
 #include <vector>
 
 namespace {
-constexpr const char* ALLOWED_VERSION = "MMO000004";
+constexpr const char* ALLOWED_VERSION = "MMO000005";
 constexpr int IDLE_TIMEOUT_SECONDS = 20;
 constexpr int POLL_TIMEOUT_US = 20000;
 constexpr int RECV_CHUNK = 8192;
-constexpr uint32_t MAX_FRAME = 4 * 1024 * 1024;
 
 // The game moves the clock by 3 units per logic frame, and it runs 20 logic
 // frames a second. The Inverted Song of Time subtracts 2 from the speed.
@@ -124,16 +123,6 @@ void StartNewCycle(MMOnline::RoomClock& clock) {
     clock.unitRemainder = 0;
 }
 
-void AppendLength(std::string& out, uint32_t length) {
-    out.push_back((char)(length & 0xFF));
-    out.push_back((char)((length >> 8) & 0xFF));
-    out.push_back((char)((length >> 16) & 0xFF));
-    out.push_back((char)((length >> 24) & 0xFF));
-}
-
-uint32_t ReadLength(const unsigned char* data) {
-    return (uint32_t)data[0] | ((uint32_t)data[1] << 8) | ((uint32_t)data[2] << 16) | ((uint32_t)data[3] << 24);
-}
 } // namespace
 
 namespace MMOnline {
@@ -298,22 +287,16 @@ void Server::ReadClient(Client& client) {
 
 void Server::ProcessFrames(Client& client) {
     for (;;) {
-        if (client.recvBuffer.size() < 4) {
+        std::string text;
+        std::string error;
+        FrameCodec::Result result = client.codec.TakeFrame(client.recvBuffer, text, error);
+        if (result == FrameCodec::Result::Incomplete) {
             return;
         }
-
-        uint32_t length = ReadLength(reinterpret_cast<const unsigned char*>(client.recvBuffer.data()));
-        if (length == 0 || length > MAX_FRAME) {
-            Disconnect(client, "bad frame length");
+        if (result == FrameCodec::Result::Error) {
+            Disconnect(client, error);
             return;
         }
-
-        if (client.recvBuffer.size() < (size_t)length + 4) {
-            return;
-        }
-
-        std::string text = client.recvBuffer.substr(4, length);
-        client.recvBuffer.erase(0, (size_t)length + 4);
 
         nlohmann::json payload;
         try {
@@ -613,9 +596,9 @@ void Server::Send(Client& client, nlohmann::json payload) {
         return;
     }
 
-    std::string text = payload.dump();
-    AppendLength(client.sendBuffer, (uint32_t)text.size());
-    client.sendBuffer += text;
+    // Plain until the handshake is accepted, so a client of another version
+    // can read the version error.
+    client.codec.AppendFrame(client.sendBuffer, payload.dump(), client.handshaken);
 }
 
 void Server::FlushClient(Client& client) {

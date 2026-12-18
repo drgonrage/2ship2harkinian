@@ -7,17 +7,6 @@ namespace {
 constexpr int RECV_CHUNK = 8192;
 constexpr int CONNECT_RETRY_SECONDS = 2;
 
-void AppendLength(std::string& out, uint32_t length) {
-    out.push_back((char)(length & 0xFF));
-    out.push_back((char)((length >> 8) & 0xFF));
-    out.push_back((char)((length >> 16) & 0xFF));
-    out.push_back((char)((length >> 24) & 0xFF));
-}
-
-uint32_t ReadLength(const unsigned char* data) {
-    return (uint32_t)data[0] | ((uint32_t)data[1] << 8) | ((uint32_t)data[2] << 16) | ((uint32_t)data[3] << 24);
-}
-
 // Starts the socket library once and stops it at exit. Windows needs this.
 struct SocketLibrary {
     SocketLibrary() {
@@ -73,20 +62,20 @@ void Network::Disable() {
 }
 
 void Network::SendJsonToRemote(nlohmann::json payload) {
+    // The handshake stays plain, so a server of another version can read it.
+    // The network thread compresses the rest when it sends them, in order.
+    bool compress = !(payload.contains("type") && payload["type"] == "HANDSHAKE");
     std::string text = payload.dump();
-    std::string frame;
-    frame.reserve(text.size() + 4);
-    AppendLength(frame, (uint32_t)text.size());
-    frame += text;
 
     std::lock_guard<std::mutex> lock(m_sendMutex);
-    m_sendQueue.push_back(std::move(frame));
+    m_sendQueue.push_back({ std::move(text), compress });
 }
 
 void Network::ThreadMain() {
     while (!m_stopRequested) {
         if (!isConnected) {
             if (TryConnect()) {
+                m_codec.Reset();
                 isConnected = true;
                 m_recvBuffer.clear();
                 OnConnected();
@@ -173,7 +162,9 @@ void Network::ReadAvailable() {
 
         if (got > 0) {
             m_recvBuffer.append(chunk, (size_t)got);
-            DeliverFrames();
+            if (!DeliverFrames()) {
+                return;
+            }
             continue;
         }
 
@@ -196,19 +187,18 @@ void Network::ReadAvailable() {
     }
 }
 
-void Network::DeliverFrames() {
+bool Network::DeliverFrames() {
     for (;;) {
-        if (m_recvBuffer.size() < 4) {
-            return;
+        std::string text;
+        std::string error;
+        FrameCodec::Result result = m_codec.TakeFrame(m_recvBuffer, text, error);
+        if (result == FrameCodec::Result::Incomplete) {
+            return true;
         }
-
-        uint32_t length = ReadLength(reinterpret_cast<const unsigned char*>(m_recvBuffer.data()));
-        if (m_recvBuffer.size() < (size_t)length + 4) {
-            return;
+        if (result == FrameCodec::Result::Error) {
+            CloseConnection("Bad data from the server: " + error);
+            return false;
         }
-
-        std::string text = m_recvBuffer.substr(4, length);
-        m_recvBuffer.erase(0, (size_t)length + 4);
 
         nlohmann::json payload;
         try {
@@ -222,7 +212,7 @@ void Network::DeliverFrames() {
 }
 
 void Network::FlushSendQueue() {
-    std::vector<std::string> queue;
+    std::vector<OutgoingMessage> queue;
     {
         std::lock_guard<std::mutex> lock(m_sendMutex);
         queue.swap(m_sendQueue);
@@ -236,7 +226,9 @@ void Network::FlushSendQueue() {
         return;
     }
 
-    for (const std::string& frame : queue) {
+    for (const OutgoingMessage& message : queue) {
+        std::string frame;
+        m_codec.AppendFrame(frame, message.text, message.compress);
         size_t sent = 0;
         while (sent < frame.size()) {
             int wrote = soxTcpWrite(m_socket, frame.data() + sent, frame.size() - sent);

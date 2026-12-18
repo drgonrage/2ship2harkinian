@@ -15,7 +15,41 @@ file(GLOB_RECURSE SERVER_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/src/*.cpp")
 # The socket wrapper is the same file the game client uses.
 set(SHARED_NETWORK_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../mm/2s2h/Network")
 
-add_executable(MMOnlineServer ${SERVER_SOURCES} "${SHARED_NETWORK_DIR}/sox.cpp")
+# Build the C++ runtime into the exe, so it runs without the Visual C++
+# Redistributable. Set before zlib, so both use the same runtime.
+set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+
+# zlib compresses the messages (FrameCodec.cpp). Linux and macOS have it. On
+# Windows the server builds its own static copy, so the exe needs no zlib DLL.
+if(MSVC)
+    set(MMONLINE_BUNDLED_ZLIB_DEFAULT ON)
+else()
+    set(MMONLINE_BUNDLED_ZLIB_DEFAULT OFF)
+endif()
+option(MMONLINE_BUNDLED_ZLIB "Download and build zlib instead of using the system one" ${MMONLINE_BUNDLED_ZLIB_DEFAULT})
+
+add_executable(MMOnlineServer ${SERVER_SOURCES} "${SHARED_NETWORK_DIR}/sox.cpp" "${SHARED_NETWORK_DIR}/FrameCodec.cpp")
+
+if(MMONLINE_BUNDLED_ZLIB)
+    include(FetchContent)
+    FetchContent_Declare(zlib
+        URL https://github.com/madler/zlib/releases/download/v1.3.1/zlib-1.3.1.tar.gz
+        URL_HASH SHA256=9a93b2b7dfdac77ceba5a558a580e74667dd6fede4585b91eefb60f03b72df23
+        DOWNLOAD_EXTRACT_TIMESTAMP TRUE
+    )
+    set(ZLIB_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
+    FetchContent_GetProperties(zlib)
+    if(NOT zlib_POPULATED)
+        FetchContent_Populate(zlib)
+        # Only the static library target, not zlib's install rules or tests.
+        add_subdirectory(${zlib_SOURCE_DIR} ${zlib_BINARY_DIR} EXCLUDE_FROM_ALL)
+    endif()
+    target_include_directories(MMOnlineServer PRIVATE ${zlib_SOURCE_DIR} ${zlib_BINARY_DIR})
+    target_link_libraries(MMOnlineServer PRIVATE zlibstatic)
+else()
+    find_package(ZLIB REQUIRED)
+    target_link_libraries(MMOnlineServer PRIVATE ZLIB::ZLIB)
+endif()
 
 target_include_directories(MMOnlineServer PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src" "${SHARED_NETWORK_DIR}")
 
@@ -32,8 +66,6 @@ if(MSVC)
     target_compile_options(MMOnlineServer PRIVATE /W4 /utf-8)
     target_compile_definitions(MMOnlineServer PRIVATE _WINSOCKAPI_ WIN32_LEAN_AND_MEAN NOMINMAX _CRT_SECURE_NO_WARNINGS)
     target_link_libraries(MMOnlineServer PRIVATE ws2_32)
-    # Build the C++ runtime into the exe, so it runs without the Visual C++ Redistributable.
-    set_property(TARGET MMOnlineServer PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 else()
     target_compile_options(MMOnlineServer PRIVATE -Wall -Wextra)
 endif()
