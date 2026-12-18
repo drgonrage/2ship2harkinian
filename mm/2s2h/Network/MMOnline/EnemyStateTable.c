@@ -4,7 +4,12 @@
 
 #include "global.h"
 #include "overlays/actors/ovl_Boss_01/z_boss_01.h"
+#include "overlays/actors/ovl_Boss_02/z_boss_02.h"
+#include "overlays/actors/ovl_Boss_03/z_boss_03.h"
 #include "overlays/actors/ovl_Boss_04/z_boss_04.h"
+#include "overlays/actors/ovl_Boss_05/z_boss_05.h"
+#include "overlays/actors/ovl_Boss_07/z_boss_07.h"
+#include "overlays/actors/ovl_Boss_Hakugin/z_boss_hakugin.h"
 #include "overlays/actors/ovl_En_Bigslime/z_en_bigslime.h"
 #include "overlays/actors/ovl_En_Bsb/z_en_bsb.h"
 #include "overlays/actors/ovl_En_Jso/z_en_jso.h"
@@ -137,6 +142,32 @@ static const EnemyStateLayout sLayouts[] = {
       3, { COL(EnWf, collider1), COL(EnWf, collider2), COL(EnWf, collider3) } },
 
     // The minibosses. The cameras of their cutscenes are left out, see BossSync.h.
+    // Goht. Its rocks, lights and effects are left out: every machine makes its own.
+    { HEAD(ACTOR_BOSS_HAKUGIN, BossHakugin), 6,
+      { RANGE(BossHakugin, lightningHitSomething, iceAlpha), RANGE(BossHakugin, finishedFallingDown, electricBallCount),
+        RANGE(BossHakugin, deathCutsceneRandomHeadRot, drawDmgEffAlpha), RANGE(BossHakugin, headRot, headRot),
+        RANGE(BossHakugin, chargingLightningPos, chargingLightningPos),
+        RANGE(BossHakugin, electricBallPos, electricBallRot) },
+      3, { COL(BossHakugin, bodyCollider), COL(BossHakugin, iceCollider), COL(BossHakugin, electricBallCollider) },
+      true },
+    // Gyorg. The small fish it calls are left out.
+    { HEAD(ACTOR_BOSS_03, Boss03), 3,
+      { RANGE(Boss03, unk_240, workTimer), RANGE(Boss03, bubbleEffectSpawnCount, unk_2C4),
+        RANGE(Boss03, unk_2D5, shapeRotTargetZ) },
+      2, { COL(Boss03, headCollider), COL(Boss03, bodyCollider) } },
+    // Twinmold. The trail of its body is left out, it follows the head on every machine.
+    { HEAD(ACTOR_BOSS_02, Boss02), 5,
+      { RANGE(Boss02, unk_0144, unk_014C), RANGE(Boss02, unk_0150, unk_015C), RANGE(Boss02, unk_0164, unk_01A8),
+        RANGE(Boss02, unk_01B0, unk_01B0), RANGE(Boss02, unk_1678, unk_1678) },
+      3, { COL(Boss02, colliderSphere1), COL(Boss02, colliderSphere2), COL(Boss02, colliderCylinder) } },
+    // Majora. The whips and tentacles are left out, they follow the body on every machine.
+    { HEAD(ACTOR_BOSS_07, Boss07), 8,
+      { RANGE(Boss07, frameCounter, flySpeedTarget), RANGE(Boss07, animEndFrame, animEndFrame),
+        RANGE(Boss07, shockOrbScale, shockSparkScale), RANGE(Boss07, whipTopIndex, whipShockMinIndex),
+        RANGE(Boss07, whipWrapStartIndex, whipWrapRotX), RANGE(Boss07, incarnationArmScale, drawDmgEffTimer),
+        RANGE(Boss07, maskShakeTimer, reflectedBeamYaw), RANGE(Boss07, knockbackMovementX, beamDamageTimer) },
+      6, { COL(Boss07, bodyCollider), COL(Boss07, kickCollider), COL(Boss07, maskFrontCollider),
+           COL(Boss07, maskBackCollider), COL(Boss07, generalCollider), COL(Boss07, unusedCollider) } },
     { HEAD(ACTOR_BOSS_04, Boss04), 5,
       { RANGE(Boss04, unk_1F4, unk_200), RANGE(Boss04, unk_2C8, unk_2DE), RANGE(Boss04, unk_6C8, unk_6D4),
         RANGE(Boss04, unk_6F4, unk_6F4), RANGE(Boss04, unk_6F8, unk_700) },

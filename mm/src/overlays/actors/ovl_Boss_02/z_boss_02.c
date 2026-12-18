@@ -14,6 +14,7 @@
 
 #include "2s2h/Enhancements/FrameInterpolation/FrameInterpolation.h"
 #include "2s2h/GameInteractor/GameInteractor.h"
+#include "2s2h/Network/MMOnline/BossSync.h" // 2S2H [MMOnline]
 
 #define FLAGS                                                                                 \
     (ACTOR_FLAG_ATTENTION_ENABLED | ACTOR_FLAG_HOSTILE | ACTOR_FLAG_UPDATE_CULLING_DISABLED | \
@@ -36,6 +37,7 @@ void Boss02_UpdateEffects(PlayState* play);
 void Boss02_DrawEffects(PlayState* play);
 void Boss02_HandleGiantsMaskCutscene(Boss02* this, PlayState* play);
 void func_809DEAC4(Boss02* this, PlayState* play);
+void Boss02_StartDeath(Boss02* this, PlayState* play); // 2S2H [MMOnline]
 
 typedef enum {
     /*  0 */ GIANTS_MASK_CS_STATE_WAITING_FOR_MASK, // Starts the cutscene when the player puts on/takes off the mask.
@@ -1140,42 +1142,53 @@ void func_809DBFB4(Boss02* this, PlayState* play) {
                     this->actor.colChkInfo.health -= damage;
 
                     if ((s8)this->actor.colChkInfo.health <= 0) {
-                        Actor_Kill(this->actor.child);
-                        this->actor.child = NULL;
-                        Enemy_StartFinishingBlow(play, &this->actor);
-                        this->skelAnime.playSpeed = 2.0f;
-                        this->unk_0144 = 20;
-
-                        if (otherTwinmold->unk_0144 >= 10) {
-                            SEQCMD_STOP_SEQUENCE(SEQ_PLAYER_BGM_MAIN, 1);
-                            GameInteractor_ExecuteOnBossDefeated(this->actor.id); // 2S2H Time Splits
-                        } else {
-                            otherTwinmold->unk_0195 = 1;
-                        }
-
-                        this->unk_0146[1] = BREG(70) + 170;
-                        this->unk_0146[0] = 0;
-                        this->actor.shape.rot.x = 0x4000;
-
-                        if (!sIsInGiantMode) {
-                            if (this->actor.world.pos.y < -200.0f) {
-                                this->actor.world.pos.y = -200.0f;
-                            }
-                        } else if (this->actor.world.pos.y < 3130.0f) {
-                            this->actor.world.pos.y = 3130.0f;
-                        }
-
-                        sTwinmoldBattleHandler->unk_1D20 = 100;
-
-                        if (this == sRedTwinmold) {
-                            sTwinmoldBattleHandler->unk_0194 = 0;
-                        } else {
-                            sTwinmoldBattleHandler->unk_0194 = 1;
-                        }
+                        // 2S2H [MMOnline] Moved to Boss02_StartDeath, which the death of another copy starts too
+                        Boss02_StartDeath(this, play);
                     }
                 }
             }
         }
+    }
+}
+
+// 2S2H [MMOnline] Was a part of func_809DBFB4
+void Boss02_StartDeath(Boss02* this, PlayState* play) {
+    Boss02* otherTwinmold = this->otherTwinmold;
+
+    this->actor.colChkInfo.health = 0; // 2S2H [MMOnline] The lowest health wins, so no wrap around
+    if (this->actor.child != NULL) {
+        Actor_Kill(this->actor.child);
+        this->actor.child = NULL;
+    }
+    Enemy_StartFinishingBlow(play, &this->actor);
+    this->skelAnime.playSpeed = 2.0f;
+    this->unk_0144 = 20;
+
+    if (otherTwinmold->unk_0144 >= 10) {
+        SEQCMD_STOP_SEQUENCE(SEQ_PLAYER_BGM_MAIN, 1);
+        GameInteractor_ExecuteOnBossDefeated(this->actor.id); // 2S2H Time Splits
+    } else {
+        otherTwinmold->unk_0195 = 1;
+    }
+
+    this->unk_0146[1] = BREG(70) + 170;
+    this->unk_0146[0] = 0;
+    this->actor.shape.rot.x = 0x4000;
+
+    if (!sIsInGiantMode) {
+        if (this->actor.world.pos.y < -200.0f) {
+            this->actor.world.pos.y = -200.0f;
+        }
+    } else if (this->actor.world.pos.y < 3130.0f) {
+        this->actor.world.pos.y = 3130.0f;
+    }
+
+    sTwinmoldBattleHandler->unk_1D20 = 100;
+
+    if (this == sRedTwinmold) {
+        sTwinmoldBattleHandler->unk_0194 = 0;
+    } else {
+        sTwinmoldBattleHandler->unk_0194 = 1;
     }
 }
 
@@ -2157,6 +2170,10 @@ void func_809DEAC4(Boss02* this, PlayState* play) {
                 ((u32)(KREG(13) + 15) >= this->unk_1D1C)) {
                 break;
             }
+            // 2S2H [MMOnline] The others may fight already, and their state is on the way
+            if ((sRedTwinmold != NULL) && MMOnline_HoldsIntro(&sRedTwinmold->actor)) {
+                break;
+            }
             Cutscene_StartManual(play, &play->csCtx);
             this->subCamId = Play_CreateSubCamera(play);
             Play_ChangeCameraStatus(play, CAM_ID_MAIN, CAM_STATUS_WAIT);
@@ -2362,3 +2379,204 @@ void Boss02_Reset(void) {
         sTwinmoldEffects[i].epoch = 0;
     }
 }
+
+// #region 2S2H [MMOnline]
+// The worms are two minibosses. The battle handler runs the cutscenes of both.
+
+s32 Boss02_IsFighter(const Actor* thisx) {
+    return (TWINMOLD_GET_TYPE(thisx) == TWINMOLD_TYPE_RED) || (TWINMOLD_GET_TYPE(thisx) == TWINMOLD_TYPE_BLUE);
+}
+
+s32 Boss02_IsCutsceneAction(const void* actionFunc) {
+    return actionFunc == (const void*)func_809DAA98;
+}
+
+static s32 Boss02_IsDead(Boss02* this) {
+    return (this->actionFunc == func_809DAA98) || ((this->unk_0144 == 10) && (this->unk_1678 == 0));
+}
+
+s32 Boss02_GetStage(Actor* thisx) {
+    Boss02* this = (Boss02*)thisx;
+    Boss02* handler = sTwinmoldBattleHandler;
+
+    if (Boss02_IsDead(this)) {
+        return BOSS_STAGE_DEAD;
+    }
+    if (this->unk_0144 >= 20) {
+        return BOSS_STAGE_DEATH;
+    }
+    if (handler == NULL) {
+        return BOSS_STAGE_BUSY;
+    }
+    if (handler->unk_1D20 == 1) {
+        return BOSS_STAGE_INTRO_WAIT;
+    }
+    if ((handler->unk_1D20 == 2) || (handler->unk_1D20 == 10) || (this->unk_0144 == 11) || (this->unk_0144 == 12)) {
+        return BOSS_STAGE_INTRO;
+    }
+    // The cutscene of the other worm, or the one of the Giant's Mask. The latter is only on this machine.
+    if ((handler->unk_1D20 != 0) || (handler->giantsMaskCsState != GIANTS_MASK_CS_STATE_WAITING_FOR_MASK)) {
+        return BOSS_STAGE_BUSY;
+    }
+    return BOSS_STAGE_NONE;
+}
+
+s32 Boss02_StartStage(Actor* thisx, PlayState* play, s32 stage) {
+    Boss02* this = (Boss02*)thisx;
+
+    // The other worm must finish its own death first.
+    if ((stage != BOSS_STAGE_DEATH) || (this->otherTwinmold == NULL) || (this->otherTwinmold->unk_0144 >= 20)) {
+        return false;
+    }
+    Actor_PlaySfx(&this->actor, NA_SE_EN_INBOSS_DAMAGE_OLD);
+    Boss02_StartDeath(this, play);
+    return true;
+}
+
+void Boss02_SkipIntro(Actor* thisx, PlayState* play) {
+    Boss02* handler = sTwinmoldBattleHandler;
+    Boss02* worms[2] = { sRedTwinmold, sBlueTwinmold };
+    s32 i;
+
+    if (handler == NULL) {
+        return;
+    }
+    handler->unk_1D20 = 0;
+    handler->unk_1D1C = 0;
+    sTwinmoldMusicStartTimer = 20;
+    SET_EVENTINF(EVENTINF_INTRO_CS_WATCHED_TWINMOLD);
+
+    for (i = 0; i < ARRAY_COUNT(worms); i++) {
+        if ((worms[i] != NULL) && (worms[i]->actionFunc == func_809DAB78) && (worms[i]->unk_0144 == 10) &&
+            (worms[i]->unk_1678 != 0)) {
+            func_809DAAA8(worms[i], play);
+        }
+    }
+}
+
+/**
+ * For a player who comes in after the others beat this worm.
+ */
+void Boss02_SkipToDead(Actor* thisx, PlayState* play) {
+    Boss02* this = (Boss02*)thisx;
+    Boss02* other = this->otherTwinmold;
+    s32 i;
+
+    if (sTwinmoldBattleHandler != NULL) {
+        sTwinmoldBattleHandler->unk_1D20 = 0;
+    }
+    if (this->actor.child != NULL) {
+        Actor_Kill(this->actor.child);
+        this->actor.child = NULL;
+    }
+    this->actor.colChkInfo.health = 0;
+    this->unk_0144 = 10;
+    this->unk_1678 = 0;
+    this->actor.flags &= ~ACTOR_FLAG_ATTENTION_ENABLED;
+    func_809DAA74(this, play);
+    for (i = 0; i < ARRAY_COUNT(this->unk_01BC); i++) {
+        this->unk_01BC[i] = this->actor.world.pos;
+    }
+    SET_EVENTINF(EVENTINF_INTRO_CS_WATCHED_TWINMOLD);
+
+    if ((sBlueWarp == NULL) && (other != NULL) && Boss02_IsDead(other)) {
+        f32 warpY;
+
+        SEQCMD_STOP_SEQUENCE(SEQ_PLAYER_BGM_MAIN, 1);
+        sTwinmoldMusicStartTimer = 0;
+        if (sTwinmoldBattleHandler != NULL) {
+            sTwinmoldBattleHandler->unk_1D7E = 0;
+        }
+        if (!sIsInGiantMode) {
+            Actor_Spawn(&play->actorCtx, play, ACTOR_ITEM_B_HEART, 0.0f, 30.0f, -150.0f, 0, 1, 0, BHEART_PARAM_NORMAL);
+            warpY = 60.0f;
+        } else {
+            Actor_Spawn(&play->actorCtx, play, ACTOR_ITEM_B_HEART, 0.0f, 3153.0f, -15.0f, 0, 1, 0, BHEART_PARAM_SMALL);
+            warpY = 3155.0f;
+        }
+        sBlueWarp = (DoorWarp1*)Actor_SpawnAsChild(&play->actorCtx, &this->actor, play, ACTOR_DOOR_WARP1, 0.0f, warpY,
+                                                   0.0f, 0, 0, 0, ENDOORWARP1_FF_1);
+        if (sBlueWarp != NULL) {
+            sBlueWarp->unk_203 = sIsInGiantMode ? 1 : 0;
+            sBlueWarp->unk_204 = sIsInGiantMode ? 0.1f : 1.0f;
+        }
+    }
+}
+
+// The giant arena is the normal one at a tenth of the size, 3150 units higher. The
+// packets always hold the normal arena.
+s32 Boss02_IsGiantSpace(void) {
+    // The flag stays from the last fight, so it only counts in the lair.
+    return sIsInGiantMode && (gPlayState != NULL) && (gPlayState->sceneId == SCENE_INISIE_BS);
+}
+
+void Boss02_ToGiantSpace(Vec3f* pos) {
+    pos->x *= 0.1f;
+    pos->y = (pos->y * 0.1f) + 3150.0f;
+    pos->z *= 0.1f;
+}
+
+void Boss02_ToNormalSpace(Vec3f* pos) {
+    pos->x *= 10.0f;
+    pos->y = (pos->y - 3150.0f) * 10.0f;
+    pos->z *= 10.0f;
+}
+
+static Boss02 sSharedBackup;
+
+// Around the code that writes the state of a worm into a packet.
+void Boss02_BeginShare(Actor* thisx) {
+    Boss02* this = (Boss02*)thisx;
+
+    if (!sIsInGiantMode) {
+        return;
+    }
+    sSharedBackup = *this;
+    Boss02_ToNormalSpace(&this->actor.world.pos);
+    Boss02_ToNormalSpace(&this->unk_0170);
+    Boss02_ToNormalSpace(&this->unk_017C);
+    Boss02_ToNormalSpace(&this->unk_0188);
+    Boss02_ToNormalSpace(&this->unk_01B0);
+    this->actor.velocity.x *= 10.0f;
+    this->actor.velocity.y *= 10.0f;
+    this->actor.velocity.z *= 10.0f;
+    this->actor.speed *= 10.0f;
+    this->actor.gravity *= 10.0f;
+    this->actor.scale.x *= 10.0f;
+    this->actor.scale.y *= 10.0f;
+    this->actor.scale.z *= 10.0f;
+}
+
+void Boss02_EndShare(Actor* thisx) {
+    if (sIsInGiantMode) {
+        *(Boss02*)thisx = sSharedBackup;
+    }
+}
+
+// The part of a packet that is not the AI state.
+void Boss02_FromSharedState(s16 params, Vec3f* pos, Vec3f* velocity, f32* speed, f32* gravity, Vec3f* scale) {
+    if (((params != TWINMOLD_TYPE_RED) && (params != TWINMOLD_TYPE_BLUE)) || !Boss02_IsGiantSpace()) {
+        return;
+    }
+    Boss02_ToGiantSpace(pos);
+    velocity->x *= 0.1f;
+    velocity->y *= 0.1f;
+    velocity->z *= 0.1f;
+    *speed *= 0.1f;
+    *gravity *= 0.1f;
+    scale->x *= 0.1f;
+    scale->y *= 0.1f;
+    scale->z *= 0.1f;
+}
+
+void Boss02_AfterState(Actor* thisx, PlayState* play) {
+    Boss02* this = (Boss02*)thisx;
+
+    if (sIsInGiantMode) {
+        Boss02_ToGiantSpace(&this->unk_0170);
+        Boss02_ToGiantSpace(&this->unk_017C);
+        Boss02_ToGiantSpace(&this->unk_0188);
+        Boss02_ToGiantSpace(&this->unk_01B0);
+    }
+}
+// #endregion

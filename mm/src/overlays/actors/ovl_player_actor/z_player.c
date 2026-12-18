@@ -6807,6 +6807,7 @@ void Player_Door_Sliding(PlayState* play, Player* this, Actor* door) {
                   &this->unk_3AC);
 
     doorSliding->unk_15C = 1;
+    MMOnline_NotifyDoorOpened(this, door, 0); // 2S2H [MMOnline]
     func_8082DAD4(this);
 
     if (this->doorTimer != 0) {
@@ -6895,6 +6896,7 @@ void Player_Door_Knob(PlayState* play, Player* this, Actor* door) {
                              ANIM_FLAG_1 | ANIM_FLAG_UPDATE_Y | ANIM_FLAG_4 | ANIM_FLAG_ENABLE_MOVEMENT | ANIM_FLAG_80 |
                                  ANIM_FLAG_200);
     knobDoor->requestOpen = true;
+    MMOnline_NotifyDoorOpened(this, door, knobDoor->animIndex); // 2S2H [MMOnline]
     if (this->doorType != PLAYER_DOORTYPE_FAKE) {
         CollisionPoly* poly;
         s32 bgId;

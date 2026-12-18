@@ -950,3 +950,25 @@ void EnDoor_Draw(Actor* thisx, PlayState* play) {
 void EnDoor_Reset(void) {
     sDoorIsMilkBarMember = false;
 }
+
+// #region 2S2H [MMOnline]
+s32 EnDoor_OpenForOther(Actor* thisx, PlayState* play, s32 animIndex) {
+    EnDoor* this = (EnDoor*)thisx;
+
+    if ((this->actionFunc != EnDoor_Idle) || this->knobDoor.requestOpen || (animIndex < 0) ||
+        (animIndex >= 2 * PLAYER_FORM_MAX)) {
+        return false;
+    }
+    if (this->lockTimer != 0) {
+        // The other player used the key, and the shared world takes it from everybody.
+        if (!MMOnline_SharesWorld()) {
+            return false;
+        }
+        this->lockTimer = 0;
+        Actor_PlaySfx(&this->knobDoor.dyna.actor, NA_SE_EV_CHAIN_KEY_UNLOCK);
+    }
+    this->knobDoor.animIndex = animIndex;
+    this->knobDoor.requestOpen = true;
+    return true;
+}
+// #endregion

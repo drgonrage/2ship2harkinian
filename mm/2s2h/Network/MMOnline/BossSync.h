@@ -97,6 +97,40 @@ s32 EnBigpo_IsFighter(const Actor* thisx);
 void Boss04_GetGoneParts(Actor* thisx, PlayState* play, u32* mask);
 void Boss04_RemoveParts(Actor* thisx, PlayState* play, const u32* mask);
 
+// Goht (z_boss_hakugin.c), Gyorg (z_boss_03.c), Twinmold (z_boss_02.c) and Majora
+// (z_boss_07.c). SkipToDead: for a player who comes in after the others beat it.
+MINIBOSS_FUNCTIONS(BossHakugin)
+MINIBOSS_FUNCTIONS(Boss03)
+MINIBOSS_FUNCTIONS(Boss02)
+MINIBOSS_FUNCTIONS(Boss07)
+void BossHakugin_SkipToDead(Actor* thisx, PlayState* play);
+s32 Boss03_IsFighter(const Actor* thisx); // not the seaweed
+void Boss03_SkipToDead(Actor* thisx, PlayState* play);
+s32 Boss02_IsFighter(const Actor* thisx); // one of the two worms
+void Boss02_SkipToDead(Actor* thisx, PlayState* play);
+void Boss02_AfterState(Actor* thisx, PlayState* play);
+s32 Boss07_IsFighter(const Actor* thisx); // the mask, Incarnation or Wrath
+
+// Twinmold fights in the normal arena, or in a small copy of it while the player
+// wears the Giant's Mask. The packets hold the normal arena.
+s32 Boss02_IsGiantSpace(void);
+void Boss02_ToGiantSpace(Vec3f* pos);
+void Boss02_ToNormalSpace(Vec3f* pos);
+// Around the code that writes the state of a worm into a packet.
+void Boss02_BeginShare(Actor* thisx);
+void Boss02_EndShare(Actor* thisx);
+// Does nothing for other params, or outside of the small arena.
+void Boss02_FromSharedState(s16 params, Vec3f* pos, Vec3f* velocity, f32* speed, f32* gravity, Vec3f* scale);
+
+// Bio Deku Baba (z_boss_05.c). The room master decides when a lily pad loses its head.
+s32 Boss05_HasHead(const Actor* thisx);
+s32 Boss05_IsLooseHead(s16 params);
+s32 Boss05_IsFragment(s16 params);
+s32 Boss05_IsFallingHead(s16 params);
+// The head comes off whole (BIO_BABA_HEAD_HIT_REACTION_DEATCH).
+#define BOSS05_REACTION_DETACH 10
+void Boss05_RemoveHead(Actor* thisx, PlayState* play, s32 hitReaction);
+
 // For actors whose params do not name them.
 s32 EnMinideath_GetSyncParams(const Actor* thisx);
 s32 EnPoSisters_GetSyncParams(const Actor* thisx);
@@ -121,6 +155,15 @@ Player* MMOnline_FindHeldPlayer(Actor* actor);
 s32 MMOnline_IsFoughtByOthers(s16 id, const Vec3f* home, f32 radius);
 // The boss took a hit and reacts to it.
 void MMOnline_NotifyBossHit(Actor* actor);
+// A hit on this copy that only the room master may carry out, for an enemy that
+// loses a part. The reaction is the actor's own number.
+void MMOnline_NotifyEnemyPartHit(Actor* actor, s32 reaction);
+// The room master carried it out.
+void MMOnline_NotifyEnemyPartGone(Actor* actor, s32 reaction);
+// The intro of this miniboss waits for the state of the other players.
+s32 MMOnline_HoldsIntro(Actor* actor);
+// Another player in this room has a miniboss with this id and params.
+s32 MMOnline_HasCopyOf(s16 id, s16 params);
 void MMOnline_NotifyBossEffect(s32 effect, Vec3f* pos);
 // Another player started the intro and this player can join it.
 s32 MMOnline_JoinsBossIntro(PlayState* play);

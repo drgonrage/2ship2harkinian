@@ -1,6 +1,7 @@
 #include "MMOnline.h"
 #include "BossSync.h"
 #include "EnemyStateTable.h"
+#include "WorldSync.h"
 
 #include <algorithm>
 #include <chrono>
@@ -228,6 +229,16 @@ f32 sPausedXzDist = 0.0f;
 s16 sPausedYaw = 0;
 // The boss that took a hit in this update (MMOnline_NotifyBossHit).
 Actor* sReportedHit = nullptr;
+// The enemy whose hit in this update only the room master may carry out, and the
+// reaction (MMOnline_NotifyEnemyPartHit).
+Actor* sReportedPartActor = nullptr;
+s32 sReportedPart = 0;
+// The spawn points of the Bio Deku Babas in this room whose head is off. Every
+// player sends them, so a player who comes in later, or who missed the packet,
+// loses the same heads. The room loads them again with a head after a change of
+// room, so the list is cleared then (ResetEnemySyncState).
+std::vector<Vec3f> sGoneHeads;
+constexpr f32 SAME_HEAD_DIST = 2.0f;
 
 constexpr f32 ENEMY_SYNC_DIST_SQ = 4000.0f * 4000.0f;
 constexpr f32 NPC_SYNC_DIST_SQ = 2000.0f * 2000.0f;
@@ -727,6 +738,11 @@ void RecordHomes() {
 
 // One enemy with every detail that the other clients need.
 nlohmann::json EnemyToJson(Actor* actor, const Vec3f& homePos) {
+    // The packets hold the normal arena of Twinmold.
+    bool isWorm = actor->id == ACTOR_BOSS_02 && Boss02_IsFighter(actor);
+    if (isWorm) {
+        Boss02_BeginShare(actor);
+    }
     nlohmann::json item = nlohmann::json::array({ (int)actor->id,
                                                   (int)BossSync::SyncParams(actor),
                                                   homePos.x,
@@ -772,6 +788,9 @@ nlohmann::json EnemyToJson(Actor* actor, const Vec3f& homePos) {
         carry = MMONLINE_CARRY_RELEASED;
     }
     item.push_back(carry);
+    if (isWorm) {
+        Boss02_EndShare(actor);
+    }
     return item;
 }
 
@@ -831,6 +850,9 @@ bool EnemyFromJson(const nlohmann::json& entry, bool sameTable, MMOnlineEnemySta
         if (entry.size() >= 34) {
             enemy.carry = (u8)entry[33].get<int>();
         }
+    }
+    if (enemy.id == ACTOR_BOSS_02) {
+        Boss02_FromSharedState(enemy.params, &enemy.pos, &enemy.velocity, &enemy.speed, &enemy.gravity, &enemy.scale);
     }
     return true;
 }
@@ -1945,6 +1967,62 @@ extern "C" s32 MMOnline_TakeOverCutscene(s16 csId) {
     return true;
 }
 
+// The last door that the player of this machine opened. It goes out with the
+// player updates for a moment, so a lost packet does not lose it.
+struct OwnDoor {
+    u32 serial = 0;
+    s16 id = 0;
+    s16 params = 0;
+    Vec3f pos{};
+    s32 animIndex = 0;
+    int64_t timeMs = 0;
+};
+static OwnDoor sOwnDoor;
+constexpr int64_t DOOR_SEND_MS = 1000;
+
+extern "C" void MMOnline_NotifyDoorOpened(Player* player, Actor* door, s32 animIndex) {
+    if (MMOnline::Instance == nullptr || !MMOnline::Instance->isConnected || player == nullptr || door == nullptr ||
+        MMOnline_IsPuppetActor(&player->actor)) {
+        return;
+    }
+    sOwnDoor.serial++;
+    sOwnDoor.id = door->id;
+    sOwnDoor.params = door->params;
+    sOwnDoor.pos = door->world.pos;
+    sOwnDoor.animIndex = animIndex;
+    sOwnDoor.timeMs = NowMs();
+    MMO_DEBUG_LOG("[MMOnline] Door opened: id {} params {} at ({:.0f},{:.0f})", door->id, door->params,
+                  door->world.pos.x, door->world.pos.z);
+}
+
+// Another player opened this door. Only the door moves here.
+static void OpenRemoteDoor(uint32_t clientId, s16 id, s16 params, f32 x, f32 z, s32 animIndex) {
+    constexpr f32 SAME_DOOR_DIST = 20.0f;
+    for (Actor* actor = gPlayState->actorCtx.actorLists[ACTORCAT_DOOR].first; actor != nullptr; actor = actor->next) {
+        if (actor->update == nullptr || actor->id != id || actor->params != params ||
+            SQ(actor->world.pos.x - x) + SQ(actor->world.pos.z - z) > SQ(SAME_DOOR_DIST)) {
+            continue;
+        }
+        s32 opened = false;
+        switch (id) {
+            case ACTOR_EN_DOOR:
+                opened = EnDoor_OpenForOther(actor, gPlayState, animIndex);
+                break;
+            case ACTOR_DOOR_SHUTTER:
+                opened = DoorShutter_OpenForOther(actor, gPlayState);
+                break;
+            case ACTOR_BG_OPEN_SHUTTER:
+                opened = BgOpenShutter_OpenForOther(actor, gPlayState);
+                break;
+            default:
+                break;
+        }
+        MMO_DEBUG_LOG("[MMOnline] Remote door: client {} id {} params {} opened {}", clientId, id, params, opened);
+        return;
+    }
+    MMO_DEBUG_LOG("[MMOnline] Remote door: client {} id {} params {} not found", clientId, id, params);
+}
+
 void MMOnline::SendPacket_PlayerUpdate() {
     if (!isConnected || !IsSaveLoaded()) {
         return;
@@ -1978,6 +2056,20 @@ void MMOnline::SendPacket_PlayerUpdate() {
     payload["roomNum"] = (int)gPlayState->roomCtx.curRoom.num;
     payload["entranceIndex"] = gSaveContext.save.entrance;
     payload["pos"] = Vec3fToJson(player->actor.world.pos);
+    if (Boss02_IsGiantSpace()) {
+        payload["giantArena"] = true;
+    }
+    if (!sGoneHeads.empty()) {
+        nlohmann::json heads = nlohmann::json::array();
+        for (const Vec3f& home : sGoneHeads) {
+            heads.push_back(nlohmann::json::array({ home.x, home.y, home.z }));
+        }
+        payload["goneHeads"] = std::move(heads);
+    }
+    if (sOwnDoor.serial != 0 && NowMs() - sOwnDoor.timeMs < DOOR_SEND_MS) {
+        payload["door"] = nlohmann::json::array({ sOwnDoor.serial, (int)sOwnDoor.id, (int)sOwnDoor.params,
+                                                  sOwnDoor.pos.x, sOwnDoor.pos.z, sOwnDoor.animIndex });
+    }
     payload["rot"] = Vec3sToJson(player->actor.shape.rot);
     payload["form"] = (int)player->transformation;
     payload["modelGroup"] = (int)player->modelGroup;
@@ -2854,9 +2946,55 @@ void MMOnline::HandlePacket_PlayerUpdate(nlohmann::json& payload) {
 
     if (payload.contains("pos")) {
         client.posRot.pos = JsonToVec3f(payload["pos"], client.posRot.pos);
+        // Twinmold's arena has a small copy, for the Giant's Mask. Show the player
+        // where they are in the arena of this machine.
+        client.inGiantArena = payload.value("giantArena", false) && client.sceneNum == SCENE_INISIE_BS;
+        bool ownGiantArena = gPlayState != nullptr && Boss02_IsGiantSpace();
+        if (client.inGiantArena && !ownGiantArena) {
+            Boss02_ToNormalSpace(&client.posRot.pos);
+        } else if (!client.inGiantArena && ownGiantArena && client.sceneNum == SCENE_INISIE_BS) {
+            Boss02_ToGiantSpace(&client.posRot.pos);
+        }
     }
     if (payload.contains("rot")) {
         client.posRot.rot = JsonToVec3s(payload["rot"], client.posRot.rot);
+    }
+    if (payload.contains("goneHeads") && payload["goneHeads"].is_array() && gPlayState != nullptr && IsSaveLoaded() &&
+        client.sceneNum == gPlayState->sceneId && client.roomNum == (s8)gPlayState->roomCtx.curRoom.num) {
+        for (const auto& entry : payload["goneHeads"]) {
+            if (!entry.is_array() || entry.size() < 3 || !entry[0].is_number() || !entry[1].is_number() ||
+                !entry[2].is_number()) {
+                continue;
+            }
+            Vec3f home = JsonToVec3f(entry, Vec3f{ NAN, NAN, NAN });
+            if (!std::isfinite(home.x) || !std::isfinite(home.y) || !std::isfinite(home.z)) {
+                continue;
+            }
+            for (s16 padParams : { 0, 1 }) {
+                Actor* pad = FindSyncedByHome(ACTOR_BOSS_05, padParams, home);
+                if (pad == nullptr || !Boss05_HasHead(pad)) {
+                    continue;
+                }
+                // It waits for its idle action. The list comes again with the next update.
+                Boss05_RemoveHead(pad, gPlayState, BOSS05_REACTION_DETACH);
+                if (!Boss05_HasHead(pad)) {
+                    MMO_DEBUG_LOG("[MMOnline] Enemy part gone: client {} id {} home {:.0f} reaction {} (list)",
+                                  clientId, pad->id, home.x, BOSS05_REACTION_DETACH);
+                }
+            }
+        }
+    }
+    if (payload.contains("door") && payload["door"].is_array() && payload["door"].size() >= 6 &&
+        std::all_of(payload["door"].begin(), payload["door"].end(), [](const auto& v) { return v.is_number(); })) {
+        const auto& door = payload["door"];
+        u32 serial = door[0].get<u32>();
+        if (serial != client.doorSerial) {
+            client.doorSerial = serial;
+            if (gPlayState != nullptr && IsSaveLoaded() && client.sceneNum == gPlayState->sceneId) {
+                OpenRemoteDoor(clientId, (s16)door[1].get<int>(), (s16)door[2].get<int>(), door[3].get<f32>(),
+                               door[4].get<f32>(), door[5].get<int>());
+            }
+        }
     }
     if (payload.contains("prevTransl")) {
         client.prevTransl = JsonToVec3s(payload["prevTransl"], client.prevTransl);
@@ -3462,6 +3600,15 @@ void MMOnline::ApplyRemoteEnemies() {
         // number in a list. Two clients that have a different set of enemies
         // still agree on the spawn points that both of them have.
         Actor* best = FindSyncedByHome(enemy.id, enemy.params, enemy.home);
+        if (best == nullptr && enemy.id == ACTOR_BOSS_05 && Boss05_IsLooseHead(enemy.params)) {
+            // The head of the room master is off. The packet about it did not come.
+            for (s16 padParams : { 0, 1 }) {
+                Actor* pad = FindSyncedByHome(ACTOR_BOSS_05, padParams, enemy.home);
+                if (pad != nullptr && Boss05_HasHead(pad)) {
+                    Boss05_RemoveHead(pad, gPlayState, BOSS05_REACTION_DETACH);
+                }
+            }
+        }
         if (best == nullptr) {
             skippedMatch++;
             continue;
@@ -3478,7 +3625,8 @@ void MMOnline::ApplyRemoteEnemies() {
 
         matched++;
 
-        if (bestDist > (MAX_SYNC_DIST * MAX_SYNC_DIST)) {
+        // A boss arena is bigger, and a copy of a boss can be far from the other one.
+        if (bestDist > (MAX_SYNC_DIST * MAX_SYNC_DIST) && !BossSync::IsBoss(best)) {
             skippedFar++;
             continue;
         }
@@ -3698,6 +3846,27 @@ extern "C" void MMOnline_NotifyBossHit(Actor* actor) {
     sReportedHit = actor;
 }
 
+extern "C" void MMOnline_NotifyEnemyPartHit(Actor* actor, s32 reaction) {
+    sReportedHit = actor;
+    sReportedPartActor = actor;
+    sReportedPart = reaction;
+}
+
+extern "C" void MMOnline_NotifyEnemyPartGone(Actor* actor, s32 reaction) {
+    if (actor->id == ACTOR_BOSS_05) {
+        const Vec3f& home = HomeOf(actor);
+        bool known = std::any_of(sGoneHeads.begin(), sGoneHeads.end(), [&](const Vec3f& gone) {
+            return SQ(gone.x - home.x) + SQ(gone.y - home.y) + SQ(gone.z - home.z) < SQ(SAME_HEAD_DIST);
+        });
+        if (!known) {
+            sGoneHeads.push_back(home);
+        }
+    }
+    if (MMOnline::Instance != nullptr && MMOnline::Instance->isConnected && MMOnline::Instance->IsEnemyRoomMaster()) {
+        MMOnline::Instance->SendPacket_EnemyDeath(actor, reaction);
+    }
+}
+
 extern "C" s32 MMOnline_IsFollowedActor(Actor* actor) {
     auto followed = sFollowedEnemies.find(actor);
     return followed != sFollowedEnemies.end() && followed->second.id == actor->id;
@@ -3768,6 +3937,7 @@ bool MMOnline::BeforeActorUpdate(Actor* actor) {
     sUpdateTarget = nullptr;
     sUpdatingNpc = nullptr;
     sReportedHit = nullptr;
+    sReportedPartActor = nullptr;
 
     if (isConnected && BossSync::HoldsIntro(actor)) {
         return false;
@@ -3961,7 +4131,7 @@ void MMOnline::AfterActorUpdate(Actor* actor) {
     ApplyEnemyState(actor, followed.state, actor->prevPos);
 }
 
-void MMOnline::SendPacket_EnemyDeath(Actor* actor) {
+void MMOnline::SendPacket_EnemyDeath(Actor* actor, int part) {
     if (!isConnected || !IsSaveLoaded() || gPlayState == nullptr || actor == nullptr) {
         return;
     }
@@ -3991,6 +4161,9 @@ void MMOnline::SendPacket_EnemyDeath(Actor* actor) {
     payload["params"] = (int)BossSync::SyncParams(actor);
     payload["homeX"] = home->second.pos.x;
     payload["homeZ"] = home->second.pos.z;
+    if (part >= 0) {
+        payload["part"] = part;
+    }
 
     MMO_DEBUG_LOG("[MMOnline] Enemy death sent: id {} home {:.0f} at ({:.0f},{:.0f},{:.0f})", actor->id,
                   home->second.pos.x, actor->world.pos.x, actor->world.pos.y, actor->world.pos.z);
@@ -4036,6 +4209,9 @@ void MMOnline::SendPacket_EnemyHit(Actor* actor, u8 health, bool force) {
     payload["homeY"] = home->second.pos.y;
     payload["homeZ"] = home->second.pos.z;
     payload["health"] = (int)health;
+    if (sReportedPartActor == actor) {
+        payload["part"] = sReportedPart;
+    }
     // The reaction of this copy. An actor that is already gone has none.
     if (actor->update != nullptr) {
         payload["table"] = ActorSync::TableId();
@@ -4155,6 +4331,14 @@ void MMOnline::HandlePacket_EnemyHit(nlohmann::json& payload) {
         return;
     }
 
+    // A Bio Deku Baba loses its head here, and then on the other machines.
+    if (actor->id == ACTOR_BOSS_05 && payload.contains("part")) {
+        MMO_DEBUG_LOG("[MMOnline] Enemy part hit: client {} id {} reaction {}", clientId, id,
+                      IntOf(payload["part"], 0));
+        Boss05_RemoveHead(actor, gPlayState, IntOf(payload["part"], 0));
+        return;
+    }
+
     if ((int)actor->colChkInfo.health > health) {
         actor->colChkInfo.health = (u8)health;
     }
@@ -4217,6 +4401,19 @@ void MMOnline::HandlePacket_EnemyDeath(nlohmann::json& payload) {
     Actor* actor = FindEnemyByHome(id, params, home);
     if (actor == nullptr || BossSync::IsBoss(actor) || BossSync::IsMinion(actor)) {
         return;
+    }
+    if (actor->id == ACTOR_BOSS_05) {
+        if (payload.contains("part")) {
+            MMO_DEBUG_LOG("[MMOnline] Enemy part gone: client {} id {} home {:.0f} reaction {}", clientId, id, home.x,
+                          IntOf(payload["part"], 0));
+            Boss05_RemoveHead(actor, gPlayState, IntOf(payload["part"], 0));
+            return;
+        }
+        // The falling head goes away when it lands, and the walking head of this
+        // machine comes from it.
+        if (Boss05_IsFallingHead(actor->params)) {
+            return;
+        }
     }
 
     MMO_DEBUG_LOG("[MMOnline] Enemy death: client {} killed id {} home {:.0f} at ({:.0f},{:.0f},{:.0f})", clientId, id,
@@ -4355,7 +4552,64 @@ void MMOnline::DebugKillNearbyEnemies() {
     }
 }
 
+void MMOnline::DebugBossStep() {
+    constexpr int64_t STEP_MS = 4000;
+    static int64_t sNextMs = 0;
+    int bits = CVarGetInteger(MMOnlineCVar::DebugBossTest, 0);
+    // 4: hit also without another player, to test a player who comes in later.
+    bool alone = (bits & 4) != 0;
+    if (gPlayState == nullptr || !IsSaveLoaded() || (!alone && !HasOtherPlayerInScene())) {
+        return;
+    }
+    int64_t now = NowMs();
+    if (sNextMs == 0) {
+        // Give the other player time to come in and get the state.
+        sNextMs = now + 10000;
+    }
+    if (now < sNextMs) {
+        return;
+    }
+    sNextMs = now + STEP_MS;
+
+    bool damage = (bits & 2) != 0;
+    BossSync::DebugStep((bits & 1) != 0, damage);
+    if (!damage) {
+        return;
+    }
+
+    // The nearest Bio Deku Baba loses its head, as from a hit of this player.
+    Player* player = GET_PLAYER(gPlayState);
+    Actor* pad = nullptr;
+    f32 padDistSq = SQ(1500.0f);
+    for (Actor* actor = gPlayState->actorCtx.actorLists[ACTORCAT_ENEMY].first; actor != nullptr; actor = actor->next) {
+        if (actor->update == nullptr || actor->id != ACTOR_BOSS_05 || !Boss05_HasHead(actor)) {
+            continue;
+        }
+        f32 distSq = DistSqXZ(actor->world.pos, player->actor.world.pos);
+        if (distSq < padDistSq) {
+            pad = actor;
+            padDistSq = distSq;
+        }
+    }
+    if (pad == nullptr) {
+        return;
+    }
+    MMO_DEBUG_LOG("[MMOnline] Debug boss test: hit the head of the Bio Deku Baba at home {:.0f} {:.0f}", HomeOf(pad).x,
+                  HomeOf(pad).z);
+    // The list of followed actors is only filled while the actors update, so it
+    // cannot tell here whether this copy follows the room master.
+    if (IsEnemyRoomMaster() || !HasOtherPlayerInScene()) {
+        Boss05_RemoveHead(pad, gPlayState, BOSS05_REACTION_DETACH);
+    } else {
+        // What Boss05_LilyPadWithHead_Move does with a hit on a followed copy.
+        MMOnline_NotifyEnemyPartHit(pad, BOSS05_REACTION_DETACH);
+        SendPacket_EnemyHit(pad, pad->colChkInfo.health, true);
+        sReportedPartActor = nullptr;
+    }
+}
+
 void MMOnline::ResetEnemySyncState() {
+    sGoneHeads.clear();
     sEnemyHome.clear();
     sEnemySyncedHealth.clear();
     sSpawnSentMs.clear();

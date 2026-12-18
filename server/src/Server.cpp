@@ -8,7 +8,7 @@
 #include <vector>
 
 namespace {
-constexpr const char* ALLOWED_VERSION = "MMO000005";
+constexpr const char* ALLOWED_VERSION = "MMO000006";
 constexpr int IDLE_TIMEOUT_SECONDS = 20;
 constexpr int POLL_TIMEOUT_US = 20000;
 constexpr int RECV_CHUNK = 8192;

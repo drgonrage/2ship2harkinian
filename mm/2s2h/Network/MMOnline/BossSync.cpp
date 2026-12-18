@@ -6,6 +6,7 @@ extern "C" void CutsceneManager_ClearWaitingFor(s16 csId);
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <map>
 #include <set>
 
 namespace {
@@ -26,6 +27,7 @@ struct Miniboss {
     s32 (*beforeState)(Actor*, PlayState*, const void*, const void*) = nullptr;
     void (*afterState)(Actor*, PlayState*) = nullptr;
     void (*loseAllHealth)(Actor*, PlayState*) = nullptr; // null: it dies
+    void (*skipToDead)(Actor*, PlayState*) = nullptr;    // null: it plays its death
 };
 
 #define MINIBOSS(id, name) id, name##_GetStage, name##_IsCutsceneAction, name##_StartStage
@@ -51,6 +53,14 @@ const Miniboss sMinibosses[] = {
     { MINIBOSS(ACTOR_EN_JSO, EnJso), EnJso_SkipIntro, nullptr, nullptr, nullptr, false, nullptr, EnJso_AfterState },
     { MINIBOSS(ACTOR_EN_KAIZOKU, EnKaizoku), EnKaizoku_SkipIntro },
     { MINIBOSS(ACTOR_BOSS_06, Boss06), nullptr, nullptr, Boss06_GetGoneParts, Boss06_RemoveParts, true },
+    { MINIBOSS(ACTOR_BOSS_HAKUGIN, BossHakugin), BossHakugin_SkipIntro, nullptr, nullptr, nullptr, false, nullptr,
+      nullptr, nullptr, BossHakugin_SkipToDead },
+    { MINIBOSS(ACTOR_BOSS_03, Boss03), Boss03_SkipIntro, Boss03_IsFighter, nullptr, nullptr, false, nullptr, nullptr,
+      nullptr, Boss03_SkipToDead },
+    { MINIBOSS(ACTOR_BOSS_02, Boss02), Boss02_SkipIntro, Boss02_IsFighter, nullptr, nullptr, false, nullptr,
+      Boss02_AfterState, nullptr, Boss02_SkipToDead },
+    // Each form comes from the cutscene of the one before, see Boss07_SyncPhase.
+    { MINIBOSS(ACTOR_BOSS_07, Boss07), Boss07_SkipIntro, Boss07_IsFighter },
 };
 
 const Miniboss* FindMiniboss(s16 id) {
@@ -144,6 +154,12 @@ std::vector<Actor*> OwnMinibosses() {
     return found;
 }
 
+// This player came into the scene a moment ago.
+bool IsNewInScene() {
+    constexpr int64_t NEW_MS = 2000;
+    return sSceneStartMs == 0 || NowMs() - sSceneStartMs < NEW_MS;
+}
+
 bool SkipIntro(Actor* actor, const Miniboss* miniboss) {
     if (miniboss->skipIntro == nullptr) {
         return false;
@@ -155,8 +171,27 @@ bool SkipIntro(Actor* actor, const Miniboss* miniboss) {
     return true;
 }
 
+// Logs every change of stage, for the debug log and the boss tests.
+void LogStages(const std::vector<Actor*>& own) {
+    static std::map<Actor*, std::pair<s16, s32>> sLastStage;
+    std::map<Actor*, std::pair<s16, s32>> now;
+    for (Actor* actor : own) {
+        s32 stage = FindMiniboss(actor)->getStage(actor);
+        auto last = sLastStage.find(actor);
+        if (last == sLastStage.end() || last->second.first != actor->id || last->second.second != stage) {
+            MMO_DEBUG_LOG("[MMOnline] Miniboss stage: id {} params {} stage {} -> {} health {}", actor->id,
+                          (int)BossSync::SyncParams(actor),
+                          (last == sLastStage.end() || last->second.first != actor->id) ? -1 : last->second.second,
+                          stage, (int)actor->colChkInfo.health);
+        }
+        now[actor] = { actor->id, stage };
+    }
+    sLastStage.swap(now);
+}
+
 void UpdateMinibosses() {
     std::vector<Actor*> own = OwnMinibosses();
+    LogStages(own);
     for (auto it = sBeatenByOthers.begin(); it != sBeatenByOthers.end();) {
         it = (std::find(own.begin(), own.end(), *it) == own.end()) ? sBeatenByOthers.erase(it) : std::next(it);
     }
@@ -168,11 +203,22 @@ void UpdateMinibosses() {
 
     for (Actor* actor : own) {
         const Miniboss* miniboss = FindMiniboss(actor);
-        if (AnyCopyInStage(actor, BOSS_STAGE_DEATH)) {
+        bool othersDone = AnyCopyInStage(actor, BOSS_STAGE_DEAD);
+        if (othersDone || AnyCopyInStage(actor, BOSS_STAGE_DEATH)) {
             sBeatenByOthers.insert(actor);
         }
         bool beaten = sBeatenByOthers.find(actor) != sBeatenByOthers.end();
         s32 stage = miniboss->getStage(actor);
+
+        // The others beat it before this player came in. Its death would be a
+        // cutscene for this player alone, and its intro too.
+        if (othersDone && miniboss->skipToDead != nullptr &&
+            (stage == BOSS_STAGE_INTRO_WAIT || (stage == BOSS_STAGE_NONE && IsNewInScene()))) {
+            MMO_DEBUG_LOG("[MMOnline] Miniboss {}: the others beat it already", actor->id);
+            CutsceneManager_ClearWaitingFor(actor->csId);
+            miniboss->skipToDead(actor, gPlayState);
+            continue;
+        }
 
         if (miniboss->removeParts != nullptr &&
             (stage == BOSS_STAGE_NONE || stage == BOSS_STAGE_INTRO_WAIT || stage == BOSS_STAGE_HOLD)) {
@@ -266,7 +312,9 @@ bool IsMinion(const Actor* actor) {
 
 // It comes up where its boss stands at that moment, so that place does not name it.
 bool HasMovingHome(const Actor* actor) {
-    return actor->id == ACTOR_EN_MINISLIME || (actor->id == ACTOR_EN_KNIGHT && EnKnight_HasMovingHome(actor));
+    // Majora's later forms come up where the form before them stood.
+    return actor->id == ACTOR_EN_MINISLIME || (actor->id == ACTOR_EN_KNIGHT && EnKnight_HasMovingHome(actor)) ||
+           (actor->id == ACTOR_BOSS_07 && Boss07_IsFighter(actor));
 }
 
 bool BeforeState(Actor* actor, const void* actionFunc, const void* draw) {
@@ -296,6 +344,10 @@ bool IsNeverSpawned(s16 id, s16 params) {
         return !IsHelper(id, params) || Find() == nullptr;
     }
     // The owner of the Ghost Hut makes the Poe sisters on every machine, and Meg her clones.
+    // A Bio Deku Baba head comes from its lily pad on every machine.
+    if (id == ACTOR_BOSS_05) {
+        return Boss05_IsLooseHead(params) || Boss05_IsFragment(params);
+    }
     return FindMiniboss(id) != nullptr || id == ACTOR_EN_MINIDEATH || id == ACTOR_EN_BIGPAMET ||
            id == ACTOR_EN_MINISLIME || id == ACTOR_EN_PO_SISTERS;
 }
@@ -307,6 +359,11 @@ bool IsLocalOnly(const Actor* actor) {
     }
     // The owner of the Ghost Hut runs the game with the Poe sisters, for every player their own one.
     if (actor->id == ACTOR_EN_GB2 && gPlayState->sceneId == SCENE_TOUGITES && gPlayState->curSpawn == 1) {
+        return true;
+    }
+    // The pieces of a beaten Bio Deku Baba head, and what Majora throws or shoots.
+    if ((actor->id == ACTOR_BOSS_05 && Boss05_IsFragment(actor->params)) ||
+        (actor->id == ACTOR_BOSS_07 && !Boss07_IsFighter(actor))) {
         return true;
     }
     // The fires that Dampé digs up.
@@ -489,6 +546,57 @@ void AddToPayload(nlohmann::json& payload) {
     }
 }
 
+Actor* DebugStep(bool skipIntro, bool damage) {
+    constexpr int64_t INTRO_WAIT_MS = 6000;
+    constexpr u8 DAMAGE = 10;
+    static std::map<Actor*, int64_t> sWaitingSinceMs;
+    if (!IsReady()) {
+        return nullptr;
+    }
+
+    std::vector<Actor*> own = OwnMinibosses();
+    for (auto it = sWaitingSinceMs.begin(); it != sWaitingSinceMs.end();) {
+        it = (std::find(own.begin(), own.end(), it->first) == own.end()) ? sWaitingSinceMs.erase(it) : std::next(it);
+    }
+
+    Player* player = GET_PLAYER(gPlayState);
+    Actor* nearest = nullptr;
+    f32 nearestDistSq = 0.0f;
+    for (Actor* actor : own) {
+        const Miniboss* miniboss = FindMiniboss(actor);
+        s32 stage = miniboss->getStage(actor);
+        if (stage == BOSS_STAGE_INTRO_WAIT && skipIntro && miniboss->skipIntro != nullptr) {
+            auto since = sWaitingSinceMs.try_emplace(actor, NowMs()).first;
+            if (NowMs() - since->second > INTRO_WAIT_MS) {
+                MMO_DEBUG_LOG("[MMOnline] Debug boss test: skip the intro of id {}", actor->id);
+                SkipIntro(actor, miniboss);
+                sWaitingSinceMs.erase(since);
+            }
+            continue;
+        }
+        if (stage != BOSS_STAGE_NONE || actor->colChkInfo.health == 0) {
+            continue;
+        }
+        f32 distSq = SQ(actor->world.pos.x - player->actor.world.pos.x) +
+                     SQ(actor->world.pos.y - player->actor.world.pos.y) +
+                     SQ(actor->world.pos.z - player->actor.world.pos.z);
+        if (nearest == nullptr || distSq < nearestDistSq) {
+            nearest = actor;
+            nearestDistSq = distSq;
+        }
+    }
+    if (!damage || nearest == nullptr) {
+        return nullptr;
+    }
+    // As from a hit of this player: the room master starts the death from no health
+    // (UpdateMinibosses), another player reports the hit (AfterActorUpdate).
+    u8 health = nearest->colChkInfo.health;
+    nearest->colChkInfo.health = health > DAMAGE ? (u8)(health - DAMAGE) : 0;
+    MMO_DEBUG_LOG("[MMOnline] Debug boss test: hit id {} params {} health {} -> {}", nearest->id,
+                  (int)SyncParams(nearest), (int)health, (int)nearest->colChkInfo.health);
+    return nearest;
+}
+
 void ReadFromPayload(const nlohmann::json& payload, MMOnlineClientState& client) {
     client.boss = MMOnlineBossState{};
     client.boss.timeMs = NowMs();
@@ -639,6 +747,24 @@ extern "C" s32 MMOnline_IsFoughtByOthers(s16 id, const Vec3f* home, f32 radius) 
         }
     }
     return false;
+}
+
+extern "C" s32 MMOnline_HoldsIntro(Actor* actor) {
+    return IsReady() && actor != nullptr && BossSync::HoldsIntro(actor);
+}
+
+extern "C" s32 MMOnline_HasCopyOf(s16 id, s16 params) {
+    if (!IsReady()) {
+        return false;
+    }
+    return std::any_of(MMOnline::Instance->clients.begin(), MMOnline::Instance->clients.end(),
+                       [id, params](const auto& entry) {
+                           return IsInRoom(entry.first, entry.second) &&
+                                  std::any_of(entry.second.minibosses.begin(), entry.second.minibosses.end(),
+                                              [id, params](const MMOnlineMinibossState& copy) {
+                                                  return copy.id == id && copy.params == params;
+                                              });
+                       });
 }
 
 extern "C" s32 MMOnline_JoinsIntroOf(Actor* actor, PlayState* play) {

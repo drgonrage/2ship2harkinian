@@ -58,6 +58,7 @@
 #include "objects/object_water_effect/object_water_effect.h"
 #include "2s2h/Enhancements/FrameInterpolation/FrameInterpolation.h"
 #include "2s2h/GameInteractor/GameInteractor.h"
+#include "2s2h/Network/MMOnline/BossSync.h" // 2S2H [MMOnline]
 
 #define FLAGS                                                                                 \
     (ACTOR_FLAG_ATTENTION_ENABLED | ACTOR_FLAG_HOSTILE | ACTOR_FLAG_UPDATE_CULLING_DISABLED | \
@@ -91,6 +92,7 @@ void Boss03_SetupCatchPlayer(Boss03* this, PlayState* play, u8 arg2);
 void Boss03_CatchPlayer(Boss03* this, PlayState* play);
 void Boss03_SetupChewPlayer(Boss03* this, PlayState* play);
 void Boss03_ChewPlayer(Boss03* this, PlayState* play);
+void Boss03_ChewOther(Boss03* this, PlayState* play); // 2S2H [MMOnline]
 void Boss03_SetupPrepareCharge(Boss03* this, PlayState* play);
 void Boss03_PrepareCharge(Boss03* this, PlayState* play);
 void Boss03_SetupCharge(Boss03* this, PlayState* play);
@@ -722,7 +724,8 @@ void Boss03_ChasePlayer(Boss03* this, PlayState* play) {
         }
 
         // Near enough to Player?
-        if (sqrtf(SQ(xDiff) + SQ(zDiff)) < phi_f2) {
+        // 2S2H [MMOnline] Only the player of this machine. The copy of the other player catches that one.
+        if ((sqrtf(SQ(xDiff) + SQ(zDiff)) < phi_f2) && (player == MMOnline_LocalPlayer(play))) {
             Boss03_SetupCatchPlayer(this, play, sp43);
 
             if (sp43 != 0) {
@@ -1062,10 +1065,13 @@ void Boss03_Charge(Boss03* this, PlayState* play) {
                         ENWATEREFFECT_TYPE_GYORG_SHOCKWAVE);
 
             // Player is above water && Player is standing on ground
+            MMOnline_PauseActorTarget(play, &this->actor); // 2S2H [MMOnline] The wave hits the player of this machine
+            player = GET_PLAYER(play);
             if ((this->waterHeight < player->actor.world.pos.y) && (player->actor.bgCheckFlags & BGCHECKFLAG_GROUND)) {
                 func_800B8D50(play, NULL, 7.0f, Math_Atan2S_XY(player->actor.world.pos.z, player->actor.world.pos.x),
                               7.0f, 0);
             }
+            MMOnline_ResumeActorTarget(play, &this->actor); // 2S2H [MMOnline]
 
             func_809E344C(this, play);
             this->workTimer[WORK_TIMER_UNK1_A] = 50;
@@ -1151,7 +1157,8 @@ void Boss03_IntroCutscene(Boss03* this, PlayState* play) {
 
     switch (this->csState) {
         case 0:
-            if (player->actor.world.pos.y < 1350.0f) {
+            // 2S2H [MMOnline] The intro of another player starts this one too
+            if ((player->actor.world.pos.y < 1350.0f) || MMOnline_JoinsIntroOf(&this->actor, play)) {
                 Cutscene_StartManual(play, &play->csCtx);
                 Player_SetCsActionWithHaltedActors(play, &this->actor, PLAYER_CSACTION_WAIT);
                 this->subCamId = Play_CreateSubCamera(play);
@@ -1885,6 +1892,7 @@ void Boss03_UpdateCollision(Boss03* this, PlayState* play) {
                     this->actor.colChkInfo.health -= phi_v1;
 
                     if ((s8)this->actor.colChkInfo.health <= 0) {
+                        this->actor.colChkInfo.health = 0; // 2S2H [MMOnline] The lowest health wins, so no wrap around
                         Boss03_PlayUnderwaterSfx(&D_809E9848, NA_SE_EN_KONB_DEAD_OLD);
                         Boss03_PlayUnderwaterSfx(&D_809E9848, NA_SE_EN_KONB_DEAD2_OLD);
                         Boss03_SetupDeathCutscene(this, play);
@@ -1934,6 +1942,7 @@ void Boss03_UpdateCollision(Boss03* this, PlayState* play) {
                     }
                     this->actor.colChkInfo.health -= phi_v1;
                     if ((s8)this->actor.colChkInfo.health <= 0) {
+                        this->actor.colChkInfo.health = 0; // 2S2H [MMOnline] The lowest health wins, so no wrap around
                         Boss03_PlayUnderwaterSfx(&D_809E9848, NA_SE_EN_KONB_DEAD_OLD);
                         Boss03_PlayUnderwaterSfx(&D_809E9848, NA_SE_EN_KONB_DEAD2_OLD);
                         Enemy_StartFinishingBlow(play, &this->actor);
@@ -1953,7 +1962,7 @@ void Boss03_Update(Actor* thisx, PlayState* play2) {
     PlayState* play = play2;
     Boss03* this = (Boss03*)thisx;
     Actor* dblueActor;
-    Player* player = GET_PLAYER(play);
+    Player* player = MMOnline_LocalPlayer(play); // 2S2H [MMOnline] The AI gets its own player
     s32 i;
     Vec3f wetSpotPos;
     Vec3f bubblePos;
@@ -2035,7 +2044,9 @@ void Boss03_Update(Actor* thisx, PlayState* play2) {
             this->bodyCollider.base.colMaterial = COL_MATERIAL_METAL;
         }
 
+        MMOnline_PauseActorTarget(play, &this->actor); // 2S2H [MMOnline] A hit and a push are about this player
         Boss03_UpdateCollision(this, play);
+        MMOnline_ResumeActorTarget(play, &this->actor); // 2S2H [MMOnline]
 
         CollisionCheck_SetAC(play, &play->colChkCtx, &this->bodyCollider.base);
 
@@ -2673,3 +2684,136 @@ void Boss03_Reset(void) {
         sGyorgEffects[i].type = GYORG_EFFECT_NONE;
     }
 }
+
+// #region 2S2H [MMOnline]
+/**
+ * The Gyorg of another player chews that player. This copy stays with that player.
+ */
+void Boss03_SetupChewOther(Boss03* this, PlayState* play) {
+    this->actionFunc = Boss03_ChewOther;
+    Animation_MorphToLoop(&this->skelAnime, &gGyorgBackingUpAnim, -15.0f);
+    this->workTimer[WORK_TIMER_CURRENT_ACTION] = 200;
+    this->actor.flags &= ~ACTOR_FLAG_ATTENTION_ENABLED;
+}
+
+void Boss03_ChewOther(Boss03* this, PlayState* play) {
+    Player* held = MMOnline_FindHeldPlayer(&this->actor);
+
+    this->unk_2BD = true;
+    this->unk_25C = 15;
+    SkelAnime_Update(&this->skelAnime);
+
+    if ((held == NULL) || (this->workTimer[WORK_TIMER_CURRENT_ACTION] == 0)) {
+        func_809E344C(this, play);
+        this->workTimer[WORK_TIMER_UNK1_A] = 100;
+        return;
+    }
+
+    // The player is in the mouth of the other copy.
+    Math_ApproachF(&this->actor.world.pos.x, held->actor.world.pos.x - (this->insideJawPos.x - this->actor.world.pos.x),
+                   0.3f, 30.0f);
+    Math_ApproachF(&this->actor.world.pos.y, held->actor.world.pos.y - (this->insideJawPos.y - this->actor.world.pos.y),
+                   0.3f, 30.0f);
+    Math_ApproachF(&this->actor.world.pos.z, held->actor.world.pos.z - (this->insideJawPos.z - this->actor.world.pos.z),
+                   0.3f, 30.0f);
+    Math_ApproachF(&this->actor.speed, 0.0f, 1.0f, 1.0f);
+    Math_ApproachS(&this->jawZRot, Math_SinS(this->unk_240 * 0x2000) * 2000.0f, 2, 0x3000);
+
+    if ((this->unk_240 % 8) == 0) {
+        Boss03_PlayUnderwaterSfx(&this->actor.projectedPos, NA_SE_EN_KONB_BITE_OLD);
+    }
+}
+
+s32 Boss03_IsFighter(const Actor* thisx) {
+    return thisx->params != GYORG_PARAM_SEAWEED;
+}
+
+s32 Boss03_IsCutsceneAction(const void* actionFunc) {
+    return (actionFunc == (const void*)Boss03_IntroCutscene) || (actionFunc == (const void*)Boss03_DeathCutscene) ||
+           (actionFunc == (const void*)Boss03_SpawnSmallFishesCutscene) ||
+           (actionFunc == (const void*)Boss03_CatchPlayer) || (actionFunc == (const void*)Boss03_ChewPlayer) ||
+           (actionFunc == (const void*)Boss03_ChewOther);
+}
+
+s32 Boss03_GetStage(Actor* thisx) {
+    Boss03* this = (Boss03*)thisx;
+
+    if (this->actionFunc == Boss03_IntroCutscene) {
+        return (this->csState == 0) ? BOSS_STAGE_INTRO_WAIT : BOSS_STAGE_INTRO;
+    }
+    if (this->actionFunc == Boss03_DeathCutscene) {
+        return (this->csState >= 3) ? BOSS_STAGE_DEAD : BOSS_STAGE_DEATH;
+    }
+    if (this->actionFunc == Boss03_SpawnSmallFishesCutscene) {
+        return BOSS_STAGE_SUMMON;
+    }
+    if ((this->actionFunc == Boss03_CatchPlayer) || (this->actionFunc == Boss03_ChewPlayer)) {
+        return BOSS_STAGE_HOLD;
+    }
+    if (this->actionFunc == Boss03_ChewOther) {
+        return BOSS_STAGE_BUSY;
+    }
+    return BOSS_STAGE_NONE;
+}
+
+s32 Boss03_StartStage(Actor* thisx, PlayState* play, s32 stage) {
+    Boss03* this = (Boss03*)thisx;
+
+    switch (stage) {
+        case BOSS_STAGE_DEATH:
+            this->actor.colChkInfo.health = 0;
+            Boss03_PlayUnderwaterSfx(&D_809E9848, NA_SE_EN_KONB_DEAD_OLD);
+            Boss03_PlayUnderwaterSfx(&D_809E9848, NA_SE_EN_KONB_DEAD2_OLD);
+            Boss03_SetupDeathCutscene(this, play);
+            GameInteractor_ExecuteOnBossDefeated(this->actor.id); // 2S2H Time Splits
+            Enemy_StartFinishingBlow(play, &this->actor);
+            return true;
+
+        case BOSS_STAGE_SUMMON:
+            if (this->hasSpwanedSmallFishes) {
+                return false;
+            }
+            this->hasSpwanedSmallFishes++;
+            Boss03_SetupSpawnSmallFishesCutscene(this, play);
+            return true;
+
+        case BOSS_STAGE_HOLD:
+            Boss03_SetupChewOther(this, play);
+            return true;
+
+        default:
+            return false;
+    }
+}
+
+void Boss03_SkipIntro(Actor* thisx, PlayState* play) {
+    Boss03* this = (Boss03*)thisx;
+
+    this->csState = 0;
+    this->actionFunc = func_809E344C;
+    this->workTimer[WORK_TIMER_UNK1_A] = 50;
+    SET_EVENTINF(EVENTINF_INTRO_CS_WATCHED_GYORG);
+    D_809E9842 = true;
+    SEQCMD_PLAY_SEQUENCE(SEQ_PLAYER_BGM_MAIN, 0, NA_BGM_BOSS | SEQ_FLAG_ASYNC);
+}
+
+/**
+ * For a player who comes in after the others beat Gyorg.
+ */
+void Boss03_SkipToDead(Actor* thisx, PlayState* play) {
+    Boss03* this = (Boss03*)thisx;
+
+    this->actor.colChkInfo.health = 0;
+    this->actionFunc = Boss03_DeathCutscene;
+    this->csState = 3;
+    this->unk_242 = 2;
+    this->actor.flags &= ~ACTOR_FLAG_ATTENTION_ENABLED;
+    this->actor.world.pos.y = 5000.0f;
+    Actor_SetScale(&this->actor, 0.0f);
+    D_809E9842 = true;
+    SET_EVENTINF(EVENTINF_INTRO_CS_WATCHED_GYORG);
+    Actor_SpawnAsChild(&play->actorCtx, &this->actor, play, ACTOR_DOOR_WARP1, 0.0f, PLATFORM_HEIGHT, 200.0f, 0, 0, 0,
+                       ENDOORWARP1_FF_1);
+    Actor_Spawn(&play->actorCtx, play, ACTOR_ITEM_B_HEART, 0.0f, PLATFORM_HEIGHT, 0.0f, 0, 0, 0, BHEART_PARAM_NORMAL);
+}
+// #endregion

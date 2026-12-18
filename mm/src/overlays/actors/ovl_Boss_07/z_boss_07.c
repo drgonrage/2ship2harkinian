@@ -28,6 +28,7 @@
 #include "overlays/effects/ovl_Effect_Ss_Hahen/z_eff_ss_hahen.h"
 
 #include "2s2h/BenPort.h"
+#include "2s2h/Network/MMOnline/BossSync.h" // 2S2H [MMOnline]
 #include "2s2h/Enhancements/FrameInterpolation/FrameInterpolation.h"
 #include "2s2h/GameInteractor/GameInteractor.h"
 
@@ -377,6 +378,8 @@ void Boss07_Wrath_SetupIntroCutscene(Boss07* this, PlayState* play);
 void Boss07_Wrath_IntroCutscene(Boss07* this, PlayState* play);
 void Boss07_Wrath_DeathCutscene(Boss07* this, PlayState* play);
 void Boss07_Wrath_SetupIdle(Boss07* this, PlayState* play, s16 idleTimer);
+void Boss07_Wrath_HoldOther(Boss07* this, PlayState* play); // 2S2H [MMOnline]
+void Boss07_SyncPhase(Boss07* this, PlayState* play);       // 2S2H [MMOnline]
 void Boss07_Wrath_Idle(Boss07* this, PlayState* play);
 void Boss07_Wrath_SetupJump(Boss07* this, PlayState* play);
 void Boss07_Wrath_StartJump(Boss07* this, PlayState* play);
@@ -2783,6 +2786,7 @@ void Boss07_Wrath_SetupDamaged(Boss07* this, PlayState* play, u8 damage, u8 dmgE
     }
 
     if ((s8)this->actor.colChkInfo.health <= 0) {
+        this->actor.colChkInfo.health = 0; // 2S2H [MMOnline] The lowest health wins, so no wrap around
         if (KREG(19) != 0) {
             Audio_PlaySfx_AtPos(&sMajoraSfxPos, NA_SE_EN_LAST3_VOICE_DEAD_OLD);
         } else {
@@ -3192,8 +3196,11 @@ void Boss07_Wrath_Update(Actor* thisx, PlayState* play2) {
         sWhipLength = 45;
     }
 
+    // 2S2H [MMOnline] The whips grab and push the player of this machine
+    MMOnline_PauseActorTarget(play, &this->actor);
     Boss07_Wrath_CheckWhipCollisions(this->rightWhip.pos, this->rightWhip.tension, this, play);
     Boss07_Wrath_CheckWhipCollisions(this->leftWhip.pos, this->leftWhip.tension, this, play);
+    MMOnline_ResumeActorTarget(play, &this->actor);
 
     if (this->disableCollisionTimer != 0) {
         for (i = 0; i < ARRAY_COUNT(this->bodyColliderElements); i++) {
@@ -3201,7 +3208,9 @@ void Boss07_Wrath_Update(Actor* thisx, PlayState* play2) {
         }
     }
 
+    MMOnline_PauseActorTarget(play, &this->actor); // 2S2H [MMOnline] A hit is about the player of this machine
     Boss07_Wrath_UpdateDamage(this, play);
+    MMOnline_ResumeActorTarget(play, &this->actor); // 2S2H [MMOnline]
 
     if (this->damagedTimer != 0) {
         this->whipTopIndex = 0;
@@ -3274,6 +3283,7 @@ void Boss07_Wrath_Update(Actor* thisx, PlayState* play2) {
         Actor_PlaySfx(&this->actor, NA_SE_EN_LAST2_WALK2_OLD);
     }
 
+    player = MMOnline_LocalPlayer(play); // 2S2H [MMOnline] The arena keeps in the player of this machine
     if ((player->actor.world.pos.y > 100.0f) && (player->actor.world.pos.z < (KREG(82) + -850.0f))) {
         player->actor.world.pos.z = KREG(82) + -850.0f;
     }
@@ -4393,6 +4403,7 @@ void Boss07_Incarnation_SetupDamaged(Boss07* this, PlayState* play, u8 damage, u
         this->actor.colChkInfo.health -= damage;
 
         if ((s8)this->actor.colChkInfo.health <= 0) {
+            this->actor.colChkInfo.health = 0; // 2S2H [MMOnline] The lowest health wins, so no wrap around
             Actor_PlaySfx(&this->actor, NA_SE_EN_LAST2_DEAD_OLD);
             this->shouldStartDeath = true;
             this->damagedTimer = 100;
@@ -4906,6 +4917,11 @@ void Boss07_Incarnation_Update(Actor* thisx, PlayState* play2) {
     s32 pad;
 
     this->actor.hintId = TATL_HINT_ID_MAJORAS_INCARNATION;
+
+    Boss07_SyncPhase(this, play); // 2S2H [MMOnline]
+    if (this->actor.update == NULL) {
+        return;
+    }
     this->frameCounter++;
     Math_Vec3f_Copy(&sMajoraSfxPos, &this->actor.projectedPos);
 
@@ -4965,7 +4981,9 @@ void Boss07_Incarnation_Update(Actor* thisx, PlayState* play2) {
         }
     }
 
+    MMOnline_PauseActorTarget(play, &this->actor); // 2S2H [MMOnline] A hit is about the player of this machine
     Boss07_Incarnation_UpdateDamage(this, play);
+    MMOnline_ResumeActorTarget(play, &this->actor); // 2S2H [MMOnline]
     CollisionCheck_SetOC(play, &play->colChkCtx, &this->bodyCollider.base);
     CollisionCheck_SetAC(play, &play->colChkCtx, &this->bodyCollider.base);
 
@@ -5462,6 +5480,7 @@ void Boss07_Mask_SetupDamaged(Boss07* this, PlayState* play, u8 damage, Actor* h
     this->actor.colChkInfo.health -= damage;
 
     if ((s8)this->actor.colChkInfo.health <= 0) {
+        this->actor.colChkInfo.health = 0; // 2S2H [MMOnline] The lowest health wins, so no wrap around
         this->timers[0] = 30;
     }
 
@@ -5827,7 +5846,8 @@ void Boss07_Mask_FireBeam(Boss07* this, PlayState* play) {
                                                     Rand_ZeroFloat(10.0f) + 25.0f);
                         }
                     }
-                } else if (!player->bodyIsBurning && (this->subAction != MAJORAS_MASK_FIRE_BEAM_SUB_ACTION_END)) {
+                } else if (!player->bodyIsBurning && (this->subAction != MAJORAS_MASK_FIRE_BEAM_SUB_ACTION_END) &&
+                           (player == MMOnline_LocalPlayer(play))) { // 2S2H [MMOnline] Only this player burns here
                     s32 j;
 
                     func_800B8D50(play, &this->actor, 5.0f, this->actor.shape.rot.y, 0.0f, 0x10);
@@ -5911,7 +5931,9 @@ void Boss07_Mask_IntroCutscene(Boss07* this, PlayState* play) {
             this->actor.world.pos.y = 277.0f;
             this->actor.world.pos.z = -922.5f;
 
-            if (!((player->actor.world.pos.z < 700.0f) && (CutsceneManager_GetCurrentCsId() == CS_ID_NONE))) {
+            // 2S2H [MMOnline] The intro of another player starts this one too
+            if (!(((player->actor.world.pos.z < 700.0f) || MMOnline_JoinsIntroOf(&this->actor, play)) &&
+                  (CutsceneManager_GetCurrentCsId() == CS_ID_NONE))) {
                 break;
             }
 
@@ -6326,7 +6348,7 @@ void Boss07_Mask_Update(Actor* thisx, PlayState* play2) {
     PlayState* play = play2;
     Boss07* this = (Boss07*)thisx;
     s32 i;
-    Player* player = GET_PLAYER(play);
+    Player* player = MMOnline_LocalPlayer(play); // 2S2H [MMOnline] The AI gets its own player
     Vec3f topLeftVertex;
     Vec3f bottomLeftVertex;
     Vec3f topRightVertex;
@@ -6335,6 +6357,11 @@ void Boss07_Mask_Update(Actor* thisx, PlayState* play2) {
     f32 backColliderXY;
 
     this->actor.hintId = TATL_HINT_ID_MAJORAS_MASK;
+
+    Boss07_SyncPhase(this, play); // 2S2H [MMOnline]
+    if (this->actor.update == NULL) {
+        return;
+    }
 
     if (sMusicStartTimer != 0) {
         sMusicStartTimer--;
@@ -6402,7 +6429,9 @@ void Boss07_Mask_Update(Actor* thisx, PlayState* play2) {
             this->actor.colChkInfo.health = 0;
         }
 
+        MMOnline_PauseActorTarget(play, &this->actor); // 2S2H [MMOnline] A hit is about the player of this machine
         Boss07_Mask_UpdateDamage(this, play);
+        MMOnline_ResumeActorTarget(play, &this->actor); // 2S2H [MMOnline]
         Matrix_Translate(this->actor.world.pos.x, this->actor.world.pos.y, this->actor.world.pos.z, MTXMODE_NEW);
         Matrix_RotateYS(this->actor.shape.rot.y, MTXMODE_APPLY);
         Matrix_RotateXS(this->actor.shape.rot.x, MTXMODE_APPLY);
@@ -7910,3 +7939,184 @@ void Boss07_Reset(void) {
     Gfx_TextureCacheDelete(sWrathTexMask32by32);
     Gfx_TextureCacheDelete(sWrathTexMask32by64);
 }
+
+// #region 2S2H [MMOnline]
+// Majora's three forms are three minibosses, one after the other. Each client runs
+// the cutscene between two of them with its own copy.
+
+s32 Boss07_IsFighter(const Actor* thisx) {
+    s32 type = MAJORA_GET_TYPE(thisx);
+
+    return (type == MAJORA_TYPE_MASK) || (type == MAJORA_TYPE_INCARNATION) || (type == MAJORA_TYPE_WRATH);
+}
+
+s32 Boss07_IsCutsceneAction(const void* actionFunc) {
+    return (actionFunc == (const void*)Boss07_Mask_IntroCutscene) ||
+           (actionFunc == (const void*)Boss07_Mask_DeathCutscene) ||
+           (actionFunc == (const void*)Boss07_Incarnation_IntroCutscene) ||
+           (actionFunc == (const void*)Boss07_Incarnation_DeathCutscene) ||
+           (actionFunc == (const void*)Boss07_Wrath_IntroCutscene) ||
+           (actionFunc == (const void*)Boss07_Wrath_DeathCutscene) ||
+           (actionFunc == (const void*)Boss07_Wrath_GrabPlayer) ||
+           (actionFunc == (const void*)Boss07_Wrath_ThrowPlayer) ||
+           (actionFunc == (const void*)Boss07_Wrath_ShockWhip) || (actionFunc == (const void*)Boss07_Wrath_HoldOther);
+}
+
+s32 Boss07_GetStage(Actor* thisx) {
+    Boss07* this = (Boss07*)thisx;
+
+    // No health alone is not the death: the last hit can come from another player,
+    // and then BossSync starts it here (Boss07_StartStage).
+    if ((this->actionFunc == Boss07_Mask_DeathCutscene) || (this->actionFunc == Boss07_Incarnation_DeathCutscene) ||
+        (this->actionFunc == Boss07_Wrath_DeathCutscene) || this->shouldStartDeath ||
+        ((this->actionFunc == Boss07_Mask_Damaged) && (this->actor.colChkInfo.health == 0))) {
+        return BOSS_STAGE_DEATH;
+    }
+    if (this->actionFunc == Boss07_Mask_IntroCutscene) {
+        return (this->cutsceneState == MAJORAS_MASK_INTRO_CS_STATE_WAITING_FOR_PLAYER_OR_DONE) ? BOSS_STAGE_INTRO_WAIT
+                                                                                               : BOSS_STAGE_INTRO;
+    }
+    if ((this->actionFunc == Boss07_Incarnation_IntroCutscene) || (this->actionFunc == Boss07_Wrath_IntroCutscene)) {
+        return BOSS_STAGE_INTRO;
+    }
+    if ((this->actionFunc == Boss07_Wrath_GrabPlayer) || (this->actionFunc == Boss07_Wrath_ThrowPlayer) ||
+        (this->actionFunc == Boss07_Wrath_ShockWhip)) {
+        return (MMOnline_LocalPlayer(gPlayState)->actor.parent == thisx) ? BOSS_STAGE_HOLD : BOSS_STAGE_BUSY;
+    }
+    if (this->actionFunc == Boss07_Wrath_HoldOther) {
+        return BOSS_STAGE_BUSY;
+    }
+    // The cutscene of the remains, which the battle handler runs.
+    if ((MAJORA_GET_TYPE(&this->actor) == MAJORA_TYPE_MASK) && (sMajoraBattleHandler != NULL) &&
+        (sMajoraBattleHandler->subCamId != SUB_CAM_ID_DONE)) {
+        return BOSS_STAGE_BUSY;
+    }
+    return BOSS_STAGE_NONE;
+}
+
+s32 Boss07_StartStage(Actor* thisx, PlayState* play, s32 stage) {
+    Boss07* this = (Boss07*)thisx;
+
+    switch (stage) {
+        case BOSS_STAGE_DEATH:
+            this->actor.colChkInfo.health = 0;
+            Enemy_StartFinishingBlow(play, &this->actor);
+            if (MAJORA_GET_TYPE(&this->actor) == MAJORA_TYPE_MASK) {
+                // It only checks for its death while it is idle.
+                Actor_PlaySfx(&this->actor, NA_SE_EN_LAST1_DEAD_OLD);
+                SEQCMD_STOP_SEQUENCE(SEQ_PLAYER_BGM_MAIN, 1);
+                Boss07_Mask_SetupDeathCutscene(this, play);
+            } else {
+                this->shouldStartDeath = true;
+            }
+            return true;
+
+        case BOSS_STAGE_HOLD:
+            if (MAJORA_GET_TYPE(&this->actor) != MAJORA_TYPE_WRATH) {
+                return false;
+            }
+            this->actionFunc = Boss07_Wrath_HoldOther;
+            Animation_MorphToPlayOnce(&this->skelAnime, &gMajorasWrathThrowAnim, -5.0f);
+            this->animEndFrame = Animation_GetLastFrame(&gMajorasWrathThrowAnim);
+            this->frameCounter = 0;
+            this->whipWrapEndOffset = 0;
+            this->rightWhip.tension = 0.0f;
+            return true;
+
+        default:
+            return false;
+    }
+}
+
+// Another player has the player of that machine in a whip. Without the player of
+// this machine, the boss only stands there until it lets go.
+void Boss07_Wrath_HoldOther(Boss07* this, PlayState* play) {
+    Player* held = MMOnline_FindHeldPlayer(&this->actor);
+
+    SkelAnime_Update(&this->skelAnime);
+    Boss07_SmoothStop(this, 2.0f);
+    this->whipCollisionTimer = 20;
+    if (held != NULL) {
+        Math_ApproachS(&this->actor.shape.rot.y, Actor_WorldYawTowardActor(&this->actor, &held->actor), 3, 0x1000);
+    }
+    if (Animation_OnFrame(&this->skelAnime, this->animEndFrame)) {
+        this->skelAnime.curFrame = this->animEndFrame;
+    }
+    if ((held == NULL) || (this->frameCounter > 120)) {
+        Boss07_Wrath_SetupIdle(this, play, 0);
+    }
+}
+
+void Boss07_SkipIntro(Actor* thisx, PlayState* play) {
+    Boss07* this = (Boss07*)thisx;
+
+    if (this->actionFunc != Boss07_Mask_IntroCutscene) {
+        return;
+    }
+    this->actor.world.pos.x = 0.0f;
+    this->actor.world.pos.y = sREG(17) + 277.0f;
+    this->actor.world.pos.z = -922.5f;
+    Boss07_Mask_SetupIdle(this, play);
+    this->targetPos.x = 0.0f;
+    this->targetPos.y = 200.0f;
+    this->targetPos.z = 0.0f;
+    this->speedToTarget = 0.0f;
+    this->timers[0] = 50;
+    this->timers[2] = 200;
+    this->bgCheckTimer = 50;
+    this->actor.flags |= ACTOR_FLAG_ATTENTION_ENABLED;
+    this->cutsceneState = MAJORAS_MASK_INTRO_CS_STATE_WAITING_FOR_PLAYER_OR_DONE;
+    sMusicStartTimer = 20;
+    Play_DisableMotionBlur();
+    SET_EVENTINF(EVENTINF_INTRO_CS_WATCHED_MAJORA);
+}
+
+/**
+ * For a player who comes in while the others fight a later form. The next form
+ * comes up without its cutscene.
+ */
+void Boss07_SyncPhase(Boss07* this, PlayState* play) {
+    s32 type = MAJORA_GET_TYPE(&this->actor);
+    s32 stage;
+    s32 next;
+    s32 i;
+
+    if (!MMOnline_IsConnected() || ((type != MAJORA_TYPE_MASK) && (type != MAJORA_TYPE_INCARNATION))) {
+        return;
+    }
+    // Not in the middle of one of its cutscenes on this machine.
+    stage = Boss07_GetStage(&this->actor);
+    if (((stage != BOSS_STAGE_NONE) && (stage != BOSS_STAGE_INTRO_WAIT)) || (this->subCamId != SUB_CAM_ID_DONE)) {
+        return;
+    }
+    if ((sMajoraBattleHandler != NULL) && (sMajoraBattleHandler->subCamId != SUB_CAM_ID_DONE)) {
+        return;
+    }
+
+    if (MMOnline_HasCopyOf(ACTOR_BOSS_07, MAJORA_PARAMS(MAJORA_TYPE_WRATH))) {
+        next = MAJORA_TYPE_WRATH;
+    } else if ((type == MAJORA_TYPE_MASK) &&
+               MMOnline_HasCopyOf(ACTOR_BOSS_07, MAJORA_PARAMS(MAJORA_TYPE_INCARNATION))) {
+        next = MAJORA_TYPE_INCARNATION;
+    } else {
+        return;
+    }
+
+    SET_EVENTINF(EVENTINF_INTRO_CS_WATCHED_MAJORA);
+    Play_DisableMotionBlur();
+    sMusicStartTimer = 0;
+    if (next == MAJORA_TYPE_INCARNATION) {
+        SEQCMD_PLAY_SEQUENCE(SEQ_PLAYER_BGM_MAIN, 0, NA_BGM_MAJORAS_INCARNATION | SEQ_FLAG_ASYNC);
+    } else if (sMajoraRemains[MAJORA_REMAINS_TYPE_ODOLWA] != NULL) {
+        // As at the end of the cutscene of Majora's Wrath
+        for (i = 0; i < MAJORA_REMAINS_TYPE_MAX; i++) {
+            if (sMajoraRemains[i] != NULL) {
+                Actor_ChangeCategory(play, &play->actorCtx, &sMajoraRemains[i]->actor, ACTORCAT_BOSS);
+            }
+        }
+    }
+    // Wrath plays its music by itself when it comes without its cutscene.
+    Actor_Spawn(&play->actorCtx, play, ACTOR_BOSS_07, 0.0f, 0.0f, 0.0f, 0, 0, SUB_CAM_ID_DONE, MAJORA_PARAMS(next));
+    Actor_Kill(&this->actor);
+}
+// #endregion

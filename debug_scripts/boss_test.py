@@ -1,0 +1,679 @@
+#!/usr/bin/env python3
+"""Starts MM Online players in a boss fight, to test the boss sync.
+
+The script starts its own server and two or more game clients. Every client
+gets a new save with all items (the debug save, "complete"), infinite health
+and magic, and boots straight into the place you pick:
+
+    goht      Goht's Lair
+    gyorg     Gyorg's Lair
+    twinmold  Twinmold's Lair
+    majora    Majora's Lair (on the Moon)
+    biobaba   the grotto with the Bio Deku Babas
+    odolwa    Odolwa's Lair, to compare with the boss that was synced before
+    inn       the Stock Pot Inn, to test the doors with a knob
+    woodfall  Woodfall Temple, to test the sliding doors
+
+Play yourself (the default): the windows stay open until you close all of
+them. Then the script prints what happened in the fight (the stage changes,
+hits, deaths and doors) from the game logs.
+
+Let the game play (--auto): the first client skips an intro that waits for
+more than 6 s, and the second one hits the nearest boss every 4 s. In the
+grotto both players knock the head off the nearest Bio Deku Baba. The script then checks the logs and prints
+PASS or FAIL for each check. It needs no input. --auto does nothing for the
+door places: a door needs a player.
+
+With --inspect the clients talk to the server through a relay of this
+script. It passes every byte on as it is, and counts how big each kind of
+message is on the wire and as JSON, so you can see that the new boss data
+is compressed like the rest.
+
+The logs and the save folders stay in debug_scripts/runs/<time>/.
+
+Examples:
+    python3 debug_scripts/boss_test.py goht
+    python3 debug_scripts/boss_test.py majora --players 3
+    python3 debug_scripts/boss_test.py twinmold --auto --inspect
+    python3 debug_scripts/boss_test.py all --auto --headless --mute
+"""
+
+import argparse
+import json
+import os
+import re
+import shutil
+import signal
+import socket
+import struct
+import subprocess
+import sys
+import threading
+import time
+import zlib
+
+REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+RUNS = os.path.join(REPO, "debug_scripts", "runs")
+
+ACTOR_BOSS_01 = 0x129
+ACTOR_BOSS_02 = 0x12A
+ACTOR_BOSS_03 = 0x12B
+ACTOR_BOSS_05 = 0x12D
+ACTOR_BOSS_07 = 0x12F
+ACTOR_BOSS_HAKUGIN = 0x1DD
+
+# BossStage in mm/2s2h/Network/MMOnline/BossSync.h
+STAGES = ["NONE", "INTRO_WAIT", "INTRO", "SUMMON", "DEATH", "DEAD", "SUMMON_2", "HOLD", "BUSY"]
+STAGE_NONE = 0
+STAGE_DEATH = 4
+STAGE_DEAD = 5
+
+
+def entrance(scene_index, spawn=0):
+    """ENTRANCE() in mm/include/z64scene.h."""
+    return ((scene_index & 0x7F) << 9) | ((spawn & 0x1F) << 4)
+
+
+# The entrance scene numbers come from mm/include/z64scene.h, the positions from
+# the spawn points in the game data. `fighters` are the (actor id, params) that
+# have to die in the fight, in this order.
+PLACES = {
+    "goht": {
+        "entrance": entrance(0x41),
+        "pos": (0.0, 0.0, -1200.0),
+        "fighters": [(ACTOR_BOSS_HAKUGIN, 0)],
+        "seconds": 150,
+    },
+    "gyorg": {
+        "entrance": entrance(0x5C),
+        "pos": (2.0, 0.0, 0.0),
+        "fighters": [(ACTOR_BOSS_03, 0)],
+        "seconds": 150,
+    },
+    "twinmold": {
+        "entrance": entrance(0x33),
+        "pos": (0.0, 60.0, 0.0),
+        "fighters": [(ACTOR_BOSS_02, 0), (ACTOR_BOSS_02, 35)],
+        "seconds": 240,
+    },
+    "majora": {
+        "entrance": entrance(0x01),
+        "pos": (0.0, 0.0, 800.0),
+        # The mask, Incarnation and Wrath.
+        "fighters": [(ACTOR_BOSS_07, 10), (ACTOR_BOSS_07, 20), (ACTOR_BOSS_07, 30)],
+        "seconds": 300,
+    },
+    "biobaba": {
+        # The grotto with the lily pads, spawn 11 drops into it.
+        "entrance": entrance(0x0A, 11),
+        "pos": (3024.0, 431.0, 1288.0),
+        # Each player stands on a lily pad without a head, next to the two with one.
+        "positions": [(2960.0, 10.0, 894.0), (3040.0, 10.0, 737.0), (3024.0, 431.0, 1288.0), (3084.0, 431.0, 1288.0)],
+        "room": 11,
+        "biobaba": True,
+        "seconds": 45,
+    },
+    # One player knocks the heads off alone, the other comes in later and must
+    # find them off too.
+    "biobaba-late": {
+        "entrance": entrance(0x0A, 11),
+        "pos": (3024.0, 431.0, 1288.0),
+        "positions": [(2960.0, 10.0, 894.0), (3040.0, 10.0, 737.0)],
+        "room": 11,
+        "biobaba": True,
+        "late": True,
+        "seconds": 40,
+        "start_delay": 30,
+    },
+    "odolwa": {
+        "entrance": entrance(0x1C),
+        "pos": (0.0, 0.0, 0.0),
+        "fighters": [],
+        "seconds": 120,
+    },
+    "inn": {"entrance": entrance(0x5E), "pos": (149.0, 0.0, 303.0), "doors": True, "seconds": 0},
+    "woodfall": {"entrance": entrance(0x18), "pos": (0.0, -1185.0, 2370.0), "doors": True, "seconds": 0},
+}
+AUTO_PLACES = ["goht", "gyorg", "twinmold", "majora", "biobaba", "biobaba-late"]
+
+# The debug aid in the game, see MMOnlineCVar::DebugBossTest.
+DEBUG_SKIP_INTRO = 1
+DEBUG_DAMAGE = 2
+DEBUG_ALONE = 4
+
+NAMES = ["Alpha", "Beta", "Gamma", "Delta"]
+
+
+# MARK: - Wire format (mm/2s2h/Network/FrameCodec.h)
+
+COMPRESSED_BIT = 0x80000000
+SYNC_TAIL = b"\x00\x00\xff\xff"
+
+
+def recv_exact(sock, count):
+    data = b""
+    while len(data) < count:
+        chunk = sock.recv(count - len(data))
+        if not chunk:
+            return None
+        data += chunk
+    return data
+
+
+class Inspector:
+    """Passes the frames on byte for byte, and counts what is in them."""
+
+    def __init__(self, listen_port, server_port):
+        self.listen_port = listen_port
+        self.server_port = server_port
+        self.lock = threading.Lock()
+        # (direction, type) -> [frames, compressed frames, wire bytes, json bytes]
+        self.stats = {}
+        # What the new sync sends, by name.
+        self.seen = {}
+        self.sock = None
+
+    def start(self):
+        sock = socket.socket()
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        sock.bind(("127.0.0.1", self.listen_port))
+        sock.listen(8)
+        self.sock = sock
+        threading.Thread(target=self._accept, daemon=True).start()
+
+    def stop(self):
+        if self.sock is not None:
+            try:
+                self.sock.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+            self.sock.close()
+            self.sock = None
+
+    def _accept(self):
+        while True:
+            try:
+                client, _ = self.sock.accept()
+            except OSError:
+                return
+            try:
+                upstream = socket.create_connection(("127.0.0.1", self.server_port))
+            except OSError:
+                client.close()
+                continue
+            threading.Thread(target=self._pump, args=(client, upstream, "up"), daemon=True).start()
+            threading.Thread(target=self._pump, args=(upstream, client, "down"), daemon=True).start()
+
+    def _pump(self, src, dst, direction):
+        inflater = zlib.decompressobj(-15)
+        try:
+            while True:
+                head = recv_exact(src, 4)
+                if head is None:
+                    break
+                (length,) = struct.unpack("<I", head)
+                body = recv_exact(src, length & ~COMPRESSED_BIT)
+                if body is None:
+                    break
+                dst.sendall(head + body)
+                compressed = bool(length & COMPRESSED_BIT)
+                try:
+                    text = inflater.decompress(body + SYNC_TAIL) if compressed else body
+                    self._count(direction, compressed, 4 + len(body), json.loads(text))
+                except (zlib.error, ValueError):
+                    pass
+        except OSError:
+            pass
+        finally:
+            for sock in (src, dst):
+                try:
+                    sock.close()
+                except OSError:
+                    pass
+
+    def _count(self, direction, compressed, wire, packet):
+        kind = str(packet.get("type", "?"))
+        size = len(json.dumps(packet, separators=(",", ":")))
+        with self.lock:
+            entry = self.stats.setdefault((direction, kind), [0, 0, 0, 0])
+            entry[0] += 1
+            entry[1] += 1 if compressed else 0
+            entry[2] += wire
+            entry[3] += size
+            if direction != "up":
+                return
+            for name in self._new_data(kind, packet):
+                self.seen[name] = self.seen.get(name, 0) + 1
+
+    @staticmethod
+    def _new_data(kind, packet):
+        if kind == "PLAYER_UPDATE":
+            for entry in packet.get("minibosses") or []:
+                if isinstance(entry, list) and entry and entry[0] in BOSS_NAMES:
+                    yield "PLAYER_UPDATE miniboss " + BOSS_NAMES[entry[0]]
+            if "door" in packet:
+                yield "PLAYER_UPDATE door"
+            if "goneHeads" in packet:
+                yield "PLAYER_UPDATE goneHeads"
+            if packet.get("giantArena"):
+                yield "PLAYER_UPDATE giantArena"
+        elif kind == "ENEMY_UPDATE":
+            for entry in packet.get("enemies") or []:
+                if isinstance(entry, list) and entry and entry[0] in BOSS_NAMES:
+                    yield "ENEMY_UPDATE state of " + BOSS_NAMES[entry[0]]
+        elif kind in ("ENEMY_HIT", "ENEMY_DEATH") and "part" in packet:
+            yield kind + " part"
+
+    def report(self):
+        lines = ["", "Messages through the relay (up: game to server, down: server to game)"]
+        lines.append("  %-5s %-22s %7s %10s %10s %10s %6s" % ("dir", "type", "frames", "compressed", "wire", "json", "ratio"))
+        total_wire = total_json = total_frames = total_compressed = 0
+        with self.lock:
+            for (direction, kind), (frames, compressed, wire, size) in sorted(self.stats.items()):
+                lines.append(
+                    "  %-5s %-22s %7d %10d %10d %10d %5.1fx"
+                    % (direction, kind, frames, compressed, wire, size, size / max(wire, 1))
+                )
+                total_frames += frames
+                total_compressed += compressed
+                total_wire += wire
+                total_json += size
+            lines.append(
+                "  all: %d frames, %d compressed, %d bytes on the wire for %d bytes of JSON (%.1fx)"
+                % (total_frames, total_compressed, total_wire, total_json, total_json / max(total_wire, 1))
+            )
+            if self.seen:
+                lines.append("  The new sync sent (all of it in compressed frames unless the table says otherwise):")
+                for name, count in sorted(self.seen.items()):
+                    lines.append("    %-40s %d" % (name, count))
+        return "\n".join(lines)
+
+    def uncompressed_types(self):
+        """The kinds of message that went out plain, besides the handshake."""
+        with self.lock:
+            return sorted(
+                {kind for (direction, kind), entry in self.stats.items() if entry[1] < entry[0] and kind != "HANDSHAKE"}
+            )
+
+
+BOSS_NAMES = {
+    ACTOR_BOSS_01: "Odolwa",
+    ACTOR_BOSS_02: "Twinmold",
+    ACTOR_BOSS_03: "Gyorg",
+    ACTOR_BOSS_05: "Bio Deku Baba",
+    ACTOR_BOSS_07: "Majora",
+    ACTOR_BOSS_HAKUGIN: "Goht",
+}
+
+
+# MARK: - Clients
+
+
+def prepare_home(args, dest, name, port, place, index, debug_bits):
+    os.makedirs(dest, exist_ok=True)
+    with open(args.template, "r", encoding="utf-8") as handle:
+        config = json.load(handle)
+
+    cvars = config.setdefault("CVars", {})
+    cvars.setdefault("gMMOnline", {}).update(
+        {
+            "Debug": 1,
+            "Enabled": 1,
+            "Host": "127.0.0.1",
+            "Name": name,
+            "Port": port,
+            "Room": "boss-test",
+            "ShowOtherPlayers": 1,
+            "DebugKillEnemies": 0,
+            "DebugBossTest": debug_bits,
+        }
+    )
+    # The debug save with every item, and no game over.
+    cvars.setdefault("gDeveloperTools", {}).update({"DebugEnabled": 1, "DebugSaveFileMode": 2})
+    cvars.setdefault("gCheats", {}).update({"InfiniteHealth": 1, "InfiniteMagic": 1, "InfiniteConsumables": 1})
+    if args.mute:
+        cvars.setdefault("gSettings", {}).setdefault("Audio", {})["MasterVolume"] = 0.0
+
+    if "positions" in place:
+        pos = place["positions"][index]
+        offset = 0.0
+    else:
+        pos = place["pos"]
+        # Side by side, so the players do not stand in each other.
+        offset = 60.0 * index
+    config["WarpPoints"] = {
+        "BossTest": {
+            "bootToPoint": True,
+            "entranceId": place["entrance"],
+            "pos": {"x": pos[0] + offset, "y": pos[1], "z": pos[2]},
+            "roomNum": place.get("room", 0),
+            "rotY": 0,
+        }
+    }
+    with open(os.path.join(dest, "2ship2harkinian.json"), "w", encoding="utf-8") as handle:
+        json.dump(config, handle, indent=4)
+
+    for archive in ("2ship.o2r", "mm.o2r"):
+        source = os.path.join(REPO, archive)
+        if not os.path.exists(source):
+            raise SystemExit("missing %s in the repository root" % source)
+        link = os.path.join(dest, archive)
+        if not os.path.exists(link):
+            os.symlink(source, link)
+    imgui = os.path.join(REPO, "imgui.ini")
+    if os.path.exists(imgui):
+        shutil.copyfile(imgui, os.path.join(dest, "imgui.ini"))
+    os.makedirs(os.path.join(dest, "mods"), exist_ok=True)
+    os.makedirs(os.path.join(dest, "presets"), exist_ok=True)
+
+
+def read_game_log(home):
+    log_dir = os.path.join(home, "logs")
+    if not os.path.isdir(log_dir):
+        return ""
+    parts = []
+    for entry in sorted(os.listdir(log_dir)):
+        if entry.endswith(".log"):
+            with open(os.path.join(log_dir, entry), "r", encoding="utf-8", errors="replace") as handle:
+                parts.append(handle.read())
+    return "".join(parts)
+
+
+def free_port(port):
+    with socket.socket() as sock:
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        try:
+            sock.bind(("127.0.0.1", port))
+            return True
+        except OSError:
+            return False
+
+
+def stop_process(process, sig):
+    """Stops the process, and the game that cage started in its group."""
+    try:
+        # Every process here leads its own group, see start_new_session.
+        os.killpg(process.pid, sig)
+    except (ProcessLookupError, PermissionError):
+        pass
+    if process.poll() is None:
+        try:
+            process.send_signal(sig)
+        except ProcessLookupError:
+            pass
+
+
+def run_place(args, place_name):
+    place = PLACES[place_name]
+    auto = args.auto and not place.get("doors")
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    run_dir = os.path.join(RUNS, "%s-%s" % (stamp, place_name))
+    os.makedirs(run_dir, exist_ok=True)
+    print("\n== %s, %d players%s ==" % (place_name, args.players, ", automatic" if auto else ""), flush=True)
+    print("  logs and saves: %s" % run_dir, flush=True)
+
+    server_port = args.port
+    if not free_port(server_port) or (args.inspect and not free_port(server_port + 1)):
+        raise SystemExit("port %d or %d is in use, pick another one with --port" % (server_port, server_port + 1))
+    client_port = server_port + 1 if args.inspect else server_port
+
+    homes = []
+    for index in range(args.players):
+        bits = 0
+        if auto:
+            # The first player skips a waiting intro, the second one hits the boss.
+            bits = DEBUG_SKIP_INTRO if index == 0 else (DEBUG_DAMAGE if index == 1 else 0)
+            if place.get("late"):
+                bits = (DEBUG_DAMAGE | DEBUG_ALONE) if index == 0 else 0
+            elif place.get("biobaba") and index < 2:
+                # Both hit a head: the room master and a follower, each on its own pad.
+                bits = DEBUG_DAMAGE
+        home = os.path.join(run_dir, NAMES[index].lower())
+        prepare_home(args, home, NAMES[index], client_port, place, index, bits)
+        homes.append(home)
+
+    env = dict(os.environ)
+    if not args.headless:
+        env.setdefault("DISPLAY", ":0")
+    processes = []
+    handles = []
+    inspector = None
+    try:
+        server_log = open(os.path.join(run_dir, "server.log"), "w", encoding="utf-8")
+        handles.append(server_log)
+        processes.append(
+            subprocess.Popen(
+                [args.server, "--port", str(server_port), "--state", os.path.join(run_dir, "server_state.json")],
+                stdout=server_log,
+                stderr=subprocess.STDOUT,
+                start_new_session=True,
+            )
+        )
+        if args.inspect:
+            inspector = Inspector(client_port, server_port)
+            inspector.start()
+        time.sleep(1.5)
+
+        games = []
+        for index, home in enumerate(homes):
+            game_env = dict(env)
+            game_env["SHIP_HOME"] = home
+            command = [args.game]
+            if args.headless:
+                # Every game gets its own invisible Wayland screen from cage.
+                runtime = os.path.join(run_dir, "wl-%d" % index)
+                os.makedirs(runtime, mode=0o700, exist_ok=True)
+                game_env.pop("DISPLAY", None)
+                game_env.pop("WAYLAND_DISPLAY", None)
+                game_env.update(
+                    {
+                        "XDG_RUNTIME_DIR": runtime,
+                        "WLR_BACKENDS": "headless",
+                        "WLR_LIBINPUT_NO_DEVICES": "1",
+                        "SDL_VIDEODRIVER": "wayland",
+                    }
+                )
+                command = ["cage", "--"] + command
+            out = open(os.path.join(run_dir, "%s.out" % NAMES[index].lower()), "w", encoding="utf-8")
+            handles.append(out)
+            # A group of its own, so the game inside cage stops with it.
+            game = subprocess.Popen(
+                command, env=game_env, stdout=out, stderr=subprocess.STDOUT, start_new_session=True
+            )
+            processes.append(game)
+            games.append(game)
+            print("  started %s" % NAMES[index], flush=True)
+            if index + 1 < len(homes):
+                # The first one is in the fight first, like a player who comes in later.
+                time.sleep(place.get("start_delay", args.start_delay))
+
+        if auto:
+            seconds = args.seconds or place["seconds"]
+            print("  the game plays the fight, up to %d s" % seconds, flush=True)
+            finished_at = None
+            deadline = time.time() + seconds
+            while time.time() < deadline:
+                time.sleep(3)
+                if any(game.poll() is not None for game in games):
+                    print("  a game closed early", flush=True)
+                    break
+                logs = [read_game_log(home) for home in homes]
+                if fight_is_over(place, logs):
+                    # Let the cutscenes and packets of the end run out.
+                    finished_at = finished_at or time.time()
+                    if time.time() - finished_at > 8:
+                        break
+        else:
+            print("  close all game windows to finish", flush=True)
+            while any(game.poll() is None for game in games):
+                time.sleep(1)
+    except KeyboardInterrupt:
+        print("  stopped", flush=True)
+    finally:
+        crashed = [
+            NAMES[i] for i, process in enumerate(processes[1:]) if process.poll() not in (None, 0) and not auto
+        ]
+        crashed_auto = [NAMES[i] for i, process in enumerate(processes[1:]) if auto and process.poll() is not None]
+        for process in processes:
+            stop_process(process, signal.SIGTERM)
+        time.sleep(2)
+        for process in processes:
+            stop_process(process, signal.SIGKILL)
+        if inspector is not None:
+            inspector.stop()
+        for handle in handles:
+            handle.close()
+
+    logs = [read_game_log(home) for home in homes]
+    for index, text in enumerate(logs):
+        with open(os.path.join(run_dir, "%s_game.log" % NAMES[index].lower()), "w", encoding="utf-8") as handle:
+            handle.write(text)
+
+    print_summary(logs)
+    results = []
+    if auto:
+        results = check_fight(place, logs)
+        results.append((not crashed_auto, "every game ran to the end (%s)" % (", ".join(crashed_auto) or "no crash")))
+    elif crashed:
+        print("  %s closed with an error, see %s" % (", ".join(crashed), run_dir))
+    if inspector is not None:
+        print(inspector.report())
+        plain = inspector.uncompressed_types()
+        results.append((not plain, "every message but the handshake was compressed (plain: %s)" % (plain or "none")))
+    for ok, text in results:
+        print("  %s  %s" % ("PASS" if ok else "FAIL", text))
+    return all(ok for ok, _ in results)
+
+
+# MARK: - Logs
+
+STAGE_RE = re.compile(r"Miniboss stage: id (\d+) params (-?\d+) stage (-?\d+) -> (\d+) health (\d+)")
+SUMMARY_RE = re.compile(
+    r"(Miniboss stage:|Miniboss \d+:|Boss hit:|Debug boss test:|Enemy part|Door opened:|Remote door:|"
+    r"Enemy death: client|Enemy hit sent|Enemy death sent)"
+)
+
+
+def stages_of(text):
+    """(id, params) -> the stages in the order this client saw them."""
+    result = {}
+    for match in STAGE_RE.finditer(text):
+        key = (int(match.group(1)), int(match.group(2)))
+        result.setdefault(key, []).append(int(match.group(4)))
+    return result
+
+
+def fight_is_over(place, logs):
+    if place.get("late"):
+        return logs[1].count("(list)") >= 2
+    if place.get("biobaba"):
+        return all("Enemy part gone" in text for text in logs[:2])
+    fighters = place.get("fighters") or []
+    if not fighters:
+        return False
+    return all(
+        any(stage in (STAGE_DEATH, STAGE_DEAD) for stage in stages_of(text).get(fighter, []))
+        for text in logs
+        for fighter in fighters
+    )
+
+
+def check_fight(place, logs):
+    results = []
+    names = NAMES[: len(logs)]
+    joined = [bool(re.search(r"Enemy sync: master \d+ matched [1-9]", text)) for text in logs]
+    results.append((any(joined), "a player followed the enemies of the room master (%s)" % names_with(names, joined)))
+
+    if place.get("late"):
+        local = "hit the head of the Bio Deku Baba" in logs[0]
+        late = [line for line in logs[1].splitlines() if "Enemy part gone:" in line and "(list)" in line]
+        results.append((local, "the first player knocked heads off alone"))
+        results.append((len(late) >= 2, "the late player lost the same heads (%d)" % len(late)))
+        return results
+    if place.get("biobaba"):
+        hit = any("Enemy part hit:" in text for text in logs)
+        gone = any("Enemy part gone:" in text for text in logs)
+        local = any("hit the head of the Bio Deku Baba" in text for text in logs)
+        results.append((local, "the test hit a Bio Deku Baba head"))
+        results.append((hit, "the room master got the head that a follower hit off"))
+        results.append((gone, "a follower lost the head that came off on the room master"))
+        return results
+
+    hits = sum(text.count("Boss hit: client") for text in logs)
+    own = sum(text.count("Debug boss test: hit") for text in logs)
+    results.append((own > 0, "the test hit the boss %d times" % own))
+    results.append((True, "the room master got %d hits from another player" % hits))
+    for fighter in place.get("fighters") or []:
+        per_player = [stages_of(text).get(fighter, []) for text in logs]
+        label = "%s params %d" % (BOSS_NAMES.get(fighter[0], hex(fighter[0])), fighter[1])
+        seen = [bool(stages) for stages in per_player]
+        results.append((all(seen), "%s is there for %s" % (label, names_with(names, seen, all_names=True))))
+        fought = [STAGE_NONE in stages for stages in per_player]
+        results.append((all(fought), "%s fought on %s" % (label, names_with(names, fought, all_names=True))))
+        died = [any(stage in (STAGE_DEATH, STAGE_DEAD) for stage in stages) for stages in per_player]
+        results.append((all(died), "%s died on %s" % (label, names_with(names, died, all_names=True))))
+    return results
+
+
+def names_with(names, flags, all_names=False):
+    chosen = [name for name, flag in zip(names, flags) if flag]
+    if all_names and len(chosen) == len(names):
+        return "every player"
+    return ", ".join(chosen) or "nobody"
+
+
+def print_summary(logs):
+    for index, text in enumerate(logs):
+        lines = [line.strip() for line in text.splitlines() if SUMMARY_RE.search(line)]
+        print("  -- %s: %d boss and door lines" % (NAMES[index], len(lines)))
+        for line in lines[-40:]:
+            # Keep the time and the message, drop the logger prefix.
+            match = re.search(r"\[(\d+:\d+:\d+\.\d+)\].*?\[MMOnline\] (.*)", line)
+            text_line = "%s %s" % match.groups() if match else line
+            stage = STAGE_RE.search(text_line)
+            if stage is not None:
+                old = int(stage.group(3))
+                text_line += "   (%s -> %s)" % (STAGES[old] if 0 <= old < len(STAGES) else "new", STAGES[int(stage.group(4))])
+            print("     " + text_line)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("place", choices=sorted(PLACES) + ["all"], help="where the players start; all: every boss with --auto")
+    parser.add_argument("--players", type=int, default=2, choices=range(2, len(NAMES) + 1))
+    parser.add_argument("--auto", action="store_true", help="the game plays the fight, then the script checks it")
+    parser.add_argument("--inspect", action="store_true", help="count the size of the messages, compressed and not")
+    parser.add_argument("--seconds", type=int, default=0, help="how long --auto waits at most")
+    parser.add_argument("--start-delay", type=int, default=12, help="seconds between the start of two players")
+    parser.add_argument("--port", type=int, default=21171, help="server port (the relay of --inspect uses the next one)")
+    parser.add_argument("--mute", action="store_true", help="no sound")
+    parser.add_argument(
+        "--headless", action="store_true", help="draw the games on invisible screens (needs cage), for --auto"
+    )
+    parser.add_argument("--game", default=os.path.join(REPO, "build", "mm", "2s2h.elf"))
+    parser.add_argument("--server", default=os.path.join(REPO, "server", "build", "MMOnlineServer"))
+    parser.add_argument("--template", default=os.path.join(REPO, "2ship2harkinian.json"))
+    args = parser.parse_args()
+
+    for path in (args.game, args.server, args.template):
+        if not os.path.exists(path):
+            raise SystemExit("missing %s, build the game and the server first" % path)
+
+    if args.place == "all":
+        if not args.auto:
+            raise SystemExit("all runs every boss one after the other, so it needs --auto")
+        places = AUTO_PLACES
+    else:
+        places = [args.place]
+
+    results = {}
+    for name in places:
+        results[name] = run_place(args, name)
+    if args.auto or args.inspect:
+        print("\nResult: " + ", ".join("%s %s" % (name, "PASS" if ok else "FAIL") for name, ok in results.items()))
+        return 0 if all(results.values()) else 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

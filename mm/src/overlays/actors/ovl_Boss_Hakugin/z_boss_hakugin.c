@@ -19,6 +19,7 @@
 #include "overlays/effects/ovl_Effect_Ss_Hitmark/z_eff_ss_hitmark.h"
 #include "2s2h/Enhancements/FrameInterpolation/FrameInterpolation.h"
 #include "2s2h/GameInteractor/GameInteractor.h"
+#include "2s2h/Network/MMOnline/BossSync.h" // 2S2H [MMOnline]
 
 #include "objects/gameplay_keep/gameplay_keep.h"
 
@@ -58,6 +59,7 @@ void BossHakugin_SetupCharge(BossHakugin* this);
 void BossHakugin_Charge(BossHakugin* this, PlayState* play);
 void BossHakugin_Downed(BossHakugin* this, PlayState* play);
 void BossHakugin_Throw(BossHakugin* this, PlayState* play);
+void BossHakugin_ThrowOther(BossHakugin* this, PlayState* play); // 2S2H [MMOnline]
 void BossHakugin_SetupWait(BossHakugin* this, PlayState* play);
 void BossHakugin_Wait(BossHakugin* this, PlayState* play);
 void BossHakugin_SetupShootLightning(BossHakugin* this);
@@ -1627,9 +1629,11 @@ void BossHakugin_FrozenBeforeFight(BossHakugin* this, PlayState* play) {
         DECR(this->timer);
     }
 
+    // 2S2H [MMOnline] The intro of another player thaws this copy too
     if (GameInteractor_Should(VB_GOHT_UNFREEZE,
                               (this->iceCollider.base.acFlags & AC_HIT) &&
-                                  (this->iceCollider.elem.acHitElem->atDmgInfo.dmgFlags == DMG_FIRE_ARROW))) {
+                                  (this->iceCollider.elem.acHitElem->atDmgInfo.dmgFlags == DMG_FIRE_ARROW)) ||
+        MMOnline_JoinsIntroOf(&this->actor, play)) {
         this->iceCollider.base.atFlags &= ~AT_HIT;
         this->iceCollider.base.acFlags &= ~AC_HIT;
         this->iceCollider.base.ocFlags1 &= ~OC1_HIT;
@@ -3018,9 +3022,14 @@ void BossHakugin_Update(Actor* thisx, PlayState* play) {
     DECR(this->damagedSpeedUpCounter);
 
     if (this->actionFunc != BossHakugin_CutsceneStart) {
+        // 2S2H [MMOnline] A hit and a touch are about the player of this machine
+        MMOnline_PauseActorTarget(play, &this->actor);
         if (!BossHakugin_UpdateDamage(this, play)) {
             BossHakugin_CheckForBodyColliderHit(this, play);
+        } else {
+            MMOnline_NotifyBossHit(&this->actor);
         }
+        MMOnline_ResumeActorTarget(play, &this->actor);
     }
 
     BossHakugin_UpdateBaseRot(this, play);
@@ -3044,6 +3053,7 @@ void BossHakugin_Update(Actor* thisx, PlayState* play) {
     BossHakugin_UpdateLightningSegments(this, play);
     BossHakugin_UpdateElectricBalls(this, play);
     BossHakugin_SpawnIceSparkle(this, play);
+    player = MMOnline_LocalPlayer(play); // 2S2H [MMOnline] The rest is about the player of this machine
     BossHakugin_ApplyGoronSpikeBoost(this, player);
     BossHakugin_UpdateLight(this);
 
@@ -3864,3 +3874,155 @@ void BossHakugin_DrawCrushingRocks(Actor* thisx, PlayState* play) {
 
     CLOSE_DISPS(play->state.gfxCtx);
 }
+
+// #region 2S2H [MMOnline]
+/**
+ * The Goht of another player throws that player. This copy does the same moves without a player.
+ */
+void BossHakugin_SetupThrowOther(BossHakugin* this) {
+    Animation_MorphToPlayOnce(&this->skelAnime, &gGohtStationaryAnim, -10.0f);
+    this->bodyCollider.base.atFlags &= ~AT_ON;
+    this->bodyCollider.base.ocFlags1 &= ~OC1_ON;
+    this->timer = 10;
+    this->actionFunc = BossHakugin_ThrowOther;
+}
+
+void BossHakugin_ThrowOther(BossHakugin* this, PlayState* play) {
+    SkelAnime_Update(&this->skelAnime);
+    Math_StepToF(&this->actor.speed, 0.0f, 2.0f);
+    Math_SmoothStepToS(&this->actor.shape.rot.y, this->baseRotY, 5, 0x800, 0x100);
+    this->actor.world.rot.y = this->actor.shape.rot.y;
+
+    if (this->timer < 10) {
+        this->timer--;
+        if (this->timer == 0) {
+            this->bodyCollider.base.atFlags |= AT_ON;
+            this->bodyCollider.base.ocFlags1 |= OC1_ON;
+            BossHakugin_SetupRun(this);
+        }
+    } else if (Math_ScaledStepToS(&this->frontHalfRotZ, -0x800, 0x1C0)) {
+        this->timer--;
+    }
+}
+
+s32 BossHakugin_IsCutsceneAction(const void* actionFunc) {
+    return (actionFunc == (const void*)BossHakugin_EntranceCutscene) ||
+           (actionFunc == (const void*)BossHakugin_FrozenBeforeFight) ||
+           (actionFunc == (const void*)BossHakugin_IntroCutsceneThaw) ||
+           (actionFunc == (const void*)BossHakugin_IntroCutsceneWakeUp) ||
+           (actionFunc == (const void*)BossHakugin_IntroCutsceneRun) ||
+           (actionFunc == (const void*)BossHakugin_CutsceneStart) || (actionFunc == (const void*)BossHakugin_Throw) ||
+           (actionFunc == (const void*)BossHakugin_ThrowOther) ||
+           (actionFunc == (const void*)BossHakugin_DeathCutsceneRun) ||
+           (actionFunc == (const void*)BossHakugin_DeathCutsceneSwerveIntoWall) ||
+           (actionFunc == (const void*)BossHakugin_DeathCutsceneCrushedByRocks);
+}
+
+s32 BossHakugin_GetStage(Actor* thisx) {
+    BossHakugin* this = (BossHakugin*)thisx;
+
+    if (this->actor.update == BossHakugin_UpdateStationaryCrushingRocks) {
+        return BOSS_STAGE_DEAD;
+    }
+    if ((this->actionFunc == BossHakugin_DeathCutsceneRun) ||
+        (this->actionFunc == BossHakugin_DeathCutsceneSwerveIntoWall) ||
+        (this->actionFunc == BossHakugin_DeathCutsceneCrushedByRocks)) {
+        return BOSS_STAGE_DEATH;
+    }
+    if (this->actionFunc == BossHakugin_CutsceneStart) {
+        if (this->actor.colChkInfo.health == 0) {
+            return BOSS_STAGE_DEATH;
+        }
+        // The entrance cutscene waits in the queue. It is skipped while the others fight.
+        return (this->nextCutsceneType == GOHT_NEXT_CUTSCENE_TYPE_INTRO) ? BOSS_STAGE_INTRO : BOSS_STAGE_INTRO_WAIT;
+    }
+    if (this->actionFunc == BossHakugin_FrozenBeforeFight) {
+        return BOSS_STAGE_INTRO_WAIT;
+    }
+    if (this->actionFunc == BossHakugin_EntranceCutscene) {
+        return BOSS_STAGE_BUSY;
+    }
+    if ((this->actionFunc == BossHakugin_IntroCutsceneThaw) || (this->actionFunc == BossHakugin_IntroCutsceneWakeUp) ||
+        (this->actionFunc == BossHakugin_IntroCutsceneRun)) {
+        return BOSS_STAGE_INTRO;
+    }
+    if (this->actionFunc == BossHakugin_Throw) {
+        return BOSS_STAGE_HOLD;
+    }
+    if (this->actionFunc == BossHakugin_ThrowOther) {
+        return BOSS_STAGE_BUSY;
+    }
+    return BOSS_STAGE_NONE;
+}
+
+s32 BossHakugin_StartStage(Actor* thisx, PlayState* play, s32 stage) {
+    BossHakugin* this = (BossHakugin*)thisx;
+
+    if (stage == BOSS_STAGE_DEATH) {
+        this->actor.colChkInfo.health = 0;
+        Enemy_StartFinishingBlow(play, &this->actor);
+        Actor_PlaySfx(&this->actor, NA_SE_EN_ICEB_DEAD_OLD);
+        BossHakugin_SetupCutsceneStart(this);
+        return true;
+    }
+    if (stage == BOSS_STAGE_HOLD) {
+        BossHakugin_SetupThrowOther(this);
+        return true;
+    }
+    return false;
+}
+
+static void BossHakugin_ReleaseStalactiteWalls(BossHakugin* this) {
+    s32 i;
+
+    for (i = 0; i < ARRAY_COUNT(this->stalactites); i++) {
+        if ((this->stalactites[i] != NULL) &&
+            (EN_HAKUROCK_GET_TYPE(this->stalactites[i]) == EN_HAKUROCK_TYPE_LARGE_STALACTITE)) {
+            this->stalactites[i]->params = EN_HAKUROCK_TYPE_NONE;
+        }
+    }
+}
+
+void BossHakugin_SkipIntro(Actor* thisx, PlayState* play) {
+    BossHakugin* this = (BossHakugin*)thisx;
+
+    this->iceAlpha = 0;
+    this->iceScaleY = 0.0f;
+    this->frontHalfRotZ = 0;
+    BossHakugin_ReleaseStalactiteWalls(this);
+    this->actor.flags |= ACTOR_FLAG_ATTENTION_ENABLED;
+    SET_EVENTINF(EVENTINF_ENTR_CS_WATCHED_GOHT);
+    SET_EVENTINF(EVENTINF_INTRO_CS_WATCHED_GOHT);
+    SEQCMD_PLAY_SEQUENCE(SEQ_PLAYER_BGM_MAIN, 0, NA_BGM_BOSS | SEQ_FLAG_ASYNC);
+    BossHakugin_SetupRun(this);
+}
+
+/**
+ * For a player who comes in after the others beat Goht: it lies under its rocks already.
+ */
+void BossHakugin_SkipToDead(Actor* thisx, PlayState* play) {
+    BossHakugin* this = (BossHakugin*)thisx;
+    s32 i;
+
+    this->iceAlpha = 0;
+    this->iceScaleY = 0.0f;
+    BossHakugin_ReleaseStalactiteWalls(this);
+    this->actor.colChkInfo.health = 0;
+    this->actor.flags &= ~ACTOR_FLAG_ATTENTION_ENABLED;
+    this->actor.speed = 0.0f;
+    this->electricBallState = GOHT_ELECTRIC_BALL_STATE_NONE;
+    this->electricBallCount = 0;
+    this->chargingLightOrbScale = 0.0f;
+    this->limbDrawFlags = 0;
+    BossHakugin_SpawnCrushingRocks(this);
+    for (i = 0; i < GOHT_CRUSHING_ROCK_COUNT; i++) {
+        this->crushingRocks[i].pos.y = this->crushingRocks[i].targetPosY;
+        this->crushingRocks[i].fallingSpeed = 0.0f;
+    }
+    this->actionFunc = BossHakugin_DeathCutsceneCrushedByRocks;
+    BossHakugin_SpawnBlueWarpAndHeartContainer(this, play);
+    BossHakugin_UpdateCrushingRocksCollision(this);
+    this->actor.draw = BossHakugin_DrawCrushingRocks;
+    this->actor.update = BossHakugin_UpdateStationaryCrushingRocks;
+}
+// #endregion

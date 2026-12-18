@@ -28,6 +28,7 @@
  */
 
 #include "z_boss_05.h"
+#include "2s2h/Network/MMOnline/BossSync.h" // 2S2H [MMOnline]
 
 #define FLAGS (ACTOR_FLAG_ATTENTION_ENABLED | ACTOR_FLAG_HOSTILE)
 
@@ -62,6 +63,7 @@ void Boss05_WalkingHead_SetupStunned(Boss05* this, PlayState* play);
 void Boss05_WalkingHead_SetupFreeze(Boss05* this, PlayState* play);
 void Boss05_WalkingHead_Stunned(Boss05* this, PlayState* play);
 void Boss05_Fragment_Move(Boss05* this, PlayState* play);
+void Boss05_LilyPadWithHead_Detach(Boss05* this, PlayState* play, s32 hitReaction); // 2S2H [MMOnline]
 
 typedef enum BioDekuBabaDrawDmgEffState {
     /*  0 */ BIO_BABA_DRAW_DMGEFF_STATE_NONE,
@@ -773,63 +775,19 @@ void Boss05_LilyPadWithHead_Move(Boss05* this, PlayState* play) {
     }
 
     hitReaction = Boss05_LilyPadWithHead_UpdateDamage(this, play);
+    // #region 2S2H [MMOnline] The room master loses the head, and the others with it
+    if (MMOnline_IsFollowedActor(&this->dyna.actor)) {
+        if (hitReaction != BIO_BABA_HEAD_HIT_REACTION_NONE_OR_DAMAGED) {
+            MMOnline_NotifyEnemyPartHit(&this->dyna.actor, hitReaction);
+            hitReaction = BIO_BABA_HEAD_HIT_REACTION_NONE_OR_DAMAGED;
+        }
+        if (this->forceDetachTimer == 1) {
+            this->forceDetachTimer = 2;
+        }
+    }
+    // #endregion
     if ((hitReaction != BIO_BABA_HEAD_HIT_REACTION_NONE_OR_DAMAGED) || (this->forceDetachTimer == 1)) {
-        Boss05* child;
-
-        this->dyna.actor.params = BIO_BABA_TYPE_LILY_PAD;
-        this->actionFunc = Boss05_LilyPad_Idle;
-        this->dyna.actor.flags &= ~ACTOR_FLAG_ATTENTION_ENABLED;
-        Actor_ChangeCategory(play, &play->actorCtx, &this->dyna.actor, ACTORCAT_BG);
-        if (this->forceDetachTimer != 0) {
-            hitReaction = BIO_BABA_HEAD_HIT_REACTION_DEATCH;
-        }
-
-        if (hitReaction >= BIO_BABA_HEAD_HIT_REACTION_DEATCH) {
-            child = (Boss05*)Actor_SpawnAsChild(
-                &play->actorCtx, &this->dyna.actor, play, ACTOR_BOSS_05, this->dyna.actor.world.pos.x,
-                this->dyna.actor.world.pos.y, this->dyna.actor.world.pos.z, this->dyna.actor.shape.rot.x,
-                this->dyna.actor.shape.rot.y, this->dyna.actor.shape.rot.z, BIO_BABA_TYPE_FALLING_HEAD);
-
-            if (child != NULL) {
-                Player* player2 = GET_PLAYER(play);
-
-                if (player2->focusActor == &this->dyna.actor) {
-                    player2->focusActor = &child->dyna.actor;
-                    play->actorCtx.attention.tatlHoverActor = &child->dyna.actor;
-                    play->actorCtx.attention.reticleActor = &child->dyna.actor;
-                }
-
-                for (i = 0; i < BIO_DEKU_BABA_LILY_PAD_LIMB_MAX; i++) {
-                    child->lilyPadSkelAnime.jointTable[i] = this->lilyPadSkelAnime.jointTable[i];
-                }
-
-                for (i = 0; i < BIO_DEKU_BABA_HEAD_LIMB_MAX; i++) {
-                    child->headSkelAnime.jointTable[i] = this->headSkelAnime.jointTable[i];
-                }
-
-                Actor_PlaySfx(&this->dyna.actor, NA_SE_EN_MIZUBABA1_DAMAGE);
-
-                if (hitReaction > BIO_BABA_HEAD_HIT_REACTION_DEATCH) {
-                    child->drawDmgEffState = hitReaction - BIO_BABA_HEAD_HIT_REACTION_DEATCH;
-                }
-            }
-        } else if (hitReaction == BIO_BABA_HEAD_HIT_REACTION_DEAD) {
-            for (i = 0; i < 2; i++) {
-                child = (Boss05*)Actor_SpawnAsChild(&play->actorCtx, &this->dyna.actor, play, ACTOR_BOSS_05,
-                                                    this->headPos.x, this->headPos.y, this->headPos.z, this->headRot.x,
-                                                    this->headRot.y, this->headRot.z, BIO_BABA_TYPE_FRAGMENT_BASE + i);
-
-                if (child != NULL) {
-                    for (j = 0; j < BIO_DEKU_BABA_HEAD_LIMB_MAX; j++) {
-                        child->headSkelAnime.jointTable[j] = this->headSkelAnime.jointTable[j];
-                    }
-
-                    child->timers[TIMER_CURRENT_ACTION] = Rand_ZeroFloat(20.0f) + 20.0f;
-                }
-            }
-
-            Actor_PlaySfx(&this->dyna.actor, NA_SE_EN_MIZUBABA_DEAD);
-        }
+        Boss05_LilyPadWithHead_Detach(this, play, hitReaction); // 2S2H [MMOnline] Moved into a function
     }
 
     if (!disableATCollisions) {
@@ -839,6 +797,74 @@ void Boss05_LilyPadWithHead_Move(Boss05* this, PlayState* play) {
 
     CollisionCheck_SetAC(play, &play->colChkCtx, &this->lilyPadCollider.base);
     CollisionCheck_SetAC(play, &play->colChkCtx, &this->headCollider.base);
+}
+
+// 2S2H [MMOnline] Was a part of Boss05_LilyPadWithHead_Move
+void Boss05_LilyPadWithHead_Detach(Boss05* this, PlayState* play, s32 hitReaction) {
+    s32 i;
+    s32 j;
+    Boss05* child;
+
+    if (this->forceDetachTimer != 0) {
+        hitReaction = BIO_BABA_HEAD_HIT_REACTION_DEATCH;
+    }
+    // 2S2H [MMOnline] Before the params change, which name it
+    MMOnline_NotifyEnemyPartGone(&this->dyna.actor, hitReaction);
+
+    this->dyna.actor.params = BIO_BABA_TYPE_LILY_PAD;
+    this->actionFunc = Boss05_LilyPad_Idle;
+    this->dyna.actor.flags &= ~ACTOR_FLAG_ATTENTION_ENABLED;
+    Actor_ChangeCategory(play, &play->actorCtx, &this->dyna.actor, ACTORCAT_BG);
+
+    if (hitReaction >= BIO_BABA_HEAD_HIT_REACTION_DEATCH) {
+        child = (Boss05*)Actor_SpawnAsChild(
+            &play->actorCtx, &this->dyna.actor, play, ACTOR_BOSS_05, this->dyna.actor.world.pos.x,
+            this->dyna.actor.world.pos.y, this->dyna.actor.world.pos.z, this->dyna.actor.shape.rot.x,
+            this->dyna.actor.shape.rot.y, this->dyna.actor.shape.rot.z, BIO_BABA_TYPE_FALLING_HEAD);
+
+        if (child != NULL) {
+            Player* player2 = GET_PLAYER(play);
+
+            // 2S2H [MMOnline] The spawn point of the lily pad names the head on every machine
+            child->dyna.actor.home.pos = this->dyna.actor.home.pos;
+
+            if (player2->focusActor == &this->dyna.actor) {
+                player2->focusActor = &child->dyna.actor;
+                play->actorCtx.attention.tatlHoverActor = &child->dyna.actor;
+                play->actorCtx.attention.reticleActor = &child->dyna.actor;
+            }
+
+            for (i = 0; i < BIO_DEKU_BABA_LILY_PAD_LIMB_MAX; i++) {
+                child->lilyPadSkelAnime.jointTable[i] = this->lilyPadSkelAnime.jointTable[i];
+            }
+
+            for (i = 0; i < BIO_DEKU_BABA_HEAD_LIMB_MAX; i++) {
+                child->headSkelAnime.jointTable[i] = this->headSkelAnime.jointTable[i];
+            }
+
+            Actor_PlaySfx(&this->dyna.actor, NA_SE_EN_MIZUBABA1_DAMAGE);
+
+            if (hitReaction > BIO_BABA_HEAD_HIT_REACTION_DEATCH) {
+                child->drawDmgEffState = hitReaction - BIO_BABA_HEAD_HIT_REACTION_DEATCH;
+            }
+        }
+    } else if (hitReaction == BIO_BABA_HEAD_HIT_REACTION_DEAD) {
+        for (i = 0; i < 2; i++) {
+            child = (Boss05*)Actor_SpawnAsChild(&play->actorCtx, &this->dyna.actor, play, ACTOR_BOSS_05,
+                                                this->headPos.x, this->headPos.y, this->headPos.z, this->headRot.x,
+                                                this->headRot.y, this->headRot.z, BIO_BABA_TYPE_FRAGMENT_BASE + i);
+
+            if (child != NULL) {
+                for (j = 0; j < BIO_DEKU_BABA_HEAD_LIMB_MAX; j++) {
+                    child->headSkelAnime.jointTable[j] = this->headSkelAnime.jointTable[j];
+                }
+
+                child->timers[TIMER_CURRENT_ACTION] = Rand_ZeroFloat(20.0f) + 20.0f;
+            }
+        }
+
+        Actor_PlaySfx(&this->dyna.actor, NA_SE_EN_MIZUBABA_DEAD);
+    }
 }
 
 /**
@@ -923,6 +949,9 @@ void Boss05_FallingHead_Fall(Boss05* this, PlayState* play) {
 
             if (walkingHead != NULL) {
                 Player* player = GET_PLAYER(play);
+
+                // 2S2H [MMOnline] The spawn point of the lily pad names the head on every machine
+                walkingHead->dyna.actor.home.pos = this->dyna.actor.home.pos;
 
                 if (player->focusActor == &this->dyna.actor) {
                     player->focusActor = &walkingHead->dyna.actor;
@@ -1690,3 +1719,42 @@ void Boss05_Draw(Actor* thisx, PlayState* play) {
 
     CLOSE_DISPS(play->state.gfxCtx);
 }
+
+// #region 2S2H [MMOnline]
+s32 Boss05_HasHead(const Actor* thisx) {
+    return (BIO_BABA_GET_TYPE(thisx) == BIO_BABA_TYPE_LILY_PAD_WITH_HEAD) ||
+           (BIO_BABA_GET_TYPE(thisx) == BIO_BABA_TYPE_NO_LEAF_LILY_PAD_WITH_HEAD);
+}
+
+// The head on its own, or a piece of one.
+s32 Boss05_IsLooseHead(s16 params) {
+    return (params == BIO_BABA_TYPE_FALLING_HEAD) || (params == BIO_BABA_TYPE_WALKING_HEAD);
+}
+
+s32 Boss05_IsFallingHead(s16 params) {
+    return params == BIO_BABA_TYPE_FALLING_HEAD;
+}
+
+s32 Boss05_IsFragment(s16 params) {
+    return params >= BIO_BABA_TYPE_FRAGMENT_BASE;
+}
+
+/**
+ * Another player hit the head of this lily pad (on the room master), or the room
+ * master lost it (on the others). The hit reaction comes from
+ * Boss05_LilyPadWithHead_UpdateDamage.
+ */
+void Boss05_RemoveHead(Actor* thisx, PlayState* play, s32 hitReaction) {
+    Boss05* this = (Boss05*)thisx;
+
+    if (!Boss05_HasHead(thisx) || (this->actionFunc != Boss05_LilyPadWithHead_Move)) {
+        return;
+    }
+    if ((hitReaction != BIO_BABA_HEAD_HIT_REACTION_DEAD) && (hitReaction < BIO_BABA_HEAD_HIT_REACTION_DEATCH)) {
+        return;
+    }
+    this->dyna.actor.colChkInfo.health = 0;
+    this->forceDetachTimer = 0;
+    Boss05_LilyPadWithHead_Detach(this, play, hitReaction);
+}
+// #endregion

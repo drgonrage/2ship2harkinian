@@ -49,6 +49,12 @@ inline constexpr const char* Debug = "gMMOnline.Debug";
 // once, when another player is in the scene. The test uses it to make an
 // authority kill an enemy without keyboard input.
 inline constexpr const char* DebugKillEnemies = "gMMOnline.DebugKillEnemies";
+// Test aid for the boss fights (debug_scripts/boss_test.py), a sum of these bits.
+// 1: a boss that waits for its intro longer than a few seconds skips it.
+// 2: every few seconds the nearest boss loses some health, as from a hit of the
+//    player of this machine. A Bio Deku Baba loses its head instead.
+// 4: the hits of 2 come also while no other player is in the scene.
+inline constexpr const char* DebugBossTest = "gMMOnline.DebugBossTest";
 } // namespace MMOnlineCVar
 
 // Draw state of the form-specific player poses. A puppet draws with the local
@@ -247,6 +253,11 @@ struct MMOnlineClientState {
 
     // Realtime data, sent every frame while another player is in the scene.
     PosRot posRot{};
+    // In the small copy of Twinmold's arena (Giant's Mask). posRot is in the arena of
+    // this machine already.
+    bool inGiantArena = false;
+    // The last door that this player opened, see MMOnline_NotifyDoorOpened.
+    u32 doorSerial = 0;
     Vec3s joints[PLAYER_LIMB_MAX]{};
     u8 modelGroup = 0;
     u8 currentMask = 0;
@@ -414,13 +425,15 @@ void AddToPayload(nlohmann::json& payload);
 void ReadFromPayload(const nlohmann::json& payload, MMOnlineClientState& client);
 void AddEffects(nlohmann::json& payload);
 void ReadEffects(const nlohmann::json& payload);
+// Test aid, see MMOnlineCVar::DebugBossTest. Returns the boss that it hit, or null.
+Actor* DebugStep(bool skipIntro, bool damage);
 } // namespace BossSync
 
 class MMOnline : public Network {
   public:
     static MMOnline* Instance;
 
-    static constexpr const char* ClientVersion = "MMO000005";
+    static constexpr const char* ClientVersion = "MMO000006";
 
     // The state bits that change the player draw code. A puppet copies only
     // these:
@@ -581,7 +594,8 @@ class MMOnline : public Network {
     MMOnlineTimeVoteState istVote;
     // Sends the death of one enemy to the other clients. Only the room master
     // calls this.
-    void SendPacket_EnemyDeath(Actor* actor);
+    // part: the enemy only lost a part, see MMOnline_NotifyEnemyPartGone.
+    void SendPacket_EnemyDeath(Actor* actor, int part = -1);
     // A follower reports a hit on its copy of an enemy. The room master lowers
     // the health and sends the death when the enemy dies. The packet carries the
     // reaction of the enemy, so the room master shows it too. Set `force` for a
@@ -601,6 +615,8 @@ class MMOnline : public Network {
     // Test aid for the two-client test. Kills the enemies near the local
     // player. It only runs when gMMOnline.DebugKillEnemies is set.
     void DebugKillNearbyEnemies();
+    // See MMOnlineCVar::DebugBossTest.
+    void DebugBossStep();
     void HandlePacket_WorldTime(nlohmann::json& payload);
     // Sets the local clock to the clock of the server.
     void ApplyServerTime();

@@ -27,6 +27,8 @@ void MMOnline_OnKeyUsed(void);
 void MMOnline_OnTorchLit(Actor* torch, s32 frames);
 // Another player keeps this switch down.
 s32 MMOnline_IsSwitchHeld(Actor* actor, s32 switchFlag, s32 isPressedWhenSet, s32 isHeavy);
+// The player opens this door. `animIndex` is the one of a door with a knob, else 0.
+void MMOnline_NotifyDoorOpened(Player* player, Actor* door, s32 animIndex);
 
 // MARK: - Called by the sync
 
@@ -34,6 +36,12 @@ void ObjSyokudai_LightRemote(Actor* thisx, PlayState* play, s32 frames);
 // Starts the get item scene. False when the player cannot do it now.
 s32 Player_StartSharedGetItem(PlayState* play, Player* player, s32 getItemId, s32 fromChest);
 s32 Player_IsRaisingItem(Player* player);
+// Another player goes through this door. Only the door moves: the room, the camera
+// and the player of this machine stay as they are. False when the door cannot
+// show it now.
+s32 EnDoor_OpenForOther(Actor* thisx, PlayState* play, s32 animIndex);
+s32 DoorShutter_OpenForOther(Actor* thisx, PlayState* play);
+s32 BgOpenShutter_OpenForOther(Actor* thisx, PlayState* play);
 
 #ifdef __cplusplus
 }

@@ -75,7 +75,7 @@ Each JSON object has a `type` field:
 | `HEARTBEAT` | client → server | Keeps an idle client connected. |
 | `SERVER_MESSAGE` | server → client | Info or error, for example a version mismatch. |
 
-The protocol version is `MMO000005`. The server refuses other versions.
+The protocol version is `MMO000006`. The server refuses other versions.
 
 ## Tests
 

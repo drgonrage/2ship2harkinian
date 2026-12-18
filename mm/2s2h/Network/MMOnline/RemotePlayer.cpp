@@ -1,4 +1,5 @@
 #include "MMOnline.h"
+#include "BossSync.h"
 
 #include <cmath>
 #include <cstring>
@@ -804,6 +805,13 @@ void Puppet_Update(Actor* actor, PlayState* play) {
     }
 
     actor->velocity = gZeroVec3f;
+
+    // In Twinmold's arena, a player with the Giant's Mask is ten times the size of
+    // the arena of the other.
+    if (play->sceneId == SCENE_INISIE_BS) {
+        f32 scale = 0.01f * (client.inGiantArena ? 10.0f : 1.0f) * (Boss02_IsGiantSpace() ? 0.1f : 1.0f);
+        Actor_SetScale(actor, scale);
+    }
 
     // Copy the whole shape rotation: the x spin of a Goron roll and the z tilt
     // on a slope are part of the pose.

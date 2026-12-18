@@ -666,7 +666,7 @@ class WorldClient:
         self.sock.close()
 
 
-PROTOCOL_VERSION = "MMO000005"
+PROTOCOL_VERSION = "MMO000006"
 WORLD_SCENE = 27  # Woodfall Temple
 
 

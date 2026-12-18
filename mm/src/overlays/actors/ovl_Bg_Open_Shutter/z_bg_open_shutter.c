@@ -5,6 +5,7 @@
  */
 
 #include "z_bg_open_shutter.h"
+#include "2s2h/Network/MMOnline/WorldSync.h" // 2S2H [MMOnline]
 #include "objects/object_open_obj/object_open_obj.h"
 #include "z64quake.h"
 #include "z64rumble.h"
@@ -191,3 +192,41 @@ void BgOpenShutter_Update(Actor* thisx, PlayState* play2) {
 void BgOpenShutter_Draw(Actor* thisx, PlayState* play) {
     Gfx_DrawDListOpa(play, object_open_obj_DL_0003E8);
 }
+
+// #region 2S2H [MMOnline]
+// Another player goes through: the door goes up only where it is drawn, so its
+// collision keeps the player of this machine out of a room that is not loaded.
+// velocity.z counts the frames, the door does not move by its velocity.
+#define BgOpenShutter_OTHER_HOLD_FRAMES 40
+
+void BgOpenShutter_ShowOpenForOther(BgOpenShutter* this, PlayState* play) {
+    Actor* actor = &this->slidingDoor.dyna.actor;
+    f32 top = 120.0f / actor->scale.y;
+    f32 step = 15.0f / actor->scale.y;
+
+    actor->velocity.z += 1.0f;
+    if (actor->velocity.z <= BgOpenShutter_OTHER_HOLD_FRAMES) {
+        Math_StepToF(&actor->shape.yOffset, top, step);
+        return;
+    }
+    if (actor->velocity.z == BgOpenShutter_OTHER_HOLD_FRAMES + 1) {
+        Actor_PlaySfx(actor, NA_SE_EV_SLIDE_DOOR_CLOSE);
+    }
+    if (Math_StepToF(&actor->shape.yOffset, 0.0f, 2.0f * step)) {
+        actor->velocity.z = 0.0f;
+        this->actionFunc = func_80ACAD88;
+    }
+}
+
+s32 BgOpenShutter_OpenForOther(Actor* thisx, PlayState* play) {
+    BgOpenShutter* this = (BgOpenShutter*)thisx;
+
+    if ((this->actionFunc != func_80ACAD88) || (this->slidingDoor.unk_15C != 0) || (thisx->scale.y <= 0.0f)) {
+        return false;
+    }
+    thisx->velocity.z = 0.0f;
+    Actor_PlaySfx(thisx, NA_SE_EV_SLIDE_DOOR_OPEN);
+    this->actionFunc = BgOpenShutter_ShowOpenForOther;
+    return true;
+}
+// #endregion

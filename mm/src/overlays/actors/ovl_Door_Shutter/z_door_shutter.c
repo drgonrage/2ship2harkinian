@@ -751,3 +751,42 @@ void DoorShutter_Draw(Actor* thisx, PlayState* play) {
         CLOSE_DISPS(play->state.gfxCtx);
     }
 }
+
+// #region 2S2H [MMOnline]
+// Another player goes through: the door goes up only where it is drawn, so its
+// collision keeps the player of this machine out of a room that is not loaded.
+// velocity.z counts the frames, the door does not move by its velocity.
+#define DoorShutter_OTHER_HOLD_FRAMES 40
+
+void DoorShutter_ShowOpenForOther(DoorShutter* this, PlayState* play) {
+    Actor* actor = &this->slidingDoor.dyna.actor;
+    f32 top = 200.0f / actor->scale.y;
+    f32 step = 15.0f / actor->scale.y;
+
+    actor->velocity.z += 1.0f;
+    if (actor->velocity.z <= DoorShutter_OTHER_HOLD_FRAMES) {
+        Math_StepToF(&actor->shape.yOffset, top, step);
+        return;
+    }
+    if (actor->velocity.z == DoorShutter_OTHER_HOLD_FRAMES + 1) {
+        Actor_PlaySfx(actor, NA_SE_EV_SLIDE_DOOR_CLOSE);
+    }
+    if (Math_StepToF(&actor->shape.yOffset, 0.0f, 2.0f * step)) {
+        actor->velocity.z = 0.0f;
+        this->actionFunc = func_808A1090;
+    }
+}
+
+s32 DoorShutter_OpenForOther(Actor* thisx, PlayState* play) {
+    DoorShutter* this = (DoorShutter*)thisx;
+
+    if ((this->actionFunc != func_808A1090) || (this->slidingDoor.unk_15C != 0) || (thisx->scale.y <= 0.0f) ||
+        (this->unk_166 != 0) || (this->unk_163 == 7)) {
+        return false;
+    }
+    thisx->velocity.z = 0.0f;
+    Actor_PlaySfx(thisx, NA_SE_EV_SLIDE_DOOR_OPEN);
+    this->actionFunc = DoorShutter_ShowOpenForOther;
+    return true;
+}
+// #endregion
