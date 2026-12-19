@@ -407,6 +407,9 @@ void MMOnline::Tick() {
     if (CVarGetInteger(MMOnlineCVar::DebugStoryTest, 0) != 0) {
         DebugStoryStep();
     }
+    if (CVarGetInteger(MMOnlineCVar::DebugSongTest, 0) != 0) {
+        DebugSongStep();
+    }
     if (CVarGetInteger(MMOnlineCVar::DebugGuardTest, 0) != 0) {
         DebugGuardStep();
     }
@@ -610,6 +613,7 @@ static RegisterShipInitFunc initFunc([]() {
     CVarRegisterInteger(MMOnlineCVar::DebugBossTest, 0);
     CVarRegisterInteger(MMOnlineCVar::DebugTalkTest, 0);
     CVarRegisterInteger(MMOnlineCVar::DebugStoryTest, 0);
+    CVarRegisterInteger(MMOnlineCVar::DebugSongTest, 0);
     CVarRegisterInteger(MMOnlineCVar::DebugEnemyTest, 0);
     CVarRegisterInteger(MMOnlineCVar::DebugEnemyParams, 0);
     CVarRegisterInteger(MMOnlineCVar::DebugHorseTest, 0);

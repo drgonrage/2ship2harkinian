@@ -49,6 +49,13 @@ joins. In `room-items` Alpha starts the room without them and Beta, who has them
 must lose them. In `room-items-skip` Alpha starts the room with them and Beta must
 get them.
 
+`time-songs` tests the songs of time online (`gMMOnline.DebugSongTest`). The
+room clock starts at 9:00 on day 1. Alpha plays the Song of Double Time twice,
+the Inverted Song of Time twice and the Song of Time, 20 s apart, and both games
+say yes to each. Both must reach the night of day 1, the dawn of day 2, the slow
+clock (a third of the speed), the normal clock, and the dawn of day 1 in South
+Clock Town, and end on the same clock.
+
 `file-select` boots both games to the file select, each with an offline save in
 slot 1. Online, the file select must read the room's slots in
 `saves/online/<id>/`, the same for both players, and the offline save must stay

@@ -965,6 +965,156 @@ SPAWN_RE = re.compile(
 )
 
 
+def run_songs(args):
+    """The three songs of time through the vote of the server, with two players
+    without a game: the Song of Double Time by day and by night, a refusal, the
+    Inverted Song of Time there and back, and the Song of Time, which also ends
+    the slow time. A player without a save does not hold up a vote."""
+    print("\n== time songs ==", flush=True)
+    port = args.server_port + 60
+    home = tempfile.mkdtemp(prefix="mmo_test_")
+    state_path = os.path.join(home, "server_state.json")
+    results = []
+    clients = []
+    server = None
+
+    def check(ok, message):
+        results.append((bool(ok), message))
+
+    def last_clock(client, wait=1.5):
+        """The newest WORLD_TIME that comes within the wait."""
+        newest = None
+        deadline = time.time() + wait
+        while time.time() < deadline:
+            packet = client.expect("WORLD_TIME", max(0.05, deadline - time.time()))
+            if packet is None:
+                break
+            newest = packet
+        return newest or {}
+
+    def vote(kind, answers):
+        """Alpha plays the song and agrees. Beta answers. Returns what each got."""
+        alpha.send({"type": kind + "_REQUEST"})
+        prompt = beta.expect(kind + "_PROMPT")
+        own = alpha.expect(kind + "_PROMPT", 0.5)
+        alpha.send({"type": kind + "_VOTE", "agree": True})
+        beta.send({"type": kind + "_VOTE", "agree": answers})
+        return prompt, own
+
+    def run_clock():
+        # The clock runs only while a loaded player is not paused.
+        for client in (alpha, beta):
+            client.send({"type": "TIME_STATE", "paused": False, "isSaveLoaded": True, "sceneNum": WORLD_SCENE})
+
+    try:
+        # Day 1 at 9:00, well before the night.
+        with open(state_path, "w", encoding="utf-8") as handle:
+            json.dump({"version": 1, "rooms": {"default": {"visited": True, "day": 1, "time": 0x6000}}}, handle)
+        server = subprocess.Popen(
+            [args.server, "--port", str(port), "--state", state_path],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.STDOUT,
+        )
+        deadline = time.time() + 30
+        while time.time() < deadline and server.poll() is None:
+            try:
+                socket.create_connection(("127.0.0.1", port), timeout=0.5).close()
+                break
+            except OSError:
+                time.sleep(0.2)
+        time.sleep(0.5)
+
+        alpha = WorldClient(port, "Alpha", WORLD_SCENE)
+        beta = WorldClient(port, "Beta", WORLD_SCENE)
+        clients += [alpha, beta]
+        # A third player at the file select: no save, so no vote.
+        idle = WorldClient(port, "Idle", WORLD_SCENE)
+        idle.state["isSaveLoaded"] = False
+        idle.send({"type": "UPDATE_CLIENT_STATE", "state": idle.state})
+        clients.append(idle)
+        time.sleep(0.5)
+        run_clock()
+        last_clock(alpha, 1.0)
+        last_clock(beta, 0.2)
+
+        # Song of Double Time by day: to 18:00 of the same day.
+        prompt, own = vote("SDT", True)
+        check(prompt is not None, "Beta is asked about Alpha's Song of Double Time")
+        check(own is None, "Alpha, who played it, is not asked again")
+        check(idle.expect("SDT_PROMPT", 0.5) is None, "the player without a save is not asked")
+        applied = [client.expect("SDT_APPLY") for client in (alpha, beta)]
+        check(all(a is not None and a.get("time") == 0xC000 for a in applied),
+              "both get the Song of Double Time to 18:00 (%s)" % [a and a.get("time") for a in applied])
+        clock = last_clock(beta)
+        check(clock.get("day") == 1 and 0xC000 <= clock.get("time", 0) < 0xC100,
+              "the room clock is at the night of day 1 (day %s, 0x%04X)" % (clock.get("day"), clock.get("time", 0)))
+
+        # Song of Double Time by night: to 6:00 of the next day.
+        vote("SDT", True)
+        applied = [client.expect("SDT_APPLY") for client in (alpha, beta)]
+        check(all(a is not None and a.get("time") == 0x4000 for a in applied),
+              "both get the Song of Double Time to 6:00 (%s)" % [a and a.get("time") for a in applied])
+        clock = last_clock(beta)
+        check(clock.get("day") == 2 and 0x4000 <= clock.get("time", 0) < 0x4100,
+              "the room clock is at the dawn of day 2 (day %s, 0x%04X)" % (clock.get("day"), clock.get("time", 0)))
+
+        # A refusal stops the song for everybody.
+        vote("SDT", False)
+        cancels = [client.expect("SDT_CANCEL") for client in (alpha, beta)]
+        check(all(cancels), "a no from Beta cancels the Song of Double Time for both")
+        check(alpha.expect("SDT_APPLY", 1.0) is None, "and the clock does not move")
+        check(last_clock(beta).get("day", 2) == 2, "the room stays on day 2")
+
+        # The Inverted Song of Time: a third of the speed, then back.
+        def speed():
+            """Clock units per real second, from two clocks three seconds apart."""
+            run_clock()
+            first = last_clock(beta, 1.0)
+            start = time.time()
+            time.sleep(3.0)
+            second = last_clock(beta, 1.0)
+            spent = time.time() - start
+            if not first or not second:
+                return 0.0
+            return ((second["time"] - first["time"]) & 0xFFFF) / spent
+
+        normal = speed()
+        vote("IST", True)
+        applied = [client.expect("IST_APPLY") for client in (alpha, beta)]
+        check(all(applied), "both get the Inverted Song of Time")
+        clock = last_clock(alpha)
+        check(clock.get("timeSpeedOffset") == -2, "the room clock goes slow (offset %s)" % clock.get("timeSpeedOffset"))
+        slow = speed()
+        check(normal > 0 and 0.2 < slow / normal < 0.5,
+              "it runs at a third of the speed (%.0f units a second, %.0f before)" % (slow, normal))
+        vote("IST", True)
+        [client.expect("IST_APPLY") for client in (alpha, beta)]
+        clock = last_clock(alpha)
+        check(clock.get("timeSpeedOffset") == 0, "a second Inverted Song of Time gives the normal speed back")
+
+        # The Song of Time: day 1 at 6:00, at the normal speed.
+        vote("IST", True)
+        [client.expect("IST_APPLY") for client in (alpha, beta)]
+        last_clock(alpha, 0.5)
+        vote("SOT", True)
+        resets = [client.expect("SOT_RESET") for client in (alpha, beta)]
+        check(all(resets), "both get the Song of Time")
+        clock = last_clock(beta)
+        check(clock.get("day") == 1 and 0x4000 <= clock.get("time", 0) < 0x4100,
+              "the room is back at the dawn of day 1 (day %s, 0x%04X)" % (clock.get("day"), clock.get("time", 0)))
+        check(clock.get("timeSpeedOffset") == 0, "and the Song of Time ends the slow time")
+    except Exception as error:  # noqa: BLE001 - a broken step is a failed check
+        check(False, "the test ran to the end (%s)" % error)
+    finally:
+        for client in clients:
+            client.close()
+        if server is not None:
+            server.terminate()
+            server.wait(timeout=10)
+        shutil.rmtree(home, ignore_errors=True)
+    return results
+
+
 class SpawnRewriter:
     """Adds one ENEMY_SPAWN packet from client 1 and watches client 2.
 
@@ -1421,7 +1571,7 @@ def main():
     parser.add_argument("--wayland-display", default=os.environ.get("WAYLAND_DISPLAY", "wayland-0"))
     parser.add_argument(
         "--case",
-        choices=("all", "stable", "clock", "enemy", "death", "world", "spawn", "kill", "owner"),
+        choices=("all", "stable", "clock", "enemy", "death", "world", "songs", "spawn", "kill", "owner"),
         default="all",
     )
     args = parser.parse_args()
@@ -1466,6 +1616,11 @@ def main():
 
     if args.case in ("all", "world"):
         for ok, message in run_world(args):
+            print("  %s %s" % ("PASS" if ok else "FAIL", message))
+            passed = passed and ok
+
+    if args.case in ("all", "songs"):
+        for ok, message in run_songs(args):
             print("  %s %s" % ("PASS" if ok else "FAIL", message))
             passed = passed and ok
 

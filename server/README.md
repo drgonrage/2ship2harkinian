@@ -101,6 +101,10 @@ python3 server/test/mmo_proxy_test.py --case clock   # one case
 - `shared world` (`--case world`) needs no game. Two socket clients check the
   flags, items, torches, a late join, the resets of the Song of Time and of a
   moon crash, and a server restart.
+- `time songs` (`--case songs`) needs no game. Two socket clients vote on the
+  Song of Double Time by day and by night, a refusal, the Inverted Song of Time
+  there and back (the clock must run at a third of the speed) and the Song of
+  Time, which also ends the slow time. A player without a save is not asked.
 - `spawn` runs in the same spot. The proxy adds one `ENEMY_SPAWN` packet from
   the first client. The server must pass it to the second client, and the
   second client must make the enemy, log it and report it back.

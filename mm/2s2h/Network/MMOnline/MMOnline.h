@@ -72,6 +72,15 @@ inline constexpr const char* DebugTalkTest = "gMMOnline.DebugTalkTest";
 //    a skipped first cycle (magic, Ocarina, Deku Mask, Song of Time and of Healing).
 //    With 2 it also logs which of them it has.
 inline constexpr const char* DebugStoryTest = "gMMOnline.DebugStoryTest";
+// Test aid for the songs of time, a sum of these bits. The steps start 8 s after
+// another player is in the scene.
+// 1: the player plays the songs one after the other, 20 s apart: the Song of Double
+//    Time twice (to the night, then to the dawn), the Inverted Song of Time twice
+//    (slow, then normal) and the Song of Time. It opens the prompt as the game does
+//    after the song.
+// 2: the player answers yes to every prompt of a song of time, as with the A button.
+// 4: the player logs its clock every second.
+inline constexpr const char* DebugSongTest = "gMMOnline.DebugSongTest";
 // Test aid for the enemies that grab the player. The actor id that the room master
 // spawns 8 s after another player came, in front of that player, with the params of
 // DebugEnemyParams. Every player logs what holds them every second.
@@ -706,6 +715,8 @@ class MMOnline : public Network {
     void DebugTalkStep();
     // See MMOnlineCVar::DebugStoryTest.
     void DebugStoryStep();
+    // See MMOnlineCVar::DebugSongTest.
+    void DebugSongStep();
     // See MMOnlineCVar::DebugEnemyTest and DebugHorseTest.
     void DebugEnemyStep();
     void HandlePacket_WorldTime(nlohmann::json& payload);

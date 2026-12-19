@@ -191,6 +191,18 @@ PLACES = {
         "start_delay": 15,
         "seconds": 35,
     },
+    # The songs of time online. The room clock starts at 9:00 on day 1. Alpha plays
+    # the Song of Double Time twice, the Inverted Song of Time twice and the Song of
+    # Time, 20 s apart, and both say yes to each. Both games must follow each song.
+    "time-songs": {
+        "entrance": entrance(0x5E),
+        "pos": (149.0, 0.0, 303.0),
+        "songs": [7, 6],
+        "server_clock": (1, 0x6000),
+        "fresh_save": True,
+        "start_delay": 10,
+        "seconds": 170,
+    },
     # The room clock is just before the dawn of the second day. Both players
     # must reach the final day together and keep the server's clock.
     "dawn": {
@@ -281,7 +293,7 @@ PLACES = {
     "inn": {"entrance": entrance(0x5E), "pos": (149.0, 0.0, 303.0), "doors": True, "seconds": 0},
     "woodfall": {"entrance": entrance(0x18), "pos": (0.0, -1185.0, 2370.0), "doors": True, "seconds": 0},
 }
-AUTO_PLACES = ["goht", "gyorg", "twinmold", "majora", "biobaba", "biobaba-late", "talk-cutscene", "talk-cutscene-follower", "cutscene-control", "story", "room-items", "room-items-skip", "dawn", "dawn-fresh-server", "file-select"]
+AUTO_PLACES = ["goht", "gyorg", "twinmold", "majora", "biobaba", "biobaba-late", "talk-cutscene", "talk-cutscene-follower", "cutscene-control", "story", "room-items", "room-items-skip", "time-songs", "dawn", "dawn-fresh-server", "file-select"]
 
 # The debug aid in the game, see MMOnlineCVar::DebugBossTest.
 DEBUG_SKIP_INTRO = 1
@@ -479,6 +491,7 @@ def prepare_home(args, dest, name, port, place, index, debug_bits, talk_bits=0, 
             "DebugBossTest": debug_bits,
             "DebugTalkTest": talk_bits,
             "DebugStoryTest": story_bits,
+            "DebugSongTest": place["songs"][index] if auto and index < len(place.get("songs", [])) else 0,
             "DebugEnemyTest": place["enemy"][0] if auto and "enemy" in place else 0,
             "DebugEnemyParams": place["enemy"][1] if auto and "enemy" in place else 0,
             "DebugHorseTest": place["horse"][index] if auto and index < len(place.get("horse", [])) else 0,
@@ -629,8 +642,8 @@ def run_place(args, place_name):
     handles = []
     inspector = None
     try:
-        if "clock" in place:
-            day, clock_time = place["clock"]
+        if "clock" in place or "server_clock" in place:
+            day, clock_time = place.get("clock") or place["server_clock"]
             with open(os.path.join(run_dir, "server_state.json"), "w", encoding="utf-8") as handle:
                 json.dump({"version": 1, "rooms": {"boss-test": {"visited": True, "day": day, "time": clock_time}}}, handle)
         server_log = open(os.path.join(run_dir, "server.log"), "w", encoding="utf-8")
@@ -798,6 +811,7 @@ def fight_is_over(place, logs):
     if (
         "talk" in place
         or "story" in place
+        or "songs" in place
         or place.get("file_select")
         or "enemy" in place
         or "horse" in place
@@ -943,6 +957,87 @@ def check_room_items(place, logs):
     if not place["room_items"][1]:
         taken = logs[1].count("it is taken away")
         results.append((taken >= 5, "Beta's save lost the items that the room lacks (%d taken away)" % taken))
+    return results
+
+
+SONG_CLOCK_RE = re.compile(
+    r"Debug song test: clock day (\d+) time 0x([0-9A-Fa-f]+) speed (-?\d+) song (\d+) scene (\d+) cs (\d)"
+)
+SCENE_SOUTH_CLOCK_TOWN = 111
+
+
+def song_clocks(text):
+    clocks = []
+    for line in text.splitlines():
+        match = SONG_CLOCK_RE.search(line)
+        if match:
+            clocks.append({
+                "time": log_time(line),
+                "day": int(match.group(1)),
+                "clock": int(match.group(2), 16),
+                "speed": int(match.group(3)),
+                "song": int(match.group(4)),
+                "scene": int(match.group(5)),
+                "cs": int(match.group(6)),
+            })
+    return clocks
+
+
+def check_time_songs(place, logs):
+    """After each song both games show what the song does to the room clock: the
+    night of day 1, the dawn of day 2, the slow clock, the normal clock, and the
+    dawn of day 1 in South Clock Town after the Song of Time."""
+    results = []
+    played = [(log_time(l), l.split("played the ")[1].split(" at ")[0])
+              for l in logs[0].splitlines() if "Debug song test: played the" in l]
+    results.append((len(played) == 5, "Alpha played the five songs (%d)" % len(played)))
+    for index, name in enumerate(NAMES[:2]):
+        answers = logs[index].count("Debug song test: answered yes")
+        results.append((answers == 5, "%s said yes to the five songs (%d)" % (name, answers)))
+    if len(played) < 5:
+        return results
+    clocks = [song_clocks(text) for text in logs[:2]]
+    if not all(clocks):
+        return results + [(False, "both players logged their clock")]
+
+    def before(player, until):
+        """The clock lines of a player that come before a time, after the song is done."""
+        return [c for c in player if c["time"] is not None and c["time"] < until]
+
+    ends = [p[0] for p in played[1:]] + [float("inf")]
+    wants = [
+        ("the night of day 1", lambda c: c["day"] == 1 and 0xC000 <= c["clock"] < 0xD000),
+        ("the dawn of day 2", lambda c: c["day"] == 2 and 0x4000 <= c["clock"] < 0x5000),
+        ("the slow clock", lambda c: c["speed"] == -2),
+        ("the normal clock", lambda c: c["speed"] == 0),
+        ("the dawn of day 1 in South Clock Town, at the normal speed",
+         lambda c: c["day"] == 1 and 0x4000 <= c["clock"] < 0x5000 and c["speed"] == 0
+         and c["scene"] == SCENE_SOUTH_CLOCK_TOWN),
+    ]
+    for step, ((start, song), end, (what, good)) in enumerate(zip(played, ends, wants)):
+        for name, player in zip(NAMES, clocks):
+            window = [c for c in before(player, end) if c["time"] > start]
+            last = window[-1] if window else None
+            ok = last is not None and good(last) and last["song"] == 0
+            shown = "day %d 0x%04X speed %d song %d scene %d" % (
+                last["day"], last["clock"], last["speed"], last["song"], last["scene"]) if last else "no clock"
+            results.append((ok, "after the %s (%d), %s has %s (%s)" % (song, step + 1, name, what, shown)))
+        if step == 2:
+            # Game minutes over real seconds, slow and before.
+            def rate(player, start, end):
+                window = [c for c in player if start + 3 < c["time"] < end and c["song"] == 0 and not c["cs"]]
+                if len(window) < 2:
+                    return 0.0
+                return ((window[-1]["clock"] - window[0]["clock"]) & 0xFFFF) / max(1.0, window[-1]["time"] - window[0]["time"])
+            for name, player in zip(NAMES, clocks):
+                slow = rate(player, start, end)
+                normal = rate(player, played[1][0], start)
+                results.append((normal > 0 and 0.2 < slow / normal < 0.5,
+                                "%s's clock ran at a third of the speed (%.0f units a second, %.0f before)"
+                                % (name, slow, normal)))
+    a, b = clocks[0][-1], clocks[1][-1]
+    results.append((a["day"] == b["day"] and abs(a["clock"] - b["clock"]) < 0x100,
+                    "both end on the same clock (day %d 0x%04X, day %d 0x%04X)" % (a["day"], a["clock"], b["day"], b["clock"])))
     return results
 
 
@@ -1312,6 +1407,8 @@ def check_fight(place, logs):
         return check_guards(place, logs)
     if "block" in place:
         return check_blocks(place, logs)
+    if "songs" in place:
+        return check_time_songs(place, logs)
     if "clock" in place:
         return check_dawn(place, logs)
     if "room_items" in place:

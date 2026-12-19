@@ -6358,6 +6358,97 @@ void MMOnline::DebugStoryStep() {
     }
 }
 
+void MMOnline::DebugSongStep() {
+    constexpr int64_t START_AFTER_MS = 8000;
+    constexpr int64_t STEP_MS = 20000;
+    constexpr int64_t ANSWER_AFTER_MS = 800;
+    static int64_t sTogetherMs = 0;
+    static int64_t sNextStepMs = 0;
+    static int64_t sChoiceSinceMs = 0;
+    static int64_t sNextLogMs = 0;
+    static int sStep = 0;
+
+    if (gPlayState == nullptr || !IsSaveLoaded()) {
+        return;
+    }
+    int bits = CVarGetInteger(MMOnlineCVar::DebugSongTest, 0);
+    int64_t now = NowMs();
+    MessageContext* msgCtx = &gPlayState->msgCtx;
+    if (sTogetherMs == 0 && HasOtherPlayerInScene()) {
+        sTogetherMs = now;
+        sNextStepMs = now + START_AFTER_MS;
+    }
+
+    // Plays the next song when the player is free, as the game opens the prompt
+    // after the song.
+    static const char* STEPS[] = { "Song of Double Time", "Song of Double Time", "Inverted Song of Time",
+                                   "Inverted Song of Time", "Song of Time" };
+    bool free = msgCtx->msgMode == MSGMODE_NONE && gPlayState->csCtx.state == CS_STATE_IDLE &&
+                gPlayState->transitionTrigger == TRANS_TRIGGER_OFF && timeSong == TimeSong::None &&
+                !Play_InCsMode(gPlayState);
+    if ((bits & 1) && sTogetherMs != 0 && sStep < (int)ARRAY_COUNT(STEPS) && now >= sNextStepMs && free) {
+        switch (sStep) {
+            case 0:
+            case 1:
+                MMOnline_StartSongOfDoubleTimePrompt(gPlayState);
+                msgCtx->ocarinaMode = OCARINA_MODE_PROCESS_DOUBLE_TIME;
+                MMOnline_NotifySongOfDoubleTimePlayed();
+                break;
+            case 2:
+            case 3:
+                MMOnline_StartInvertedSongOfTimePrompt(gPlayState);
+                msgCtx->ocarinaMode = OCARINA_MODE_PROCESS_INVERTED_TIME;
+                MMOnline_NotifyInvertedSongOfTimePlayed();
+                break;
+            default:
+                Message_StartTextbox(gPlayState, 0x1B8A, NULL);
+                msgCtx->ocarinaMode = OCARINA_MODE_PROCESS_SOT;
+                MMOnline_NotifySongOfTimePlayed();
+                break;
+        }
+        MMO_DEBUG_LOG("[MMOnline] Debug song test: played the {} at day {} 0x{:04X}", STEPS[sStep],
+                      (int)gSaveContext.save.day, gSaveContext.save.time);
+        sStep++;
+        sNextStepMs = now + STEP_MS;
+    }
+
+    // Answers yes, as the choice of the prompt does with the A button.
+    u8 mode = msgCtx->ocarinaMode;
+    bool songPrompt = mode == OCARINA_MODE_PROCESS_SOT || mode == OCARINA_MODE_PROCESS_SOT_MMO ||
+                      mode == OCARINA_MODE_PROCESS_DOUBLE_TIME || mode == OCARINA_MODE_PROCESS_SDT_MMO ||
+                      mode == OCARINA_MODE_PROCESS_INVERTED_TIME || mode == OCARINA_MODE_PROCESS_IST_MMO;
+    if ((bits & 2) && songPrompt && msgCtx->msgMode == MSGMODE_TEXT_DONE &&
+        msgCtx->textboxEndType == TEXTBOX_ENDTYPE_TWO_CHOICE) {
+        if (sChoiceSinceMs == 0) {
+            sChoiceSinceMs = now;
+        } else if (now - sChoiceSinceMs > ANSWER_AFTER_MS) {
+            sChoiceSinceMs = 0;
+            const char* song = "Song of Time";
+            if (mode == OCARINA_MODE_PROCESS_DOUBLE_TIME || mode == OCARINA_MODE_PROCESS_SDT_MMO) {
+                song = "Song of Double Time";
+                MMOnline_NotifySongOfDoubleTimeChoice(1);
+            } else if (mode == OCARINA_MODE_PROCESS_INVERTED_TIME || mode == OCARINA_MODE_PROCESS_IST_MMO) {
+                song = "Inverted Song of Time";
+                MMOnline_NotifyInvertedSongOfTimeChoice(1);
+            } else {
+                MMOnline_NotifySongOfTimeChoice(1);
+            }
+            msgCtx->ocarinaMode = OCARINA_MODE_END;
+            Message_CloseTextbox(gPlayState);
+            MMO_DEBUG_LOG("[MMOnline] Debug song test: answered yes to the {}", song);
+        }
+    } else {
+        sChoiceSinceMs = 0;
+    }
+
+    if ((bits & 4) && now >= sNextLogMs) {
+        sNextLogMs = now + 1000;
+        MMO_DEBUG_LOG("[MMOnline] Debug song test: clock day {} time 0x{:04X} speed {} song {} scene {} cs {}",
+                      (int)gSaveContext.save.day, gSaveContext.save.time, (int)gSaveContext.save.timeSpeedOffset,
+                      (int)timeSong, (int)gPlayState->sceneId, Play_InCsMode(gPlayState) ? 1 : 0);
+    }
+}
+
 void MMOnline::ResetEnemySyncState() {
     sGoneHeads.clear();
     sEnemyHome.clear();
