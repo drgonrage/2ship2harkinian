@@ -72,6 +72,14 @@
 #include "overlays/actors/ovl_En_Thiefbird/z_en_thiefbird.h"
 #include "overlays/actors/ovl_En_Wallmas/z_en_wallmas.h"
 #include "overlays/actors/ovl_En_Wdhand/z_en_wdhand.h"
+#include "overlays/actors/ovl_En_Bigokuta/z_en_bigokuta.h"
+#include "overlays/actors/ovl_Bg_Ikana_Block/z_bg_ikana_block.h"
+#include "overlays/actors/ovl_Bg_Kin2_Shelf/z_bg_kin2_shelf.h"
+#include "overlays/actors/ovl_Obj_Armos/z_obj_armos.h"
+#include "overlays/actors/ovl_Obj_Ghaka/z_obj_ghaka.h"
+#include "overlays/actors/ovl_Obj_Oshihiki/z_obj_oshihiki.h"
+#include "overlays/actors/ovl_Obj_Pzlblock/z_obj_pzlblock.h"
+#include "overlays/actors/ovl_Obj_Skateblock/z_obj_skateblock.h"
 #include "overlays/actors/ovl_En_Ishi/z_en_ishi.h"
 #include "overlays/actors/ovl_En_Kusa/z_en_kusa.h"
 #include "overlays/actors/ovl_En_Niw/z_en_niw.h"
@@ -359,6 +367,26 @@ static const EnemyStateLayout sLayouts[] = {
     // Dexihand.
     { HEAD(ACTOR_EN_WDHAND, EnWdhand), 1, { RANGE(EnWdhand, limbIndexBeforeCut, endPoints) },
       1, { COL(EnWdhand, collider) } },
+    // The camera of its grab stays with the player it holds (subCamId, csId), and where
+    // it holds that player is that machine's (playerPos, playerHoldPos).
+    { HEAD(ACTOR_EN_BIGOKUTA, EnBigokuta), 2,
+      { RANGE(EnBigokuta, drawDmgEffType, timer), RANGE(EnBigokuta, drawDmgEffAlpha, drawDmgEffFrozenSteamScale) }, 2,
+      { COL(EnBigokuta, shellCollider), COL(EnBigokuta, bodyCollider) } },
+
+    // Blocks that a player pushes or pulls (BlockMoved in Packets.cpp). They are no
+    // enemies: the player who moves one runs it, and the others take its state. The
+    // floors under a block are found again by its own code.
+    { HEAD(ACTOR_OBJ_OSHIHIKI, ObjOshihiki), 2,
+      { RANGE(ObjOshihiki, stateFlags, direction), RANGE(ObjOshihiki, textureStep, color) }, 0, { 0 } },
+    { HEAD(ACTOR_OBJ_PZLBLOCK, ObjPzlblock), 1, { RANGE(ObjPzlblock, unk_168, unk_178) }, 0, { 0 } },
+    { HEAD(ACTOR_OBJ_SKATEBLOCK, ObjSkateblock), 3,
+      { RANGE(ObjSkateblock, unk_160, unk_168), RANGE(ObjSkateblock, unk_170, unk_180),
+        RANGE(ObjSkateblock, unk_1C0, unk_1C1) }, 0, { 0 } },
+    { HEAD(ACTOR_BG_IKANA_BLOCK, BgIkanaBlock), 1, { RANGE(BgIkanaBlock, unk_168, unk_17F) }, 0, { 0 } },
+    { HEAD(ACTOR_OBJ_ARMOS, ObjArmos), 2, { RANGE(ObjArmos, unk_250, unk_250), RANGE(ObjArmos, unk_260, unk_270) },
+      0, { 0 } },
+    { HEAD(ACTOR_OBJ_GHAKA, ObjGhaka), 1, { RANGE(ObjGhaka, unk_168, unk_168) }, 0, { 0 } },
+    { HEAD(ACTOR_BG_KIN2_SHELF, BgKin2Shelf), 1, { RANGE(BgKin2Shelf, unk_160, unk_167) }, 0, { 0 } },
 };
 
 const EnemyStateLayout* EnemyStateTable_Find(s16 actorId) {

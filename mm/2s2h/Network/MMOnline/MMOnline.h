@@ -80,9 +80,21 @@ inline constexpr const char* DebugHorseTest = "gMMOnline.DebugHorseTest";
 // Test aid for a rescue: the room master lets a bomb go off at the test enemy
 // (DebugEnemyTest) when it has held another player for this many tenths of a second.
 inline constexpr const char* DebugRescueTest = "gMMOnline.DebugRescueTest";
+// With DebugEnemyTest: the scene has that enemy already, so the test only watches it.
+inline constexpr const char* DebugEnemyNatural = "gMMOnline.DebugEnemyNatural";
+// With DebugEnemyTest: every machine spawns that actor at DebugEnemySpotX/Z, as a
+// scene would (minibosses and Cuccos are not sent as spawns).
+inline constexpr const char* DebugEnemyEverywhere = "gMMOnline.DebugEnemyEverywhere";
+inline constexpr const char* DebugEnemySpotX = "gMMOnline.DebugEnemySpotX";
+inline constexpr const char* DebugEnemySpotZ = "gMMOnline.DebugEnemySpotZ";
+// The follower hurts its Cucco until it calls its swarm.
+inline constexpr const char* DebugEnemyRage = "gMMOnline.DebugEnemyRage";
 // Test aid for the guards: the player has form value - 1 at save load, and is put
 // in front of the first Clock Town gate guard of the scene.
 inline constexpr const char* DebugGuardTest = "gMMOnline.DebugGuardTest";
+// Test aid for the blocks: every machine places one push block at the same spot, the
+// other player pushes it, and then puts its own copy back at the start.
+inline constexpr const char* DebugBlockTest = "gMMOnline.DebugBlockTest";
 } // namespace MMOnlineCVar
 
 // Draw state of the form-specific player poses. A puppet draws with the local
@@ -474,6 +486,8 @@ void AddEffects(nlohmann::json& payload);
 void ReadEffects(const nlohmann::json& payload);
 // Test aid, see MMOnlineCVar::DebugBossTest. Returns the boss that it hit, or null.
 Actor* DebugStep(bool skipIntro, bool damage);
+// Test aid: a miniboss that a test placed has no intro cutscene, so it skips it.
+void SkipIntro(Actor* actor);
 } // namespace BossSync
 
 class MMOnline : public Network {
@@ -729,6 +743,7 @@ class MMOnline : public Network {
     void AfterActorDraw(Actor* actor);
     void ForgetGuardDraw(Actor* actor);
     void DebugGuardStep();
+    void DebugBlockStep();
     // Puts a guard that was drawn as another one back in its place.
     void RestoreGuards();
     // Drops the saved enemy home positions. Call this when the scene or the

@@ -377,6 +377,9 @@ void MMOnline::Tick() {
     if (CVarGetInteger(MMOnlineCVar::DebugGuardTest, 0) != 0) {
         DebugGuardStep();
     }
+    if (CVarGetInteger(MMOnlineCVar::DebugBlockTest, 0) != 0) {
+        DebugBlockStep();
+    }
     if (CVarGetInteger(MMOnlineCVar::DebugEnemyTest, 0) != 0 || CVarGetInteger(MMOnlineCVar::DebugHorseTest, 0) != 0) {
         DebugEnemyStep();
     }
@@ -578,7 +581,13 @@ static RegisterShipInitFunc initFunc([]() {
     CVarRegisterInteger(MMOnlineCVar::DebugEnemyParams, 0);
     CVarRegisterInteger(MMOnlineCVar::DebugHorseTest, 0);
     CVarRegisterInteger(MMOnlineCVar::DebugRescueTest, 0);
+    CVarRegisterInteger(MMOnlineCVar::DebugEnemyNatural, 0);
+    CVarRegisterInteger(MMOnlineCVar::DebugEnemyEverywhere, 0);
+    CVarRegisterInteger(MMOnlineCVar::DebugEnemySpotX, 0);
+    CVarRegisterInteger(MMOnlineCVar::DebugEnemySpotZ, 0);
+    CVarRegisterInteger(MMOnlineCVar::DebugEnemyRage, 0);
     CVarRegisterInteger(MMOnlineCVar::DebugGuardTest, 0);
+    CVarRegisterInteger(MMOnlineCVar::DebugBlockTest, 0);
 
     if (MMOnline::Instance != nullptr) {
         return;

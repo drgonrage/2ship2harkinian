@@ -85,12 +85,15 @@ PLACES = {
         "seconds": 150,
     },
     "gyorg": {
+        # The small fish of its cutscene must come once on each game.
+        "boss_attacks": "fish",
         "entrance": entrance(0x5C),
         "pos": (2.0, 0.0, 0.0),
         "fighters": [(ACTOR_BOSS_03, 0)],
         "seconds": 150,
     },
     "twinmold": {
+        "boss_attacks": "ruins",
         "entrance": entrance(0x33),
         "pos": (0.0, 60.0, 0.0),
         "fighters": [(ACTOR_BOSS_02, 0), (ACTOR_BOSS_02, 35)],
@@ -126,6 +129,7 @@ PLACES = {
         "start_delay": 30,
     },
     "odolwa": {
+        "boss_attacks": "moths",
         "entrance": entrance(0x1C),
         "pos": (0.0, 0.0, 0.0),
         "fighters": [],
@@ -209,11 +213,38 @@ PLACES = {
     "enemy-poe": {"entrance": entrance(0x5E), "pos": (149.0, 0.0, 303.0), "enemy": (0x1F3, 0), "ai": True, "seconds": 35},
     "enemy-eeno": {"entrance": entrance(0x5E), "pos": (149.0, 0.0, 303.0), "enemy": (0x1E6, 0), "ai": True, "seconds": 35},
     "enemy-takkuri": {"entrance": entrance(0x5E), "pos": (149.0, 0.0, 303.0), "enemy": (0x291, 0), "ai": True, "seconds": 35},
+    "enemy-dexihand": {"entrance": entrance(0x5E), "pos": (149.0, 0.0, 303.0), "enemy": (0x1D1, 0x3FFF), "ai": True, "seconds": 35},
+    # A Gibdo of the well, without a switch flag (0xFF).
+    "enemy-talkgibdo": {"entrance": entrance(0x5E), "pos": (149.0, 0.0, 303.0), "enemy": (0x1DA, 0xFF0), "ai": True, "seconds": 35},
+    # Enemies that need their own scene: the test watches the ones the scene places.
+    # The patrolling Gibdos of Ikana Canyon, the group on path 0.
+    "enemy-gibdos": {"entrance": entrance(0x10), "pos": (-474.0, 400.0, 1000.0), "enemy": (0x235, 0), "natural": True, "ai": True, "seconds": 45},
+    # The Skullfish under the water of Zora Cape, by the heart piece.
+    "enemy-skullfish": {"entrance": entrance(0x35), "pos": (4240.0, -600.0, 4600.0), "enemy": (0x180, 0), "natural": True, "ai": True, "seconds": 45},
+    # The Deep Python of the first den of Pinnacle Rock.
+    "enemy-deeppython": {"entrance": entrance(0x22), "pos": (-1400.0, -600.0, 445.0), "enemy": (0x206, 0), "natural": True, "ai": True, "seconds": 45},
+    # Big Octo in the poisoned swamp, by the tourist center: it sucks in the nearest
+    # player and spits them out. That player's machine runs it meanwhile.
+    "grab-bigocto": {"entrance": entrance(0x42), "pos": (-300.0, 0.0, 685.0), "enemy": (0x1A8, 0), "natural": True, "seconds": 50},
+    # Both games place one Wizrobe at the same spot. Its fire must not come twice.
+    "enemy-wizrobe": {"entrance": entrance(0x5E), "pos": (149.0, 0.0, 303.0), "enemy": (0x15D, 0x27F), "everywhere": (179, 600), "ai": True, "attacks": "wizfire", "seconds": 50},
+    # Both games place one Cucco, and Beta hurts it until it calls its swarm. The swarm
+    # goes after Beta only, and Alpha sees copies of it.
+    "cucco-swarm": {"entrance": entrance(0x5E), "pos": (149.0, 0.0, 303.0), "enemy": (0x011, 0), "everywhere": (179, 450), "rage": True, "seconds": 40},
     "enemy-redbubble": {"entrance": entrance(0x5E), "pos": (149.0, 0.0, 303.0), "enemy": (0x3C, 0), "ai": True, "seconds": 35},
     # Alpha is a Goron, whom the gate guard of South Clock Town lets out, and Beta is
     # Deku Link, whom it stops. Each game must decide for its own player, and both
     # must see the guard where it stops Beta.
     "guards": {"entrance": entrance(0x6C), "pos": (0.0, 50.0, 200.0), "guard": [2, 4], "seconds": 35},
+    # Both games place one push block at the same spot. Beta pushes it, Alpha must see
+    # it move to the same place. Then Beta's copy goes back to the start, as after a
+    # scene load, and the room master's state must move it again.
+    "blocks": {"entrance": entrance(0x5E), "pos": (149.0, 0.0, 303.0), "block": 1, "seconds": 35},
+    # Both push it the same way at once: it goes faster than one player (120 units in
+    # the 3 s of the test), but never more than twice as fast.
+    "blocks-together": {"entrance": entrance(0x5E), "pos": (149.0, 0.0, 303.0), "block": 2, "seconds": 22},
+    # They push it against each other: it stays.
+    "blocks-against": {"entrance": entrance(0x5E), "pos": (149.0, 0.0, 303.0), "block": 3, "seconds": 22},
     # Alpha comes into Romani Ranch on Epona. Beta must draw her under Alpha's puppet.
     "horse": {"entrance": entrance(0x32), "pos": (-1420.0, 257.0, -1285.0), "horse": [1, 2], "seconds": 30},
     # Both boot to the file select. It must show the save slots of the room, and
@@ -429,7 +460,13 @@ def prepare_home(args, dest, name, port, place, index, debug_bits, talk_bits=0, 
             "DebugEnemyParams": place["enemy"][1] if auto and "enemy" in place else 0,
             "DebugHorseTest": place["horse"][index] if auto and index < len(place.get("horse", [])) else 0,
             "DebugRescueTest": place.get("rescue", 0) if auto else 0,
+            "DebugEnemyNatural": 1 if auto and place.get("natural") else 0,
+            "DebugEnemyEverywhere": 1 if auto and "everywhere" in place else 0,
+            "DebugEnemySpotX": place["everywhere"][0] if auto and "everywhere" in place else 0,
+            "DebugEnemySpotZ": place["everywhere"][1] if auto and "everywhere" in place else 0,
+            "DebugEnemyRage": 1 if auto and place.get("rage") else 0,
             "DebugGuardTest": place["guard"][index] if auto and index < len(place.get("guard", [])) else 0,
+            "DebugBlockTest": place.get("block", 0) if auto else 0,
         }
     )
     # The debug save with every item, and no game over.
@@ -556,7 +593,7 @@ def run_place(args, place_name):
         if auto and "talk" in place:
             bits = 0
             talk_bits = place["talk"][index] if index < len(place["talk"]) else 0
-        if "enemy" in place or "horse" in place or "guard" in place:
+        if "enemy" in place or "horse" in place or "guard" in place or "block" in place:
             bits = 0
         home = os.path.join(run_dir, NAMES[index].lower())
         prepare_home(args, home, NAMES[index], client_port, place, index, bits, talk_bits, story_bits, auto)
@@ -699,6 +736,8 @@ def run_place(args, place_name):
     results = []
     if auto:
         results = check_file_select(place, logs, homes) if place.get("file_select") else check_fight(place, logs)
+        if place.get("boss_attacks"):
+            results += check_attack_counts(place["boss_attacks"], logs[0], logs[1])
         results.append((not crashed_auto, "every game ran to the end (%s)" % (", ".join(crashed_auto) or "no crash")))
     elif crashed:
         print("  %s closed with an error, see %s" % (", ".join(crashed), run_dir))
@@ -738,6 +777,7 @@ def fight_is_over(place, logs):
         or "enemy" in place
         or "horse" in place
         or "guard" in place
+        or "block" in place
     ):
         return False
     if place.get("late"):
@@ -951,8 +991,17 @@ def check_grab(place, logs):
     results = []
     alpha, beta = logs[0], logs[1]
     enemy = place["enemy"][0]
-    spawned = re.search(r"Debug enemy test: spawned %d params -?\d+ in front of client \d+: true" % enemy, alpha)
-    results.append((bool(spawned), "the room master (Alpha) spawned enemy %d in front of Beta" % enemy))
+    if place.get("rage"):
+        return check_swarm(place, alpha, beta)
+    if "everywhere" in place:
+        placed = "Debug enemy test: placed %d on this machine: true" % enemy
+        results.append((placed in alpha and placed in beta, "both games placed enemy %d" % enemy))
+    elif place.get("natural"):
+        here = re.search(r"Debug enemy test: state .* enemy true", alpha) is not None
+        results.append((here, "Alpha's scene has enemy %d" % enemy))
+    else:
+        spawned = re.search(r"Debug enemy test: spawned %d params -?\d+ in front of client \d+: true" % enemy, alpha)
+        results.append((bool(spawned), "the room master (Alpha) spawned enemy %d in front of Beta" % enemy))
     seen = "Enemy spawn" in beta or re.search(r"Debug enemy test: state .* enemy true", beta) is not None
     results.append((seen, "Beta has the enemy too"))
     if place.get("ai"):
@@ -960,6 +1009,8 @@ def check_grab(place, logs):
         results.append((any(applied), "Beta took the AI state of the room master (%d updates)" % sum(applied)))
         warned = re.search(r"The AI of actor %d is not synced" % enemy, beta + alpha)
         results.append((not warned, "both builds agree on the layout of enemy %d" % enemy))
+        if place.get("attacks"):
+            results += check_attack_counts(place["attacks"], alpha, beta)
         return results
     holds = "Enemy %d holds this player" % enemy
     results.append((holds in beta, "it grabbed Beta on Beta's machine"))
@@ -985,6 +1036,61 @@ def check_grab(place, logs):
         # A Wallmaster takes the player out of the scene, so the hold ends with that.
         # A ReDead holds until the player mashes the buttons, which the test does not.
         results.append(("Enemy %d let go of this player" % enemy in beta, "it let Beta go again"))
+    return results
+
+
+ATTACK_RE = re.compile(
+    r"\[(\d+):(\d+):(\d+)\.\d+\].*Attack counts: moths (\d+) bubbles (\d+) fish (\d+) ruins (\d+) wizfire (\d+) "
+    r"cuccos (\d+) copies (\d+)"
+)
+ATTACK_NAMES = ["moths", "bubbles", "fish", "ruins", "wizfire", "cuccos", "copies"]
+
+
+def attack_counts(text):
+    """{second: {name: count}} from the Attack counts lines."""
+    out = {}
+    for m in ATTACK_RE.finditer(text):
+        second = int(m.group(1)) * 3600 + int(m.group(2)) * 60 + int(m.group(3))
+        out[second] = dict(zip(ATTACK_NAMES, (int(g) for g in m.groups()[3:])))
+    return out
+
+
+def check_attack_counts(names, alpha, beta):
+    """Each attack must come once: the two games never have more than one apart for
+    long (a spawn and a kill can be a frame apart), and never twice as many."""
+    a, b = attack_counts(alpha), attack_counts(beta)
+    results = []
+    for name in names.split(","):
+        pairs = [(a[s][name], b.get(s, b.get(s - 1, b.get(s + 1, {}))).get(name)) for s in sorted(a)]
+        pairs = [(x, y) for x, y in pairs if y is not None]
+        seen = max([max(x, y) for x, y in pairs] or [0])
+        apart = [abs(x - y) for x, y in pairs]
+        off = sum(1 for d in apart if d > 1)
+        doubled = any(x > 0 and y > 0 and (x >= 2 * y + 2 or y >= 2 * x + 2) for x, y in pairs)
+        results.append((seen > 0, "the %s came (at most %d at once)" % (name, seen)))
+        # Games that load a fight at other times are at other moments of it, so the
+        # most at once and the count at the end are compared, not each second.
+        peak_a = max([c[name] for c in a.values()] or [0])
+        peak_b = max([c[name] for c in b.values()] or [0])
+        end_a = a[max(a)][name] if a else 0
+        end_b = b[max(b)][name] if b else 0
+        agree = sum(1 for d in apart if d <= 1) / max(1, len(apart))
+        same = (agree >= 0.8 and not doubled) or (abs(peak_a - peak_b) <= max(1, peak_a // 10) and abs(end_a - end_b) <= 1)
+        results.append((same, "both games had the same number of %s (most %d and %d, at the end %d and %d, %d%% of seconds alike)" % (name, peak_a, peak_b, end_a, end_b, agree * 100)))
+    return results
+
+
+def check_swarm(place, alpha, beta):
+    a, b = attack_counts(alpha), attack_counts(beta)
+    results = []
+    placed = "Debug enemy test: placed 17 on this machine: true"
+    results.append((placed in alpha and placed in beta, "both games placed a Cucco"))
+    beta_max = max([c["cuccos"] for c in b.values()] or [0])
+    results.append((beta_max > 0, "Beta's Cucco called its swarm (%d Cuccos)" % beta_max))
+    own_alpha = max([c["cuccos"] - c["copies"] for c in a.values()] or [0])
+    results.append((own_alpha == 0, "Alpha's game made no swarm of its own (%d)" % own_alpha))
+    copies = max([c["copies"] for c in a.values()] or [0])
+    results.append((copies > 0 and copies <= beta_max, "Alpha showed copies of Beta's swarm (%d of %d)" % (copies, beta_max)))
     return results
 
 
@@ -1052,6 +1158,66 @@ def check_guards(place, logs):
     return results
 
 
+BLOCK_RE = re.compile(
+    r"\[(\d+):(\d+):(\d+)\.(\d+)\].*Debug block test: block at \((-?[\d.]+),(-?[\d.]+),(-?[\d.]+)\) moved ([\d.]+) "
+    r"pushing (\w+) carried (\w+) followed (\w+)"
+)
+
+
+def check_blocks(place, logs):
+    alpha = [m.groups() for m in BLOCK_RE.finditer(logs[0])]
+    beta = [m.groups() for m in BLOCK_RE.finditer(logs[1])]
+    results = [(bool(alpha) and bool(beta), "both games placed the block (%d, %d logs)" % (len(alpha), len(beta)))]
+    if not alpha or not beta:
+        return results
+    if place["block"] != 1:
+        return results + check_block_team(place, alpha, beta)
+    moved_beta = max(float(g[7]) for g in beta)
+    results.append((moved_beta >= 15, "Beta pushed the block (%.0f units)" % moved_beta))
+    results.append((any(g[10] == "true" for g in alpha), "Alpha's game followed Beta's block"))
+    # Before Beta puts its copy back: both have the block at one place.
+    reset_at = None
+    for line in logs[1].splitlines():
+        if "Debug block test: put the block back" in line:
+            reset_at = log_time(line)
+    def at(groups):
+        return float(groups[4]), float(groups[6])
+    def before(groups, limit):
+        t = int(groups[0]) * 3600 + int(groups[1]) * 60 + int(groups[2]) + int(groups[3]) / 1000.0
+        return limit is None or t < limit - 0.5
+    a = [g for g in alpha if before(g, reset_at)]
+    b = [g for g in beta if before(g, reset_at)]
+    if a and b:
+        (ax, az), (bx, bz) = at(a[-1]), at(b[-1])
+        apart = ((ax - bx) ** 2 + (az - bz) ** 2) ** 0.5
+        results.append((float(a[-1][7]) >= 15 and apart < 2.0, "Alpha's block ended where Beta pushed it (%.1f apart)" % apart))
+    restored = "moved to where the room master has it" in logs[1]
+    results.append((reset_at is not None and restored, "Beta's copy went back to where the room master has it"))
+    if beta and reset_at is not None:
+        (ax, az), (bx, bz) = at(alpha[-1]), at(beta[-1])
+        apart = ((ax - bx) ** 2 + (az - bz) ** 2) ** 0.5
+        results.append((apart < 2.0 and float(beta[-1][7]) >= 15, "at the end both had the block at one place (%.1f apart)" % apart))
+    return results
+
+
+def check_block_team(place, alpha, beta):
+    solo = 120.0
+    moved_a, moved_b = float(alpha[-1][7]), float(beta[-1][7])
+    (ax, az), (bx, bz) = (float(alpha[-1][4]), float(alpha[-1][6])), (float(beta[-1][4]), float(beta[-1][6]))
+    apart = ((ax - bx) ** 2 + (az - bz) ** 2) ** 0.5
+    results = [(apart < 2.0, "both had the block at one place at the end (%.1f apart)" % apart)]
+    if place["block"] == 2:
+        # The fastest second. One player moves a block about 38 units a second; a push
+        # ends after 60 units and waits, so the whole distance says little.
+        solo_rate, cap_rate = 38.0, 80.0
+        rate = max(float(b[7]) - float(a[7]) for a, b in zip(alpha, alpha[1:]))
+        results.append((rate > solo_rate * 1.2, "two players pushed it faster than one (%.0f a second, one player %.0f)" % (rate, solo_rate)))
+        results.append((rate <= cap_rate + 4, "it was not faster than the cap (%.0f a second, cap %.0f)" % (rate, cap_rate)))
+    else:
+        results.append((moved_a < 5 and moved_b < 5, "pushed against each other it stayed (%.1f, %.1f)" % (moved_a, moved_b)))
+    return results
+
+
 def check_horse(place, logs):
     alpha, beta = logs[0], logs[1]
     riding = re.search(r"Debug enemy test: state .* riding true epona true", alpha) is not None
@@ -1069,6 +1235,8 @@ def check_fight(place, logs):
         return check_horse(place, logs)
     if "guard" in place:
         return check_guards(place, logs)
+    if "block" in place:
+        return check_blocks(place, logs)
     if "clock" in place:
         return check_dawn(place, logs)
     if "story" in place:

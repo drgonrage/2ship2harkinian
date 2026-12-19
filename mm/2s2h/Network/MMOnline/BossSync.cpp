@@ -43,7 +43,7 @@ const Miniboss sMinibosses[] = {
     { MINIBOSS(ACTOR_EN_BIGPO, EnBigpo), EnBigpo_SkipIntro, EnBigpo_IsFighter },
     { MINIBOSS(ACTOR_BOSS_04, Boss04), Boss04_SkipIntro, nullptr, Boss04_GetGoneParts, Boss04_RemoveParts },
     { MINIBOSS(ACTOR_EN_PAMETFROG, EnPametfrog), nullptr },
-    { MINIBOSS(ACTOR_EN_BIGOKUTA, EnBigokuta), nullptr, nullptr, nullptr, nullptr, true },
+    { MINIBOSS(ACTOR_EN_BIGOKUTA, EnBigokuta), nullptr },
     { MINIBOSS(ACTOR_EN_BIGSLIME, EnBigslime), EnBigslime_SkipIntro, nullptr, EnBigslime_GetGoneParts,
       EnBigslime_RemoveParts, false, EnBigslime_BeforeState, EnBigslime_AfterState },
     { MINIBOSS(ACTOR_EN_KNIGHT, EnKnight), EnKnight_SkipIntro, EnKnight_IsFighter, nullptr, nullptr, false, nullptr,
@@ -348,13 +348,31 @@ bool IsNeverSpawned(s16 id, s16 params) {
     if (id == ACTOR_BOSS_05) {
         return Boss05_IsLooseHead(params) || Boss05_IsFragment(params);
     }
+    // A Deep Python comes from its wall in Pinnacle Rock on every machine, and needs it:
+    // a copy without the wall as parent would crash.
+    if (id == ACTOR_EN_DRAGON) {
+        return true;
+    }
+    // Attacks that an enemy makes on every machine, with its own code: the fire of a
+    // Wizrobe on the same frame of its synced attack, the small fish of Gyorg in its
+    // cutscene. A sent copy would come twice. The Cuccos that a hurt Cucco calls only
+    // go after the player who hurt it: that machine sends them as carried.
+    if (id == ACTOR_EN_WIZ_FIRE || id == ACTOR_EN_TANRON3 || id == ACTOR_EN_ATTACK_NIW) {
+        return true;
+    }
+    // The patrolling Gibdos come from the scene on every machine. A copy spawned
+    // alone would start a whole new group of them on its path.
+    if (id == ACTOR_EN_RAILGIBUD) {
+        return true;
+    }
     return FindMiniboss(id) != nullptr || id == ACTOR_EN_MINIDEATH || id == ACTOR_EN_BIGPAMET ||
            id == ACTOR_EN_MINISLIME || id == ACTOR_EN_PO_SISTERS;
 }
 
 bool IsLocalOnly(const Actor* actor) {
-    // The ring of fire around a Garo. Every machine has its own one.
-    if (actor->id == ACTOR_EN_ENCOUNT3) {
+    // The ring of fire around a Garo. Every machine has its own one. The Cuccos that
+    // a hurt Cucco calls are the machine's of the player they go after (carried).
+    if (actor->id == ACTOR_EN_ENCOUNT3 || actor->id == ACTOR_EN_ATTACK_NIW) {
         return true;
     }
     // The owner of the Ghost Hut runs the game with the Poe sisters, for every player their own one.
@@ -543,6 +561,13 @@ void AddToPayload(nlohmann::json& payload) {
     };
     if (sHasWarp) {
         payload["boss"]["warp"] = nlohmann::json::array({ sWarpX, sWarpZ });
+    }
+}
+
+void SkipIntro(Actor* actor) {
+    const Miniboss* miniboss = FindMiniboss(actor);
+    if (miniboss != nullptr && miniboss->skipIntro != nullptr) {
+        miniboss->skipIntro(actor, gPlayState);
     }
 }
 

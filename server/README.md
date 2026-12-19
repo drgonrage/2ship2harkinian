@@ -398,6 +398,24 @@ own code. Everybody still sees the same guard:
   back after it, and its place after its shadow. The lower client id shows when two
   players deal with one guard.
 
+Blocks that a player pushes or pulls (push blocks, puzzle blocks, sliding ice
+blocks, the Ikana blocks, Armos statues, Darmani's grave and the Oceanside shelves,
+see `IsBlock` in `Packets.cpp`, with their state in `EnemyStateTable.c`):
+
+- The machine of the player who pushes a block runs it, and sends it as carried
+  until it stops. A push block also takes its rest place as its new home on the
+  other machines, as its own code does.
+- When more players push one block, the lowest client id among them runs it. The
+  others send their push with their player update (`push`), and that machine adds
+  the pushes as directions: pushes against each other cancel and the block stays.
+  A block at rest waits 200 ms before it starts, while another player is in the
+  scene, so that a push from the other side can come in time.
+- Each player more who pushes the same way adds half of the normal speed, and the
+  speed never goes over twice the normal one, however many players push. The block
+  takes extra updates in the frame for that, so it works for every kind of block.
+- The room master sends the blocks that are not where they were spawned every 2
+  seconds, and a player who comes later gets them there.
+
 Cuccos are driven by the room master like enemies. Small rocks, grass, pots,
 crates and snowballs (`PropTable` in `EnemyStateTable.c`) are separate copies on
 every client. When a player lifts or throws one, the copies are lifted and thrown
@@ -443,6 +461,16 @@ the params of `gMMOnline.DebugEnemyParams`, in front of the puppet of another pl
 bomb at that enemy when it has held another player that long.
 `gMMOnline.DebugGuardTest` gives the player form value - 1 at save load and puts them in
 front of the first Clock Town gate guard of the scene (the `guards` place).
+`gMMOnline.DebugBlockTest` places one push block in front of both players: 1 has the
+follower push it and then put its own copy back at the start, 2 has both push it the
+same way, 3 has them push it against each other (the `blocks*` places).
+`gMMOnline.DebugEnemyEverywhere` has every machine place the `DebugEnemyTest` actor at
+`DebugEnemySpotX`/`DebugEnemySpotZ`, as a scene would (a Wizrobe gets three platforms and
+skips its intro), and `gMMOnline.DebugEnemyRage` has the follower hurt that Cucco until it
+calls its swarm (the `enemy-wizrobe` and `cucco-swarm` places). The boss and enemy aids log
+`Attack counts`, which the `gyorg`, `twinmold`, `odolwa` and `enemy-wizrobe` places compare.
+`gMMOnline.DebugEnemyNatural` only watches the `DebugEnemyTest` enemy that the scene has
+(the `enemy-gibdos`, `enemy-skullfish` and `enemy-deeppython` places).
 `debug_scripts/boss_test.py` uses them in the `grab-*`, `rescue-*`, `enemy-*` and `horse` places.
 
 `gMMOnline.DebugKillEnemies` is for the two-client test only. With value 1, the
@@ -533,8 +561,26 @@ client and is not synced during the fight.
   when another player fights it.
 - The bubbles of Wart move on each client by themselves. Only the popped ones are
   shared, as a bit mask.
-- Big Octo grabs the player, so each client runs its own. Only its death is shared. A
-  player who is far away from Big Octo or Captain Keeta does not see that cutscene.
+- A Deep Python comes from its wall in Pinnacle Rock, and the patrolling Gibdos of
+  Ikana Canyon from the scene, on every machine (`IsNeverSpawned`). A Deep Python sent
+  as a spawn would have no wall as parent and crash, and a Gibdo would start a whole
+  new group on its path.
+- The spawners of endless enemies (`EnEncount1`: Skullfish, Wallmasters, Dragonflies)
+  run only on the machine of the room master, and the others get its enemies as
+  spawns. Before, every machine made its own, and the followers saw both.
+- Big Octo is synced like the other enemies that grab (`IsGrabber`): the machine of
+  the nearest player runs it, and the player it sucks in keeps its camera. A player
+  who is far away from Big Octo or Captain Keeta does not see its death cutscene.
+- Attacks that an enemy makes with its own code on every machine are not sent as
+  spawns: the fire of a Wizrobe (on the same frame of its synced attack) and the small
+  fish of Gyorg (in its cutscene).
+- The Cuccos that a hurt Cucco calls go after the player who hurt it (the hit
+  counter of a Cucco is local). That machine sends them as carried, and the others
+  show copies of them that only follow those places and hurt nobody (`SwarmCopy`).
+- The ruins of the Twinmold arena break on the machine of the room master only. The
+  copy of Twinmold on the other machines does not break them, and a hit of another
+  player goes to the room master as a rescue hit. The opening cutscene breaks its
+  ruin on every machine.
 
 ## Cutscenes
 

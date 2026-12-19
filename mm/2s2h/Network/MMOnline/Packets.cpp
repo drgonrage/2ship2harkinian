@@ -23,6 +23,8 @@
 extern "C" {
 #include "z64.h"
 extern PlayState* gPlayState;
+// The pull of a block, in z_player.c.
+void Player_Action_47(Player* thisx, PlayState* play);
 void MMOnline_StartSongOfDoubleTimePrompt(PlayState* play);
 void MMOnline_StartInvertedSongOfTimePrompt(PlayState* play);
 s32 Player_TryCsAction(PlayState* play, Player* player, PlayerCsAction csAction);
@@ -33,6 +35,9 @@ extern ActorOverlay gActorOverlayTable[ACTOR_ID_MAX];
 #include "overlays/actors/ovl_En_Stop_heishi/z_en_stop_heishi.h"
 #include "overlays/actors/ovl_En_Look_Nuts/z_en_look_nuts.h"
 #include "overlays/actors/ovl_En_Ge2/z_en_ge2.h"
+#include "overlays/actors/ovl_Obj_Oshihiki/z_obj_oshihiki.h"
+#include "overlays/actors/ovl_En_Niw/z_en_niw.h"
+#include "overlays/actors/ovl_En_Tanron5/z_en_tanron5.h"
 #include "overlays/actors/ovl_En_M_Thunder/z_en_m_thunder.h"
 #include "overlays/actors/ovl_En_Arrow/z_en_arrow.h"
 #include "overlays/actors/ovl_En_Boom/z_en_boom.h"
@@ -336,8 +341,10 @@ bool IsBusyWithLocalPlayer(Actor* actor) {
 // An enemy holds the player of this machine: it grabbed, swallowed or carries them
 // away. This machine runs it until it lets go, and the others follow. A puppet can
 // not be grabbed (Player_GrabPlayer), so this is only true on one machine.
+bool IsGrabberCategory(const Actor* actor);
+
 bool HoldsLocalPlayer(Actor* actor) {
-    if (actor->category != ACTORCAT_ENEMY || gPlayState == nullptr) {
+    if (gPlayState == nullptr || !IsGrabberCategory(actor)) {
         return false;
     }
     Player* player = MMOnline_LocalPlayer(gPlayState);
@@ -383,6 +390,8 @@ std::map<Actor*, PendingRescue> sPendingRescues;
 // frames, and that is one hit.
 std::map<Actor*, int64_t> sRescueSentMs;
 constexpr int64_t RESCUE_REPEAT_MS = 400;
+// A sword swing hits a ruin of the Twinmold arena on a few frames; it counts once.
+constexpr int64_t RUIN_HIT_REPEAT_MS = 250;
 // Test aid (DebugEnemyStep).
 bool sDebugNoise = false;
 bool sDebugEnemyNear = false;
@@ -400,10 +409,16 @@ bool IsGrabber(s16 id) {
         case ACTOR_EN_WALLMAS:
         case ACTOR_EN_WDHAND:
         case ACTOR_EN_DRAGON:
+        case ACTOR_EN_BIGOKUTA: // a boss, sucks the player in and spits them out
             return true;
         default:
             return false;
     }
+}
+
+// The enemies that grab are enemies, and Big Octo, which is a boss.
+bool IsGrabberCategory(const Actor* actor) {
+    return actor->category == ACTORCAT_ENEMY || (actor->category == ACTORCAT_BOSS && IsGrabber(actor->id));
 }
 
 // The machine of the player that is nearest to an enemy that grabs runs it, so it
@@ -489,6 +504,285 @@ bool GuardBusyWithLocal(Actor* actor) {
             return ((EnGe2*)actor)->detectedStatus != 0;
         default:
             return false;
+    }
+}
+
+// MARK: - Cucco swarms
+
+// The Cuccos that a hurt Cucco calls go after the player of the machine where it was
+// hurt (its hit counter is local). That machine sends them as carried, and the others
+// show copies of them that only follow those places and hurt nobody.
+struct SwarmCopy {
+    uint32_t clientId = 0;
+    Vec3f home{};
+    int64_t ms = 0;
+};
+std::map<Actor*, SwarmCopy> sSwarmCopies;
+constexpr int64_t SWARM_COPY_MS = 400;
+constexpr size_t MAX_SWARM_COPIES = 24;
+
+bool IsSwarmCopy(Actor* actor) {
+    return sSwarmCopies.count(actor) != 0;
+}
+
+// MARK: - Blocks
+
+// Blocks that a player pushes or pulls. The machine of that player runs one while
+// it moves, and the others take its place and state (layouts in EnemyStateTable.c).
+// The room master sends the blocks that were moved, for a player who comes later.
+bool IsBlockId(s16 id) {
+    switch (id) {
+        case ACTOR_OBJ_OSHIHIKI:   // the push blocks of the dungeons
+        case ACTOR_OBJ_PZLBLOCK:   // puzzle blocks
+        case ACTOR_OBJ_SKATEBLOCK: // ice blocks that slide
+        case ACTOR_BG_IKANA_BLOCK: // the blocks of Ikana Castle and the Stone Tower
+        case ACTOR_OBJ_ARMOS:      // the Armos statues
+        case ACTOR_OBJ_GHAKA:      // Darmani's grave
+        case ACTOR_BG_KIN2_SHELF:  // the shelves of the Oceanside Spider House
+            return true;
+        default:
+            return false;
+    }
+}
+
+bool IsBlock(const Actor* actor) {
+    return (actor->category == ACTORCAT_PROP || actor->category == ACTORCAT_BG) && IsBlockId(actor->id);
+}
+
+constexpr u8 BLOCK_CATEGORIES[] = { ACTORCAT_PROP, ACTORCAT_BG };
+
+// The local player pushes or pulls this block now.
+bool IsPushedByLocal(Actor* actor) {
+    Player* player = GET_PLAYER(gPlayState);
+    return (player->stateFlags2 & PLAYER_STATE2_10) && player->rightHandActor == actor;
+}
+
+bool HasMovedThisFrame(const Actor* actor) {
+    return Math_Vec3f_DistXYZ((Vec3f*)&actor->world.pos, (Vec3f*)&actor->prevPos) > 0.01f;
+}
+
+// Stacked blocks share a spawn point in x and z, so this compares the height too.
+Actor* FindBlockByHome(s16 id, s16 params, const Vec3f& home) {
+    constexpr f32 SAME_BLOCK_DIST = 5.0f;
+    Actor* best = nullptr;
+    f32 bestDistSq = SQ(SAME_BLOCK_DIST);
+    for (u8 category : BLOCK_CATEGORIES) {
+        for (Actor* actor = gPlayState->actorCtx.actorLists[category].first; actor != nullptr; actor = actor->next) {
+            if (actor->update == nullptr || actor->id != id || actor->params != params) {
+                continue;
+            }
+            auto it = sEnemyHome.find(actor);
+            const Vec3f spawn = (it != sEnemyHome.end()) ? it->second.pos : actor->home.pos;
+            f32 distSq = Math_Vec3f_DistXYZ((Vec3f*)&spawn, (Vec3f*)&home);
+            distSq *= distSq;
+            if (distSq <= bestDistSq) {
+                best = actor;
+                bestDistSq = distSq;
+            }
+        }
+    }
+    return best;
+}
+
+// The blocks that another machine moves, with the time of its last state. Their
+// own update waits meanwhile.
+std::map<Actor*, int64_t> sFollowedBlocksMs;
+constexpr int64_t BLOCK_FOLLOW_MS = 250;
+
+bool IsFollowedBlock(Actor* actor) {
+    auto it = sFollowedBlocksMs.find(actor);
+    return it != sFollowedBlocksMs.end() && NowMs() - it->second < BLOCK_FOLLOW_MS;
+}
+
+// The moved blocks of the room master, from its last player update.
+struct BlockSnapshot {
+    nlohmann::json list;
+    bool sameTable = false;
+    bool applied = true;
+};
+std::map<uint32_t, BlockSnapshot> sBlockSnapshots;
+constexpr int64_t BLOCK_SNAPSHOT_MS = 2000;
+
+// MARK: Players at one block
+
+// The block that another player pushes or pulls, and which way it goes for them.
+struct RemotePush {
+    s16 id = 0;
+    s16 params = 0;
+    Vec3f home{};
+    s16 dir = 0;
+    int sceneNum = -1;
+    int64_t ms = 0;
+};
+std::map<uint32_t, RemotePush> sRemotePushes;
+constexpr int64_t REMOTE_PUSH_MS = 300;
+
+// One player pushes at the normal speed. Each player more who pushes the same way
+// adds half of it, up to twice the normal speed, however many players there are.
+constexpr f32 BLOCK_SPEED_PER_HELPER = 0.5f;
+constexpr f32 BLOCK_MAX_SPEED = 2.0f;
+// The part of an extra block update that is not done yet, by block.
+std::map<Actor*, f32> sBlockExtraSteps;
+// When the local player started to push each block, for BLOCK_START_GRACE_MS.
+std::map<Actor*, int64_t> sLocalPushStartMs;
+constexpr int64_t BLOCK_START_GRACE_MS = 200;
+// The block of this update, and its speed (BeforeActorUpdate to AfterActorUpdate).
+Actor* sSpedBlock = nullptr;
+f32 sBlockSpeed = 1.0f;
+
+// The way the block goes for a player: away from the player when pushed, toward
+// the player when pulled. The player faces the block in both.
+s16 PushDir(s16 playerYaw, f32 force) {
+    return force >= 0.0f ? playerYaw : (s16)(playerYaw + 0x8000);
+}
+
+// The local player's push of the block, or false.
+bool LocalPush(Actor* actor, s16& dir) {
+    Player* player = GET_PLAYER(gPlayState);
+    if (!IsPushedByLocal(actor)) {
+        return false;
+    }
+    bool pulls = player->actionFunc == Player_Action_47;
+    dir = PushDir(player->actor.world.rot.y, pulls ? -1.0f : 1.0f);
+    return true;
+}
+
+// The other players who push or pull this block now.
+std::vector<std::pair<uint32_t, s16>> RemotePushersOf(Actor* actor) {
+    std::vector<std::pair<uint32_t, s16>> pushers;
+    int64_t now = NowMs();
+    for (const auto& [clientId, push] : sRemotePushes) {
+        if (now - push.ms >= REMOTE_PUSH_MS || push.sceneNum != gPlayState->sceneId || push.id != actor->id ||
+            FindBlockByHome(push.id, push.params, push.home) != actor) {
+            continue;
+        }
+        pushers.push_back({ clientId, push.dir });
+    }
+    return pushers;
+}
+
+// Of all the players at one block, the one with the lowest client id runs it.
+bool LocalRunsBlock(Actor* actor, uint32_t ownClientId) {
+    s16 dir;
+    if (!LocalPush(actor, dir)) {
+        return false;
+    }
+    for (const auto& [clientId, remoteDir] : RemotePushersOf(actor)) {
+        if (clientId < ownClientId) {
+            return false;
+        }
+    }
+    return true;
+}
+
+// The local player pushes this block, and another player's machine runs it.
+bool LocalHelpsBlock(Actor* actor, uint32_t ownClientId) {
+    s16 dir;
+    return LocalPush(actor, dir) && !LocalRunsBlock(actor, ownClientId);
+}
+
+// Adds the pushes of the other players to the block, as the game adds the push of
+// each player to pushForce. Pushes the other way cancel, and the block stays. The
+// block goes along one of its sides, so the sum is turned to the nearest one.
+// Returns how fast the block goes.
+f32 AddRemotePushes(Actor* actor, bool otherPlayerHere) {
+    DynaPolyActor* dyna = (DynaPolyActor*)actor;
+    s16 localDir;
+    if (!LocalPush(actor, localDir)) {
+        sLocalPushStartMs.erase(actor);
+        return 1.0f;
+    }
+    if (fabsf(dyna->pushForce) < 0.001f) {
+        return 1.0f;
+    }
+    // A push that starts cannot be stopped before the block is one step on. A block
+    // at rest waits a moment, so the push of a player on the other side can come.
+    auto started = sLocalPushStartMs.try_emplace(actor, NowMs()).first;
+    if (otherPlayerHere && !HasMovedThisFrame(actor) && NowMs() - started->second < BLOCK_START_GRACE_MS) {
+        dyna->pushForce = 0.0f;
+        return 1.0f;
+    }
+    auto pushers = RemotePushersOf(actor);
+    if (pushers.empty()) {
+        return 1.0f;
+    }
+    f32 x = Math_SinS(localDir);
+    f32 z = Math_CosS(localDir);
+    for (const auto& [clientId, dir] : pushers) {
+        x += Math_SinS(dir);
+        z += Math_CosS(dir);
+    }
+    if (sqrtf(SQ(x) + SQ(z)) < 0.5f) {
+        dyna->pushForce = 0.0f;
+        return 1.0f;
+    }
+    s16 side = actor->shape.rot.y;
+    s16 netDir = Math_Atan2S(x, z);
+    s16 turned = (s16)(side + (s16)(((s32)(s16)(netDir - side) + 0x2000) & ~0x3FFF));
+    // The force keeps its sign: + pushes along yRotation, - pulls against it.
+    f32 force = fabsf(dyna->pushForce);
+    s16 pushYaw = dyna->yRotation;
+    if (std::abs((s16)(turned - pushYaw)) < 0x2000) {
+        dyna->pushForce = force;
+    } else if (std::abs((s16)(turned - (s16)(pushYaw + 0x8000))) < 0x2000) {
+        dyna->pushForce = -force;
+    } else {
+        // Across the local player's push: the block goes the way of the others.
+        dyna->yRotation = turned;
+        dyna->pushForce = force;
+    }
+    static int64_t sNextPushLogMs = 0;
+    if (NowMs() >= sNextPushLogMs) {
+        sNextPushLogMs = NowMs() + 500;
+        MMO_DEBUG_LOG("[MMOnline] Block {} pushed by {} more players, net {:.2f} force {:.1f}", actor->id,
+                      pushers.size(), sqrtf(SQ(x) + SQ(z)), dyna->pushForce);
+    }
+    int along = 0;
+    for (const auto& [clientId, dir] : pushers) {
+        along += std::abs((s16)(dir - turned)) < 0x2000 ? 1 : 0;
+    }
+    along += std::abs((s16)(localDir - turned)) < 0x2000 ? 1 : 0;
+    return std::min(1.0f + BLOCK_SPEED_PER_HELPER * std::max(along - 1, 0), BLOCK_MAX_SPEED);
+}
+
+void ApplyBlockState(Actor* actor, MMOnlineEnemyState& state);
+
+void ApplySwarmCopy(uint32_t clientId, MMOnlineEnemyState& state) {
+    Actor* copy = nullptr;
+    for (auto& [actor, swarm] : sSwarmCopies) {
+        if (swarm.clientId == clientId && Math_Vec3f_DistXYZ(&swarm.home, &state.home) < 1.0f) {
+            copy = actor;
+        }
+    }
+    if (copy == nullptr) {
+        if (sSwarmCopies.size() >= MAX_SWARM_COPIES) {
+            return;
+        }
+        copy = Actor_Spawn(&gPlayState->actorCtx, gPlayState, ACTOR_EN_ATTACK_NIW, state.pos.x, state.pos.y,
+                           state.pos.z, state.shapeRotX, state.shapeRotY, state.shapeRotZ, state.params);
+        if (copy == nullptr) {
+            return;
+        }
+        state.fresh = true;
+    }
+    sSwarmCopies[copy] = SwarmCopy{ clientId, state.home, NowMs() };
+    ApplyBlockState(copy, state);
+}
+
+void ApplyBlockState(Actor* actor, MMOnlineEnemyState& state) {
+    actor->world.pos = state.pos;
+    actor->world.rot = { state.worldRotX, state.worldRotY, state.worldRotZ };
+    actor->shape.rot = { state.shapeRotX, state.shapeRotY, state.shapeRotZ };
+    if (state.fresh) {
+        bool behavior = ActorSync::ApplyBehavior(actor, state.behavior);
+        ActorSync::ApplySkeletons(actor, state.skeletons, behavior);
+        state.fresh = false;
+    }
+    // A push block moves from home and makes its rest place the new home. Without
+    // that the next push here would start from the old place.
+    if (actor->id == ACTOR_OBJ_OSHIHIKI && !(((ObjOshihiki*)actor)->stateFlags & PUSHBLOCK_PUSH)) {
+        actor->home.pos.x = actor->world.pos.x;
+        actor->home.pos.z = actor->world.pos.z;
     }
 }
 
@@ -614,6 +908,7 @@ bool IsNearestToStandingNpc(Actor* actor, int64_t now) {
 }
 
 void UpdateOwnCarried() {
+    const uint32_t ownClientId = MMOnline::Instance->ownClientId;
     constexpr int64_t PROP_RELEASE_MS = 300;
     constexpr int64_t CUCCO_RELEASE_MS = 2000;
     constexpr int64_t TALK_RELEASE_MS = 1000;
@@ -621,16 +916,50 @@ void UpdateOwnCarried() {
     constexpr int64_t HOLD_RELEASE_MS = 1500;
     constexpr int64_t GRABBER_RELEASE_MS = 300;
     constexpr int64_t GUARD_RELEASE_MS = 300;
+    constexpr int64_t BLOCK_RELEASE_MS = 500;
 
     int64_t now = NowMs();
     bool occupied = IsLocalPlayerOccupied();
     std::set<Actor*> live;
+    // A block that the local player pushes, the blocks that move with it, and a
+    // block that still slides after the push.
+    Actor* pushed = GET_PLAYER(gPlayState)->rightHandActor;
+    bool pushing = (GET_PLAYER(gPlayState)->stateFlags2 & PLAYER_STATE2_10) && pushed != nullptr &&
+                   pushed->update != nullptr && IsBlock(pushed) && LocalRunsBlock(pushed, ownClientId);
+    for (u8 category : BLOCK_CATEGORIES) {
+        for (Actor* actor = gPlayState->actorCtx.actorLists[category].first; actor != nullptr; actor = actor->next) {
+            if (actor->update == nullptr || !IsBlock(actor)) {
+                continue;
+            }
+            live.insert(actor);
+            bool moving = HasMovedThisFrame(actor);
+            // A helper at a block that another machine runs only sends its push.
+            if (LocalHelpsBlock(actor, ownClientId)) {
+                sOwnCarried.erase(actor);
+                continue;
+            }
+            if (IsPushedByLocal(actor) || (pushing && moving && !IsFollowedBlock(actor)) ||
+                (moving && sOwnCarried.count(actor) != 0)) {
+                sOwnCarried[actor] = now + BLOCK_RELEASE_MS;
+            }
+        }
+    }
     for (u8 category : SYNC_CATEGORIES) {
         for (Actor* actor = gPlayState->actorCtx.actorLists[category].first; actor != nullptr; actor = actor->next) {
             if (actor->update == nullptr || MMOnline_IsPuppetActor(actor)) {
                 continue;
             }
+            if (IsBlock(actor)) {
+                continue;
+            }
             live.insert(actor);
+
+            if (actor->id == ACTOR_EN_ATTACK_NIW) {
+                if (!IsSwarmCopy(actor)) {
+                    sOwnCarried[actor] = now + GUARD_RELEASE_MS;
+                }
+                continue;
+            }
 
             if (IsGuard(actor)) {
                 // A guard that deals with this player: the others see this one.
@@ -661,7 +990,7 @@ void UpdateOwnCarried() {
                 // back to its usual moves.
                 sOwnCarried[actor] = now + HOLD_RELEASE_MS;
                 LogHold(sLoggedOwnHolds, actor, true, "this player");
-            } else if (category == ACTORCAT_ENEMY && RunsGrabberHere(actor, sOwnCarried.count(actor) != 0)) {
+            } else if (IsGrabberCategory(actor) && RunsGrabberHere(actor, sOwnCarried.count(actor) != 0)) {
                 sOwnCarried[actor] = now + GRABBER_RELEASE_MS;
             } else if (category == ACTORCAT_ENEMY && IsTalkingTo(actor)) {
                 // The Gibdos under the well talk. The text stays with this player.
@@ -955,6 +1284,9 @@ Actor* FindSyncedByHome(s16 id, s16 params, const Vec3f& home) {
     // Props do not move before somebody takes them.
     constexpr f32 SAME_PROP_DIST = 5.0f;
 
+    if (IsBlockId(id)) {
+        return FindBlockByHome(id, params, home);
+    }
     Actor* actor = FindEnemyByHome(id, params, home);
     if (actor == nullptr) {
         actor = FindByHome(id, params, home, ACTORCAT_NPC, SAME_HOME_DIST);
@@ -974,6 +1306,18 @@ const Vec3f& HomeOf(Actor* actor) {
 // and forgets the actors that are gone.
 void RecordHomes() {
     std::set<Actor*> live;
+    for (u8 category : BLOCK_CATEGORIES) {
+        for (Actor* actor = gPlayState->actorCtx.actorLists[category].first; actor != nullptr; actor = actor->next) {
+            if (actor->update == nullptr || !IsBlock(actor)) {
+                continue;
+            }
+            live.insert(actor);
+            auto it = sEnemyHome.find(actor);
+            if (it == sEnemyHome.end() || it->second.id != actor->id) {
+                sEnemyHome[actor] = EnemyHome{ actor->id, actor->params, actor->home.pos };
+            }
+        }
+    }
     for (u8 category : SYNC_CATEGORIES) {
         for (Actor* actor = gPlayState->actorCtx.actorLists[category].first; actor != nullptr; actor = actor->next) {
             if (actor->update == nullptr || MMOnline_IsPuppetActor(actor) ||
@@ -1046,7 +1390,7 @@ nlohmann::json EnemyToJson(Actor* actor, const Vec3f& homePos) {
         carry = MMONLINE_CARRY_HOLDS_PLAYER;
     } else if (IsHeldByLocalPlayer(actor) || IsBusyWithLocalPlayer(actor) ||
                (actor->category == ACTORCAT_ENEMY && IsTalkingTo(actor)) ||
-               (IsGuard(actor) && GuardBusyWithLocal(actor))) {
+               (IsGuard(actor) && GuardBusyWithLocal(actor)) || (IsBlock(actor) && sOwnCarried.count(actor) != 0)) {
         carry = MMONLINE_CARRY_HELD;
     } else if (sOwnCarried.find(actor) != sOwnCarried.end()) {
         carry = MMONLINE_CARRY_RELEASED;
@@ -1502,7 +1846,78 @@ static EnHorse* OwnEpona(Player* player) {
     return nullptr;
 }
 
+static void AddBlockSnapshot(nlohmann::json& payload) {
+    static int64_t sNextMs = 0;
+    int64_t now = NowMs();
+    if (MMOnline::Instance == nullptr || !MMOnline::Instance->IsEnemyRoomMaster() || now < sNextMs) {
+        return;
+    }
+    sNextMs = now + BLOCK_SNAPSHOT_MS;
+    nlohmann::json list = nlohmann::json::array();
+    for (u8 category : BLOCK_CATEGORIES) {
+        for (Actor* actor = gPlayState->actorCtx.actorLists[category].first; actor != nullptr; actor = actor->next) {
+            if (actor->update == nullptr || !IsBlock(actor) || sOwnCarried.count(actor) != 0 ||
+                IsFollowedBlock(actor) || HasMovedThisFrame(actor)) {
+                continue;
+            }
+            const Vec3f& home = HomeOf(actor);
+            if (Math_Vec3f_DistXYZ(&actor->world.pos, (Vec3f*)&home) > 1.0f) {
+                list.push_back(EnemyToJson(actor, home));
+            }
+        }
+    }
+    if (!list.empty()) {
+        payload["blocks"] = std::move(list);
+        payload["blocksTable"] = ActorSync::TableId();
+    }
+}
+
+static void ReadBlockSnapshot(const nlohmann::json& payload, uint32_t clientId) {
+    if (!payload.contains("blocks") || !payload["blocks"].is_array()) {
+        return;
+    }
+    BlockSnapshot& snapshot = sBlockSnapshots[clientId];
+    snapshot.list = payload["blocks"];
+    snapshot.sameTable = payload.value("blocksTable", 0u) == ActorSync::TableId();
+    snapshot.applied = false;
+}
+
+static void AddOwnPush(nlohmann::json& payload, Player* player) {
+    Actor* block = player->rightHandActor;
+    s16 dir;
+    if (block == nullptr || block->update == nullptr || !IsBlock(block) || !LocalPush(block, dir)) {
+        return;
+    }
+    const Vec3f& home = HomeOf(block);
+    payload["push"] = nlohmann::json::array({ (int)block->id, (int)block->params, home.x, home.y, home.z, (int)dir });
+    if (CVarGetInteger(MMOnlineCVar::DebugBlockTest, 0) != 0) {
+        MMO_DEBUG_LOG("[MMOnline] Debug block test: sent push of block {} dir {}", block->id, dir);
+    }
+}
+
+static void ReadRemotePush(const nlohmann::json& payload, uint32_t clientId) {
+    auto it = payload.find("push");
+    if (it == payload.end() || !it->is_array() || it->size() != 6) {
+        sRemotePushes.erase(clientId);
+        return;
+    }
+    const nlohmann::json& push = *it;
+    RemotePush& remote = sRemotePushes[clientId];
+    remote.id = (s16)push[0].get<int>();
+    remote.params = (s16)push[1].get<int>();
+    remote.home = { push[2].get<f32>(), push[3].get<f32>(), push[4].get<f32>() };
+    remote.dir = (s16)push[5].get<int>();
+    remote.sceneNum = IntOf(payload.contains("sceneNum") ? payload["sceneNum"] : nlohmann::json(), -1);
+    remote.ms = NowMs();
+    if (CVarGetInteger(MMOnlineCVar::DebugBlockTest, 0) != 0) {
+        MMO_DEBUG_LOG("[MMOnline] Debug block test: client {} pushes block {} dir {} found {}", clientId, remote.id,
+                      remote.dir, FindBlockByHome(remote.id, remote.params, remote.home) != nullptr);
+    }
+}
+
 static void AddPlayerEffects(nlohmann::json& payload, Player* player) {
+    AddBlockSnapshot(payload);
+    AddOwnPush(payload, player);
     EnHorse* epona = OwnEpona(player);
     if (epona != nullptr && epona->skin.skelAnime.jointTable != nullptr &&
         epona->skin.skelAnime.limbCount <= MMOnlineHorseState::MAX_LIMBS) {
@@ -3376,6 +3791,8 @@ void MMOnline::HandlePacket_PlayerUpdate(nlohmann::json& payload) {
     }
 
     ReadPlayerEffects(payload, client);
+    ReadBlockSnapshot(payload, clientId);
+    ReadRemotePush(payload, clientId);
     ReadCutscene(payload, client);
     ReadCutsceneExit(payload, client);
     BossSync::ReadFromPayload(payload, client);
@@ -3791,6 +4208,17 @@ void MMOnline::ApplyRemoteCarried() {
         return;
     }
 
+    // The copies of a swarm that the other machine does not send any more.
+    const int64_t passMs = NowMs();
+    for (auto it = sSwarmCopies.begin(); it != sSwarmCopies.end();) {
+        if (passMs - it->second.ms > SWARM_COPY_MS) {
+            Actor_Kill(it->first);
+            it = sSwarmCopies.erase(it);
+        } else {
+            ++it;
+        }
+    }
+
     for (auto it = sRemoteProps.begin(); it != sRemoteProps.end();) {
         auto home = sEnemyHome.find(it->first);
         if (home == sEnemyHome.end() || home->second.id != it->second.id) {
@@ -3815,7 +4243,19 @@ void MMOnline::ApplyRemoteCarried() {
                 continue;
             }
 
+            if (state.id == ACTOR_EN_ATTACK_NIW) {
+                ApplySwarmCopy(clientId, state);
+                continue;
+            }
             Actor* actor = FindSyncedByHome(state.id, state.params, state.home);
+            if (actor != nullptr && IsBlock(actor)) {
+                // Two players at one block: the one who pushes here keeps it.
+                if (sOwnCarried.count(actor) == 0) {
+                    ApplyBlockState(actor, state);
+                    sFollowedBlocksMs[actor] = NowMs();
+                }
+                continue;
+            }
             if (actor != nullptr && IsGuard(actor)) {
                 if (IsHeldCarry(state.carry)) {
                     KeepGuardLook(actor, state, clientId);
@@ -3844,6 +4284,43 @@ void MMOnline::ApplyRemoteCarried() {
             followed.carried = true;
             (isNpc ? sFollowedNpcs : sFollowedEnemies)[actor] = followed;
             state.fresh = false;
+        }
+    }
+
+    // A bird that is not in the list of its owner any more is gone there.
+    for (auto it = sSwarmCopies.begin(); it != sSwarmCopies.end();) {
+        auto stamp = remoteCarriedTimeMs.find(it->second.clientId);
+        bool fresh = stamp != remoteCarriedTimeMs.end() && passMs - stamp->second <= NPC_DATA_MAX_AGE_MS;
+        if (fresh && it->second.ms < passMs) {
+            Actor_Kill(it->first);
+            it = sSwarmCopies.erase(it);
+        } else {
+            ++it;
+        }
+    }
+
+    // The blocks that the room master has moved, for a player who came later or
+    // whose blocks are back at the start. A block that moves here is left alone.
+    uint32_t authority = RoomAuthorityClientId();
+    auto snapshot = sBlockSnapshots.find(authority);
+    auto master = clients.find(authority);
+    if (snapshot != sBlockSnapshots.end() && !snapshot->second.applied && authority != ownClientId &&
+        master != clients.end() && master->second.sceneNum == gPlayState->sceneId) {
+        snapshot->second.applied = true;
+        for (const nlohmann::json& entry : snapshot->second.list) {
+            MMOnlineEnemyState state;
+            if (!EnemyFromJson(entry, snapshot->second.sameTable, state)) {
+                continue;
+            }
+            Actor* actor = FindBlockByHome(state.id, state.params, state.home);
+            if (actor == nullptr || sOwnCarried.count(actor) != 0 || IsFollowedBlock(actor) ||
+                HasMovedThisFrame(actor) || Math_Vec3f_DistXYZ(&actor->world.pos, &state.pos) < 2.0f) {
+                continue;
+            }
+            state.fresh = true;
+            ApplyBlockState(actor, state);
+            MMO_DEBUG_LOG("[MMOnline] Block {} moved to where the room master has it ({:.0f},{:.0f},{:.0f})", actor->id,
+                          state.pos.x, state.pos.y, state.pos.z);
         }
     }
 
@@ -4347,6 +4824,29 @@ bool MMOnline::BeforeActorUpdate(Actor* actor) {
         }
     }
 
+    // A copy of the swarm of another player only shows where it is there.
+    if (IsSwarmCopy(actor)) {
+        return false;
+    }
+
+    // Spawners of endless enemies (Skullfish, Wallmasters, Dragonflies) run on the
+    // machine of the room master only: their enemies come from there as spawns, so
+    // every player sees the same ones, and none twice.
+    if (actor->id == ACTOR_EN_ENCOUNT1 && HasOtherPlayerInScene() && !IsEnemyRoomMaster()) {
+        return false;
+    }
+
+    if (IsBlock(actor)) {
+        // Another machine moves this block, or runs it for the players who push it.
+        if (IsFollowedBlock(actor) || LocalHelpsBlock(actor, ownClientId)) {
+            ((DynaPolyActor*)actor)->pushForce = 0.0f;
+            return false;
+        }
+        sBlockSpeed = AddRemotePushes(actor, HasOtherPlayerInScene());
+        sSpedBlock = actor;
+        return true;
+    }
+
     if (!IsEnemyOrCucco(actor)) {
         return true;
     }
@@ -4356,6 +4856,47 @@ bool MMOnline::BeforeActorUpdate(Actor* actor) {
     // The cutscenes of a boss are about the local player too.
     bool canTarget = ActorSync::CanTargetPuppet(actor) && !ActorSync::HasPlayerContact(actor) &&
                      BossSync::Stage(actor) == BOSS_STAGE_NONE;
+
+    // The ruins of the Twinmold arena break on the machine of the room master only:
+    // there Twinmold hits them, and the hits of the other players come to it. Here the
+    // copy of Twinmold must not break them on its own, at other moments. Its opening
+    // cutscene plays on every machine, and breaks its ruin on every machine.
+    if (actor->id == ACTOR_EN_TANRON5 && HasOtherPlayerInScene()) {
+        EnTanron5* ruin = (EnTanron5*)actor;
+        if (!IsEnemyRoomMaster() && !Play_InCsMode(gPlayState) && (ruin->collider.base.acFlags & AC_HIT)) {
+            Actor* by = ruin->collider.base.ac;
+            ColliderElement* elem = ruin->collider.elem.acHitElem;
+            ruin->collider.base.acFlags &= ~AC_HIT;
+            ruin->collider.elem.acElemFlags &= ~ACELEM_HIT;
+            if (by != nullptr && by->id != ACTOR_BOSS_02 && elem != nullptr && ruin->timer == 0) {
+                ActorSync::RescueHit hit;
+                hit.dmgFlags = elem->atDmgInfo.dmgFlags;
+                int64_t now = NowMs();
+                auto sent = sRescueSentMs.find(actor);
+                if (sent == sRescueSentMs.end() || now - sent->second >= RUIN_HIT_REPEAT_MS) {
+                    sRescueSentMs[actor] = now;
+                    SendPacket_RescueHit(actor, hit);
+                }
+            }
+        }
+        auto pending = sPendingRescues.find(actor);
+        if (pending != sPendingRescues.end()) {
+            ColliderElement& from = sRemoteHits[sNextRemoteHit++ % ARRAY_COUNT(sRemoteHits)];
+            from.atDmgInfo.dmgFlags = pending->second.hit.dmgFlags;
+            Actor* attacker = &GET_PLAYER(gPlayState)->actor;
+            for (const RemoteTarget& target : sRemoteTargets) {
+                if (target.clientId == pending->second.clientId && target.puppet != nullptr) {
+                    attacker = target.puppet;
+                }
+            }
+            ruin->collider.base.acFlags |= AC_HIT;
+            ruin->collider.base.ac = attacker;
+            ruin->collider.elem.acHitElem = &from;
+            ruin->collider.elem.acElemFlags |= ACELEM_HIT;
+            MMO_DEBUG_LOG("[MMOnline] Ruin hit: client {} hit a ruin of the Twinmold arena", pending->second.clientId);
+            sPendingRescues.erase(pending);
+        }
+    }
 
     // Another player hit the enemy that holds this player. Its update reacts to the
     // hit by its own code, and this player breaks free.
@@ -4487,6 +5028,23 @@ bool MMOnline::BeforeActorUpdate(Actor* actor) {
 void MMOnline::AfterActorUpdate(Actor* actor) {
     // The actor may have killed itself in its update.
     if (actor->update == nullptr) {
+        return;
+    }
+
+    // More players push this block the same way: it takes more steps this frame,
+    // as many as its speed says. The cap in AddRemotePushes keeps it slow enough.
+    if (actor == sSpedBlock) {
+        sSpedBlock = nullptr;
+        f32& steps = sBlockExtraSteps[actor];
+        if (sBlockSpeed > 1.0f && HasMovedThisFrame(actor)) {
+            steps += sBlockSpeed - 1.0f;
+            while (steps >= 1.0f && actor->update != nullptr) {
+                steps -= 1.0f;
+                actor->update(actor, gPlayState);
+            }
+        } else {
+            steps = 0.0f;
+        }
         return;
     }
 
@@ -4716,8 +5274,9 @@ void MMOnline::HandlePacket_RescueHit(nlohmann::json& payload) {
     }
     s16 id = (s16)payload.value("id", -1);
     Actor* actor = FindEnemyByHome(id, (s16)payload.value("params", 0), home);
-    // Only the machine of the player that it holds runs it.
-    if (actor == nullptr || !HoldsLocalPlayer(actor)) {
+    // Only the machine of the player that it holds runs it. The ruins of the Twinmold
+    // arena break on the machine of the room master.
+    if (actor == nullptr || !(HoldsLocalPlayer(actor) || (actor->id == ACTOR_EN_TANRON5 && IsEnemyRoomMaster()))) {
         return;
     }
     PendingRescue& pending = sPendingRescues[actor];
@@ -5107,7 +5666,81 @@ void MMOnline::ForgetGuardDraw(Actor* actor) {
         sGuardDraw.actor = nullptr;
     }
     sGuardLooks.erase(actor);
+    sBlockExtraSteps.erase(actor);
+    sFollowedBlocksMs.erase(actor);
+    sSwarmCopies.erase(actor);
+    sLocalPushStartMs.erase(actor);
     sGuardDrawnAt.erase(actor);
+}
+
+void MMOnline::DebugBlockStep() {
+    constexpr int64_t PLACE_AFTER_MS = 6000;
+    constexpr int64_t PUSH_AFTER_MS = 10000;
+    constexpr int64_t PUSH_MS = 3000;
+    constexpr int64_t RESET_AFTER_MS = 20000;
+    constexpr f32 IN_FRONT = 120.0f;
+    static int64_t sStartMs = 0;
+    static int64_t sNextLogMs = 0;
+    static Actor* sBlock = nullptr;
+    static bool sReset = false;
+    if (gPlayState == nullptr || !IsSaveLoaded() || !HasOtherPlayerInScene()) {
+        return;
+    }
+    if (Object_GetSlot(&gPlayState->objectCtx, GAMEPLAY_DANGEON_KEEP) <= OBJECT_SLOT_NONE) {
+        Object_SpawnPersistent(&gPlayState->objectCtx, GAMEPLAY_DANGEON_KEEP);
+    }
+    int64_t now = NowMs();
+    if (sStartMs == 0) {
+        sStartMs = now;
+    }
+    Player* player = GET_PLAYER(gPlayState);
+    // The same spot on both machines: in front of where the test puts the players.
+    Vec3f spot = { 149.0f, 0.0f, 303.0f + IN_FRONT };
+    if (sBlock == nullptr && now - sStartMs >= PLACE_AFTER_MS &&
+        Object_IsLoaded(&gPlayState->objectCtx, Object_GetSlot(&gPlayState->objectCtx, GAMEPLAY_DANGEON_KEEP))) {
+        sBlock = Actor_Spawn(&gPlayState->actorCtx, gPlayState, ACTOR_OBJ_OSHIHIKI, spot.x, spot.y, spot.z, 0, 0, 0,
+                             (s16)0xFF00);
+        MMO_DEBUG_LOG("[MMOnline] Debug block test: placed a push block: {}", sBlock != nullptr);
+    }
+    if (sBlock == nullptr || sBlock->update == nullptr) {
+        return;
+    }
+    // 1: the follower pushes it away from the players, as the push of a player does.
+    // 2: both push it the same way. 3: they push it against each other.
+    int mode = CVarGetInteger(MMOnlineCVar::DebugBlockTest, 0);
+    bool inWindow = now - sStartMs >= PUSH_AFTER_MS && now - sStartMs < PUSH_AFTER_MS + PUSH_MS;
+    bool pushes = inWindow && (mode != 1 || !IsEnemyRoomMaster());
+    s16 yaw = (mode == 3 && !IsEnemyRoomMaster()) ? (s16)0x8000 : (s16)0;
+    if (now - sStartMs < PUSH_AFTER_MS + PUSH_MS) {
+        player->actor.world.rot.y = yaw;
+        player->actor.shape.rot.y = yaw;
+    }
+    if (pushes) {
+        DynaPolyActor* dyna = (DynaPolyActor*)sBlock;
+        dyna->pushForce = 2.0f;
+        dyna->yRotation = yaw;
+        player->stateFlags2 |= PLAYER_STATE2_10;
+        player->rightHandActor = sBlock;
+    } else if (player->rightHandActor == sBlock) {
+        player->stateFlags2 &= ~PLAYER_STATE2_10;
+        player->rightHandActor = nullptr;
+    }
+    // A player who comes back has the block at the start again.
+    if (mode == 1 && !IsEnemyRoomMaster() && !sReset && now - sStartMs >= RESET_AFTER_MS) {
+        sReset = true;
+        sBlock->world.pos = spot;
+        sBlock->prevPos = spot;
+        sBlock->home.pos = spot;
+        MMO_DEBUG_LOG("[MMOnline] Debug block test: put the block back at the start");
+    }
+    if (now >= sNextLogMs) {
+        sNextLogMs = now + 1000;
+        MMO_DEBUG_LOG("[MMOnline] Debug block test: block at ({:.1f},{:.1f},{:.1f}) moved {:.1f} pushing {} carried {} "
+                      "followed {}",
+                      sBlock->world.pos.x, sBlock->world.pos.y, sBlock->world.pos.z,
+                      Math_Vec3f_DistXYZ(&sBlock->world.pos, &spot), pushes, sOwnCarried.count(sBlock) != 0,
+                      IsFollowedBlock(sBlock));
+    }
 }
 
 void MMOnline::DebugGuardStep() {
@@ -5167,7 +5800,30 @@ void MMOnline::RestoreGuards() {
     RestoreGuardDraw();
 }
 
+// Test aid: how many of each enemy attack this machine has, to compare between them.
+static void LogAttackCounts() {
+    static int64_t sNextMs = 0;
+    int64_t now = NowMs();
+    if (gPlayState == nullptr || now < sNextMs) {
+        return;
+    }
+    sNextMs = now + 1000;
+    constexpr s16 ATTACKS[] = { ACTOR_EN_TANRON1, ACTOR_EN_TANRON2,  ACTOR_EN_TANRON3,
+                                ACTOR_EN_TANRON5, ACTOR_EN_WIZ_FIRE, ACTOR_EN_ATTACK_NIW };
+    int counts[std::size(ATTACKS)] = {};
+    for (u8 category : { ACTORCAT_ENEMY, ACTORCAT_BOSS }) {
+        for (Actor* actor = gPlayState->actorCtx.actorLists[category].first; actor != nullptr; actor = actor->next) {
+            for (size_t i = 0; i < std::size(ATTACKS); i++) {
+                counts[i] += (actor->update != nullptr && actor->id == ATTACKS[i]) ? 1 : 0;
+            }
+        }
+    }
+    MMO_DEBUG_LOG("[MMOnline] Attack counts: moths {} bubbles {} fish {} ruins {} wizfire {} cuccos {} copies {}",
+                  counts[0], counts[1], counts[2], counts[3], counts[4], counts[5], sSwarmCopies.size());
+}
+
 void MMOnline::DebugBossStep() {
+    LogAttackCounts();
     constexpr int64_t STEP_MS = 4000;
     static int64_t sNextMs = 0;
     int bits = CVarGetInteger(MMOnlineCVar::DebugBossTest, 0);
@@ -5239,6 +5895,7 @@ void MMOnline::DebugEnemyStep() {
     s16 id = (s16)CVarGetInteger(MMOnlineCVar::DebugEnemyTest, 0);
     Player* player = GET_PLAYER(gPlayState);
     int64_t now = NowMs();
+    LogAttackCounts();
 
     // Both machines need the object of the enemy: the spawn packet fails without it.
     s16 objectId = OBJECT_UNSET_0;
@@ -5252,11 +5909,12 @@ void MMOnline::DebugEnemyStep() {
     if (now >= sNextLogMs) {
         sNextLogMs = now + 1000;
         Actor* enemy = nullptr;
-        for (Actor* actor = gPlayState->actorCtx.actorLists[ACTORCAT_ENEMY].first; actor != nullptr && id > 0;
-             actor = actor->next) {
-            if (actor->id == id && actor->update != nullptr) {
-                enemy = actor;
-                break;
+        for (u8 category : { ACTORCAT_ENEMY, ACTORCAT_BOSS, ACTORCAT_PROP }) {
+            for (Actor* actor = gPlayState->actorCtx.actorLists[category].first;
+                 actor != nullptr && id > 0 && enemy == nullptr; actor = actor->next) {
+                if (actor->id == id && actor->update != nullptr && !IsSwarmCopy(actor)) {
+                    enemy = actor;
+                }
             }
         }
         sDebugEnemyNear = enemy != nullptr;
@@ -5310,7 +5968,52 @@ void MMOnline::DebugEnemyStep() {
     if (sStartMs == 0) {
         sStartMs = now;
     }
-    if (sSpawned || now - sStartMs < SPAWN_AFTER_MS || !IsEnemyRoomMaster()) {
+    // Every machine places it, as a scene would.
+    static Actor* sPlaced = nullptr;
+    if (CVarGetInteger(MMOnlineCVar::DebugEnemyEverywhere, 0) != 0) {
+        constexpr int64_t RAGE_AFTER_MS = 12000;
+        if (!sSpawned && now - sStartMs >= SPAWN_AFTER_MS &&
+            (objectId <= GAMEPLAY_DANGEON_KEEP ||
+             Object_IsLoaded(&gPlayState->objectCtx, Object_GetSlot(&gPlayState->objectCtx, objectId)))) {
+            sSpawned = true;
+            // A Wizrobe looks for its platforms forever when it has fewer than two.
+            if (id == ACTOR_EN_WIZ) {
+                constexpr f32 PLATFORMS[][2] = { { -150.0f, 0.0f }, { 150.0f, 0.0f }, { 0.0f, 200.0f } };
+                for (const auto& offset : PLATFORMS) {
+                    Actor_Spawn(&gPlayState->actorCtx, gPlayState, ACTOR_EN_WIZ_BROCK,
+                                CVarGetInteger(MMOnlineCVar::DebugEnemySpotX, 0) + offset[0], player->actor.world.pos.y,
+                                CVarGetInteger(MMOnlineCVar::DebugEnemySpotZ, 0) + offset[1], 0, 0, 0, 0);
+                }
+            }
+            sPlaced = Actor_Spawn(&gPlayState->actorCtx, gPlayState, id,
+                                  (f32)CVarGetInteger(MMOnlineCVar::DebugEnemySpotX, 0), player->actor.world.pos.y,
+                                  (f32)CVarGetInteger(MMOnlineCVar::DebugEnemySpotZ, 0), 0, 0, 0,
+                                  (s16)CVarGetInteger(MMOnlineCVar::DebugEnemyParams, 0));
+            MMO_DEBUG_LOG("[MMOnline] Debug enemy test: placed {} on this machine: {}", id, sPlaced != nullptr);
+        }
+        // A placed miniboss has no intro cutscene to end its intro.
+        static bool sSkipped = false;
+        if (!sSkipped && sPlaced != nullptr && sPlaced->update != nullptr && sPlaced->init == nullptr) {
+            s32 stage = BossSync::Stage(sPlaced);
+            if (stage == BOSS_STAGE_INTRO_WAIT || stage == BOSS_STAGE_INTRO) {
+                sSkipped = true;
+                BossSync::SkipIntro(sPlaced);
+                MMO_DEBUG_LOG("[MMOnline] Debug enemy test: skipped the intro of {}", sPlaced->id);
+            }
+        }
+        // The follower hurts its Cucco, as its player would with the sword.
+        if (CVarGetInteger(MMOnlineCVar::DebugEnemyRage, 0) != 0 && !IsEnemyRoomMaster() && sPlaced != nullptr &&
+            sPlaced->update != nullptr && sPlaced->id == ACTOR_EN_NIW && now - sStartMs >= RAGE_AFTER_MS) {
+            EnNiw* cucco = (EnNiw*)sPlaced;
+            if (!cucco->isStormActive && cucco->iframeTimer == 0) {
+                cucco->collider.base.acFlags |= AC_HIT;
+            }
+        }
+        return;
+    }
+
+    if (sSpawned || now - sStartMs < SPAWN_AFTER_MS || !IsEnemyRoomMaster() ||
+        CVarGetInteger(MMOnlineCVar::DebugEnemyNatural, 0) != 0) {
         return;
     }
     if (objectId > GAMEPLAY_DANGEON_KEEP) {
@@ -5514,6 +6217,13 @@ void MMOnline::ResetEnemySyncState() {
     sRescueSentMs.clear();
     RestoreGuardDraw();
     sGuardLooks.clear();
+    sFollowedBlocksMs.clear();
+    sSwarmCopies.clear();
+    sRemotePushes.clear();
+    sBlockExtraSteps.clear();
+    sLocalPushStartMs.clear();
+    sSpedBlock = nullptr;
+    sBlockSnapshots.clear();
     sRemoteProps.clear();
     sNpcStand.clear();
     sHeldByOthersMs.clear();
