@@ -344,6 +344,10 @@ def run_games(args):
     class Options:
         template = os.path.join(REPO, "2ship2harkinian.json")
         mute = True
+        # The games run here, not under Wine.
+        wine_player = None
+        wine_game = None
+        wine_prefix = None
 
     place = dict(boss_test.PLACES["story"])
     homes = []
