@@ -1117,6 +1117,15 @@ void MoveActorToward(Actor* actor, const Vec3f& from, const Vec3f& target) {
     actor->world.pos = pos;
 }
 
+// The Bombers move and look as in the game of the room master, but each machine runs
+// their AI for its own player: they talk to that player and start cutscenes with
+// them. Their game is in the story flags of the room (WorldSync). The AI state of
+// another game made a conversation wait for a cutscene that this game never had.
+bool IsPoseOnlyNpc(const Actor* actor) {
+    return actor->id == ACTOR_EN_BOMJIMA || actor->id == ACTOR_EN_BOMJIMB || actor->id == ACTOR_EN_BOMBERS ||
+           actor->id == ACTOR_EN_BOMBERS2 || actor->id == ACTOR_EN_BOM_BOWL_MAN;
+}
+
 // Sets the transform, the pose and the AI state.
 void ApplyNpcState(Actor* actor, MMOnlineEnemyState& npc, const Vec3f& from) {
     MoveActorToward(actor, from, npc.pos);
@@ -1139,7 +1148,7 @@ void ApplyNpcState(Actor* actor, MMOnlineEnemyState& npc, const Vec3f& from) {
     }
 
     // Between two packets an NPC with synced AI goes on by itself.
-    bool behavior = npc.fresh && ActorSync::ApplyBehavior(actor, npc.behavior);
+    bool behavior = npc.fresh && !IsPoseOnlyNpc(actor) && ActorSync::ApplyBehavior(actor, npc.behavior);
     if (npc.fresh) {
         sNpcStateReceived++;
         sNpcStateApplied += behavior ? 1 : 0;
@@ -6341,6 +6350,34 @@ void MMOnline::DebugStoryStep() {
         SET_WEEKEVENTREG(WEEKEVENTREG_76_04);
         SET_WEEKEVENTREG(WEEKEVENTREG_11_04);
         MMO_DEBUG_LOG("[MMOnline] Debug story test: caught two Bombers");
+    }
+    // Next to Jim, the leader of the Bombers in North Clock Town, and his place in the
+    // game of each player once a second.
+    static bool sFoundJim = false;
+    static int64_t sNextJimLogMs = 0;
+    if ((bits & 64) && now - sLoadedMs > 3000) {
+        Actor* jim = nullptr;
+        for (Actor* actor = gPlayState->actorCtx.actorLists[ACTORCAT_NPC].first; actor != nullptr;
+             actor = actor->next) {
+            if (actor->id == ACTOR_EN_BOMJIMA && actor->update != nullptr) {
+                jim = actor;
+                break;
+            }
+        }
+        Player* player = GET_PLAYER(gPlayState);
+        if (!sFoundJim && jim != nullptr) {
+            sFoundJim = true;
+            player->actor.world.pos = jim->home.pos;
+            player->actor.world.pos.x += (ownClientId % 2 == 0) ? 90.0f : -90.0f;
+            player->actor.home.pos = player->actor.world.pos;
+            MMO_DEBUG_LOG("[MMOnline] Debug story test: found Jim at {:.0f} {:.0f} {:.0f}", jim->home.pos.x,
+                          jim->home.pos.y, jim->home.pos.z);
+        }
+        if (jim != nullptr && now >= sNextJimLogMs) {
+            sNextJimLogMs = now + 1000;
+            MMO_DEBUG_LOG("[MMOnline] Debug story test: jim {:.1f} {:.1f} {:.1f} master {}", jim->world.pos.x,
+                          jim->world.pos.y, jim->world.pos.z, AuthorityClientId() == ownClientId);
+        }
     }
     static bool sStartedRide = false;
     if ((bits & 32) && !sStartedRide && sTogetherMs != 0 && now - sTogetherMs > TOGETHER_AFTER_MS) {

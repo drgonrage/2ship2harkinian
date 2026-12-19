@@ -304,8 +304,9 @@ connection, takes the room as it is (`ClearWhatRoomLacks` in `WorldSync.cpp`):
 - the flags that stay with each player are not touched.
 - the game of the Bombers is shared: it leads to the Bombers' Notebook. The room
   has its flags (the game started, each Bomber caught, the game won), and the
-  count of caught Bombers follows them. Each machine runs the Bombers for its own
-  player, so they are not in the NPC sync. A Bomber that another player caught,
+  count of caught Bombers follows them. The Bombers move and look as in the game
+  of the room master, but each machine runs their AI for its own player, who
+  talks to them and catches them there. A Bomber that another player caught,
   and Jim when another player started the game, leave the scene.
 - the quests are shared: Kafei and Anju, the postman's rounds, Darmani's ghost,
   the Goron Shrine gate, Pamela, the monkey, the lab fish, the giant rupees of the

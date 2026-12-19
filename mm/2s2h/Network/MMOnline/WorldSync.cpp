@@ -595,7 +595,8 @@ void OnOwnEvent(int event, bool on) {
 
 // The game of the Bombers belongs to the story: it leads to the Bombers' Notebook and
 // the hideout. The room has its flags, and each machine runs the Bombers for its own
-// player (BossSync::IsLocalOnly). A Bomber that another player caught leaves here.
+// player, while they move as in the game of the room master (IsPoseOnlyNpc in
+// Packets.cpp). A Bomber that another player caught leaves here.
 constexpr int BOMBER_CAUGHT_EVENTS[] = { WEEKEVENTREG_11_01, WEEKEVENTREG_11_02, WEEKEVENTREG_11_04, WEEKEVENTREG_11_08,
                                          WEEKEVENTREG_11_10 };
 // The Bombers that another player caught, by number, and the start and the end of

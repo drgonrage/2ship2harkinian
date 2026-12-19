@@ -54,6 +54,10 @@ get them.
 game does. Beta must have the game started, the same Bombers caught and a count
 of 2.
 
+`bombers-moves` tests that the Bombers move as in the game of the room master
+(bit 64 of `gMMOnline.DebugStoryTest`). Both players go next to Jim in North
+Clock Town, and Jim must stand in the same place in both games.
+
 `cremia-ride` and `cremia-ride-far` test a quest in progress (bit 32 of
 `gMMOnline.DebugStoryTest`). Alpha starts the ride with Cremia as her cart does.
 Beta, next to Alpha, must go to the cart at the ranch too. Across the Goht arena it

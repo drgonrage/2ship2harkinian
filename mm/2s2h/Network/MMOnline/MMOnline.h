@@ -76,6 +76,7 @@ inline constexpr const char* DebugTalkTest = "gMMOnline.DebugTalkTest";
 //    it also logs the Bombers caught and their count.
 // 32: 5 s after another player is there, the player starts the ride with Cremia,
 //    as her cart does. With 2 it also logs the ride flag and the entrance.
+// 64: the player goes next to Jim of the Bombers, and logs where Jim is once a second.
 inline constexpr const char* DebugStoryTest = "gMMOnline.DebugStoryTest";
 // Test aid for the songs of time, a sum of these bits. The steps start 8 s after
 // another player is in the scene.

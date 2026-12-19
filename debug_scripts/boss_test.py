@@ -40,6 +40,7 @@ Examples:
 
 import argparse
 import json
+import math
 import os
 import re
 import shutil
@@ -213,6 +214,19 @@ PLACES = {
         "start_delay": 10,
         "seconds": 35,
     },
+    # The Bombers move as in the game of the room master, while each game runs
+    # their talks and catches. Both go next to Jim in North Clock Town, and Jim
+    # must stand in the same place in both games.
+    "bombers-moves": {
+        "entrance": entrance(0x6B),
+        "pos": (0.0, 0.0, 0.0),
+        "story": [64, 64],
+        "jim": True,
+        "fresh_save": True,
+        "server_clock": (1, 0x6000),
+        "start_delay": 10,
+        "seconds": 45,
+    },
     # Beta is across the Goht arena, too far away: it must stay, and not get the flag.
     "cremia-ride-far": {
         "entrance": entrance(0x41),
@@ -327,7 +341,7 @@ PLACES = {
     "inn": {"entrance": entrance(0x5E), "pos": (149.0, 0.0, 303.0), "doors": True, "seconds": 0},
     "woodfall": {"entrance": entrance(0x18), "pos": (0.0, -1185.0, 2370.0), "doors": True, "seconds": 0},
 }
-AUTO_PLACES = ["goht", "gyorg", "twinmold", "majora", "biobaba", "biobaba-late", "talk-cutscene", "talk-cutscene-follower", "cutscene-control", "story", "room-items", "room-items-skip", "time-songs", "bombers", "cremia-ride", "cremia-ride-far", "dawn", "dawn-fresh-server", "file-select"]
+AUTO_PLACES = ["goht", "gyorg", "twinmold", "majora", "biobaba", "biobaba-late", "talk-cutscene", "talk-cutscene-follower", "cutscene-control", "story", "room-items", "room-items-skip", "time-songs", "bombers", "cremia-ride", "cremia-ride-far", "bombers-moves", "dawn", "dawn-fresh-server", "file-select"]
 
 # The debug aid in the game, see MMOnlineCVar::DebugBossTest.
 DEBUG_SKIP_INTRO = 1
@@ -987,6 +1001,51 @@ def check_bombers(place, logs):
     return results
 
 
+JIM_RE = re.compile(r"Debug story test: jim (-?[\d.]+) (-?[\d.]+) (-?[\d.]+) master (\w+)")
+
+
+def jim_places(text):
+    places = []
+    for line in text.splitlines():
+        match = JIM_RE.search(line)
+        if match:
+            places.append((log_time(line), tuple(float(match.group(i)) for i in (1, 2, 3)), match.group(4) == "true"))
+    return places
+
+
+def check_jim(place, logs):
+    results = []
+    jims = [jim_places(text) for text in logs[:2]]
+    for name, text, jim in zip(NAMES, logs, jims):
+        results.append(("found Jim at" in text and bool(jim), "%s found Jim and logged where he is" % name))
+    if not all(jims):
+        return results
+    masters = [index for index, jim in enumerate(jims) if jim[-1][2]]
+    results.append((len(masters) == 1, "one of the two games is the room master (%s)" % masters))
+    if len(masters) != 1:
+        return results
+    master, other = jims[masters[0]], jims[1 - masters[0]]
+    # The master's Jim must move, or the test shows nothing.
+    xs = [p[1][0] for p in master]
+    zs = [p[1][2] for p in master]
+    moved = max(max(xs) - min(xs), max(zs) - min(zs))
+    results.append((moved > 20.0, "Jim moves in the game of the master (%.0f units)" % moved))
+    # After the start, each place of the other game is near the master's at that time.
+    start = other[0][0] + 10
+    gaps = []
+    for time, pos, _ in other:
+        if time is None or time < start:
+            continue
+        nearest = min(master, key=lambda p: abs(p[0] - time))
+        if abs(nearest[0] - time) < 0.6:
+            gaps.append(math.dist(pos, nearest[1]))
+    worst = max(gaps) if gaps else float("inf")
+    results.append((len(gaps) >= 10 and worst < 80.0,
+                    "Jim stands where the master's Jim is in the other game (%d checks, %.0f units at most)"
+                    % (len(gaps), worst)))
+    return results
+
+
 RIDE_RE = re.compile(r"ride (\w+) entrance (0x[0-9a-f]+) players shown (\d+)")
 RIDE_ENTRANCE = entrance(0x32, 11)
 
@@ -1498,6 +1557,8 @@ def check_fight(place, logs):
         return check_bombers(place, logs)
     if place.get("ride"):
         return check_ride(place, logs)
+    if place.get("jim"):
+        return check_jim(place, logs)
     if "story" in place:
         return check_story(place, logs)
     if "talk" in place:
