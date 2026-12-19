@@ -168,6 +168,29 @@ PLACES = {
         "start_delay": 15,
         "seconds": 40,
     },
+    # The server owns the items. Alpha starts a new room without the items of a
+    # skipped first cycle. Beta has them in its save before it joins 15 s later,
+    # and must lose them: the room started without them.
+    "room-items": {
+        "entrance": entrance(0x5E),
+        "pos": (149.0, 0.0, 303.0),
+        "story": [2, 10],
+        "room_items": [False, False],
+        "fresh_save": True,
+        "start_delay": 15,
+        "seconds": 35,
+    },
+    # The other way: Alpha starts the room with the items of a skipped first cycle,
+    # so they are the room's. Beta comes without them and must get them.
+    "room-items-skip": {
+        "entrance": entrance(0x5E),
+        "pos": (149.0, 0.0, 303.0),
+        "story": [10, 2],
+        "room_items": [True, True],
+        "fresh_save": True,
+        "start_delay": 15,
+        "seconds": 35,
+    },
     # The room clock is just before the dawn of the second day. Both players
     # must reach the final day together and keep the server's clock.
     "dawn": {
@@ -258,7 +281,7 @@ PLACES = {
     "inn": {"entrance": entrance(0x5E), "pos": (149.0, 0.0, 303.0), "doors": True, "seconds": 0},
     "woodfall": {"entrance": entrance(0x18), "pos": (0.0, -1185.0, 2370.0), "doors": True, "seconds": 0},
 }
-AUTO_PLACES = ["goht", "gyorg", "twinmold", "majora", "biobaba", "biobaba-late", "talk-cutscene", "talk-cutscene-follower", "cutscene-control", "story", "dawn", "dawn-fresh-server", "file-select"]
+AUTO_PLACES = ["goht", "gyorg", "twinmold", "majora", "biobaba", "biobaba-late", "talk-cutscene", "talk-cutscene-follower", "cutscene-control", "story", "room-items", "room-items-skip", "dawn", "dawn-fresh-server", "file-select"]
 
 # The debug aid in the game, see MMOnlineCVar::DebugBossTest.
 DEBUG_SKIP_INTRO = 1
@@ -897,6 +920,32 @@ def story_states(text):
     return states
 
 
+SKIP_ITEMS_RE = re.compile(
+    r"skip items magic (\w+) ocarina (\w+) deku (\w+) time (\w+) healing (\w+)"
+)
+
+
+def check_room_items(place, logs):
+    """At the end each player has the items of the room: all five items of a skipped
+    first cycle when the room started with them, none of them when it did not."""
+    results = []
+    for index, want in enumerate(place["room_items"]):
+        states = SKIP_ITEMS_RE.findall(logs[index])
+        if not states:
+            results.append((False, "%s logged its items" % NAMES[index]))
+            continue
+        last = [value == "true" for value in states[-1]]
+        what = "all of them" if want else "none of them"
+        results.append((all(v == want for v in last), "%s ended with %s (magic, ocarina, deku, time, healing: %s)" % (
+            NAMES[index], what, " ".join("1" if v else "0" for v in last))))
+    started = "The room starts with this save" in logs[0]
+    results.append((started, "Alpha's save started the room"))
+    if not place["room_items"][1]:
+        taken = logs[1].count("it is taken away")
+        results.append((taken >= 5, "Beta's save lost the items that the room lacks (%d taken away)" % taken))
+    return results
+
+
 def check_story(place, logs):
     results = []
     alpha = story_states(logs[0])
@@ -1265,6 +1314,8 @@ def check_fight(place, logs):
         return check_blocks(place, logs)
     if "clock" in place:
         return check_dawn(place, logs)
+    if "room_items" in place:
+        return check_room_items(place, logs)
     if "story" in place:
         return check_story(place, logs)
     if "talk" in place:

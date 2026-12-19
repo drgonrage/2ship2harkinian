@@ -68,6 +68,9 @@ inline constexpr const char* DebugTalkTest = "gMMOnline.DebugTalkTest";
 // 2: the player logs what it has of them every 2 s.
 // 4: as the save loads, before the room's save comes, the player writes some
 //    progress of its own straight into the save, as if it played alone before.
+// 8: as the save loads, before the room's save comes, the player gets the items of
+//    a skipped first cycle (magic, Ocarina, Deku Mask, Song of Time and of Healing).
+//    With 2 it also logs which of them it has.
 inline constexpr const char* DebugStoryTest = "gMMOnline.DebugStoryTest";
 // Test aid for the enemies that grab the player. The actor id that the room master
 // spawns 8 s after another player came, in front of that player, with the params of
@@ -489,6 +492,10 @@ Actor* DebugStep(bool skipIntro, bool damage);
 // Test aid: a miniboss that a test placed has no intro cutscene, so it skips it.
 void SkipIntro(Actor* actor);
 } // namespace BossSync
+
+// The player picked a room in the menu in this run. The server (--one-room) then
+// does not put them into the room of the host.
+bool MMOnline_IsRoomChosen();
 
 class MMOnline : public Network {
   public:

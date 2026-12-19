@@ -19,11 +19,18 @@ In one folder:
 | the launchers | `Host over Steam.sh`, `Join over Steam.sh` | `Host over Steam.bat`, `Join over Steam.bat` |
 | the Steam library | `libsteam_api.so` | `steam_api64.dll` |
 
-The Steam library is not in the download. Copy it from the Steamworks SDK
+The Steam library is not in the download. Without one next to it, MMSteamLink
+takes a copy from your installed Steam games: many of them ship it. It finds
+Steam through the registry on Windows (and `C:\Program Files (x86)\Steam`), and
+in `~/.local/share/Steam`, `~/.steam` or a Flatpak or Snap Steam on Linux. It
+looks in every Steam library that `steamapps/libraryfolders.vdf` lists, also on
+other drives, and up to five folders deep in each game, so it also finds the
+copy of a Unity game (`<Game>_Data/Plugins`) or of Proton. A copy must have the
+functions that MMSteamLink uses; `SteamFriends_v017` and `v018` both work. To
+pick one yourself, put it next to MMSteamLink: copy it from the Steamworks SDK
 (`redistributable_bin/linux64/libsteam_api.so` on Linux,
-`redistributable_bin/win64/steam_api64.dll` on Windows) or from the folder of a
-Steam game that has one. Without it, MMSteamLink looks for a copy in your Steam
-games itself. On Windows it finds Steam through the registry.
+`redistributable_bin/win64/steam_api64.dll` on Windows) or from a game folder,
+or name it in `MMSTEAMLINK_STEAM_LIB`.
 
 Steam must be running and logged in. MMSteamLink runs as Valve's free test
 app Spacewar (AppID 480, `steam_appid.txt`), so your friends see you
@@ -33,7 +40,7 @@ app Spacewar (AppID 480, `steam_appid.txt`), so your friends see you
 
 Run `Host over Steam.sh` (Windows: `Host over Steam.bat`). It:
 
-1. starts `MMOnlineServer` on port 21051. The room is kept in
+1. starts `MMOnlineServer` on port 21051 with `--one-room`. The room is kept in
    `mmo_server_state.json` next to it, so the next session goes on from there.
 2. makes a friends-only Steam lobby and shows its id.
 3. starts the game, connected to the server.
@@ -55,6 +62,12 @@ own save slots on your machine, apart from your offline saves.
 
 The game takes the address and your Steam name from MMSteamLink for this run
 (`MMO_SERVER`, `MMO_NAME`). Your MM Online settings stay as they are.
+
+Everybody plays in the host's room, the Room setting of the host's game, whatever
+room they have set. A player can still pick another room in the game: the game
+then connects again and goes to the file select, and the player stays in that
+room. When the host changes the room, the others who are in the host's room go
+along.
 
 ## Steam Deck and Steam shortcuts
 

@@ -127,7 +127,8 @@ void StartNewCycle(MMOnline::RoomClock& clock) {
 
 namespace MMOnline {
 
-Server::Server(int port, std::string statePath) : m_port(port), m_statePath(std::move(statePath)) {
+Server::Server(int port, std::string statePath, bool oneRoom)
+    : m_port(port), m_statePath(std::move(statePath)), m_oneRoom(oneRoom) {
 }
 
 Server::~Server() {
@@ -379,12 +380,42 @@ void Server::HandlePacket(Client& client, nlohmann::json& payload) {
         owner->room = payload.value("room", std::string("default"));
         owner->state = payload.contains("state") ? payload["state"] : nlohmann::json::object();
 
+        // --one-room: the room owner (the game of the host) picks the room, and the
+        // others play in it, whatever room they have set. A player who picks another
+        // room in the game (roomChosen) gets that room.
+        bool roomOwner = payload.value("roomOwner", false);
+        bool movedEveryone = false;
+        if (m_oneRoom) {
+            if (roomOwner) {
+                movedEveryone = !m_ownerRoom.empty() && m_ownerRoom != owner->room;
+                m_ownerRoom = owner->room;
+            } else if (!payload.value("roomChosen", false)) {
+                owner->followsOwner = true;
+                if (!m_ownerRoom.empty()) {
+                    owner->room = m_ownerRoom;
+                }
+            }
+        }
+
         m_clients[newId] = std::move(owner);
 
         Client& joined = *m_clients[newId];
-        printf("MMOnlineServer: client %u joined room '%s' as %s\n", joined.id, joined.room.c_str(),
-               joined.state.value("name", std::string("Player")).c_str());
+        printf("MMOnlineServer: client %u joined room '%s' as %s%s\n", joined.id, joined.room.c_str(),
+               joined.state.value("name", std::string("Player")).c_str(),
+               !m_oneRoom ? "" : roomOwner ? " (the room owner)" : joined.followsOwner ? " (the room of the owner)" : " (picked by the player)");
         fflush(stdout);
+
+        // A client that follows the owner but is in another room (it joined before the
+        // owner, or the owner changed the room) is dropped. Its game connects again by
+        // itself and comes into the room of the owner.
+        if (m_oneRoom && roomOwner) {
+            for (auto& [id, other] : m_clients) {
+                if (id != newId && other->handshaken && other->Connected() && other->followsOwner &&
+                    other->room != m_ownerRoom) {
+                    Disconnect(*other, movedEveryone ? "the host changed the room" : "not in the room of the host");
+                }
+            }
+        }
 
         SendRoomInfo(joined);
         BroadcastState(joined.room);

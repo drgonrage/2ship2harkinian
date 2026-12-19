@@ -1226,6 +1226,156 @@ void ShareOwnPickup(int getItemId, const FlagId& flag, Vec3f pos, bool fromChest
     sOwnShowMs = NowMs();
 }
 
+// MARK: - The room owns the items
+
+// Marks a room that a save has joined. Before that the room has no items, and the
+// first save that joins gives it what it has, a skipped first cycle too.
+constexpr const char* START_KEY = "start";
+
+// The items of a save that the room decides about: the ones that a save has only
+// once. Not the dungeon items (each dungeon has its own, and their flags count), not
+// the Powder Keg (a player can buy one), not the Gilded Sword and the Mirror Shield
+// (they replace another sword or shield), not the Fire, Ice and Light bows (the
+// arrows stand for them) and not the first quiver (the bow brings it).
+bool IsRoomOwnedItem(int item) {
+    return IsUnique(item) && !IsDungeonItem(item) && item != ITEM_POWDER_KEG && item != ITEM_SWORD_GILDED &&
+           item != ITEM_SHIELD_MIRROR && !(item >= ITEM_BOW_FIRE && item <= ITEM_BOW_LIGHT) && item != ITEM_QUIVER_30;
+}
+
+// Takes an item that the room does not have out of the save.
+void TakeAway(int item) {
+    if (item >= ITEM_SONG_SONATA && item <= ITEM_SONG_SUN) {
+        REMOVE_QUEST_ITEM(item - ITEM_SONG_SONATA + QUEST_SONG_SONATA);
+    } else if (item == ITEM_SONG_LULLABY_INTRO) {
+        REMOVE_QUEST_ITEM(QUEST_SONG_LULLABY_INTRO);
+    } else if (item >= ITEM_REMAINS_ODOLWA && item <= ITEM_REMAINS_TWINMOLD) {
+        REMOVE_QUEST_ITEM(item - ITEM_REMAINS_ODOLWA + QUEST_REMAINS_ODOLWA);
+    } else if (item == ITEM_BOMBERS_NOTEBOOK) {
+        REMOVE_QUEST_ITEM(QUEST_BOMBERS_NOTEBOOK);
+    } else if (item >= ITEM_QUIVER_40 && item <= ITEM_QUIVER_50) {
+        // Back to the quiver before it.
+        Inventory_ChangeUpgrade(UPG_QUIVER, item - ITEM_QUIVER_30);
+    } else if (item == ITEM_WALLET_ADULT || item == ITEM_WALLET_GIANT) {
+        Inventory_ChangeUpgrade(UPG_WALLET, item - ITEM_WALLET_ADULT);
+        gSaveContext.save.saveInfo.playerData.rupees =
+            std::min<s16>(gSaveContext.save.saveInfo.playerData.rupees, (s16)CUR_CAPACITY(UPG_WALLET));
+    } else if (item == ITEM_BOW) {
+        Inventory_ChangeUpgrade(UPG_QUIVER, 0);
+        Inventory_DeleteItem(ITEM_BOW, SLOT(ITEM_BOW));
+    } else {
+        Inventory_DeleteItem(item, SLOT(item));
+    }
+}
+
+// The mask of the form that the player has now stays: the player could not change
+// back. It goes at the next state of the room.
+bool IsMaskOfForm(int item) {
+    u8 form = gSaveContext.save.playerForm;
+    return (item == ITEM_MASK_DEKU && form == PLAYER_FORM_DEKU) ||
+           (item == ITEM_MASK_GORON && form == PLAYER_FORM_GORON) ||
+           (item == ITEM_MASK_ZORA && form == PLAYER_FORM_ZORA) ||
+           (item == ITEM_MASK_FIERCE_DEITY && form == PLAYER_FORM_FIERCE_DEITY);
+}
+
+void TakeAwayPower(int power) {
+    auto& data = gSaveContext.save.saveInfo.playerData;
+    switch (power) {
+        case 0:
+            data.isMagicAcquired = false;
+            data.isDoubleMagicAcquired = false;
+            data.magic = 0;
+            gSaveContext.magicFillTarget = 0;
+            data.magicLevel = 0;
+            break;
+        case 1:
+            data.isDoubleMagicAcquired = false;
+            data.magic = std::min<s8>(data.magic, MAGIC_NORMAL_METER);
+            gSaveContext.magicFillTarget = data.magic;
+            // The interface builds the meter again.
+            data.magicLevel = 0;
+            break;
+        case 2:
+            CLEAR_WEEKEVENTREG(WEEKEVENTREG_RECEIVED_GREAT_SPIN_ATTACK);
+            break;
+        default:
+            data.doubleDefense = false;
+            gSaveContext.save.saveInfo.inventory.defenseHearts = 0;
+            break;
+    }
+}
+
+// The server decides which items and powers a save has. A save that joins the room
+// gets the room's (ReceiveItem did that) and loses the ones that the room does not
+// have, such as the items of a skipped first cycle in a room that started without
+// it. The first save that joins a room gives it its own instead.
+void FollowRoomItems(const nlohmann::json& items) {
+    if (!IsWorldOn()) {
+        return;
+    }
+    std::set<int> roomItems;
+    bool roomPowers[ARRAY_COUNT(POWER_NAMES)] = {};
+    for (const auto& [key, entry] : items.items()) {
+        if (entry.contains("power")) {
+            int power = Int(entry, "power", -1);
+            if (power >= 0 && power < (int)ARRAY_COUNT(roomPowers)) {
+                roomPowers[power] = true;
+            }
+        } else {
+            roomItems.insert(Int(entry, "item", -1));
+        }
+    }
+
+    if (!items.contains(START_KEY)) {
+        Send({ { "type", "WORLD_ITEM" }, { "key", START_KEY }, { "keep", true } });
+        int given = 0;
+        for (int item = 0; item < ITEM_NONE; item++) {
+            if (IsRoomOwnedItem(item) && Owns(item, 0) && !roomItems.contains(item)) {
+                SharedItem shared = NewItem(item, GI_NONE, { 0, WORD_NONE, 0 });
+                shared.key = "own:" + std::to_string(item);
+                SendItem(shared, true);
+                given++;
+            }
+        }
+        for (int power = 0; power < (int)ARRAY_COUNT(roomPowers); power++) {
+            if (HasPower(power) && !roomPowers[power]) {
+                Send({ { "type", "WORLD_ITEM" },
+                       { "key", "p:" + std::to_string(power) },
+                       { "power", power },
+                       { "keep", true } });
+                given++;
+            }
+        }
+        SPDLOG_INFO("[MMOnline] The room starts with this save: it gave the room {} items and powers", given);
+        return;
+    }
+
+    int taken = 0;
+    // The bigger quiver and wallet first, so each goes back one step at a time.
+    for (int item = ITEM_NONE - 1; item >= 0; item--) {
+        if (!IsRoomOwnedItem(item) || roomItems.contains(item) || !Owns(item, 0) || IsMaskOfForm(item)) {
+            continue;
+        }
+        // The full Lullaby counts as the intro too.
+        if (item == ITEM_SONG_LULLABY_INTRO && roomItems.contains(ITEM_SONG_LULLABY)) {
+            continue;
+        }
+        TakeAway(item);
+        SPDLOG_INFO("[MMOnline] The room does not have item {}, it is taken away", item);
+        taken++;
+    }
+    // Double magic first: without the magic there is no double magic.
+    for (int power : { 1, 0, 2, 3 }) {
+        if (HasPower(power) && !roomPowers[power]) {
+            TakeAwayPower(power);
+            SPDLOG_INFO("[MMOnline] The room does not have power {}, it is taken away", POWER_NAMES[power]);
+            taken++;
+        }
+    }
+    if (taken > 0) {
+        Notification::Emit({ .message = "This save now has the items of the room.", .remainingTime = 6.0f });
+    }
+}
+
 // MARK: - Trade items
 
 // The deed, the room key or mail, and the letter or pendant. Everybody holds the
@@ -1479,12 +1629,12 @@ void ReceiveFlags(const nlohmann::json& scenes) {
 void Handle(const std::string& type, const nlohmann::json& payload) {
     if (type == "WORLD_STATE") {
         sCycle = Int(payload, "cycle", 0);
-        // The items first: their flags tell if this player has them already. The
-        // inventory stays, so an item that this player found elsewhere is not
-        // given twice.
+        // The items first: their flags tell if this player has them already. Then
+        // the save loses the items that the room does not have.
         for (const auto& [key, item] : payload.at("items").items()) {
             ReceiveItem(item, true);
         }
+        FollowRoomItems(payload.at("items"));
         ApplyRoomCodes(payload.value("codes", nlohmann::json::object()));
         ClearWhatRoomLacks(payload);
         ReadOwnProgress();
@@ -1493,7 +1643,7 @@ void Handle(const std::string& type, const nlohmann::json& payload) {
         for (const auto& [slot, item] : payload.at("trades").items()) {
             ApplyTrade(std::stoi(slot), item.get<int>(), 0);
         }
-        // What this player had before is their own.
+        // The trade slots that this player had before are their own.
         ReadOwnTrades();
         ReadOwnPowers();
         for (const auto& [scene, torches] : payload.at("torches").items()) {

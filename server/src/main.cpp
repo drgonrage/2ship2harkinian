@@ -33,6 +33,7 @@ int main(int argc, char** argv) {
 #endif
 
     int port = 21051;
+    bool oneRoom = false;
     std::string statePath = std::string(MMONLINE_SERVER_DIR) + "/mmo_server_state.json";
 
     for (int i = 1; i < argc; i++) {
@@ -40,13 +41,18 @@ int main(int argc, char** argv) {
             port = atoi(argv[++i]);
         } else if (strcmp(argv[i], "--state") == 0 && i + 1 < argc) {
             statePath = argv[++i];
+        } else if (strcmp(argv[i], "--one-room") == 0) {
+            oneRoom = true;
         } else if (strcmp(argv[i], "--help") == 0) {
-            printf("Usage: MMOnlineServer [--port <number>] [--state <file>]\n");
-            printf("  --state  JSON file for the room clocks (default: %s)\n", statePath.c_str());
+            printf("Usage: MMOnlineServer [--port <number>] [--state <file>] [--one-room]\n");
+            printf("  --state     JSON file for the room clocks (default: %s)\n", statePath.c_str());
+            printf("  --one-room  everybody plays in the room of the room owner (the game of the\n"
+                   "              host, which MMSteamLink starts), whatever room they have set,\n"
+                   "              until they pick another room in the game\n");
             return 0;
         }
     }
 
-    MMOnline::Server server(port, statePath);
+    MMOnline::Server server(port, statePath, oneRoom);
     return server.Run();
 }

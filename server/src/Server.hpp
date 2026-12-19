@@ -25,6 +25,9 @@ struct Client {
     // The compression streams of this connection.
     FrameCodec codec;
     std::string room = "default";
+    // --one-room: it plays in the room of the room owner, because its player did not
+    // pick a room in this run. It goes along when the owner changes the room.
+    bool followsOwner = false;
     nlohmann::json state = nlohmann::json::object();
     time_t connectedAt = 0;
     time_t lastReceivedAt = 0;
@@ -108,7 +111,8 @@ struct TimeVote {
 class Server {
   public:
     // statePath is the JSON file that keeps the room clocks across a restart.
-    Server(int port, std::string statePath);
+    // oneRoom: every client plays in the room of the room owner (see --one-room).
+    Server(int port, std::string statePath, bool oneRoom = false);
     ~Server();
 
     int Run();
@@ -178,6 +182,10 @@ class Server {
 
     std::string m_statePath;
     uint64_t m_lastSaveMs = 0;
+
+    // --one-room: the room of the last room owner that joined, empty before one did.
+    bool m_oneRoom = false;
+    std::string m_ownerRoom;
 };
 
 } // namespace MMOnline

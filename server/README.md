@@ -293,11 +293,37 @@ connection, takes the room as it is (`ClearWhatRoomLacks` in `WorldSync.cpp`):
 - each shared story or quest flag, scene flag, owl statue, map or temple floor
   that the room does not have goes off, then the room's flags come on.
 - the flags that stay with each player are not touched.
-- the inventory is not touched. An item of the room that the player already
-  has from before is not given twice.
+- the items and powers follow the room too (`FollowRoomItems`): the save gets
+  the room's, and loses the ones that the room does not have. These are the
+  items that a save has only once, such as masks, songs, the Ocarina, the bow,
+  the remains and the quiver and wallet upgrades, and the powers of the Great
+  Fairies. Not the dungeon items (their flags count), the Powder Keg (a player
+  can buy one), the Gilded Sword and the Mirror Shield (they replace another
+  one) and the items that come in numbers (heart pieces and containers, keys,
+  stray fairies, tokens): those come from the room, but are not taken away. The
+  mask of the form that the player has at that moment stays until the next time.
+- the first save that joins a room, which has no `start` item yet, gives the
+  room its items instead. So Skip First Cycle counts when the room starts with
+  it: the magic, the Ocarina, the Deku Mask and the two songs are then the
+  room's. A save that skipped the first cycle in a room that started without
+  it loses them.
+- what a player buys, their rupees and their ammunition stay their own.
 
 Only the room's own saves get here, so this changes nothing that was played
 offline. Changes made in the room while the connection is down are lost.
+
+### One room for a host
+
+`MMOnlineServer --one-room` puts every player into the room of the room owner,
+whatever room they have set. The owner is the game that says `roomOwner` in its
+handshake: the game of the host, which MMSteamLink starts with `MMO_ROOM_OWNER=1`.
+A player who picks another room in the game during the run (`roomChosen`) gets
+that room. When the owner changes the room, the server drops the players who
+follow it, and their games connect again into the new room.
+
+A game connects again by itself when its Room setting changes (after the name
+stays the same for a second), and goes back to the file select, because each
+room has its own save slots.
 
 ## Enemy sync
 

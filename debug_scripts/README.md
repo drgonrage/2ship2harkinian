@@ -42,6 +42,13 @@ Great Bay Temple, an owl statue, a chest and its first view of Woodfall. The
 room's save must take away all but the first view. Both must end up with the
 room's Bombers' code and lottery numbers.
 
+`room-items` and `room-items-skip` test that the server decides the items of a
+save. With bit 8 of `gMMOnline.DebugStoryTest` a save gets the items of a skipped
+first cycle (magic, Ocarina, Deku Mask, Song of Time and of Healing) before it
+joins. In `room-items` Alpha starts the room without them and Beta, who has them,
+must lose them. In `room-items-skip` Alpha starts the room with them and Beta must
+get them.
+
 `file-select` boots both games to the file select, each with an offline save in
 slot 1. Online, the file select must read the room's slots in
 `saves/online/<id>/`, the same for both players, and the offline save must stay

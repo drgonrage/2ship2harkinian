@@ -30,10 +30,19 @@ void MMOnline_RegisterHooks();
 
 // MARK: - Lifecycle
 
+// The room of the connection: the server gets it in the handshake.
+static std::string sConnectedRoom;
+static bool sRoomChosen = false;
+
+bool MMOnline_IsRoomChosen() {
+    return sRoomChosen;
+}
+
 void MMOnline::Enable() {
     if (isEnabled) {
         return;
     }
+    sConnectedRoom = CVarGetString(MMOnlineCVar::Room, "default");
 
     std::string host = CVarGetString(MMOnlineCVar::Host, "127.0.0.1");
     uint16_t port = (uint16_t)CVarGetInteger(MMOnlineCVar::Port, 21051);
@@ -262,6 +271,30 @@ void MMOnline::Tick() {
         wasConnected = false;
         hasLostConnection = false;
         return;
+    }
+
+    // The room is only sent in the handshake, so a new room needs a new connection.
+    // It waits until the name has not changed for a second, so typing it does not
+    // connect once for each letter.
+    if (isEnabled) {
+        static std::string sTypedRoom;
+        static auto sTypedAt = std::chrono::steady_clock::now();
+        std::string room = CVarGetString(MMOnlineCVar::Room, "default");
+        if (room != sTypedRoom) {
+            sTypedRoom = room;
+            sTypedAt = std::chrono::steady_clock::now();
+        } else if (room != sConnectedRoom && std::chrono::steady_clock::now() - sTypedAt > std::chrono::seconds(1)) {
+            SPDLOG_INFO("[MMOnline] The room changed to {}, connecting again", room);
+            sRoomChosen = true;
+            Disable();
+            Enable();
+            // Each room has its own save slots, so a loaded save is left and the file
+            // select shows the slots of the new room.
+            if (gPlayState != nullptr) {
+                STOP_GAMESTATE(&gPlayState->state);
+                SET_NEXT_GAMESTATE(&gPlayState->state, FileSelect_Init, sizeof(FileSelectState));
+            }
+        }
     }
 
     // Runs without a connection too, so a lost connection during the cutscene

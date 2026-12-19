@@ -484,58 +484,165 @@ static void Fail(const char* format, ...) {
         }                                                             \
     } while (0)
 
+// The interfaces that the helper uses, newest version first. An older version that
+// has the same functions works too: the flat functions of the library match the
+// interface of that library. Many games ship a library with SteamFriends_v017.
+static const char* const FRIENDS_VERSIONS[] = { "SteamAPI_SteamFriends_v018", "SteamAPI_SteamFriends_v017", NULL };
+
+static void* FirstSymbol(void* library, const char* const* names) {
+    for (size_t i = 0; names[i] != NULL; i++) {
+        void* symbol = LibrarySymbol(library, names[i]);
+        if (symbol != NULL) {
+            return symbol;
+        }
+    }
+    return NULL;
+}
+
 static bool HasAllSymbols(void* library) {
     static const char* const NAMES[] = { "SteamAPI_InitFlat", "SteamAPI_SteamNetworkingMessages_SteamAPI_v002",
-                                         "SteamAPI_SteamMatchmaking_v009", "SteamAPI_SteamFriends_v018",
-                                         "SteamAPI_SteamUser_v023" };
+                                         "SteamAPI_SteamNetworkingUtils_SteamAPI_v004",
+                                         "SteamAPI_SteamMatchmaking_v009", "SteamAPI_SteamUser_v023",
+                                         "SteamAPI_ManualDispatch_Init" };
     for (size_t i = 0; i < sizeof(NAMES) / sizeof(NAMES[0]); i++) {
         if (LibrarySymbol(library, NAMES[i]) == NULL) {
             return false;
         }
     }
-    return true;
+    return FirstSymbol(library, FRIENDS_VERSIONS) != NULL;
 }
 
-// The folders of the installed Steam games.
-static int SteamGameRoots(char roots[][PATH_SIZE], int max) {
+#define MAX_STEAM_ROOTS 32
+
+// Adds `<library>/steamapps/common` once.
+static void AddSteamRoot(char roots[][PATH_SIZE], int* count, const char* library) {
+    char root[PATH_SIZE];
+    snprintf(root, sizeof(root), "%s" SEP "steamapps" SEP "common", library);
+#ifndef _WIN32
+    // ~/.steam/steam is usually a link to ~/.local/share/Steam.
+    char real[PATH_MAX];
+    if (realpath(root, real) == NULL) {
+        return;
+    }
+    snprintf(root, sizeof(root), "%s", real);
+#endif
+    for (int i = 0; i < *count; i++) {
+#ifdef _WIN32
+        if (_stricmp(roots[i], root) == 0) {
+#else
+        if (strcmp(roots[i], root) == 0) {
+#endif
+            return;
+        }
+    }
+    if (*count < MAX_STEAM_ROOTS) {
+        snprintf(roots[(*count)++], PATH_SIZE, "%s", root);
+    }
+}
+
+// Each Steam install lists all of its library folders (other drives too) in
+// steamapps/libraryfolders.vdf, as lines like `"path"  "D:\\SteamLibrary"`.
+static void AddLibraryFolders(char roots[][PATH_SIZE], int* count, const char* steam) {
+    AddSteamRoot(roots, count, steam);
+    char vdf[PATH_SIZE];
+    snprintf(vdf, sizeof(vdf), "%s" SEP "steamapps" SEP "libraryfolders.vdf", steam);
+    FILE* file = fopen(vdf, "r");
+    if (file == NULL) {
+        return;
+    }
+    char line[PATH_SIZE];
+    while (fgets(line, sizeof(line), file) != NULL) {
+        char* key = strstr(line, "\"path\"");
+        if (key == NULL) {
+            continue;
+        }
+        char* open = strchr(key + 6, '"');
+        if (open == NULL) {
+            continue;
+        }
+        char folder[PATH_SIZE];
+        size_t length = 0;
+        for (char* c = open + 1; *c != '\0' && *c != '"' && length + 1 < sizeof(folder); c++) {
+            if (c[0] == '\\' && c[1] != '\0') {
+                c++;
+            }
+            folder[length++] = *c;
+        }
+        folder[length] = '\0';
+        if (length > 0) {
+            AddSteamRoot(roots, count, folder);
+        }
+    }
+    fclose(file);
+}
+
+// The folders of the installed Steam games, in every Steam library.
+static int SteamGameRoots(char roots[][PATH_SIZE]) {
     int count = 0;
 #ifdef _WIN32
     char steamPath[PATH_SIZE] = { 0 };
     DWORD size = sizeof(steamPath);
     if (RegGetValueA(HKEY_CURRENT_USER, "Software\\Valve\\Steam", "SteamPath", RRF_RT_REG_SZ, NULL, steamPath, &size) ==
-            ERROR_SUCCESS &&
-        count < max) {
-        snprintf(roots[count++], PATH_SIZE, "%s\\steamapps\\common", steamPath);
+        ERROR_SUCCESS) {
+        AddLibraryFolders(roots, &count, steamPath);
     }
-    if (count < max) {
-        snprintf(roots[count++], PATH_SIZE, "C:\\Program Files (x86)\\Steam\\steamapps\\common");
+    size = sizeof(steamPath);
+    if (RegGetValueA(HKEY_LOCAL_MACHINE, "SOFTWARE\\WOW6432Node\\Valve\\Steam", "InstallPath", RRF_RT_REG_SZ, NULL,
+                     steamPath, &size) == ERROR_SUCCESS) {
+        AddLibraryFolders(roots, &count, steamPath);
     }
+    AddLibraryFolders(roots, &count, "C:\\Program Files (x86)\\Steam");
 #else
     const char* home = getenv("HOME");
-    if (home != NULL && count + 2 <= max) {
-        snprintf(roots[count++], PATH_SIZE, "%s/.local/share/Steam/steamapps/common", home);
-        snprintf(roots[count++], PATH_SIZE, "%s/.steam/steam/steamapps/common", home);
+    if (home != NULL) {
+        static const char* const INSTALLS[] = { "/.local/share/Steam", "/.steam/steam", "/.steam/root",
+                                                "/.var/app/com.valvesoftware.Steam/.local/share/Steam",
+                                                "/snap/steam/common/.local/share/Steam" };
+        for (size_t i = 0; i < sizeof(INSTALLS) / sizeof(INSTALLS[0]); i++) {
+            char steam[PATH_SIZE];
+            snprintf(steam, sizeof(steam), "%s%s", home, INSTALLS[i]);
+            AddLibraryFolders(roots, &count, steam);
+        }
     }
 #endif
     return count;
 }
 
-// Calls `visit` with each folder in `root` until it returns true.
-static bool ForEachFolder(const char* root, bool (*visit)(const char* folder, char* path, size_t size), char* path,
-                          size_t size) {
-    char folder[PATH_SIZE];
+static bool IsGoodLibrary(const char* path) {
+    void* library = OpenLibrary(path);
+    if (library == NULL) {
+        return false; // for example a 32-bit copy
+    }
+    bool good = HasAllSymbols(library);
+    CloseLibrary(library);
+    return good;
+}
+
+// Looks for the library in `folder` and its subfolders, `depth` levels down. A game
+// keeps it in its own place: bin, linux64, <Game>_Data/Plugins/x86_64 (Unity),
+// Engine/Binaries/ThirdParty/Steamworks/... (Unreal), dist/lib64 (Proton).
+static bool SearchFolder(const char* folder, int depth, char* path, size_t size) {
+    snprintf(path, size, "%s" SEP STEAM_LIBRARY, folder);
+    if (FileExists(path) && IsGoodLibrary(path)) {
+        return true;
+    }
+    if (depth == 0) {
+        return false;
+    }
+    char child[PATH_SIZE];
 #ifdef _WIN32
     char pattern[PATH_SIZE];
-    snprintf(pattern, sizeof(pattern), "%s\\*", root);
+    snprintf(pattern, sizeof(pattern), "%s\\*", folder);
     WIN32_FIND_DATAA entry;
     HANDLE find = FindFirstFileA(pattern, &entry);
     if (find == INVALID_HANDLE_VALUE) {
         return false;
     }
     do {
-        if ((entry.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && entry.cFileName[0] != '.') {
-            snprintf(folder, sizeof(folder), "%s\\%s", root, entry.cFileName);
-            if (visit(folder, path, size)) {
+        if ((entry.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) &&
+            !(entry.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) && entry.cFileName[0] != '.') {
+            snprintf(child, sizeof(child), "%s\\%s", folder, entry.cFileName);
+            if (SearchFolder(child, depth - 1, path, size)) {
                 FindClose(find);
                 return true;
             }
@@ -543,55 +650,39 @@ static bool ForEachFolder(const char* root, bool (*visit)(const char* folder, ch
     } while (FindNextFileA(find, &entry));
     FindClose(find);
 #else
-    DIR* games = opendir(root);
-    if (games == NULL) {
+    DIR* dir = opendir(folder);
+    if (dir == NULL) {
         return false;
     }
     struct dirent* entry;
-    while ((entry = readdir(games)) != NULL) {
+    while ((entry = readdir(dir)) != NULL) {
         if (entry->d_name[0] == '.') {
             continue;
         }
-        snprintf(folder, sizeof(folder), "%s/%s", root, entry->d_name);
-        if (visit(folder, path, size)) {
-            closedir(games);
+        snprintf(child, sizeof(child), "%s/%s", folder, entry->d_name);
+        struct stat info;
+        // lstat: links are not followed, so a link loop cannot trap the search.
+        if (lstat(child, &info) != 0 || !S_ISDIR(info.st_mode)) {
+            continue;
+        }
+        if (SearchFolder(child, depth - 1, path, size)) {
+            closedir(dir);
             return true;
         }
     }
-    closedir(games);
+    closedir(dir);
 #endif
     return false;
 }
 
-static bool TryGameFolder(const char* folder, char* path, size_t size) {
-    static const char* const PLACES[] = {
-        "", SEP "bin", SEP "linux64", SEP "lib", SEP "bin" SEP "linux64", SEP "bin" SEP "win64"
-    };
-    for (size_t p = 0; p < sizeof(PLACES) / sizeof(PLACES[0]); p++) {
-        snprintf(path, size, "%s%s" SEP STEAM_LIBRARY, folder, PLACES[p]);
-        if (!FileExists(path)) {
-            continue;
-        }
-        void* library = OpenLibrary(path);
-        if (library == NULL) {
-            continue;
-        }
-        bool good = HasAllSymbols(library);
-        CloseLibrary(library);
-        if (good) {
-            return true;
-        }
-    }
-    return false;
-}
-
 // A copy of the Steam library ships with many Steam games. Without one next to
-// the helper, one from the Steam library that is new enough is used.
+// the helper, one from the installed games that is new enough is used.
 static bool FindSteamLibrary(char* path, size_t size) {
-    char roots[4][PATH_SIZE];
-    int count = SteamGameRoots(roots, 4);
+    static char roots[MAX_STEAM_ROOTS][PATH_SIZE];
+    int count = SteamGameRoots(roots);
     for (int r = 0; r < count; r++) {
-        if (ForEachFolder(roots[r], TryGameFolder, path, size)) {
+        // Each game folder, then up to 5 levels inside it.
+        if (SearchFolder(roots[r], 6, path, size)) {
             return true;
         }
     }
@@ -606,9 +697,19 @@ static bool LoadSteam(void) {
     } else {
         snprintf(path, sizeof(path), "%s" SEP STEAM_LIBRARY, sDir);
         if (!FileExists(path) && !FindSteamLibrary(path, sizeof(path))) {
-            Fail("%s was not found. Put it next to MMSteamLink (it is in the Steamworks SDK, in "
-                 "redistributable_bin, and in the folder of many Steam games).",
+#ifdef _WIN32
+            Fail("No Steam game on this computer has a copy of %s that MMSteamLink can use, and there is "
+                 "none next to it.\n\nCopy one next to MMSteamLink.exe: many Steam games have it in their "
+                 "folder (look for steam_api64.dll, not steam_api.dll), and so does the free Steamworks SDK "
+                 "(redistributable_bin\\win64). You can also name it in MMSTEAMLINK_STEAM_LIB.",
                  STEAM_LIBRARY);
+#else
+            Fail("No Steam game on this computer has a copy of %s that MMSteamLink can use, and there is "
+                 "none next to it.\n\nCopy one next to MMSteamLink: many Steam games have it in their "
+                 "folder (a 64-bit copy), and so does the free Steamworks SDK "
+                 "(redistributable_bin/linux64). You can also name it in MMSTEAMLINK_STEAM_LIB.",
+                 STEAM_LIBRARY);
+#endif
             return false;
         }
     }
@@ -629,7 +730,11 @@ static bool LoadSteam(void) {
     NEED(DispatchFreeLastCallback, "SteamAPI_ManualDispatch_FreeLastCallback");
     NEED(DispatchGetCallResult, "SteamAPI_ManualDispatch_GetAPICallResult");
     NEED(SteamUser, "SteamAPI_SteamUser_v023");
-    NEED(SteamFriends, "SteamAPI_SteamFriends_v018");
+    *(void**)(&steam.SteamFriends) = FirstSymbol(steam.library, FRIENDS_VERSIONS);
+    if (steam.SteamFriends == NULL) {
+        Fail("%s is too old: it lacks %s. Use a newer copy (see README-Steam.md).", path, FRIENDS_VERSIONS[0]);
+        return false;
+    }
     NEED(SteamMatchmaking, "SteamAPI_SteamMatchmaking_v009");
     NEED(SteamNetworkingMessages, "SteamAPI_SteamNetworkingMessages_SteamAPI_v002");
     NEED(SteamNetworkingUtils, "SteamAPI_SteamNetworkingUtils_SteamAPI_v004");
@@ -1291,7 +1396,21 @@ static bool FindGame(void) {
     return false;
 }
 
-static bool StartGame(int port) {
+// roomOwner: the game of the host. Its room is the room of everybody (the server
+// runs with --one-room), so a friend never ends up alone in a room of their own.
+static void SetRoomOwner(bool roomOwner) {
+#ifdef _WIN32
+    SetEnvironmentVariableA("MMO_ROOM_OWNER", roomOwner ? "1" : NULL);
+#else
+    if (roomOwner) {
+        setenv("MMO_ROOM_OWNER", "1", 1);
+    } else {
+        unsetenv("MMO_ROOM_OWNER");
+    }
+#endif
+}
+
+static bool StartGame(int port, bool roomOwner) {
     if (options.noGame) {
         Say("Start the game yourself. It must connect to 127.0.0.1 port %d.", port);
         return true;
@@ -1310,7 +1429,10 @@ static bool StartGame(int port) {
     char name[128];
     snprintf(name, sizeof(name), "%s", steam.running ? steam.GetPersonaName(steam.friends) : "");
     const char* const args[] = { NULL };
-    if (!Launch(&sGame, options.gameExe, args, NULL, address, name)) {
+    SetRoomOwner(roomOwner);
+    bool started = Launch(&sGame, options.gameExe, args, NULL, address, name);
+    SetRoomOwner(false);
+    if (!started) {
         return false;
     }
     Say("Started the game: %s", options.gameExe);
@@ -1338,7 +1460,7 @@ static bool StartServer(void) {
     }
     char port[16];
     snprintf(port, sizeof(port), "%d", options.serverPort);
-    const char* const args[] = { "--port", port, "--state", options.statePath, NULL };
+    const char* const args[] = { "--port", port, "--state", options.statePath, "--one-room", NULL };
     if (!Launch(&sServer, options.serverExe, args, "MMOnlineServer.log", NULL, NULL)) {
         return false;
     }
@@ -1400,7 +1522,7 @@ static int RunHost(void) {
     Say("Type i and Enter to invite a friend, q and Enter to stop.");
     Say("");
 
-    if (!StartGame(options.serverPort)) {
+    if (!StartGame(options.serverPort, true)) {
         return 1;
     }
     bool hadGame = IsRunning(&sGame);
@@ -1540,7 +1662,7 @@ static int RunJoin(void) {
         return 1;
     }
     steam.SetRichPresence(steam.friends, "status", "Playing Majora's Mask online");
-    if (!StartGame(options.localPort)) {
+    if (!StartGame(options.localPort, false)) {
         return 1;
     }
     bool hadGame = IsRunning(&sGame);

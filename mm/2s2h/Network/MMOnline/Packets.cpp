@@ -1529,6 +1529,15 @@ void MMOnline::SendPacket_Handshake() {
     payload["type"] = HANDSHAKE;
     payload["clientId"] = ownClientId;
     payload["room"] = CVarGetString(MMOnlineCVar::Room, "default");
+    // The game of the host, started by MMSteamLink. With --one-room the server puts
+    // everybody into the room of this game.
+    const char* roomOwner = getenv("MMO_ROOM_OWNER");
+    if (roomOwner != nullptr && roomOwner[0] == '1') {
+        payload["roomOwner"] = true;
+    }
+    if (MMOnline_IsRoomChosen()) {
+        payload["roomChosen"] = true;
+    }
     payload["state"] = PrepClientState();
 
     SendJsonToRemote(payload);
@@ -6280,6 +6289,17 @@ void MMOnline::DebugStoryStep() {
             gSaveContext.cycleSceneFlags[SCENE_KAKUSIANA].chest |= 1 << 4;
             MMO_DEBUG_LOG("[MMOnline] Debug story test: set own progress before joining");
         }
+        if (bits & 8) {
+            // As Skip First Cycle does, without the hooks.
+            info.playerData.isMagicAcquired = true;
+            info.playerData.magicLevel = 0;
+            info.playerData.magic = MAGIC_NORMAL_METER;
+            gSaveContext.magicFillTarget = MAGIC_NORMAL_METER;
+            info.inventory.items[SLOT_OCARINA] = ITEM_OCARINA_OF_TIME;
+            info.inventory.items[SLOT_MASK_DEKU] = ITEM_MASK_DEKU;
+            info.inventory.questItems |= (1 << QUEST_SONG_TIME) | (1 << QUEST_SONG_HEALING);
+            MMO_DEBUG_LOG("[MMOnline] Debug story test: got the items of a skipped first cycle before joining");
+        }
     }
     if (sTogetherMs == 0 && HasOtherPlayerInScene()) {
         sTogetherMs = now;
@@ -6331,6 +6351,10 @@ void MMOnline::DebugStoryStep() {
             (bool)info.playerData.isDoubleMagicAcquired, (int)info.playerData.magic, (int)gSaveContext.magicCapacity,
             (int)gSaveContext.save.day, (int)gSaveContext.save.time, hasServerTime ? (int)serverDay : -1,
             (int)serverTime, (int)Interface_GetClockDay(gPlayState));
+        MMO_DEBUG_LOG("[MMOnline] Debug story test: skip items magic {} ocarina {} deku {} time {} healing {}",
+                      (bool)info.playerData.isMagicAcquired, info.inventory.items[SLOT_OCARINA] == ITEM_OCARINA_OF_TIME,
+                      info.inventory.items[SLOT_MASK_DEKU] == ITEM_MASK_DEKU, CHECK_QUEST_ITEM(QUEST_SONG_TIME) != 0,
+                      CHECK_QUEST_ITEM(QUEST_SONG_HEALING) != 0);
     }
 }
 
