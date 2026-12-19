@@ -77,6 +77,9 @@ inline constexpr const char* DebugTalkTest = "gMMOnline.DebugTalkTest";
 // 32: 5 s after another player is there, the player starts the ride with Cremia,
 //    as her cart does. With 2 it also logs the ride flag and the entrance.
 // 64: the player goes next to Jim of the Bombers, and logs where Jim is once a second.
+// 128: 5 s after another player is there, the player starts the game of the Bombers
+//    as a human, loads the scene again and logs the hidden Bombers and the caught
+//    ones. With 256 the player also goes to a hidden Bomber until it is caught.
 inline constexpr const char* DebugStoryTest = "gMMOnline.DebugStoryTest";
 // Test aid for the songs of time, a sum of these bits. The steps start 8 s after
 // another player is in the scene.
@@ -86,6 +89,10 @@ inline constexpr const char* DebugStoryTest = "gMMOnline.DebugStoryTest";
 //    after the song.
 // 2: the player answers yes to every prompt of a song of time, as with the A button.
 // 4: the player logs its clock every second.
+// 8: the player plays only the Song of Time.
+// 16: when the vote of another player's Song of Time comes, the player plays the
+//    Song of Time too, before the prompt of that vote opens. On the roof of the
+//    Clock Tower at the end of the first cycle every player holds the ocarina.
 inline constexpr const char* DebugSongTest = "gMMOnline.DebugSongTest";
 // Test aid for the enemies that grab the player. The actor id that the room master
 // spawns 8 s after another player came, in front of that player, with the params of

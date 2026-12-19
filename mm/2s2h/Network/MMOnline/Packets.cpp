@@ -30,6 +30,7 @@ void MMOnline_StartInvertedSongOfTimePrompt(PlayState* play);
 s32 Player_TryCsAction(PlayState* play, Player* player, PlayerCsAction csAction);
 bool MMOnline_IsPuppetActor(Actor* actor);
 extern ActorOverlay gActorOverlayTable[ACTOR_ID_MAX];
+#include "overlays/actors/ovl_En_Bomjimb/z_en_bomjimb.h"
 #include "overlays/actors/ovl_En_Elf/z_en_elf.h"
 #include "overlays/actors/ovl_En_Horse/z_en_horse.h"
 #include "overlays/actors/ovl_En_Stop_heishi/z_en_stop_heishi.h"
@@ -3095,8 +3096,17 @@ void MMOnline::OnLocalSongPlayed(MMOnlineTimeVoteState& state, const std::string
         return;
     }
 
-    // A prompt of this client is already in the vote.
-    if (state.localRequest || state.promptOpen || state.promptQueued) {
+    if (state.localRequest || state.promptOpen) {
+        return;
+    }
+    // Another player's vote waits for this one, whose prompt has not opened yet. The
+    // prompt of the song just played answers it instead. Without this the yes of
+    // that prompt made a new cycle of this game alone, and the vote waited for this
+    // player for ever. On the roof of the Clock Tower at the end of the first cycle
+    // every player holds the ocarina, and plays the song.
+    if (state.promptQueued) {
+        state.promptQueued = false;
+        state.promptOpen = true;
         return;
     }
 
@@ -3335,7 +3345,11 @@ extern "C" void MMOnline_NotifySongOfDoubleTimePlayed(void) {
 }
 
 extern "C" int MMOnline_IsSongOfDoubleTimeRequest(void) {
-    return (MMOnline::Instance != nullptr && MMOnline::Instance->sdtVote.localRequest) ? 1 : 0;
+    // The prompt of this player's own song, or of another player's vote.
+    return (MMOnline::Instance != nullptr &&
+            (MMOnline::Instance->sdtVote.localRequest || MMOnline::Instance->sdtVote.promptOpen))
+               ? 1
+               : 0;
 }
 
 extern "C" void MMOnline_NotifySongOfDoubleTimeChoice(int agree) {
@@ -3351,7 +3365,11 @@ extern "C" void MMOnline_NotifyInvertedSongOfTimePlayed(void) {
 }
 
 extern "C" int MMOnline_IsInvertedSongOfTimeRequest(void) {
-    return (MMOnline::Instance != nullptr && MMOnline::Instance->istVote.localRequest) ? 1 : 0;
+    // The prompt of this player's own song, or of another player's vote.
+    return (MMOnline::Instance != nullptr &&
+            (MMOnline::Instance->istVote.localRequest || MMOnline::Instance->istVote.promptOpen))
+               ? 1
+               : 0;
 }
 
 extern "C" void MMOnline_NotifyInvertedSongOfTimeChoice(int agree) {
@@ -3367,7 +3385,11 @@ extern "C" void MMOnline_NotifySongOfTimePlayed(void) {
 }
 
 extern "C" int MMOnline_IsSongOfTimeRequest(void) {
-    return (MMOnline::Instance != nullptr && MMOnline::Instance->sotVote.localRequest) ? 1 : 0;
+    // The prompt of this player's own song, or of another player's vote.
+    return (MMOnline::Instance != nullptr &&
+            (MMOnline::Instance->sotVote.localRequest || MMOnline::Instance->sotVote.promptOpen))
+               ? 1
+               : 0;
 }
 
 extern "C" void MMOnline_NotifySongOfTimeChoice(int agree) {
@@ -6379,6 +6401,53 @@ void MMOnline::DebugStoryStep() {
                           jim->world.pos.y, jim->world.pos.z, AuthorityClientId() == ownClientId);
         }
     }
+    // The game of the Bombers as a human, and with 256 a real catch: the player goes
+    // to a hidden Bomber until the game's own code catches it.
+    static int sHideStep = 0;
+    static int64_t sHideStepMs = 0;
+    static int64_t sNextHideLogMs = 0;
+    if ((bits & 128) && sHideStep == 0 && sTogetherMs != 0 && now - sTogetherMs > TOGETHER_AFTER_MS) {
+        sHideStep = 1;
+        sHideStepMs = now;
+        // The hidden Bombers come with the scene, so it loads again.
+        SET_WEEKEVENTREG(WEEKEVENTREG_85_02);
+        gPlayState->nextEntrance = gSaveContext.save.entrance;
+        gPlayState->transitionType = TRANS_TYPE_FADE_BLACK;
+        gSaveContext.nextTransitionType = TRANS_TYPE_FADE_BLACK;
+        gPlayState->transitionTrigger = TRANS_TRIGGER_START;
+        MMO_DEBUG_LOG("[MMOnline] Debug story test: started the hide and seek");
+    }
+    if ((bits & 128) && sHideStep == 1 && now - sHideStepMs > 8000 && gPlayState->transitionMode == TRANS_MODE_OFF) {
+        int count = 0;
+        Actor* target = nullptr;
+        for (Actor* actor = gPlayState->actorCtx.actorLists[ACTORCAT_NPC].first; actor != nullptr;
+             actor = actor->next) {
+            if (actor->id != ACTOR_EN_BOMJIMB || actor->update == nullptr) {
+                continue;
+            }
+            count++;
+            int number = ((EnBomjimb*)actor)->unk_2C8;
+            static const int CAUGHT[] = { WEEKEVENTREG_11_01, WEEKEVENTREG_11_02, WEEKEVENTREG_11_04,
+                                          WEEKEVENTREG_11_08, WEEKEVENTREG_11_10 };
+            if (target == nullptr && number >= 0 && number < 5 && !CHECK_WEEKEVENTREG(CAUGHT[number])) {
+                target = actor;
+            }
+        }
+        Player* player = GET_PLAYER(gPlayState);
+        if ((bits & 256) && target != nullptr && gPlayState->msgCtx.msgMode == MSGMODE_NONE &&
+            info.bombersCaughtNum == 0) {
+            // Right next to it, so its own check (closer than 40) catches it.
+            player->actor.world.pos = target->world.pos;
+            player->actor.world.pos.x += 20.0f;
+            player->actor.prevPos = player->actor.world.pos;
+        }
+        if (now >= sNextHideLogMs) {
+            sNextHideLogMs = now + 1000;
+            MMO_DEBUG_LOG("[MMOnline] Debug story test: hidden bombers {} caught {:#04x} num {} talking {}", count,
+                          WEEKEVENTREG(11) & 0x1F, (int)info.bombersCaughtNum,
+                          gPlayState->msgCtx.msgMode != MSGMODE_NONE);
+        }
+    }
     static bool sStartedRide = false;
     if ((bits & 32) && !sStartedRide && sTogetherMs != 0 && now - sTogetherMs > TOGETHER_AFTER_MS) {
         sStartedRide = true;
@@ -6472,6 +6541,18 @@ void MMOnline::DebugSongStep() {
     } else if (sFreeSinceMs == 0) {
         sFreeSinceMs = now;
     }
+    if ((bits & 8) && sStep == 0) {
+        sStep = 4;
+    }
+    // The prompt of the vote opens later in this frame (ApplySongOfTimeState).
+    static bool sPlayedAlong = false;
+    if ((bits & 16) && !sPlayedAlong && sotVote.promptQueued && msgCtx->msgMode == MSGMODE_NONE) {
+        sPlayedAlong = true;
+        Message_StartTextbox(gPlayState, 0x1B8A, NULL);
+        msgCtx->ocarinaMode = OCARINA_MODE_PROCESS_SOT;
+        MMOnline_NotifySongOfTimePlayed();
+        MMO_DEBUG_LOG("[MMOnline] Debug song test: played the Song of Time along with the vote");
+    }
     if ((bits & 1) && sTogetherMs != 0 && sStep < (int)ARRAY_COUNT(STEPS) && now >= sNextStepMs && free &&
         now - sFreeSinceMs >= SETTLE_MS) {
         switch (sStep) {
@@ -6517,8 +6598,17 @@ void MMOnline::DebugSongStep() {
             } else if (mode == OCARINA_MODE_PROCESS_INVERTED_TIME || mode == OCARINA_MODE_PROCESS_IST_MMO) {
                 song = "Inverted Song of Time";
                 MMOnline_NotifyInvertedSongOfTimeChoice(1);
-            } else {
+            } else if (mode == OCARINA_MODE_PROCESS_SOT_MMO || MMOnline_IsSongOfTimeRequest()) {
                 MMOnline_NotifySongOfTimeChoice(1);
+            } else {
+                // As the yes of the prompt does without a vote (z_message.c): the new
+                // cycle of this game alone.
+                msgCtx->msgMode = MSGMODE_NEW_CYCLE_0;
+                msgCtx->decodedTextLen -= 3;
+                msgCtx->unk120D6 = 0;
+                msgCtx->unk120D4 = 0;
+                MMO_DEBUG_LOG("[MMOnline] Debug song test: answered yes without a vote, a new cycle alone");
+                return;
             }
             msgCtx->ocarinaMode = OCARINA_MODE_END;
             Message_CloseTextbox(gPlayState);

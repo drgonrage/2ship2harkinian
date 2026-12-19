@@ -306,8 +306,8 @@ connection, takes the room as it is (`ClearWhatRoomLacks` in `WorldSync.cpp`):
   has its flags (the game started, each Bomber caught, the game won), and the
   count of caught Bombers follows them. The Bombers move and look as in the game
   of the room master, but each machine runs their AI for its own player, who
-  talks to them and catches them there. A Bomber that another player caught,
-  and Jim when another player started the game, leave the scene.
+  talks to them and catches them there. A Bomber that another player caught
+  sits down, as after a catch, and Jim leaves when another player starts the game.
 - the quests are shared: Kafei and Anju, the postman's rounds, Darmani's ghost,
   the Goron Shrine gate, Pamela, the monkey, the lab fish, the giant rupees of the
   telescope scarecrow, Cremia, the beavers and Gorman. The games in the shops stay

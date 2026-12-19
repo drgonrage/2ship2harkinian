@@ -994,3 +994,18 @@ void EnBomjimb_Draw(Actor* thisx, PlayState* play) {
 
     CLOSE_DISPS(play->state.gfxCtx);
 }
+
+// #region 2S2H [MMOnline]
+// A Bomber that another player caught sits down, as after a catch here, and can be
+// talked to. The scene removes it when it loads again.
+void EnBomjimb_SitCaught(Actor* thisx) {
+    EnBomjimb* this = (EnBomjimb*)thisx;
+
+    if ((this->actionFunc == func_80C0201C) || (this->actionFunc == func_80C02A14)) {
+        return;
+    }
+    this->actor.speed = 0.0f;
+    this->actor.gravity = -2.0f;
+    func_80C01FD4(this);
+}
+// #endregion

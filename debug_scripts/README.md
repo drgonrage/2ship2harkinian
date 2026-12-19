@@ -63,6 +63,12 @@ Clock Town, and Jim must stand in the same place in both games.
 Beta, next to Alpha, must go to the cart at the ranch too. Across the Goht arena it
 must stay where it is, without the ride flag.
 
+`time-songs-both` tests the end of the first cycle on the roof of the Clock Tower,
+where every player holds the ocarina. Alpha plays the Song of Time (bits 8 and 1
+of `gMMOnline.DebugSongTest`), and Beta plays it too before the prompt of Alpha's
+vote opens (bit 16). Beta's prompt must answer that vote: both go back to the
+first day, and neither alone.
+
 `time-songs` tests the songs of time online (`gMMOnline.DebugSongTest`). The
 room clock starts at 9:00 on day 1. Alpha plays the Song of Double Time twice,
 the Inverted Song of Time twice and the Song of Time, 20 s apart, and both games

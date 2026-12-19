@@ -593,10 +593,12 @@ void OnOwnEvent(int event, bool on) {
 
 // MARK: - The Bombers
 
+extern "C" void EnBomjimb_SitCaught(Actor* thisx);
+
 // The game of the Bombers belongs to the story: it leads to the Bombers' Notebook and
 // the hideout. The room has its flags, and each machine runs the Bombers for its own
 // player, while they move as in the game of the room master (IsPoseOnlyNpc in
-// Packets.cpp). A Bomber that another player caught leaves here.
+// Packets.cpp). A Bomber that another player caught sits down here.
 constexpr int BOMBER_CAUGHT_EVENTS[] = { WEEKEVENTREG_11_01, WEEKEVENTREG_11_02, WEEKEVENTREG_11_04, WEEKEVENTREG_11_08,
                                          WEEKEVENTREG_11_10 };
 // The Bombers that another player caught, by number, and the start and the end of
@@ -660,15 +662,19 @@ void UpdateBombers() {
         }
         bool leaves = false;
         if (actor->id == ACTOR_EN_BOMJIMB) {
+            // It sits down, as after a catch in this game.
             int number = ((EnBomjimb*)actor)->unk_2C8;
-            leaves = sBombersWonElsewhere || (number >= 0 && number < 5 && (sBombersCaughtElsewhere & (1 << number)));
+            if (sBombersWonElsewhere || (number >= 0 && number < 5 && (sBombersCaughtElsewhere & (1 << number)))) {
+                EnBomjimb_SitCaught(actor);
+                SPDLOG_INFO("[MMOnline] Bomber {} sits down: another player caught them", number + 1);
+            }
         } else if (actor->id == ACTOR_EN_BOMJIMA) {
             // Jim leads the game. He leaves when it starts.
             leaves = sBombersStartedElsewhere || sBombersWonElsewhere;
         }
         if (leaves) {
             Actor_Kill(actor);
-            SPDLOG_INFO("[MMOnline] A Bomber leaves: another player caught them or started the game");
+            SPDLOG_INFO("[MMOnline] Jim leaves: another player started the game");
         }
     }
     for (Actor* actor = gPlayState->actorCtx.actorLists[ACTORCAT_PROP].first; actor != nullptr; actor = actor->next) {

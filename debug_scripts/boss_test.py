@@ -227,6 +227,20 @@ PLACES = {
         "start_delay": 10,
         "seconds": 45,
     },
+    # A real catch by the player who is not the room master. Both start the game
+    # of the Bombers in North Clock Town and the hidden Bombers come. Beta goes to
+    # one until the game catches it. Alpha must see that Bomber caught, and the
+    # same count.
+    "bombers-catch": {
+        "entrance": entrance(0x6B),
+        "pos": (0.0, 0.0, 0.0),
+        "story": [128, 384],
+        "catch": True,
+        "fresh_save": True,
+        "server_clock": (1, 0x6000),
+        "start_delay": 10,
+        "seconds": 60,
+    },
     # Beta is across the Goht arena, too far away: it must stay, and not get the flag.
     "cremia-ride-far": {
         "entrance": entrance(0x41),
@@ -250,6 +264,19 @@ PLACES = {
         "fresh_save": True,
         "start_delay": 10,
         "seconds": 260,
+    },
+    # The end of the first cycle on the roof of the Clock Tower: Alpha plays the
+    # Song of Time, and Beta, who holds the ocarina too, plays it before the
+    # prompt of Alpha's vote opens. Both must go back to the first day.
+    "time-songs-both": {
+        "entrance": entrance(0x5E),
+        "pos": (149.0, 0.0, 303.0),
+        "songs": [15, 22],
+        "both_songs": True,
+        "server_clock": (3, 0x2000),
+        "fresh_save": True,
+        "start_delay": 10,
+        "seconds": 90,
     },
     # The room clock is just before the dawn of the second day. Both players
     # must reach the final day together and keep the server's clock.
@@ -341,7 +368,7 @@ PLACES = {
     "inn": {"entrance": entrance(0x5E), "pos": (149.0, 0.0, 303.0), "doors": True, "seconds": 0},
     "woodfall": {"entrance": entrance(0x18), "pos": (0.0, -1185.0, 2370.0), "doors": True, "seconds": 0},
 }
-AUTO_PLACES = ["goht", "gyorg", "twinmold", "majora", "biobaba", "biobaba-late", "talk-cutscene", "talk-cutscene-follower", "cutscene-control", "story", "room-items", "room-items-skip", "time-songs", "bombers", "cremia-ride", "cremia-ride-far", "bombers-moves", "dawn", "dawn-fresh-server", "file-select"]
+AUTO_PLACES = ["goht", "gyorg", "twinmold", "majora", "biobaba", "biobaba-late", "talk-cutscene", "talk-cutscene-follower", "cutscene-control", "story", "room-items", "room-items-skip", "time-songs", "bombers", "cremia-ride", "cremia-ride-far", "bombers-moves", "bombers-catch", "time-songs-both", "dawn", "dawn-fresh-server", "file-select"]
 
 # The debug aid in the game, see MMOnlineCVar::DebugBossTest.
 DEBUG_SKIP_INTRO = 1
@@ -1001,6 +1028,47 @@ def check_bombers(place, logs):
     return results
 
 
+def check_both_songs(place, logs):
+    results = [("played the Song of Time at" in logs[0], "Alpha played the Song of Time"),
+               ("played the Song of Time along with the vote" in logs[1],
+                "Beta played it too before the prompt of the vote opened")]
+    for name, text in zip(NAMES, logs):
+        clocks = song_clocks(text)
+        last = clocks[-1] if clocks else None
+        good = last is not None and last["day"] == 1 and last["scene"] == SCENE_SOUTH_CLOCK_TOWN and last["song"] == 0
+        shown = "day %d 0x%04X scene %d song %d" % (last["day"], last["clock"], last["scene"], last["song"]) \
+            if last else "no clock"
+        results.append((good, "%s went back to the first day in South Clock Town (%s)" % (name, shown)))
+    results.append(("a new cycle alone" not in "".join(logs[:2]), "no game went back in time without the vote"))
+    return results
+
+
+HIDE_RE = re.compile(r"hidden bombers (\d+) caught (0x[0-9a-f]+) num (\d+) talking (\w+)")
+
+
+def check_catch(place, logs):
+    results = []
+    states = [HIDE_RE.findall(text) for text in logs[:2]]
+    for name, state in zip(NAMES, states):
+        results.append((bool(state) and int(state[0][0]) > 0,
+                        "%s has hidden Bombers in the scene (%s)" % (name, state[0][0] if state else "none")))
+    if not all(states):
+        return results
+    beta_caught = [s for s in states[1] if int(s[1], 16) != 0]
+    results.append((bool(beta_caught), "Beta caught a Bomber with the game's own catch"))
+    if not beta_caught:
+        return results
+    mask = int(beta_caught[0][1], 16)
+    for name, state in zip(NAMES, states):
+        last = state[-1]
+        results.append((int(last[1], 16) == mask and int(last[2]) == bin(mask).count("1"),
+                        "%s has that Bomber caught and the count %d (caught %s, count %s)"
+                        % (name, bin(mask).count("1"), last[1], last[2])))
+    results.append(("sits down: another player caught them" in logs[0],
+                    "Alpha's copy of the Bomber sat down"))
+    return results
+
+
 JIM_RE = re.compile(r"Debug story test: jim (-?[\d.]+) (-?[\d.]+) (-?[\d.]+) master (\w+)")
 
 
@@ -1171,7 +1239,9 @@ def check_time_songs(place, logs):
                 return ((window[-1]["clock"] - window[0]["clock"]) & 0xFFFF) / max(1.0, window[-1]["time"] - window[0]["time"])
             for name, player in zip(NAMES, clocks):
                 slow = rate(player, start, end)
-                normal = rate(player, played[1][0], start)
+                # The normal clock after the second Inverted Song of Time. Before the
+                # first one the Song of Double Time has just moved the clock.
+                normal = rate(player, played[3][0], played[4][0])
                 results.append((normal > 0 and 0.2 < slow / normal < 0.5,
                                 "%s's clock ran at a third of the speed (%.0f units a second, %.0f before)"
                                 % (name, slow, normal)))
@@ -1547,6 +1617,8 @@ def check_fight(place, logs):
         return check_guards(place, logs)
     if "block" in place:
         return check_blocks(place, logs)
+    if place.get("both_songs"):
+        return check_both_songs(place, logs)
     if "songs" in place:
         return check_time_songs(place, logs)
     if "clock" in place:
@@ -1559,6 +1631,8 @@ def check_fight(place, logs):
         return check_ride(place, logs)
     if place.get("jim"):
         return check_jim(place, logs)
+    if place.get("catch"):
+        return check_catch(place, logs)
     if "story" in place:
         return check_story(place, logs)
     if "talk" in place:
