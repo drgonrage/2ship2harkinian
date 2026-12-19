@@ -144,6 +144,66 @@ PLACES = {
         "talk": [1, 2],
         "seconds": 45,
     },
+    # Alpha, the room master, picks up a Piece of Heart in South Clock Town, then
+    # resets the game (Ctrl+R) and loads its save again. The room must give the
+    # piece back.
+    "heart-reset": {
+        "entrance": entrance(0x6C),
+        "pos": (0.0, 50.0, 200.0),
+        "story": [512, 0],
+        "heart": True,
+        "server_clock": (1, 0x6000),
+        "fresh_save": True,
+        "start_delay": 10,
+        "seconds": 90,
+    },
+    # The mayor's meeting on the third day: Beta, who is not the room master, talks
+    # to the mayor next to Alpha. Mutoh and Viscen hand the text to the mayor and
+    # back, and must run as Beta's meeting needs: the meeting must end.
+    "mayor": {
+        "entrance": entrance(0x00),
+        "room": 1,
+        "pos": (-160.0, 0.0, -330.0),
+        "talk": [0, 4],
+        "mayor": True,
+        "server_clock": (3, 0x8000),
+        "start_delay": 10,
+        "seconds": 120,
+    },
+    # The meeting starts with Mutoh: Mutoh and Viscen argue, then the mayor takes
+    # Beta into it.
+    "mayor-mutoh": {
+        "entrance": entrance(0x00),
+        "room": 1,
+        "pos": (-160.0, 0.0, -330.0),
+        "talk": [0, 8],
+        "mayor": True,
+        "server_clock": (3, 0x8000),
+        "start_delay": 10,
+        "seconds": 120,
+    },
+    # Alpha, the room master, is in the meeting when Beta starts it with Mutoh.
+    "mayor-late": {
+        "entrance": entrance(0x00),
+        "room": 1,
+        "pos": (-160.0, 0.0, -330.0),
+        "talk": [4, 24],
+        "mayor": True,
+        "server_clock": (3, 0x8000),
+        "start_delay": 10,
+        "seconds": 120,
+    },
+    # Both players hold the mayor's meeting at the same time.
+    "mayor-both": {
+        "entrance": entrance(0x00),
+        "room": 1,
+        "pos": (-160.0, 0.0, -330.0),
+        "talk": [4, 4],
+        "mayor": True,
+        "server_clock": (3, 0x8000),
+        "start_delay": 10,
+        "seconds": 120,
+    },
     "talk-cutscene-follower": {
         "entrance": entrance(0x5E),
         "pos": (149.0, 0.0, 303.0),
@@ -368,7 +428,7 @@ PLACES = {
     "inn": {"entrance": entrance(0x5E), "pos": (149.0, 0.0, 303.0), "doors": True, "seconds": 0},
     "woodfall": {"entrance": entrance(0x18), "pos": (0.0, -1185.0, 2370.0), "doors": True, "seconds": 0},
 }
-AUTO_PLACES = ["goht", "gyorg", "twinmold", "majora", "biobaba", "biobaba-late", "talk-cutscene", "talk-cutscene-follower", "cutscene-control", "story", "room-items", "room-items-skip", "time-songs", "bombers", "cremia-ride", "cremia-ride-far", "bombers-moves", "bombers-catch", "time-songs-both", "dawn", "dawn-fresh-server", "file-select"]
+AUTO_PLACES = ["goht", "gyorg", "twinmold", "majora", "biobaba", "biobaba-late", "talk-cutscene", "talk-cutscene-follower", "cutscene-control", "story", "room-items", "room-items-skip", "time-songs", "bombers", "cremia-ride", "cremia-ride-far", "bombers-moves", "bombers-catch", "time-songs-both", "mayor", "mayor-both", "mayor-mutoh", "mayor-late", "heart-reset", "dawn", "dawn-fresh-server", "file-select"]
 
 # The debug aid in the game, see MMOnlineCVar::DebugBossTest.
 DEBUG_SKIP_INTRO = 1
@@ -914,6 +974,33 @@ def log_time(line):
         return None
     hours, minutes, seconds, millis = (int(value) for value in match.groups())
     return ((hours * 60 + minutes) * 60 + seconds) + millis / 1000.0
+
+
+HEART_RE = re.compile(r"Debug heart test: ([a-z ]+) pieces (\d+) capacity (0x[0-9a-f]+) flag (\d)")
+
+
+def check_heart(place, logs):
+    seen = {}
+    for when, pieces, capacity, flag in HEART_RE.findall(logs[0]):
+        seen[when] = (int(pieces), int(capacity, 16), int(flag))
+    before, picked, after = seen.get("before the pickup"), seen.get("picked up"), seen.get("after the reset")
+    show = lambda v: "pieces %d capacity 0x%x flag %d" % v if v else "none"
+    gained = before is not None and picked is not None and picked[:2] != before[:2]
+    kept = picked is not None and after is not None and after[:2] == picked[:2] and after[2] == 1
+    return [(gained, "Alpha picked up the Piece of Heart (%s -> %s)" % (show(before), show(picked))),
+            (kept, "Alpha has it after the reset (%s)" % show(after))]
+
+
+def check_mayor(place, logs):
+    results = []
+    for index, name in enumerate(NAMES[:len(place["talk"])]):
+        if place["talk"][index] & 12:
+            text = logs[index]
+            results += [("talks to the mayor" in text, "%s talked to the mayor" % name),
+                        ("meeting text" in text, "%s's meeting went on" % name),
+                        ("the meeting is over" in text, "%s's meeting ended (free again)" % name)]
+    results.append(("NPC sync: client" in logs[1], "Beta followed the NPCs of Alpha, the room master"))
+    return results
 
 
 def check_talk(place, logs):
@@ -1633,8 +1720,14 @@ def check_fight(place, logs):
         return check_jim(place, logs)
     if place.get("catch"):
         return check_catch(place, logs)
+    if place.get("mayor"):
+        return check_mayor(place, logs)
+    if place.get("heart"):
+        return check_heart(place, logs)
     if "story" in place:
         return check_story(place, logs)
+
+
     if "talk" in place:
         return check_talk(place, logs)
     results = []

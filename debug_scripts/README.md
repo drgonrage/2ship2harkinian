@@ -63,6 +63,15 @@ Clock Town, and Jim must stand in the same place in both games.
 Beta, next to Alpha, must go to the cart at the ranch too. Across the Goht arena it
 must stay where it is, without the ride flag.
 
+`mayor`, `mayor-mutoh`, `mayor-both` and `mayor-late` test the mayor's meeting
+with Mutoh and Viscen on the third day (`gMMOnline.DebugTalkTest` 4, 8 and 16): a
+player who is not the room master holds it, it starts with Mutoh, both hold it at
+once, and Beta starts it with Mutoh while Alpha is in it. Each meeting must end.
+
+`heart-reset` tests a reset (Ctrl+R) after a pickup (`gMMOnline.DebugStoryTest`
+512): Alpha takes a Piece of Heart, resets the game, and must have it again after
+the save loads.
+
 `time-songs-both` tests the end of the first cycle on the roof of the Clock Tower,
 where every player holds the ocarina. Alpha plays the Song of Time (bits 8 and 1
 of `gMMOnline.DebugSongTest`), and Beta plays it too before the prompt of Alpha's

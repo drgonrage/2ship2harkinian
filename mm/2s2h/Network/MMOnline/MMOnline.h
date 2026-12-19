@@ -61,6 +61,11 @@ inline constexpr const char* DebugBossTest = "gMMOnline.DebugBossTest";
 // bits. It starts once another player is in the scene, and logs the state every second.
 // 1: after 5 s the player talks to the nearest NPC and stays in the conversation.
 // 2: after 10 s the player starts a camera cutscene of the scene, for 6 s.
+// 4: after 5 s the player talks to the mayor (the mayor's meeting with Mutoh and
+//    Viscen) and presses A through the text, then logs when the talk is over.
+// 8: as 4, but the player talks to Mutoh: Mutoh and Viscen argue, then the mayor
+//    takes the player into the meeting.
+// 16: with 4 or 8, the player starts 12 s later, while the other's meeting goes on.
 inline constexpr const char* DebugTalkTest = "gMMOnline.DebugTalkTest";
 // Test aid for the shared story, owl statues and map, a sum of these bits.
 // 1: 5 s after the save loads, the player sets some of them, shared ones and ones
@@ -80,6 +85,9 @@ inline constexpr const char* DebugTalkTest = "gMMOnline.DebugTalkTest";
 // 128: 5 s after another player is there, the player starts the game of the Bombers
 //    as a human, loads the scene again and logs the hidden Bombers and the caught
 //    ones. With 256 the player also goes to a hidden Bomber until it is caught.
+// 512: 5 s after another player is there, the player picks up a Piece of Heart (the
+//    collectible 10 of the scene), then resets the game as Ctrl+R does and logs its
+//    hearts after the save loads again.
 inline constexpr const char* DebugStoryTest = "gMMOnline.DebugStoryTest";
 // Test aid for the songs of time, a sum of these bits. The steps start 8 s after
 // another player is in the scene.
@@ -126,8 +134,8 @@ inline constexpr const char* DebugBlockTest = "gMMOnline.DebugBlockTest";
 // Player_Draw, so it needs the same values that Player_Draw reads for the
 // remote player.
 struct MMOnlinePoseState {
-    u32 flags1 = 0;      // stateFlags1 bits in MMOnline::DrawStateFlags1
-    u32 flags3 = 0;      // stateFlags3 bits in MMOnline::DrawStateFlags3
+    u32 flags1 = 0; // stateFlags1 bits in MMOnline::DrawStateFlags1
+    u32 flags3 = 0; // stateFlags3 bits in MMOnline::DrawStateFlags3
     // PLAYER_STATE2_8: the player made a noise, such as a fast step. A ReDead or a
     // Gibdo of the room master wakes up from that of a puppet too.
     bool noise = false;
@@ -462,6 +470,7 @@ void MMOnline_OnShotKilled(const Actor* actor);
 void MMOnline_OnIceFloeSpawned(const Actor* actor);
 void MMOnline_ClearShotEvents();
 extern bool gMMOnlineSpawnsRemoteShot;
+extern bool gMMOnlineDebugPressA;
 
 // Puppets stand in for the other players (RemotePlayer.cpp).
 extern "C" bool MMOnline_IsPuppetActor(Actor* actor);

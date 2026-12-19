@@ -31,6 +31,7 @@ s32 Player_TryCsAction(PlayState* play, Player* player, PlayerCsAction csAction)
 bool MMOnline_IsPuppetActor(Actor* actor);
 extern ActorOverlay gActorOverlayTable[ACTOR_ID_MAX];
 #include "overlays/actors/ovl_En_Bomjimb/z_en_bomjimb.h"
+#include "overlays/gamestates/ovl_title/z_title.h"
 #include "overlays/actors/ovl_En_Elf/z_en_elf.h"
 #include "overlays/actors/ovl_En_Horse/z_en_horse.h"
 #include "overlays/actors/ovl_En_Stop_heishi/z_en_stop_heishi.h"
@@ -337,6 +338,20 @@ bool IsLocalPlayerOccupied() {
 
 bool IsBusyWithLocalPlayer(Actor* actor) {
     return actor->category == ACTORCAT_NPC && (IsTalkingTo(actor) || sBusyNpcs.find(actor) != sBusyNpcs.end());
+}
+
+// The NPCs near this player while it talks or watches a cutscene, until when they
+// stay this game's. A conversation can have more than one NPC (the mayor's meeting:
+// the mayor, Mutoh and Viscen hand the text to each other), and each of them must
+// run as the conversation needs, not as in the game of the room master. The others
+// still see them as the room master has them.
+std::map<Actor*, int64_t> sSceneNpcs;
+constexpr f32 SCENE_NPC_DIST = 800.0f;
+constexpr int64_t SCENE_NPC_RELEASE_MS = 1000;
+
+bool RunsForLocalScene(Actor* actor) {
+    auto it = sSceneNpcs.find(actor);
+    return it != sSceneNpcs.end() && NowMs() < it->second;
 }
 
 // An enemy holds the player of this machine: it grabbed, swallowed or carries them
@@ -980,6 +995,16 @@ void UpdateOwnCarried() {
                 } else if (busy != sBusyNpcs.end() && now >= busy->second) {
                     sBusyNpcs.erase(busy);
                 }
+                if (occupied) {
+                    Player* player = GET_PLAYER(gPlayState);
+                    bool sameRoom = actor->room < 0 || actor->room == gPlayState->roomCtx.curRoom.num;
+                    if (sameRoom && Actor_WorldDistXYZToActor(actor, &player->actor) < SCENE_NPC_DIST) {
+                        if (!RunsForLocalScene(actor)) {
+                            MMO_DEBUG_LOG("[MMOnline] NPC {} runs here for this player's scene", actor->id);
+                        }
+                        sSceneNpcs[actor] = now + SCENE_NPC_RELEASE_MS;
+                    }
+                }
                 if (IsBusyWithLocalPlayer(actor)) {
                     sOwnCarried[actor] = now + TALK_RELEASE_MS;
                 } else if (nearest && !heldByOther && !(sOwnFrozenActors & MMONLINE_FROZEN_NPCS)) {
@@ -1017,6 +1042,9 @@ void UpdateOwnCarried() {
     }
     for (auto it = sNpcStand.begin(); it != sNpcStand.end();) {
         it = (live.find(it->first) == live.end()) ? sNpcStand.erase(it) : std::next(it);
+    }
+    for (auto it = sSceneNpcs.begin(); it != sSceneNpcs.end();) {
+        it = (live.find(it->first) == live.end() || now >= it->second) ? sSceneNpcs.erase(it) : std::next(it);
     }
     for (auto it = sBusyNpcs.begin(); it != sBusyNpcs.end();) {
         it = (live.find(it->first) == live.end()) ? sBusyNpcs.erase(it) : std::next(it);
@@ -1122,9 +1150,13 @@ void MoveActorToward(Actor* actor, const Vec3f& from, const Vec3f& target) {
 // their AI for its own player: they talk to that player and start cutscenes with
 // them. Their game is in the story flags of the room (WorldSync). The AI state of
 // another game made a conversation wait for a cutscene that this game never had.
+// The same for the mayor's meeting: the mayor, Mutoh and Viscen keep how far the
+// meeting of each player is. With the state of the room master's meeting, the
+// meeting of another player started in its middle and waited for ever.
 bool IsPoseOnlyNpc(const Actor* actor) {
     return actor->id == ACTOR_EN_BOMJIMA || actor->id == ACTOR_EN_BOMJIMB || actor->id == ACTOR_EN_BOMBERS ||
-           actor->id == ACTOR_EN_BOMBERS2 || actor->id == ACTOR_EN_BOM_BOWL_MAN;
+           actor->id == ACTOR_EN_BOMBERS2 || actor->id == ACTOR_EN_BOM_BOWL_MAN || actor->id == ACTOR_EN_DT ||
+           actor->id == ACTOR_EN_MUTO || actor->id == ACTOR_EN_BAISEN;
 }
 
 // Sets the transform, the pose and the AI state.
@@ -1980,8 +2012,7 @@ static void AddRuinSnapshot(nlohmann::json& payload) {
 static void ReadRuinSnapshot(const nlohmann::json& payload, bool fromRoomMaster) {
     auto it = payload.find("ruins");
     if (it == payload.end() || !it->is_array() || !fromRoomMaster ||
-        IntOf(payload.contains("sceneNum") ? payload["sceneNum"] : nlohmann::json(), -1) !=
-            (int)gPlayState->sceneId) {
+        IntOf(payload.contains("sceneNum") ? payload["sceneNum"] : nlohmann::json(), -1) != (int)gPlayState->sceneId) {
         return;
     }
     ForgetRuinsOfOtherScene();
@@ -4150,7 +4181,8 @@ static bool YieldsToOwnPlayer(Actor* actor, const MMOnlineEnemyState& state) {
     if (state.carry == MMONLINE_CARRY_HELD && actor->category == ACTORCAT_NPC) {
         sHeldByOthersMs[actor] = NowMs();
     }
-    if (IsHeldByLocalPlayer(actor) || IsBusyWithLocalPlayer(actor) || HoldsLocalPlayer(actor)) {
+    if (IsHeldByLocalPlayer(actor) || IsBusyWithLocalPlayer(actor) || HoldsLocalPlayer(actor) ||
+        RunsForLocalScene(actor)) {
         return true;
     }
     if (sOwnCarried.find(actor) == sOwnCarried.end()) {
@@ -4942,7 +4974,8 @@ bool MMOnline::BeforeActorUpdate(Actor* actor) {
     if (actor->category == ACTORCAT_NPC) {
         auto npc = sFollowedNpcs.find(actor);
         if (npc != sFollowedNpcs.end() && npc->second.id == actor->id &&
-            npc->second.state.carry == MMONLINE_CARRY_HELD && !IsBusyWithLocalPlayer(actor)) {
+            npc->second.state.carry == MMONLINE_CARRY_HELD && !IsBusyWithLocalPlayer(actor) &&
+            !RunsForLocalScene(actor)) {
             ApplyNpcState(actor, npc->second.state, actor->prevPos);
             ActorSync::SetNpcCollision(actor);
             npc->second.posed = npc->second.updated = true;
@@ -5222,7 +5255,7 @@ void MMOnline::AfterActorUpdate(Actor* actor) {
                 return;
             }
             // A conversation can start in the update.
-            if (!IsBusyWithLocalPlayer(actor) && !IsOwnCarried(actor)) {
+            if (!IsBusyWithLocalPlayer(actor) && !IsOwnCarried(actor) && !RunsForLocalScene(actor)) {
                 it->second.posed = it->second.state.fresh || sNpcAiSynced.find(actor) == sNpcAiSynced.end();
                 ApplyNpcState(actor, it->second.state, actor->prevPos);
             }
@@ -6220,6 +6253,68 @@ void MMOnline::DebugEnemyStep() {
     }
 }
 
+// Test aid: the next frame reads a press of A (MMOnline.cpp).
+bool gMMOnlineDebugPressA = false;
+
+// DebugTalkTest 4: the player talks to the mayor and presses A through the text.
+static void DebugMayorStep(int64_t now, s16 talkId) {
+    constexpr int64_t PRESS_MS = 400;
+    constexpr int64_t OVER_MS = 3000;
+    static bool sTalked = false;
+    static bool sOver = false;
+    static int64_t sNextPressMs = 0;
+    static int64_t sFreeSinceMs = 0;
+    static int64_t sNextLogMs = 0;
+    Player* player = GET_PLAYER(gPlayState);
+    MessageContext* msgCtx = &gPlayState->msgCtx;
+    bool busy =
+        msgCtx->msgMode != MSGMODE_NONE || Play_InCsMode(gPlayState) || CutsceneManager_GetCurrentCsId() != CS_ID_NONE;
+
+    if (!sTalked) {
+        Actor* mayor = nullptr;
+        for (Actor* actor = gPlayState->actorCtx.actorLists[ACTORCAT_NPC].first; actor != nullptr;
+             actor = actor->next) {
+            if (actor->id == talkId && actor->update != nullptr) {
+                mayor = actor;
+            }
+        }
+        if (mayor == nullptr || busy || mayor->xzDistToPlayer > 600.0f) {
+            return;
+        }
+        sTalked = true;
+        player->talkActor = mayor;
+        player->talkActorDistance = mayor->xzDistToPlayer;
+        gPlayState->talkWithPlayer(gPlayState, mayor);
+        MMO_DEBUG_LOG("[MMOnline] Debug talk test: talks to the mayor ({})",
+                      talkId == ACTOR_EN_DT ? "the mayor" : "Mutoh");
+        return;
+    }
+    if (sOver) {
+        return;
+    }
+    if (busy) {
+        sFreeSinceMs = 0;
+        if (now >= sNextPressMs) {
+            sNextPressMs = now + PRESS_MS;
+            gMMOnlineDebugPressA = true;
+        }
+        if (now >= sNextLogMs) {
+            sNextLogMs = now + 1000;
+            MMO_DEBUG_LOG("[MMOnline] Debug talk test: meeting text {:#06x} state {} msgMode {} cs {}",
+                          msgCtx->currentTextId, (int)Message_GetState(msgCtx), (int)msgCtx->msgMode,
+                          (int)CutsceneManager_GetCurrentCsId());
+        }
+        return;
+    }
+    if (sFreeSinceMs == 0) {
+        sFreeSinceMs = now;
+    } else if (now - sFreeSinceMs > OVER_MS) {
+        sOver = true;
+        MMO_DEBUG_LOG("[MMOnline] Debug talk test: the meeting is over, attended {}",
+                      CHECK_WEEKEVENTREG(WEEKEVENTREG_ATTENDED_MAYOR_MEETING) ? 1 : 0);
+    }
+}
+
 void MMOnline::DebugTalkStep() {
     constexpr int64_t TALK_AFTER_MS = 5000;
     constexpr int64_t CUTSCENE_AFTER_MS = 10000;
@@ -6250,6 +6345,9 @@ void MMOnline::DebugTalkStep() {
                       player->talkActor != nullptr ? (int)player->talkActor->id : -1);
     }
 
+    if ((bits & 12) && now - sStartMs > TALK_AFTER_MS + ((bits & 16) ? 12000 : 0)) {
+        DebugMayorStep(now, (bits & 8) ? ACTOR_EN_MUTO : ACTOR_EN_DT);
+    }
     if ((bits & 1) && !sTalked && now - sStartMs > TALK_AFTER_MS) {
         Actor* npc = nullptr;
         f32 bestDistSq = SQ(TALK_DIST);
@@ -6301,6 +6399,69 @@ void MMOnline::DebugTalkStep() {
     }
 }
 
+// DebugStoryTest 512.
+static void DebugHeartStep(bool loaded, bool together) {
+    constexpr s32 FLAG = 10;
+    static int sStep = 0;
+    static int64_t sStepMs = 0;
+    static int64_t sNextLogMs = 0;
+    static Actor* sPiece = nullptr;
+    int64_t now = NowMs();
+    auto log = [](const char* when) {
+        MMO_DEBUG_LOG("[MMOnline] Debug heart test: {} pieces {} capacity {:#x} flag {}", when,
+                      (int)GET_QUEST_HEART_PIECE_COUNT, (int)gSaveContext.save.saveInfo.playerData.healthCapacity,
+                      Flags_GetCollectible(gPlayState, FLAG) ? 1 : 0);
+    };
+    if (!loaded) {
+        if (sStep == 2) {
+            sStep = 3;
+        }
+        return;
+    }
+    Player* player = GET_PLAYER(gPlayState);
+    if (sStep == 0 && together) {
+        if (sStepMs == 0) {
+            sStepMs = now;
+        } else if (now - sStepMs > 5000 && !Flags_GetCollectible(gPlayState, FLAG)) {
+            log("before the pickup");
+            // What the Piece of Heart and the player do when it is taken (z_en_item00.c,
+            // then the get item of the player).
+            MMOnline_OnPickup(&player->actor, GI_HEART_PIECE, FLAG);
+            Flags_SetCollectible(gPlayState, FLAG);
+            Item_Give(gPlayState, ITEM_HEART_PIECE);
+            sStep = 1;
+            sStepMs = now;
+        }
+    } else if (sStep == 1 && !Flags_GetCollectible(gPlayState, FLAG)) {
+        // The player walks into it.
+        for (Actor* actor = gPlayState->actorCtx.actorLists[ACTORCAT_MISC].first; actor != nullptr;
+             actor = actor->next) {
+            if (actor == sPiece && actor->update != nullptr) {
+                player->actor.world.pos = actor->world.pos;
+            }
+        }
+    } else if (sStep == 1 && gPlayState->msgCtx.msgMode != MSGMODE_NONE) {
+        if (now >= sNextLogMs) {
+            sNextLogMs = now + 400;
+            gMMOnlineDebugPressA = true;
+        }
+    } else if (sStep == 1 && gPlayState->msgCtx.msgMode == MSGMODE_NONE && !Play_InCsMode(gPlayState)) {
+        if (sStepMs != -1) {
+            log("picked up");
+            sStepMs = -1;
+            sNextLogMs = now + 6000;
+        } else if (now >= sNextLogMs) {
+            log("before the reset");
+            sStep = 2;
+            STOP_GAMESTATE(gGameState);
+            SET_NEXT_GAMESTATE(gGameState, ConsoleLogo_Init, sizeof(ConsoleLogoState));
+        }
+    } else if (sStep == 3 && now >= sNextLogMs) {
+        sNextLogMs = now + 2000;
+        log("after the reset");
+    }
+}
+
 void MMOnline::DebugStoryStep() {
     constexpr int64_t ALONE_AFTER_MS = 5000;
     constexpr int64_t TOGETHER_AFTER_MS = 5000;
@@ -6310,6 +6471,9 @@ void MMOnline::DebugStoryStep() {
     static int64_t sNextLogMs = 0;
     static int sStep = 0;
 
+    if (CVarGetInteger(MMOnlineCVar::DebugStoryTest, 0) & 512) {
+        DebugHeartStep(gPlayState != nullptr && IsSaveLoaded(), gPlayState != nullptr && HasOtherPlayerInScene());
+    }
     if (gPlayState == nullptr || !IsSaveLoaded()) {
         return;
     }
@@ -6654,6 +6818,7 @@ void MMOnline::ResetEnemySyncState() {
     sRemoteProps.clear();
     sNpcStand.clear();
     sHeldByOthersMs.clear();
+    sSceneNpcs.clear();
     sEnemySync.lastLogMs = 0;
 }
 

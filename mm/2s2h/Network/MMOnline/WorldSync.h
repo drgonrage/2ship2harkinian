@@ -55,6 +55,8 @@ namespace WorldSync {
 void RegisterHooks();
 void Update();
 void Reset();
+// A save was loaded: it asks the room for its state again.
+void OnSaveLoad();
 // False for another packet type.
 bool HandlePacket(const std::string& type, const nlohmann::json& payload);
 } // namespace WorldSync

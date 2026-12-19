@@ -1872,6 +1872,16 @@ void Reset() {
     sShows.clear();
 }
 
+// A reset (Ctrl+R) can go to the file select without leaving the normal game mode,
+// so Update did not see it. Without this the save loaded after it kept what it had
+// on disk: the items that the room gave or kept since were gone.
+void OnSaveLoad() {
+    if (sWasReady) {
+        SPDLOG_INFO("[MMOnline] A save was loaded: it asks the room for its state again");
+    }
+    Reset();
+}
+
 bool HandlePacket(const std::string& type, const nlohmann::json& payload) {
     if (!type.starts_with("WORLD_") || type == MMOnline::WORLD_TIME) {
         return false;

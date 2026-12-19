@@ -377,9 +377,9 @@ void MMOnline::Tick() {
     // The game runs at 20 frames per second. The limit is a little below one
     // frame, so a short frame does not skip a packet.
     constexpr int64_t ACTOR_UPDATE_MS = 40;
-    int64_t nowMs = std::chrono::duration_cast<std::chrono::milliseconds>(
-                        std::chrono::steady_clock::now().time_since_epoch())
-                        .count();
+    int64_t nowMs =
+        std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch())
+            .count();
     if (nowMs - m_lastNpcUpdateMs >= ACTOR_UPDATE_MS) {
         m_lastNpcUpdateMs = nowMs;
         SendPacket_NpcUpdate();
@@ -511,9 +511,7 @@ void MMOnline::ProcessIncoming() {
                                });
                 roomSaveId = isValid ? id : "";
             }
-        } catch (const std::exception& e) {
-            SPDLOG_ERROR("[MMOnline] Failed to handle {}: {}", type, e.what());
-        }
+        } catch (const std::exception& e) { SPDLOG_ERROR("[MMOnline] Failed to handle {}: {}", type, e.what()); }
     }
 }
 
@@ -523,6 +521,20 @@ void MMOnline_RegisterHooks() {
     COND_HOOK(OnGameStateMainFinish, true, []() {
         if (MMOnline::Instance != nullptr) {
             MMOnline::Instance->Tick();
+        }
+    });
+
+    // Test aid (DebugTalkTest 4): a press of A, before the frame reads the buttons.
+    COND_HOOK(OnGameStateMainStart, true, []() {
+        if (gPlayState != nullptr && gMMOnlineDebugPressA) {
+            gMMOnlineDebugPressA = false;
+            CONTROLLER1(&gPlayState->state)->press.button |= BTN_A;
+        }
+    });
+
+    COND_HOOK(OnSaveLoad, true, [](s16 fileNum) {
+        if (MMOnline::Instance != nullptr) {
+            WorldSync::OnSaveLoad();
         }
     });
 
@@ -607,30 +619,31 @@ void MMOnline_RegisterHooks() {
 // This runs once at startup and again when one of the listed CVars changes.
 // It must be idempotent: a second MMOnline would leak the first one and leave
 // its network thread connected, which shows up as ghost players.
-static RegisterShipInitFunc initFunc([]() {
-    // Register the test aid, so the value from the config file is kept.
-    CVarRegisterInteger(MMOnlineCVar::DebugKillEnemies, 0);
-    CVarRegisterInteger(MMOnlineCVar::DebugBossTest, 0);
-    CVarRegisterInteger(MMOnlineCVar::DebugTalkTest, 0);
-    CVarRegisterInteger(MMOnlineCVar::DebugStoryTest, 0);
-    CVarRegisterInteger(MMOnlineCVar::DebugSongTest, 0);
-    CVarRegisterInteger(MMOnlineCVar::DebugEnemyTest, 0);
-    CVarRegisterInteger(MMOnlineCVar::DebugEnemyParams, 0);
-    CVarRegisterInteger(MMOnlineCVar::DebugHorseTest, 0);
-    CVarRegisterInteger(MMOnlineCVar::DebugRescueTest, 0);
-    CVarRegisterInteger(MMOnlineCVar::DebugEnemyNatural, 0);
-    CVarRegisterInteger(MMOnlineCVar::DebugEnemyEverywhere, 0);
-    CVarRegisterInteger(MMOnlineCVar::DebugEnemySpotX, 0);
-    CVarRegisterInteger(MMOnlineCVar::DebugEnemySpotZ, 0);
-    CVarRegisterInteger(MMOnlineCVar::DebugEnemyRage, 0);
-    CVarRegisterInteger(MMOnlineCVar::DebugGuardTest, 0);
-    CVarRegisterInteger(MMOnlineCVar::DebugBlockTest, 0);
+static RegisterShipInitFunc initFunc(
+    []() {
+        // Register the test aid, so the value from the config file is kept.
+        CVarRegisterInteger(MMOnlineCVar::DebugKillEnemies, 0);
+        CVarRegisterInteger(MMOnlineCVar::DebugBossTest, 0);
+        CVarRegisterInteger(MMOnlineCVar::DebugTalkTest, 0);
+        CVarRegisterInteger(MMOnlineCVar::DebugStoryTest, 0);
+        CVarRegisterInteger(MMOnlineCVar::DebugSongTest, 0);
+        CVarRegisterInteger(MMOnlineCVar::DebugEnemyTest, 0);
+        CVarRegisterInteger(MMOnlineCVar::DebugEnemyParams, 0);
+        CVarRegisterInteger(MMOnlineCVar::DebugHorseTest, 0);
+        CVarRegisterInteger(MMOnlineCVar::DebugRescueTest, 0);
+        CVarRegisterInteger(MMOnlineCVar::DebugEnemyNatural, 0);
+        CVarRegisterInteger(MMOnlineCVar::DebugEnemyEverywhere, 0);
+        CVarRegisterInteger(MMOnlineCVar::DebugEnemySpotX, 0);
+        CVarRegisterInteger(MMOnlineCVar::DebugEnemySpotZ, 0);
+        CVarRegisterInteger(MMOnlineCVar::DebugEnemyRage, 0);
+        CVarRegisterInteger(MMOnlineCVar::DebugGuardTest, 0);
+        CVarRegisterInteger(MMOnlineCVar::DebugBlockTest, 0);
 
-    if (MMOnline::Instance != nullptr) {
-        return;
-    }
-    MMOnline::Instance = new MMOnline();
-    MMOnline_RegisterHooks();
-},
-                     { MMOnlineCVar::Enabled, MMOnlineCVar::Host, MMOnlineCVar::Port, MMOnlineCVar::Name,
-                       MMOnlineCVar::Room, MMOnlineCVar::ShowOtherPlayers, MMOnlineCVar::Debug });
+        if (MMOnline::Instance != nullptr) {
+            return;
+        }
+        MMOnline::Instance = new MMOnline();
+        MMOnline_RegisterHooks();
+    },
+    { MMOnlineCVar::Enabled, MMOnlineCVar::Host, MMOnlineCVar::Port, MMOnlineCVar::Name, MMOnlineCVar::Room,
+      MMOnlineCVar::ShowOtherPlayers, MMOnlineCVar::Debug });
