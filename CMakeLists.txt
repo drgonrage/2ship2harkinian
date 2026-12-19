@@ -233,6 +233,9 @@ add_subdirectory(mm)
 set_property(TARGET 2ship PROPERTY APPIMAGE_DESKTOP_FILE_TERMINAL YES)
 set_property(TARGET 2ship PROPERTY APPIMAGE_DESKTOP_FILE "${CMAKE_SOURCE_DIR}/mm/linux/2s2h.desktop")
 set_property(TARGET 2ship PROPERTY APPIMAGE_ICON_FILE "${CMAKE_BINARY_DIR}/2s2hIcon.png")
+# Points SHIP_HOME at the folder of the appimage, so the game does not fill the
+# folder that it is started from, such as the home folder.
+set_property(TARGET 2ship PROPERTY APPIMAGE_APPRUN_FILE "${CMAKE_SOURCE_DIR}/mm/linux/AppRun")
 
 if("${CMAKE_SYSTEM_NAME}" STREQUAL "Linux")
 install(FILES "${CMAKE_BINARY_DIR}/mm/2ship.o2r" DESTINATION . COMPONENT ship)

@@ -961,7 +961,75 @@ bool VerifyArchiveVersion(ArchiveVersion version) {
     return version.major != INT16_MAX && version.major != gBuildVersionMajor;
 }
 
+#ifdef _WIN32
+// The game keeps its settings, saves, logs and mm.o2r in the folder that it is
+// started from. That is the folder of 2ship.exe when it is opened from Explorer,
+// but not from a shortcut with an empty "Start in" or from a terminal somewhere
+// else. Start in the folder of 2ship.exe then, or in SHIP_HOME if it is set, as
+// the Linux appimage does.
+static void StartInGameFolder() {
+    static wchar_t path[32768];
+    DWORD length = GetEnvironmentVariableW(L"SHIP_HOME", path, ARRAYSIZE(path));
+    if (length > 0 && length < ARRAYSIZE(path)) {
+        CreateDirectoryW(path, nullptr);
+        if (SetCurrentDirectoryW(path)) {
+            return;
+        }
+    }
+    length = GetModuleFileNameW(nullptr, path, ARRAYSIZE(path));
+    if (length == 0 || length >= ARRAYSIZE(path)) {
+        return;
+    }
+    // The folder: up to the last backslash.
+    while (length > 0 && path[length - 1] != L'\\' && path[length - 1] != L'/') {
+        length--;
+    }
+    if (length > 0) {
+        path[length] = L'\0';
+        SetCurrentDirectoryW(path);
+    }
+}
+
+// The full path of a file given by a relative path, in UTF-8 as SDL gives the
+// arguments, or an empty string when it is not a relative path to a file.
+static std::string FullPathOfRelativeFile(const char* arg) {
+    static wchar_t wide[32768];
+    static wchar_t full[32768];
+    if (MultiByteToWideChar(CP_UTF8, 0, arg, -1, wide, ARRAYSIZE(wide)) == 0) {
+        return "";
+    }
+    bool absolute = wide[0] == L'\\' || wide[0] == L'/' || (wide[0] != L'\0' && wide[1] == L':');
+    if (absolute || GetFileAttributesW(wide) == INVALID_FILE_ATTRIBUTES) {
+        return "";
+    }
+    DWORD length = GetFullPathNameW(wide, ARRAYSIZE(full), full, nullptr);
+    if (length == 0 || length >= ARRAYSIZE(full)) {
+        return "";
+    }
+    int size = WideCharToMultiByte(CP_UTF8, 0, full, -1, nullptr, 0, nullptr, nullptr);
+    if (size <= 1) {
+        return "";
+    }
+    std::string result(size - 1, '\0');
+    WideCharToMultiByte(CP_UTF8, 0, full, -1, result.data(), size, nullptr, nullptr);
+    return result;
+}
+#endif
+
 extern "C" void InitOTR(int argc, char* argv[]) {
+#ifdef _WIN32
+    // A ROM given by a relative path is found from the old folder.
+    static std::vector<std::string> fullArgs;
+    fullArgs.reserve(argc);
+    for (int i = 1; i < argc; i++) {
+        std::string full = FullPathOfRelativeFile(argv[i]);
+        if (!full.empty()) {
+            fullArgs.push_back(std::move(full));
+            argv[i] = fullArgs.back().data();
+        }
+    }
+    StartInGameFolder();
+#endif
     OTRGlobals::Instance = new OTRGlobals();
     OTRGlobals::Instance->RunExtract(argc, argv);
 

@@ -29,6 +29,8 @@ You can verify you have dumped a supported copy of the game by using the compati
 * Extract the zip, and place your supported copy of the game in the same folder as the appimage.
 * Execute `2ship.appimage`. You may have to `chmod +x` the appimage via terminal.
 
+The game keeps its settings, saves, logs and `mm.o2r` in the folder of `2ship.exe` or `2ship.appimage`, wherever you start it from. Set `SHIP_HOME` to a folder to use that one instead.
+
 ### 4. Play!
 
 Congratulations, you are now sailing with 2 Ship 2 Harkinian! Have fun!

@@ -1,0 +1,12 @@
+#!/bin/sh
+# Starts the game inside the appimage. The game keeps its settings, saves, logs
+# and mm.o2r in SHIP_HOME: the folder that holds the appimage. Without it the
+# game would use the folder it was started from, which is the home folder when
+# the appimage is opened from a file manager. Set SHIP_HOME yourself to use
+# another folder.
+HERE="$(dirname "$(readlink -f "$0")")"
+if [ -z "$SHIP_HOME" ] && [ -n "$APPIMAGE" ]; then
+    SHIP_HOME="$(dirname "$APPIMAGE")"
+    export SHIP_HOME
+fi
+exec "$HERE/usr/bin/2s2h.elf" "$@"

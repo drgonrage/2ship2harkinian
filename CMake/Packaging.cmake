@@ -79,6 +79,7 @@ execute_process(
     --executable=$<TARGET_FILE:2ship>
     $<$<BOOL:$<TARGET_PROPERTY:2ship,APPIMAGE_DESKTOP_FILE>>:--desktop-file=$<TARGET_PROPERTY:2ship,APPIMAGE_DESKTOP_FILE>>
     $<$<BOOL:$<TARGET_PROPERTY:2ship,APPIMAGE_ICON_FILE>>:--icon-file=$<TARGET_PROPERTY:2ship,APPIMAGE_ICON_FILE>>
+    $<$<BOOL:$<TARGET_PROPERTY:2ship,APPIMAGE_APPRUN_FILE>>:--custom-apprun=$<TARGET_PROPERTY:2ship,APPIMAGE_APPRUN_FILE>>
     --output=appimage
     # --verbosity=2
 )
