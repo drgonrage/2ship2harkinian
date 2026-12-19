@@ -1882,6 +1882,98 @@ static void ReadBlockSnapshot(const nlohmann::json& payload, uint32_t clientId) 
     snapshot.applied = false;
 }
 
+// The ruins of the Twinmold arena break on the room master's machine only (see
+// BeforeActorUpdate). It sends how often each ruin was hit, and the other machines
+// give their ruin the hits it is missing, so everyone sees the same ruins break.
+// A ruin is known by its type and home; the spawn handler places them the same way
+// on every machine.
+static bool IsRuin(Actor* actor) {
+    return actor->id == ACTOR_EN_TANRON5 && actor->params >= TWINMOLD_PROP_TYPE_RUIN_PILLAR_1 &&
+           actor->params <= TWINMOLD_PROP_TYPE_RUIN_PYRAMID_8;
+}
+
+static uint64_t RuinKey(Actor* actor) {
+    return ((uint64_t)(uint16_t)actor->params << 32) | ((uint64_t)(uint16_t)(s16)actor->home.pos.x << 16) |
+           (uint64_t)(uint16_t)(s16)actor->home.pos.z;
+}
+
+constexpr int64_t RUIN_SNAPSHOT_MS = 500;
+constexpr u8 RUIN_BROKEN = 3;
+// Hits of each ruin in this scene: on the room master what its game did, elsewhere
+// what the room master sent.
+std::map<uint64_t, u8> sRuinHits;
+s16 sRuinScene = -1;
+
+static void ForgetRuinsOfOtherScene() {
+    if (sRuinScene != gPlayState->sceneId) {
+        sRuinHits.clear();
+        sRuinScene = gPlayState->sceneId;
+    }
+}
+
+// Twinmold comes out of the sand in its opening cutscene. That cutscene plays on every
+// machine and breaks its ruin on every machine.
+static bool InTwinmoldOpening() {
+    if (!Play_InCsMode(gPlayState)) {
+        return false;
+    }
+    for (Actor* actor = gPlayState->actorCtx.actorLists[ACTORCAT_BOSS].first; actor != nullptr; actor = actor->next) {
+        if (actor->id == ACTOR_BOSS_02 && actor->update != nullptr) {
+            s32 stage = BossSync::Stage(actor);
+            if (stage == BOSS_STAGE_INTRO || stage == BOSS_STAGE_INTRO_WAIT) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+static void AddRuinSnapshot(nlohmann::json& payload) {
+    if (MMOnline::Instance == nullptr || !MMOnline::Instance->IsEnemyRoomMaster()) {
+        return;
+    }
+    ForgetRuinsOfOtherScene();
+    // A broken ruin leaves the list a second later, so look every time.
+    for (Actor* actor = gPlayState->actorCtx.actorLists[ACTORCAT_BOSS].first; actor != nullptr; actor = actor->next) {
+        if (actor->update != nullptr && IsRuin(actor)) {
+            u8 hits = std::min(((EnTanron5*)actor)->hitCount, RUIN_BROKEN);
+            u8& known = sRuinHits[RuinKey(actor)];
+            known = std::max(known, hits);
+        }
+    }
+    static int64_t sNextMs = 0;
+    int64_t now = NowMs();
+    if (now < sNextMs) {
+        return;
+    }
+    sNextMs = now + RUIN_SNAPSHOT_MS;
+    nlohmann::json list = nlohmann::json::array();
+    for (const auto& [key, hits] : sRuinHits) {
+        if (hits > 0) {
+            list.push_back(nlohmann::json::array({ key, hits }));
+        }
+    }
+    if (!list.empty()) {
+        payload["ruins"] = std::move(list);
+    }
+}
+
+static void ReadRuinSnapshot(const nlohmann::json& payload, bool fromRoomMaster) {
+    auto it = payload.find("ruins");
+    if (it == payload.end() || !it->is_array() || !fromRoomMaster ||
+        IntOf(payload.contains("sceneNum") ? payload["sceneNum"] : nlohmann::json(), -1) !=
+            (int)gPlayState->sceneId) {
+        return;
+    }
+    ForgetRuinsOfOtherScene();
+    for (const nlohmann::json& ruin : *it) {
+        if (ruin.is_array() && ruin.size() == 2 && ruin[0].is_number_unsigned() && ruin[1].is_number()) {
+            u8& known = sRuinHits[ruin[0].get<uint64_t>()];
+            known = std::max(known, (u8)std::clamp(ruin[1].get<int>(), 0, (int)RUIN_BROKEN));
+        }
+    }
+}
+
 static void AddOwnPush(nlohmann::json& payload, Player* player) {
     Actor* block = player->rightHandActor;
     s16 dir;
@@ -1917,6 +2009,7 @@ static void ReadRemotePush(const nlohmann::json& payload, uint32_t clientId) {
 
 static void AddPlayerEffects(nlohmann::json& payload, Player* player) {
     AddBlockSnapshot(payload);
+    AddRuinSnapshot(payload);
     AddOwnPush(payload, player);
     EnHorse* epona = OwnEpona(player);
     if (epona != nullptr && epona->skin.skelAnime.jointTable != nullptr &&
@@ -3792,6 +3885,7 @@ void MMOnline::HandlePacket_PlayerUpdate(nlohmann::json& payload) {
 
     ReadPlayerEffects(payload, client);
     ReadBlockSnapshot(payload, clientId);
+    ReadRuinSnapshot(payload, clientId == RoomAuthorityClientId());
     ReadRemotePush(payload, clientId);
     ReadCutscene(payload, client);
     ReadCutsceneExit(payload, client);
@@ -4847,28 +4941,20 @@ bool MMOnline::BeforeActorUpdate(Actor* actor) {
         return true;
     }
 
-    if (!IsEnemyOrCucco(actor)) {
-        return true;
-    }
-
-    // A touch is always about the local player, because a puppet takes no
-    // damage. The damage and the knockback must not go to a puppet.
-    // The cutscenes of a boss are about the local player too.
-    bool canTarget = ActorSync::CanTargetPuppet(actor) && !ActorSync::HasPlayerContact(actor) &&
-                     BossSync::Stage(actor) == BOSS_STAGE_NONE;
-
     // The ruins of the Twinmold arena break on the machine of the room master only:
     // there Twinmold hits them, and the hits of the other players come to it. Here the
-    // copy of Twinmold must not break them on its own, at other moments. Its opening
-    // cutscene plays on every machine, and breaks its ruin on every machine.
+    // copy of Twinmold must not break them on its own, also not in its death or in the
+    // cutscene of the other worm, which are at other places here. Only its opening
+    // cutscene breaks its ruin on every machine.
     if (actor->id == ACTOR_EN_TANRON5 && HasOtherPlayerInScene()) {
         EnTanron5* ruin = (EnTanron5*)actor;
-        if (!IsEnemyRoomMaster() && !Play_InCsMode(gPlayState) && (ruin->collider.base.acFlags & AC_HIT)) {
+        if (!IsEnemyRoomMaster() && !InTwinmoldOpening() && (ruin->collider.base.acFlags & AC_HIT)) {
             Actor* by = ruin->collider.base.ac;
             ColliderElement* elem = ruin->collider.elem.acHitElem;
             ruin->collider.base.acFlags &= ~AC_HIT;
             ruin->collider.elem.acElemFlags &= ~ACELEM_HIT;
-            if (by != nullptr && by->id != ACTOR_BOSS_02 && elem != nullptr && ruin->timer == 0) {
+            if (by != nullptr && by->id != ACTOR_BOSS_02 && elem != nullptr && ruin->timer == 0 &&
+                !Play_InCsMode(gPlayState)) {
                 ActorSync::RescueHit hit;
                 hit.dmgFlags = elem->atDmgInfo.dmgFlags;
                 int64_t now = NowMs();
@@ -4895,8 +4981,40 @@ bool MMOnline::BeforeActorUpdate(Actor* actor) {
             ruin->collider.elem.acElemFlags |= ACELEM_HIT;
             MMO_DEBUG_LOG("[MMOnline] Ruin hit: client {} hit a ruin of the Twinmold arena", pending->second.clientId);
             sPendingRescues.erase(pending);
+        } else if (!IsEnemyRoomMaster() && IsRuin(actor) && ruin->timer == 0 && ruin->hitCount < RUIN_BROKEN) {
+            ForgetRuinsOfOtherScene();
+            auto known = sRuinHits.find(RuinKey(actor));
+            Actor* twinmold = actor->parent;
+            for (Actor* boss = gPlayState->actorCtx.actorLists[ACTORCAT_BOSS].first;
+                 boss != nullptr && (twinmold == nullptr || twinmold->id != ACTOR_BOSS_02); boss = boss->next) {
+                twinmold = boss;
+            }
+            if (known != sRuinHits.end() && known->second > ruin->hitCount && twinmold != nullptr &&
+                twinmold->id == ACTOR_BOSS_02) {
+                // The hit of Twinmold, as on the room master's machine. In a cutscene too:
+                // only the hits this machine misses come, so a ruin that its own copy of
+                // the cutscene broke is not hit again.
+                ColliderElement& from = sRemoteHits[sNextRemoteHit++ % ARRAY_COUNT(sRemoteHits)];
+                from.atDmgInfo.dmgFlags = 0;
+                ruin->collider.base.acFlags |= AC_HIT;
+                ruin->collider.base.ac = twinmold;
+                ruin->collider.elem.acHitElem = &from;
+                ruin->collider.elem.acElemFlags |= ACELEM_HIT;
+                MMO_DEBUG_LOG("[MMOnline] Ruin hit: ruin {} took hit {} of the room master", actor->params,
+                              ruin->hitCount + 1);
+            }
         }
     }
+
+    if (!IsEnemyOrCucco(actor)) {
+        return true;
+    }
+
+    // A touch is always about the local player, because a puppet takes no
+    // damage. The damage and the knockback must not go to a puppet.
+    // The cutscenes of a boss are about the local player too.
+    bool canTarget = ActorSync::CanTargetPuppet(actor) && !ActorSync::HasPlayerContact(actor) &&
+                     BossSync::Stage(actor) == BOSS_STAGE_NONE;
 
     // Another player hit the enemy that holds this player. Its update reacts to the
     // hit by its own code, and this player breaks free.
@@ -5820,6 +5938,21 @@ static void LogAttackCounts() {
     }
     MMO_DEBUG_LOG("[MMOnline] Attack counts: moths {} bubbles {} fish {} ruins {} wizfire {} cuccos {} copies {}",
                   counts[0], counts[1], counts[2], counts[3], counts[4], counts[5], sSwarmCopies.size());
+    // The ruins of the Twinmold arena and their hits. The pieces and drops that a hit
+    // makes are random, so the counts above can differ where the ruins do not.
+    std::map<s16, int> ruins;
+    for (Actor* actor = gPlayState->actorCtx.actorLists[ACTORCAT_BOSS].first; actor != nullptr; actor = actor->next) {
+        if (actor->update != nullptr && IsRuin(actor)) {
+            ruins[actor->params] = std::min(((EnTanron5*)actor)->hitCount, RUIN_BROKEN);
+        }
+    }
+    if (!ruins.empty()) {
+        std::string list;
+        for (const auto& [params, hits] : ruins) {
+            list += fmt::format(" {}:{}", params, hits);
+        }
+        MMO_DEBUG_LOG("[MMOnline] Ruin hits:{}", list);
+    }
 }
 
 void MMOnline::DebugBossStep() {
@@ -6224,6 +6357,8 @@ void MMOnline::ResetEnemySyncState() {
     sLocalPushStartMs.clear();
     sSpedBlock = nullptr;
     sBlockSnapshots.clear();
+    sRuinHits.clear();
+    sRuinScene = -1;
     sRemoteProps.clear();
     sNpcStand.clear();
     sHeldByOthersMs.clear();

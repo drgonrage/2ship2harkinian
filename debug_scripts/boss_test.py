@@ -738,6 +738,8 @@ def run_place(args, place_name):
         results = check_file_select(place, logs, homes) if place.get("file_select") else check_fight(place, logs)
         if place.get("boss_attacks"):
             results += check_attack_counts(place["boss_attacks"], logs[0], logs[1])
+        if "ruins" in place.get("boss_attacks", ""):
+            results += check_ruin_hits(logs[0], logs[1])
         results.append((not crashed_auto, "every game ran to the end (%s)" % (", ".join(crashed_auto) or "no crash")))
     elif crashed:
         print("  %s closed with an error, see %s" % (", ".join(crashed), run_dir))
@@ -1076,8 +1078,32 @@ def check_attack_counts(names, alpha, beta):
         end_b = b[max(b)][name] if b else 0
         agree = sum(1 for d in apart if d <= 1) / max(1, len(apart))
         same = (agree >= 0.8 and not doubled) or (abs(peak_a - peak_b) <= max(1, peak_a // 10) and abs(end_a - end_b) <= 1)
+        if name == "ruins":
+            # A hit makes a random number of pieces and drops: check_ruin_hits
+            # compares the ruins themselves.
+            continue
         results.append((same, "both games had the same number of %s (most %d and %d, at the end %d and %d, %d%% of seconds alike)" % (name, peak_a, peak_b, end_a, end_b, agree * 100)))
     return results
+
+
+RUIN_HITS_RE = re.compile(r"Ruin hits:((?: \d+:\d+)+)")
+
+
+def check_ruin_hits(alpha, beta):
+    """At the end every ruin of the Twinmold arena must have the same hits on both
+    games: the room master's hits come to the others."""
+    ends = []
+    for text in (alpha, beta):
+        found = RUIN_HITS_RE.findall(text)
+        ends.append(dict(pair.split(":") for pair in found[-1].split()) if found else None)
+    a, b = ends
+    if a is None or b is None:
+        return [(False, "both games logged their ruins")]
+    differ = sorted((int(k) for k in set(a) | set(b) if a.get(k, "3") != b.get(k, "3")))
+    hit = sum(1 for k in set(a) | set(b) if a.get(k, "3") != "0" or b.get(k, "3") != "0")
+    return [(not differ, "every ruin had the same hits at the end (%d hit, %d of %d differ%s)" % (
+        hit, len(differ), len(set(a) | set(b)),
+        "".join(" %d:%s/%s" % (k, a.get(str(k), "gone"), b.get(str(k), "gone")) for k in differ)))]
 
 
 def check_swarm(place, alpha, beta):
