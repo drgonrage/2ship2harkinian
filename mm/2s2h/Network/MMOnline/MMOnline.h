@@ -71,6 +71,11 @@ inline constexpr const char* DebugTalkTest = "gMMOnline.DebugTalkTest";
 // 8: as the save loads, before the room's save comes, the player gets the items of
 //    a skipped first cycle (magic, Ocarina, Deku Mask, Song of Time and of Healing).
 //    With 2 it also logs which of them it has.
+// 16: 5 s after another player is there, the player starts the game of the Bombers
+//    as a human and catches the first and the third Bomber, as the game does. With 2
+//    it also logs the Bombers caught and their count.
+// 32: 5 s after another player is there, the player starts the ride with Cremia,
+//    as her cart does. With 2 it also logs the ride flag and the entrance.
 inline constexpr const char* DebugStoryTest = "gMMOnline.DebugStoryTest";
 // Test aid for the songs of time, a sum of these bits. The steps start 8 s after
 // another player is in the scene.
@@ -310,6 +315,8 @@ struct MMOnlineClientState {
     bool online = false;
     bool self = false;
     bool isSaveLoaded = false;
+    // On the ride with Cremia. Its cart is only in this player's game.
+    bool isInCart = false;
 
     // Slow changing data, sent on scene changes.
     s16 sceneNum = -1;

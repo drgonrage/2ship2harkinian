@@ -85,6 +85,9 @@
 #include "overlays/actors/ovl_En_Niw/z_en_niw.h"
 #include "overlays/actors/ovl_Obj_Flowerpot/z_obj_flowerpot.h"
 #include "overlays/actors/ovl_Obj_Hamishi/z_obj_hamishi.h"
+#include "overlays/actors/ovl_En_Bombal/z_en_bombal.h"
+#include "overlays/actors/ovl_Obj_Bombiwa/z_obj_bombiwa.h"
+#include "overlays/actors/ovl_Obj_Hugebombiwa/z_obj_hugebombiwa.h"
 #include "overlays/actors/ovl_Obj_Kibako/z_obj_kibako.h"
 #include "overlays/actors/ovl_Obj_Snowball2/z_obj_snowball2.h"
 #include "overlays/actors/ovl_Obj_Tsubo/z_obj_tsubo.h"
@@ -410,6 +413,12 @@ static const PropLayout sProps[] = {
     { ACTOR_OBJ_TSUBO, offsetof(ObjTsubo, cylinderCollider), false, true },
     { ACTOR_OBJ_HAMISHI, offsetof(ObjHamishi, collider), false, false },
     { ACTOR_EN_NIW, offsetof(EnNiw, collider), false, true },
+    // The balloon of the Bombers in North Clock Town, and the rocks that a bomb or
+    // a Powder Keg breaks, such as the boulder on Milk Road. Each sets a switch flag,
+    // which a player who comes later finds set.
+    { ACTOR_EN_BOMBAL, offsetof(EnBombal, collider), false, false },
+    { ACTOR_OBJ_BOMBIWA, offsetof(ObjBombiwa, collider), false, false },
+    { ACTOR_OBJ_HUGEBOMBIWA, offsetof(ObjHugebombiwa, collider), false, false },
 };
 
 const PropLayout* PropTable_Find(s16 actorId) {

@@ -1524,8 +1524,11 @@ void MMOnline::RefreshPuppets() {
 
     // The show-players toggle also hides the other players in a cutscene, so
     // the cutscene camera never shows a puppet.
+    // On the ride with Cremia (WEEKEVENTREG_31_80, set only for the ride) each player
+    // has their own cart. Another player would stand in this one, and a player
+    // on a cart would stand in the air in another game.
     bool showOthers = CVarGetInteger(MMOnlineCVar::ShowOtherPlayers, 1) != 0 &&
-                      gPlayState->csCtx.state == CS_STATE_IDLE;
+                      gPlayState->csCtx.state == CS_STATE_IDLE && !CHECK_WEEKEVENTREG(WEEKEVENTREG_31_80);
     s16 localScene = gPlayState->sceneId;
 
     size_t puppetCount = 0;
@@ -1539,8 +1542,8 @@ void MMOnline::RefreshPuppets() {
         // Treat this machine's own client as self, even if the server flag is
         // wrong. Otherwise a reconnect can spawn a puppet of yourself.
         bool isSelf = client.self || clientId == ownClientId;
-        bool shouldBeVisible =
-            showOthers && client.online && !isSelf && client.isSaveLoaded && client.sceneNum == localScene;
+        bool shouldBeVisible = showOthers && client.online && !isSelf && client.isSaveLoaded &&
+                               client.sceneNum == localScene && !client.isInCart;
 
         if (!shouldBeVisible) {
             if (FindLivePuppet(client.puppet) != nullptr) {

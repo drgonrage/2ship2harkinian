@@ -202,6 +202,15 @@ bool Server::HandleWorldPacket(Client& client, const std::string& type, const nl
         return true;
     }
 
+    // A quest that a player starts, for the players near them. It is not kept: a
+    // player who comes later was not there.
+    if (type == "WORLD_ACTIVITY") {
+        nlohmann::json out = payload;
+        out["clientId"] = client.id;
+        BroadcastToRoom(client.room, out, client.id);
+        return true;
+    }
+
     if (type == "WORLD_TORCH") {
         int scene = IntField(payload, "scene", -1);
         std::string key = KeyField(payload, "key");

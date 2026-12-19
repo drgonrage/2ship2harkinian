@@ -16,6 +16,7 @@
 extern "C" {
 #include "z64horse.h"
 #include "overlays/actors/ovl_En_Akindonuts/z_en_akindonuts.h"
+#include "overlays/actors/ovl_En_Bomjimb/z_en_bomjimb.h"
 #include "overlays/actors/ovl_En_Elforg/z_en_elforg.h"
 #include "overlays/actors/ovl_Obj_Syokudai/z_obj_syokudai.h"
 
@@ -391,81 +392,33 @@ bool IsHandoverEvent(int event) {
 
 // The story flags that each player keeps for themselves. The game clears these
 // again (the Song of Time aside), so they hold the state of a game or of a scene in
-// progress, not what has happened. tools/ lists how they were found.
+// progress, not what has happened. tools/ lists how they were found. The games in
+// the shops stay here, and the quests in progress (ACTIVITY_EVENTS) go to the
+// players near the one who starts them. What a quest leads to is shared.
 constexpr int LOCAL_EVENTS[] = {
-    WEEKEVENTREG_08_01,                                 // En_Fu, En_Ma4, select
-    WEEKEVENTREG_11_01,                                 // En_Bomjima
-    WEEKEVENTREG_11_02,                                 // En_Bomjima
-    WEEKEVENTREG_11_04,                                 // En_Bomjima
-    WEEKEVENTREG_11_08,                                 // En_Bomjima
-    WEEKEVENTREG_11_10,                                 // En_Bomjima
-    WEEKEVENTREG_20_04,                                 // En_Gg, En_Gg2
-    WEEKEVENTREG_20_08,                                 // En_Gg, En_Gg2
-    WEEKEVENTREG_20_10,                                 // En_Gg, En_Gg2
-    WEEKEVENTREG_24_01,                                 // En_Az
-    WEEKEVENTREG_24_04,                                 // En_Az
-    WEEKEVENTREG_POSTMAN_CHECKED_SOUTH_UPPER_CLOCKTOWN, // z_kankyo.c
-    WEEKEVENTREG_POSTMAN_CHECKED_NORTH_CLOCKTOWN,       // z_kankyo.c
-    WEEKEVENTREG_POSTMAN_CHECKED_EAST_UPPER_CLOCKTOWN,  // z_kankyo.c
-    WEEKEVENTREG_POSTMAN_CHECKED_EAST_LOWER_CLOCKTOWN,  // z_kankyo.c
-    WEEKEVENTREG_POSTMAN_CHECKED_SOUTH_LOWER_CLOCKTOWN, // z_kankyo.c
-    WEEKEVENTREG_31_80,                                 // Obj_Um
-    WEEKEVENTREG_33_10,                                 // En_Kujiya
-    WEEKEVENTREG_33_20,                                 // En_Kujiya
-    WEEKEVENTREG_33_40,                                 // En_Kujiya
-    WEEKEVENTREG_TALKED_SWAMP_SPIDER_HOUSE_MAN,         // En_Sth
-    WEEKEVENTREG_41_20,                                 // En_Zot
-    WEEKEVENTREG_HIT_LAUNDRY_POOL_BELL,                 // En_Test3
-    WEEKEVENTREG_51_10,                                 // Bg_Iknv_Obj
-    WEEKEVENTREG_ESCORTED_CREMIA,                       // Obj_Um
-    WEEKEVENTREG_52_02,                                 // Obj_Um
-    WEEKEVENTREG_52_10,                                 // En_Zos
-    WEEKEVENTREG_52_40,                                 // En_Scopenuts
-    WEEKEVENTREG_53_04,                                 // En_Sc_Ruppe
-    WEEKEVENTREG_53_80,                                 // En_Sc_Ruppe
-    WEEKEVENTREG_54_01,                                 // En_Sc_Ruppe
-    WEEKEVENTREG_54_02,                                 // En_Sc_Ruppe
-    WEEKEVENTREG_54_04,                                 // En_Sc_Ruppe
-    WEEKEVENTREG_54_08,                                 // En_Sc_Ruppe
-    WEEKEVENTREG_56_08,                                 // En_In
-    WEEKEVENTREG_58_80,                                 // En_Test3
-    WEEKEVENTREG_59_01,                                 // En_Pamera
-    WEEKEVENTREG_60_04,                                 // En_Cha
-    WEEKEVENTREG_KICKOUT_WAIT,                          // En_Aob_01, En_Fu, En_Mm3, En_Syateki_Man, En_Takaraya, select
-    WEEKEVENTREG_KICKOUT_TIME_PASSED,                   // En_Aob_01, En_Fu, En_Mm3, En_Syateki_Man, En_Takaraya
-    WEEKEVENTREG_63_08,                                 // En_Akindonuts
-    WEEKEVENTREG_63_10,                                 // En_Akindonuts
-    WEEKEVENTREG_73_10,                                 // En_Bom_Bowl_Man
-    WEEKEVENTREG_75_40,                                 // En_Bom_Bowl_Man
-    WEEKEVENTREG_76_01,                                 // En_Bombers, En_Bomjima
-    WEEKEVENTREG_76_02,                                 // En_Bombers, En_Bomjima
-    WEEKEVENTREG_76_04,                                 // En_Bombers, En_Bomjima
-    WEEKEVENTREG_76_08,                                 // En_Bombers, En_Bomjima
-    WEEKEVENTREG_76_10,                                 // En_Bombers, En_Bomjima
-    WEEKEVENTREG_77_02,                                 // En_Bom_Bowl_Man
-    WEEKEVENTREG_78_01,                                 // En_Zod
-    WEEKEVENTREG_80_08,                                 // En_Ge3
-    WEEKEVENTREG_81_10,                                 // En_Fish2
-    WEEKEVENTREG_81_20,                                 // En_Fish2
-    WEEKEVENTREG_81_40,                                 // En_Fish2
-    WEEKEVENTREG_81_80,                                 // En_Fish2
-    WEEKEVENTREG_82_01,                                 // En_Fish2
-    WEEKEVENTREG_82_02,                                 // En_Fish2
-    WEEKEVENTREG_PLAYING_SWORDSMAN_MINIGAME,            // En_Kendo_Js, select
-    WEEKEVENTREG_83_01,                                 // En_Kakasi
-    WEEKEVENTREG_83_04,                                 // En_Bom_Bowl_Man, En_Bomjima
-    WEEKEVENTREG_83_08,                                 // En_Mnk
-    WEEKEVENTREG_84_20,                                 // En_Js
-    WEEKEVENTREG_85_01,                                 // En_Bom_Bowl_Man
-    WEEKEVENTREG_85_02,                                 // En_Bom_Bowl_Man
-    WEEKEVENTREG_85_40,                                 // En_Bsb
-    WEEKEVENTREG_TALKING_TO_COW_WITH_VOICE,             // En_Cow
-    WEEKEVENTREG_GATEKEEPER_OPENED_GORON_SHRINE,        // Bg_Tobira01
-    WEEKEVENTREG_90_02,                                 // En_Test3
-    WEEKEVENTREG_POSTMAN_RECEIVED_LETTER_TO_KAFEI,      // z_kankyo.c
-    WEEKEVENTREG_90_20,                                 // En_Jgame_Tsn, select
-    WEEKEVENTREG_90_40,                                 // Bg_Ingate, En_Dnh, En_Shn
-    WEEKEVENTREG_92_80,                                 // z_play.c
+    WEEKEVENTREG_08_01,                      // En_Fu, En_Ma4, select
+    WEEKEVENTREG_31_80,                      // Obj_Um
+    WEEKEVENTREG_33_10,                      // En_Kujiya
+    WEEKEVENTREG_33_20,                      // En_Kujiya
+    WEEKEVENTREG_33_40,                      // En_Kujiya
+    WEEKEVENTREG_41_20,                      // En_Zot
+    WEEKEVENTREG_52_10,                      // En_Zos
+    WEEKEVENTREG_52_40,                      // En_Scopenuts
+    WEEKEVENTREG_KICKOUT_WAIT,               // En_Aob_01, En_Fu, En_Mm3, En_Syateki_Man, En_Takaraya, select
+    WEEKEVENTREG_KICKOUT_TIME_PASSED,        // En_Aob_01, En_Fu, En_Mm3, En_Syateki_Man, En_Takaraya
+    WEEKEVENTREG_63_08,                      // En_Akindonuts
+    WEEKEVENTREG_63_10,                      // En_Akindonuts
+    WEEKEVENTREG_78_01,                      // En_Zod
+    WEEKEVENTREG_80_08,                      // En_Ge3
+    WEEKEVENTREG_PLAYING_SWORDSMAN_MINIGAME, // En_Kendo_Js, select
+    WEEKEVENTREG_83_01,                      // En_Kakasi
+    WEEKEVENTREG_83_04,                      // En_Bom_Bowl_Man, En_Bomjima
+    WEEKEVENTREG_84_20,                      // En_Js
+    WEEKEVENTREG_85_40,                      // En_Bsb
+    WEEKEVENTREG_TALKING_TO_COW_WITH_VOICE,  // En_Cow
+    WEEKEVENTREG_90_20,                      // En_Jgame_Tsn, select
+    WEEKEVENTREG_90_40,                      // Bg_Ingate, En_Dnh, En_Shn
+    WEEKEVENTREG_92_80,                      // z_play.c
     // The first transformation into each form shows a scene to that player.
     // Each Great Fairy has talked to this player once. Their rewards are for
     // each player too. The fairy writes these without the hook (z_en_elfgrp.c).
@@ -541,7 +494,86 @@ int EventBit(int event) {
     return bit;
 }
 
+// MARK: - Quests in progress
+
+// A quest that a player starts takes the players near them along, as the cutscenes
+// do: Cremia's cart, Lulu's way to the band, Aveil throwing the player out, and
+// Captain Keeta's race. Each game then runs it to its own end, and what it leads to
+// is shared (ESCORTED_CREMIA). A player who was not near only gets that end.
+constexpr int ACTIVITY_EVENTS[] = { WEEKEVENTREG_31_80, WEEKEVENTREG_78_01, WEEKEVENTREG_80_08, WEEKEVENTREG_85_40 };
+std::vector<int> sOwnActivities;
+
+bool IsActivityEvent(int event) {
+    return std::find(std::begin(ACTIVITY_EVENTS), std::end(ACTIVITY_EVENTS), event) != std::end(ACTIVITY_EVENTS);
+}
+
+// The same as for the cutscenes (IsNearCutscene in Packets.cpp).
+bool IsNearPlayer(int scene, int layer, int room, const Vec3f& pos) {
+    constexpr f32 JOIN_DIST_SQ = 1000.0f * 1000.0f;
+    Vec3f own = GET_PLAYER(gPlayState)->actor.world.pos;
+    return scene == gPlayState->sceneId && layer == gSaveContext.sceneLayer &&
+           room == gPlayState->roomCtx.curRoom.num && Math3D_Vec3fDistSq(&own, (Vec3f*)&pos) <= JOIN_DIST_SQ;
+}
+
+// Sent in Update, when the game that set the flag also has the scene that the quest
+// goes to.
+void SendOwnActivities() {
+    for (int event : sOwnActivities) {
+        const Vec3f& pos = GET_PLAYER(gPlayState)->actor.world.pos;
+        nlohmann::json payload{ { "type", "WORLD_ACTIVITY" },
+                                { "event", event },
+                                { "scene", (int)gPlayState->sceneId },
+                                { "layer", (int)gSaveContext.sceneLayer },
+                                { "room", (int)gPlayState->roomCtx.curRoom.num },
+                                { "x", pos.x },
+                                { "y", pos.y },
+                                { "z", pos.z } };
+        if (gPlayState->transitionTrigger == TRANS_TRIGGER_START) {
+            payload["entrance"] = (int)gPlayState->nextEntrance;
+            payload["index"] = (int)gSaveContext.nextCutsceneIndex;
+            payload["transition"] = (int)gPlayState->transitionType;
+            payload["nextTransition"] = (int)gSaveContext.nextTransitionType;
+        }
+        sOutPackets.push_back(payload);
+        SPDLOG_INFO("[MMOnline] Started a quest for the players near: flag {:#06x}", event);
+    }
+    sOwnActivities.clear();
+}
+
+void ReceiveActivity(const nlohmann::json& payload) {
+    int event = Int(payload, "event", 0);
+    Vec3f pos = { (f32)payload.value("x", 0.0), (f32)payload.value("y", 0.0), (f32)payload.value("z", 0.0) };
+    if (!IsActivityEvent(event) || CHECK_WEEKEVENTREG(event) ||
+        !IsNearPlayer(Int(payload, "scene", -1), Int(payload, "layer", -1), Int(payload, "room", -1), pos)) {
+        return;
+    }
+    bool hasExit = payload.contains("entrance");
+    if (hasExit) {
+        // A player who cannot go along now does not join at all.
+        if (gPlayState->transitionTrigger != TRANS_TRIGGER_OFF || gPlayState->transitionMode != TRANS_MODE_OFF ||
+            gPlayState->pauseCtx.state != PAUSE_STATE_OFF) {
+            return;
+        }
+        gPlayState->nextEntrance = (u16)Int(payload, "entrance", 0);
+        gSaveContext.nextCutsceneIndex = (u16)Int(payload, "index", 0);
+        gPlayState->transitionType = (u8)Int(payload, "transition", TRANS_TYPE_FADE_BLACK);
+        gSaveContext.nextTransitionType = (u8)Int(payload, "nextTransition", TRANS_NEXT_TYPE_DEFAULT);
+        gPlayState->transitionTrigger = TRANS_TRIGGER_START;
+    }
+    // Without the hook: this game does not start it for others again.
+    WEEKEVENTREG(event >> 8) |= event & 0xFF;
+    SPDLOG_INFO("[MMOnline] Joined the quest of a player near: flag {:#06x}{}", event,
+                hasExit ? fmt::format(", to entrance {:#x}", Int(payload, "entrance", 0)) : std::string());
+}
+
 void OnOwnEvent(int event, bool on) {
+    // Only the start goes out. Each game ends the quest itself.
+    if (IsActivityEvent(event)) {
+        if (on && IsReady() && IsStoryOn()) {
+            sOwnActivities.push_back(event);
+        }
+        return;
+    }
     if (!IsReady() || !IsSharedEvent(event)) {
         return;
     }
@@ -559,6 +591,96 @@ void OnOwnEvent(int event, bool on) {
                           { "dungeon", -1 } });
 }
 
+// MARK: - The Bombers
+
+// The game of the Bombers belongs to the story: it leads to the Bombers' Notebook and
+// the hideout. The room has its flags, and each machine runs the Bombers for its own
+// player (BossSync::IsLocalOnly). A Bomber that another player caught leaves here.
+constexpr int BOMBER_CAUGHT_EVENTS[] = { WEEKEVENTREG_11_01, WEEKEVENTREG_11_02, WEEKEVENTREG_11_04, WEEKEVENTREG_11_08,
+                                         WEEKEVENTREG_11_10 };
+// The Bombers that another player caught, by number, and the start and the end of
+// the game in the game of another player.
+int sBombersCaughtElsewhere = 0;
+bool sBombersStartedElsewhere = false;
+bool sBombersWonElsewhere = false;
+
+void OnBombersEvent(int event, bool on) {
+    if (!on) {
+        return;
+    }
+    for (int i = 0; i < (int)ARRAY_COUNT(BOMBER_CAUGHT_EVENTS); i++) {
+        if (event == BOMBER_CAUGHT_EVENTS[i]) {
+            sBombersCaughtElsewhere |= 1 << i;
+        }
+    }
+    sBombersStartedElsewhere |= event == WEEKEVENTREG_73_10 || event == WEEKEVENTREG_85_02;
+    sBombersWonElsewhere |= event == WEEKEVENTREG_75_40;
+}
+
+void UpdateBombers() {
+    // The count follows the caught Bombers, the flags of the room. The game counts
+    // them itself as each one is caught, so this only changes with the other players.
+    SaveInfo& info = gSaveContext.save.saveInfo;
+    int caught = 0;
+    for (int event : BOMBER_CAUGHT_EVENTS) {
+        caught += CHECK_WEEKEVENTREG(event) != 0 ? 1 : 0;
+    }
+    if (caught != info.bombersCaughtNum) {
+        // The order: the ones that this player knew first, then the new ones.
+        s8 order[ARRAY_COUNT(info.bombersCaughtOrder)] = {};
+        int count = 0;
+        for (int i = 0; i < info.bombersCaughtNum && i < (int)ARRAY_COUNT(order); i++) {
+            int number = info.bombersCaughtOrder[i];
+            if (number >= 1 && number <= 5 && CHECK_WEEKEVENTREG(BOMBER_CAUGHT_EVENTS[number - 1]) &&
+                std::find(order, order + count, number) == order + count) {
+                order[count++] = (s8)number;
+            }
+        }
+        for (int i = 0; i < (int)ARRAY_COUNT(BOMBER_CAUGHT_EVENTS) && count < (int)ARRAY_COUNT(order); i++) {
+            if (CHECK_WEEKEVENTREG(BOMBER_CAUGHT_EVENTS[i]) &&
+                std::find(order, order + count, (s8)(i + 1)) == order + count) {
+                order[count++] = (s8)(i + 1);
+            }
+        }
+        memcpy(info.bombersCaughtOrder, order, sizeof(order));
+        info.bombersCaughtNum = (s8)caught;
+        SPDLOG_INFO("[MMOnline] The room has {} of the Bombers caught", caught);
+    }
+
+    // A Bomber in a conversation or a cutscene with this player leaves after it.
+    if ((sBombersCaughtElsewhere == 0 && !sBombersStartedElsewhere && !sBombersWonElsewhere) ||
+        Play_InCsMode(gPlayState) || gPlayState->msgCtx.msgMode != MSGMODE_NONE) {
+        return;
+    }
+    // As their own code does when the scene loads with these flags.
+    for (Actor* actor = gPlayState->actorCtx.actorLists[ACTORCAT_NPC].first; actor != nullptr; actor = actor->next) {
+        if (actor->update == nullptr) {
+            continue;
+        }
+        bool leaves = false;
+        if (actor->id == ACTOR_EN_BOMJIMB) {
+            int number = ((EnBomjimb*)actor)->unk_2C8;
+            leaves = sBombersWonElsewhere || (number >= 0 && number < 5 && (sBombersCaughtElsewhere & (1 << number)));
+        } else if (actor->id == ACTOR_EN_BOMJIMA) {
+            // Jim leads the game. He leaves when it starts.
+            leaves = sBombersStartedElsewhere || sBombersWonElsewhere;
+        }
+        if (leaves) {
+            Actor_Kill(actor);
+            SPDLOG_INFO("[MMOnline] A Bomber leaves: another player caught them or started the game");
+        }
+    }
+    for (Actor* actor = gPlayState->actorCtx.actorLists[ACTORCAT_PROP].first; actor != nullptr; actor = actor->next) {
+        if (actor->id == ACTOR_EN_BOMBAL && actor->update != nullptr &&
+            (sBombersStartedElsewhere || sBombersWonElsewhere)) {
+            Actor_Kill(actor);
+        }
+    }
+    sBombersCaughtElsewhere = 0;
+    sBombersStartedElsewhere = false;
+    sBombersWonElsewhere = false;
+}
+
 void ApplyEvent(int event, bool on, bool isNew) {
     if (!IsSharedEvent(event) || (CHECK_WEEKEVENTREG(event) != 0) == on) {
         return;
@@ -566,6 +688,7 @@ void ApplyEvent(int event, bool on, bool isNew) {
     // Without the hook, so it does not go out again.
     u8& byte = WEEKEVENTREG(event >> 8);
     byte = on ? (byte | (event & 0xFF)) : (byte & ~(event & 0xFF));
+    OnBombersEvent(event, on);
     if (!on || !IsHandoverEvent(event)) {
         return;
     }
@@ -1003,16 +1126,18 @@ void RemovePickups(const FlagId& flag) {
     }
 }
 
-void ReceivePower(int power, uint32_t clientId);
+void ReceivePower(int power, uint32_t clientId, bool isOld);
 
-// `isOld` is true for the items from before this player came.
+// `isOld` is true for the items from before this player came. The room gives
+// those to this player too when this player found them: a game that connects
+// again keeps its client id, and a save loaded again may be from before the item.
 void ReceiveItem(const nlohmann::json& payload, bool isOld) {
     if (payload.contains("power")) {
-        ReceivePower(Int(payload, "power", -1), (uint32_t)Int(payload, "clientId", 0));
+        ReceivePower(Int(payload, "power", -1), (uint32_t)Int(payload, "clientId", 0), isOld);
         return;
     }
     SharedItem item{};
-    if (!IsWorldOn() || !ReadItem(payload, item) || item.clientId == MMOnline::Instance->ownClientId ||
+    if (!IsWorldOn() || !ReadItem(payload, item) || (!isOld && item.clientId == MMOnline::Instance->ownClientId) ||
         IsSoldOnly(item.item)) {
         return;
     }
@@ -1153,10 +1278,10 @@ void SendOwnPowers() {
     }
 }
 
-// The same as the Great Fairies do.
-void ReceivePower(int power, uint32_t clientId) {
+// The same as the Great Fairies do. See ReceiveItem for `isOld`.
+void ReceivePower(int power, uint32_t clientId, bool isOld) {
     if (!IsWorldOn() || power < 0 || power >= (int)ARRAY_COUNT(sPowers) ||
-        clientId == MMOnline::Instance->ownClientId || HasPower(power)) {
+        (!isOld && clientId == MMOnline::Instance->ownClientId) || HasPower(power)) {
         return;
     }
     auto& data = gSaveContext.save.saveInfo.playerData;
@@ -1659,6 +1784,10 @@ void Handle(const std::string& type, const nlohmann::json& payload) {
         }
     } else if (type == "WORLD_ITEM") {
         ReceiveItem(payload, false);
+    } else if (type == "WORLD_ACTIVITY") {
+        if (IsStoryOn()) {
+            ReceiveActivity(payload);
+        }
     } else if (type == "WORLD_TRADE") {
         ApplyTrade(Int(payload, "slot", -1), Int(payload, "item", -1), (uint32_t)Int(payload, "clientId", 0));
     } else if (type == "WORLD_ITEM_SHOWN") {
@@ -1758,6 +1887,7 @@ void Update() {
         sTempFlags.clear();
         sTorches.clear();
         sShows.clear();
+        sOwnActivities.clear();
         sWasReady = false;
         return;
     }
@@ -1810,6 +1940,10 @@ void Update() {
     }
     SendOwnTrades();
     SendOwnPowers();
+    if (IsStoryOn()) {
+        UpdateBombers();
+        SendOwnActivities();
+    }
     UpdateLeaving();
     UpdateTorches();
     UpdateShows();

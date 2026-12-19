@@ -169,6 +169,11 @@ time. The file holds one entry per room:
 }
 ```
 
+A new save is on day 0 in the intro, until the first dawn after the clock tower.
+There it keeps its own clock and reports itself paused, so the intro does not use
+up the room's time even in a room whose clock already runs. At that dawn it takes
+the day and the time of the room.
+
 Every client sends `TIME_STATE` once a second with its pause state. The clock
 stops only when all loaded clients in the room are paused, for example in the
 pause menu, a message or a cutscene. A clock with no loaded clients is also
@@ -297,6 +302,30 @@ connection, takes the room as it is (`ClearWhatRoomLacks` in `WorldSync.cpp`):
 - each shared story or quest flag, scene flag, owl statue, map or temple floor
   that the room does not have goes off, then the room's flags come on.
 - the flags that stay with each player are not touched.
+- the game of the Bombers is shared: it leads to the Bombers' Notebook. The room
+  has its flags (the game started, each Bomber caught, the game won), and the
+  count of caught Bombers follows them. Each machine runs the Bombers for its own
+  player, so they are not in the NPC sync. A Bomber that another player caught,
+  and Jim when another player started the game, leave the scene.
+- the quests are shared: Kafei and Anju, the postman's rounds, Darmani's ghost,
+  the Goron Shrine gate, Pamela, the monkey, the lab fish, the giant rupees of the
+  telescope scarecrow, Cremia, the beavers and Gorman. The games in the shops stay
+  with each player.
+- a quest in progress takes the players near along (`WORLD_ACTIVITY`): the same
+  scene, layer and room, within 1000 units, as for the cutscenes. These are
+  Cremia's cart, Lulu's way to the band, Aveil throwing the player out and Captain
+  Keeta's race. A player who was near gets the flag, and goes to the same entrance
+  when the quest changes the scene. The server passes this on and does not keep
+  it. Each game ends the quest itself, and what it leads to (Cremia escorted) is
+  shared with everyone.
+- on the ride with Cremia each player has their own cart, so the others are not
+  shown: a rider sees nobody, and nobody sees a rider (`inCart` in the player
+  update).
+- a hit on the balloon of the Bombers or on a rock that a bomb or a Powder Keg
+  breaks, such as the boulder on Milk Road, is repeated on the other players in
+  the scene, like the hits on pots and grass.
+- the items and powers that this player found are given back too, when the save
+  that is loaded again is from before them.
 - the items and powers follow the room too (`FollowRoomItems`): the save gets
   the room's, and loses the ones that the room does not have. These are the
   items that a save has only once, such as masks, songs, the Ocarina, the bow,

@@ -191,6 +191,40 @@ PLACES = {
         "start_delay": 15,
         "seconds": 35,
     },
+    # The game of the Bombers is part of the story. Alpha starts it and catches two
+    # Bombers. Beta must have the same caught Bombers and the same count.
+    "bombers": {
+        "entrance": entrance(0x5E),
+        "pos": (149.0, 0.0, 303.0),
+        "story": [18, 2],
+        "bombers": True,
+        "fresh_save": True,
+        "start_delay": 10,
+        "seconds": 30,
+    },
+    # A quest in progress takes the players near along. Alpha starts the ride with
+    # Cremia, as her cart does. Beta stands next to Alpha and must go along.
+    "cremia-ride": {
+        "entrance": entrance(0x5E),
+        "pos": (149.0, 0.0, 303.0),
+        "story": [34, 2],
+        "ride": True,
+        "fresh_save": True,
+        "start_delay": 10,
+        "seconds": 35,
+    },
+    # Beta is across the Goht arena, too far away: it must stay, and not get the flag.
+    "cremia-ride-far": {
+        "entrance": entrance(0x41),
+        "pos": (0.0, 0.0, -1200.0),
+        "positions": [(0.0, 0.0, -1200.0), (0.0, 0.0, 1200.0)],
+        "story": [34, 2],
+        "ride": True,
+        "far": True,
+        "fresh_save": True,
+        "start_delay": 10,
+        "seconds": 35,
+    },
     # The songs of time online. The room clock starts at 9:00 on day 1. Alpha plays
     # the Song of Double Time twice, the Inverted Song of Time twice and the Song of
     # Time, 20 s apart, and both say yes to each. Both games must follow each song.
@@ -201,7 +235,7 @@ PLACES = {
         "server_clock": (1, 0x6000),
         "fresh_save": True,
         "start_delay": 10,
-        "seconds": 170,
+        "seconds": 260,
     },
     # The room clock is just before the dawn of the second day. Both players
     # must reach the final day together and keep the server's clock.
@@ -293,7 +327,7 @@ PLACES = {
     "inn": {"entrance": entrance(0x5E), "pos": (149.0, 0.0, 303.0), "doors": True, "seconds": 0},
     "woodfall": {"entrance": entrance(0x18), "pos": (0.0, -1185.0, 2370.0), "doors": True, "seconds": 0},
 }
-AUTO_PLACES = ["goht", "gyorg", "twinmold", "majora", "biobaba", "biobaba-late", "talk-cutscene", "talk-cutscene-follower", "cutscene-control", "story", "room-items", "room-items-skip", "time-songs", "dawn", "dawn-fresh-server", "file-select"]
+AUTO_PLACES = ["goht", "gyorg", "twinmold", "majora", "biobaba", "biobaba-late", "talk-cutscene", "talk-cutscene-follower", "cutscene-control", "story", "room-items", "room-items-skip", "time-songs", "bombers", "cremia-ride", "cremia-ride-far", "dawn", "dawn-fresh-server", "file-select"]
 
 # The debug aid in the game, see MMOnlineCVar::DebugBossTest.
 DEBUG_SKIP_INTRO = 1
@@ -934,6 +968,53 @@ def story_states(text):
     return states
 
 
+BOMBERS_RE = re.compile(r"bombers started (\w+) caught (0x[0-9a-f]+) order (\d+) num (-?\d+)")
+
+
+def check_bombers(place, logs):
+    results = []
+    caught = "caught two Bombers" in logs[0]
+    results.append((caught, "Alpha caught two Bombers"))
+    for index, name in enumerate(NAMES[:2]):
+        states = BOMBERS_RE.findall(logs[index])
+        if not states:
+            results.append((False, "%s logged the Bombers" % name))
+            continue
+        started, flags, order, num = states[-1]
+        good = started == "true" and int(flags, 16) == 0x05 and order.startswith("13") and int(num) == 2
+        results.append((good, "%s has the game started, Bombers 1 and 3 caught, count 2 (started %s, caught %s, "
+                        "order %s, count %s)" % (name, started, flags, order, num)))
+    return results
+
+
+RIDE_RE = re.compile(r"ride (\w+) entrance (0x[0-9a-f]+) players shown (\d+)")
+RIDE_ENTRANCE = entrance(0x32, 11)
+
+
+def check_ride(place, logs):
+    far = place.get("far", False)
+    joined = "Joined the quest of a player near" in logs[1]
+    results = [("started the ride with Cremia" in logs[0], "Alpha started the ride with Cremia"),
+               (joined != far, "Beta, who is far, stayed out of it" if far else "Beta, who is near, joined it")]
+    for index, name in enumerate(NAMES[:2]):
+        states = RIDE_RE.findall(logs[index])
+        if not states:
+            results.append((False, "%s logged the ride" % name))
+            continue
+        ride, at, shown = states[-1]
+        if ride == "true":
+            # Each rider has their own cart, and sees nobody on the ride.
+            results.append((int(shown) == 0, "%s sees no other player on the ride (%s shown)" % (name, shown)))
+        if far and index == 1:
+            results.append((int(at, 16) == place["entrance"] and ride == "false",
+                            "%s stayed where it was, without the ride flag (entrance %s, the ride flag %s)"
+                            % (name, at, ride)))
+        else:
+            results.append((int(at, 16) == RIDE_ENTRANCE,
+                            "%s went to the cart at the ranch (entrance %s, the ride flag %s)" % (name, at, ride)))
+    return results
+
+
 SKIP_ITEMS_RE = re.compile(
     r"skip items magic (\w+) ocarina (\w+) deku (\w+) time (\w+) healing (\w+)"
 )
@@ -1413,6 +1494,10 @@ def check_fight(place, logs):
         return check_dawn(place, logs)
     if "room_items" in place:
         return check_room_items(place, logs)
+    if place.get("bombers"):
+        return check_bombers(place, logs)
+    if place.get("ride"):
+        return check_ride(place, logs)
     if "story" in place:
         return check_story(place, logs)
     if "talk" in place:

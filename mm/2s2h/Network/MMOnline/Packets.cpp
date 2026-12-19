@@ -2918,6 +2918,9 @@ void MMOnline::SendPacket_PlayerUpdate() {
     payload["shield"] = (int)player->currentShield;
     payload["prevTransl"] = Vec3sToJson(player->skelAnime.prevTransl);
     payload["frozen"] = (int)sOwnFrozenActors;
+    if (CHECK_WEEKEVENTREG(WEEKEVENTREG_31_80)) {
+        payload["inCart"] = true;
+    }
 
     // The pose that Player_Draw reads for the form-specific visuals: the Deku
     // flower, the Goron roll (ball, charge aura, trail) and the Zora fins.
@@ -3043,8 +3046,10 @@ void MMOnline::SendPacket_TimeState() {
     bool loaded = IsSaveLoaded();
     bool paused = true;
     if (loaded) {
+        // The intro of a new save (day 0) does not run the room clock either. See
+        // ApplyServerTime.
         paused = (gPlayState->pauseCtx.state != PAUSE_STATE_OFF) || (gPlayState->msgCtx.msgMode != MSGMODE_NONE) ||
-                 (gPlayState->csCtx.state != CS_STATE_IDLE);
+                 (gPlayState->csCtx.state != CS_STATE_IDLE) || gSaveContext.save.day == 0;
     }
 
     nlohmann::json payload;
@@ -3795,6 +3800,7 @@ void MMOnline::HandlePacket_PlayerUpdate(nlohmann::json& payload) {
     client.modelGroup = (u8)payload.value("modelGroup", 0);
     client.currentMask = (u8)payload.value("mask", 0);
     client.frozenActors = (u8)payload.value("frozen", 0);
+    client.isInCart = payload.value("inCart", false);
     client.sword = (u8)payload.value("sword", (int)client.sword);
     client.shield = (u8)payload.value("shield", (int)client.shield);
     if (payload.contains("hook") && payload["hook"].is_array()) {
@@ -6323,6 +6329,30 @@ void MMOnline::DebugStoryStep() {
         gSaveContext.magicFillTarget = MAGIC_DOUBLE_METER;
         MMO_DEBUG_LOG("[MMOnline] Debug story test: set the first flags alone");
     }
+    static bool sCaughtBombers = false;
+    if ((bits & 16) && !sCaughtBombers && sTogetherMs != 0 && now - sTogetherMs > TOGETHER_AFTER_MS) {
+        sCaughtBombers = true;
+        // As Jim and the hidden Bombers do it (z_en_bomjima.c, z_en_bomjimb.c).
+        SET_WEEKEVENTREG(WEEKEVENTREG_85_02);
+        info.bombersCaughtOrder[info.bombersCaughtNum++] = 1;
+        SET_WEEKEVENTREG(WEEKEVENTREG_76_01);
+        SET_WEEKEVENTREG(WEEKEVENTREG_11_01);
+        info.bombersCaughtOrder[info.bombersCaughtNum++] = 3;
+        SET_WEEKEVENTREG(WEEKEVENTREG_76_04);
+        SET_WEEKEVENTREG(WEEKEVENTREG_11_04);
+        MMO_DEBUG_LOG("[MMOnline] Debug story test: caught two Bombers");
+    }
+    static bool sStartedRide = false;
+    if ((bits & 32) && !sStartedRide && sTogetherMs != 0 && now - sTogetherMs > TOGETHER_AFTER_MS) {
+        sStartedRide = true;
+        // As Cremia's cart does it when the player says yes (z_obj_um.c).
+        SET_WEEKEVENTREG(WEEKEVENTREG_31_80);
+        gPlayState->nextEntrance = ENTRANCE(ROMANI_RANCH, 11);
+        gPlayState->transitionType = TRANS_TYPE_64;
+        gSaveContext.nextTransitionType = TRANS_TYPE_FADE_WHITE;
+        gPlayState->transitionTrigger = TRANS_TRIGGER_START;
+        MMO_DEBUG_LOG("[MMOnline] Debug story test: started the ride with Cremia");
+    }
     if ((bits & 1) && sStep == 1 && sTogetherMs != 0 && now - sTogetherMs > TOGETHER_AFTER_MS) {
         sStep = 2;
         SET_WEEKEVENTREG(WEEKEVENTREG_CLEARED_SNOWHEAD_TEMPLE);
@@ -6351,6 +6381,16 @@ void MMOnline::DebugStoryStep() {
             (bool)info.playerData.isDoubleMagicAcquired, (int)info.playerData.magic, (int)gSaveContext.magicCapacity,
             (int)gSaveContext.save.day, (int)gSaveContext.save.time, hasServerTime ? (int)serverDay : -1,
             (int)serverTime, (int)Interface_GetClockDay(gPlayState));
+        int puppets = 0;
+        for (auto& [id, client] : clients) {
+            puppets += client.puppet != nullptr && MMOnline_IsPuppetActor(client.puppet) ? 1 : 0;
+        }
+        MMO_DEBUG_LOG("[MMOnline] Debug story test: ride {} entrance {:#x} players shown {}",
+                      CHECK_WEEKEVENTREG(WEEKEVENTREG_31_80) != 0, (int)gSaveContext.save.entrance, puppets);
+        MMO_DEBUG_LOG("[MMOnline] Debug story test: bombers started {} caught {:#04x} order {}{}{}{}{} num {}",
+                      CHECK_WEEKEVENTREG(WEEKEVENTREG_85_02) != 0, WEEKEVENTREG(11) & 0x1F,
+                      (int)info.bombersCaughtOrder[0], (int)info.bombersCaughtOrder[1], (int)info.bombersCaughtOrder[2],
+                      (int)info.bombersCaughtOrder[3], (int)info.bombersCaughtOrder[4], (int)info.bombersCaughtNum);
         MMO_DEBUG_LOG("[MMOnline] Debug story test: skip items magic {} ocarina {} deku {} time {} healing {}",
                       (bool)info.playerData.isMagicAcquired, info.inventory.items[SLOT_OCARINA] == ITEM_OCARINA_OF_TIME,
                       info.inventory.items[SLOT_MASK_DEKU] == ITEM_MASK_DEKU, CHECK_QUEST_ITEM(QUEST_SONG_TIME) != 0,
@@ -6362,6 +6402,10 @@ void MMOnline::DebugSongStep() {
     constexpr int64_t START_AFTER_MS = 8000;
     constexpr int64_t STEP_MS = 20000;
     constexpr int64_t ANSWER_AFTER_MS = 800;
+    // The clock runs this long after a song before the next one, so the test sees it
+    // even when a busy machine plays the cutscene slowly.
+    constexpr int64_t SETTLE_MS = 10000;
+    static int64_t sFreeSinceMs = 0;
     static int64_t sTogetherMs = 0;
     static int64_t sNextStepMs = 0;
     static int64_t sChoiceSinceMs = 0;
@@ -6386,7 +6430,13 @@ void MMOnline::DebugSongStep() {
     bool free = msgCtx->msgMode == MSGMODE_NONE && gPlayState->csCtx.state == CS_STATE_IDLE &&
                 gPlayState->transitionTrigger == TRANS_TRIGGER_OFF && timeSong == TimeSong::None &&
                 !Play_InCsMode(gPlayState);
-    if ((bits & 1) && sTogetherMs != 0 && sStep < (int)ARRAY_COUNT(STEPS) && now >= sNextStepMs && free) {
+    if (!free) {
+        sFreeSinceMs = 0;
+    } else if (sFreeSinceMs == 0) {
+        sFreeSinceMs = now;
+    }
+    if ((bits & 1) && sTogetherMs != 0 && sStep < (int)ARRAY_COUNT(STEPS) && now >= sNextStepMs && free &&
+        now - sFreeSinceMs >= SETTLE_MS) {
         switch (sStep) {
             case 0:
             case 1:
@@ -6517,6 +6567,13 @@ void MMOnline::ApplyServerTime() {
 
     // The clock of the server is already behind the song. See TimeSong.
     if (timeSong != TimeSong::None) {
+        return;
+    }
+
+    // A new save is on day 0 in the intro, until its first dawn after the clock tower.
+    // It keeps its own clock there, so the intro does not use up the room's time, and
+    // takes the room's clock at that dawn.
+    if (gSaveContext.save.day == 0) {
         return;
     }
 

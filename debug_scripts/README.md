@@ -49,6 +49,16 @@ joins. In `room-items` Alpha starts the room without them and Beta, who has them
 must lose them. In `room-items-skip` Alpha starts the room with them and Beta must
 get them.
 
+`bombers` tests the shared game of the Bombers (bit 16 of
+`gMMOnline.DebugStoryTest`). Alpha starts it and catches Bombers 1 and 3, as the
+game does. Beta must have the game started, the same Bombers caught and a count
+of 2.
+
+`cremia-ride` and `cremia-ride-far` test a quest in progress (bit 32 of
+`gMMOnline.DebugStoryTest`). Alpha starts the ride with Cremia as her cart does.
+Beta, next to Alpha, must go to the cart at the ranch too. Across the Goht arena it
+must stay where it is, without the ride flag.
+
 `time-songs` tests the songs of time online (`gMMOnline.DebugSongTest`). The
 room clock starts at 9:00 on day 1. Alpha plays the Song of Double Time twice,
 the Inverted Song of Time twice and the Song of Time, 20 s apart, and both games

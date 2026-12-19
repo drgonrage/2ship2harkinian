@@ -384,6 +384,13 @@ bool IsLocalOnly(const Actor* actor) {
         (actor->id == ACTOR_BOSS_07 && !Boss07_IsFighter(actor))) {
         return true;
     }
+    // The Bombers. Their game is in the story flags of the room (WorldSync), and each
+    // machine runs them for its own player: they talk to that player and start
+    // cutscenes with them.
+    if (actor->id == ACTOR_EN_BOMJIMA || actor->id == ACTOR_EN_BOMJIMB || actor->id == ACTOR_EN_BOMBERS ||
+        actor->id == ACTOR_EN_BOMBERS2 || actor->id == ACTOR_EN_BOM_BOWL_MAN) {
+        return true;
+    }
     // The fires that Dampé digs up.
     return actor->id == ACTOR_EN_BIGPO && !EnBigpo_IsFighter(actor);
 }
