@@ -51,6 +51,15 @@ typedef enum EnBomjimaAction {
 static s32 D_80C009F0 = 0;
 static s32 D_80C009F4 = 0;
 
+// 2S2H [MM Online] Another player starts the game of the Bombers next to this one
+// (WorldSync.cpp): the Bombers run off here too, and the scene loads again as it
+// does for that player, so the hidden Bombers come out.
+void MMOnline_OnBombersStart(Actor* jim, s16 csId, s32 own);
+void MMOnline_KeepNpcHere(Actor* actor);
+void EnBomjima_RemoteStart(EnBomjima* this, PlayState* play);
+void EnBomjima_RemoteWatch(EnBomjima* this, PlayState* play);
+static s16 sRemoteWait = 0;
+
 ActorProfile En_Bomjima_Profile = {
     /**/ ACTOR_EN_BOMJIMA,
     /**/ ACTORCAT_NPC,
@@ -750,6 +759,9 @@ void func_80BFF754(EnBomjima* this, PlayState* play) {
     }
 
     D_80C009F0 = 0;
+    // 2S2H [MM Online] The players near this one see it too, each in a cutscene of
+    // their own game.
+    MMOnline_OnBombersStart(&this->actor, this->csIdList[1], this->actionFunc != EnBomjima_RemoteStart);
     CutsceneManager_StartWithPlayerCs(this->csIdList[1], &this->actor);
     this->actionFunc = func_80BFF9B0;
 }
@@ -1072,6 +1084,17 @@ void EnBomjima_Update(Actor* thisx, PlayState* play) {
     s32 pad;
     EnBomjima* this = (EnBomjima*)thisx;
 
+    // 2S2H [MM Online] The start of the game runs in each game for its own player: Jim
+    // and the Bombers who run off take no pose from another game, where they stand
+    // elsewhere. With it they never got to their places, and the game never started.
+    if ((this->actionFunc == func_80BFF754) || (this->actionFunc == func_80BFF9B0) ||
+        (this->actionFunc == func_80BFFB40) || (this->actionFunc == func_80BFFBC4) ||
+        (this->actionFunc == func_80BFFD48) || (this->actionFunc == func_80BFFE48) ||
+        (this->actionFunc == func_80BFFF54) || (this->actionFunc == EnBomjima_RemoteStart) ||
+        (this->actionFunc == EnBomjima_RemoteWatch)) {
+        MMOnline_KeepNpcHere(&this->actor);
+    }
+
     if (this->unk_2BE != 0) {
         this->unk_2BE--;
     }
@@ -1177,3 +1200,59 @@ void EnBomjima_Draw(Actor* thisx, PlayState* play) {
 
     CLOSE_DISPS(play->state.gfxCtx);
 }
+
+// #region 2S2H [MM Online]
+// Another player started the game. Jim sends the Bombers off as he does for that
+// player, without the conversation, which is that player's. Returns false when this
+// is not Jim, or he is busy already.
+s32 EnBomjima_MMOnlineStartRemote(Actor* thisx, PlayState* play) {
+    EnBomjima* this = (EnBomjima*)thisx;
+
+    if ((this->unk_2E6 != 0) || (this->actionFunc == EnBomjima_RemoteStart) ||
+        (this->actionFunc == EnBomjima_RemoteWatch) || (this->actionFunc == func_80BFF9B0) ||
+        (this->actionFunc == func_80BFFB40) || (this->actionFunc == func_80BFFBC4)) {
+        return false;
+    }
+    EnBomjima_ChangeAnim(this, ENBOMJIMA_ANIM_HANDS_ON_HIPS, 1.0f);
+    this->actionFunc = EnBomjima_RemoteStart;
+    return true;
+}
+
+void EnBomjima_RemoteStart(EnBomjima* this, PlayState* play) {
+    // Waits for the cutscene, then spawns the Bombers and starts it.
+    func_80BFF754(this, play);
+    if (this->actionFunc == func_80BFF9B0) {
+        sRemoteWait = 40;
+        this->actionFunc = EnBomjima_RemoteWatch;
+    }
+}
+
+void EnBomjima_RemoteWatch(EnBomjima* this, PlayState* play) {
+    // How long Jim waits for the flags of the game from the other player before the
+    // scene loads again, at most. The hidden Bombers come out with them.
+    static const s16 FLAG_WAIT_FRAMES = 200;
+
+    if (D_80C009F0 < 4) {
+        return;
+    }
+    // Here the other player hears what the game is about.
+    if (this->animIndex != ENBOMJIMA_ANIM_TALK_HANDS_ON_HIPS) {
+        EnBomjima_ChangeAnim(this, ENBOMJIMA_ANIM_TALK_HANDS_ON_HIPS, 1.0f);
+    }
+    if (sRemoteWait > 0) {
+        sRemoteWait--;
+        return;
+    }
+    if (!CHECK_WEEKEVENTREG(WEEKEVENTREG_73_10) && !CHECK_WEEKEVENTREG(WEEKEVENTREG_85_02) &&
+        (sRemoteWait > -FLAG_WAIT_FRAMES)) {
+        sRemoteWait--;
+        return;
+    }
+    // As after the conversation (func_80BFFB40): the Bombers jump away and the scene
+    // loads again.
+    EnBomjima_ChangeAnim(this, ENBOMJIMA_ANIM_JUMP, 1.0f);
+    D_80C009F0 = 100;
+    this->unk_2DC = 0;
+    this->actionFunc = func_80BFFBC4;
+}
+// #endregion

@@ -246,6 +246,9 @@ Actor* sSavedPlayer = nullptr;
 // A scream must not stop the puppet: only the copy of that player stuns them.
 Actor* sUpdatingActor = nullptr;
 s16 sTargetFreezeTimer = 0;
+// The speed that the puppet had before the update, when it was given one for it.
+bool sRestoreTargetSpeed = false;
+f32 sTargetSpeed = 0.0f;
 // The enemy that grabbed the player of this machine (MMOnline_NotifyPlayerGrabbed).
 Actor* sGrabbedBy = nullptr;
 // Enemies that did something to the player of this machine that the others must
@@ -2452,6 +2455,8 @@ static void ForgetCutscenesOfOldScene() {
     lastScene = gPlayState->sceneId;
 }
 
+extern "C" int MMOnline_IsBombersCutscene(s16 csId);
+
 void MMOnline::UpdateOwnCutscene() {
     s16 csId = IsSaveLoaded() ? CutsceneManager_GetCurrentCsId() : (s16)CS_ID_NONE;
     bool isNew = csId != sLastCsId;
@@ -2483,6 +2488,10 @@ void MMOnline::UpdateOwnCutscene() {
     Player* player = GET_PLAYER(gPlayState);
     if (!IsScriptedCutscene(csId) &&
         (gPlayState->msgCtx.msgMode != MSGMODE_NONE || (player->stateFlags1 & PLAYER_STATE1_TALKING))) {
+        return;
+    }
+    // The players near play the start of the Bombers' game in their own game (WorldSync).
+    if (MMOnline_IsBombersCutscene(csId)) {
         return;
     }
 
@@ -5055,7 +5064,11 @@ extern "C" void MMOnline_EndActorTarget(PlayState* play) {
     }
     if (sUpdateTarget != nullptr) {
         sUpdateTarget->freezeTimer = sTargetFreezeTimer;
+        if (sRestoreTargetSpeed) {
+            sUpdateTarget->speed = sTargetSpeed;
+        }
     }
+    sRestoreTargetSpeed = false;
     sUpdateTarget = nullptr;
     sUpdatingNpc = nullptr;
     sUpdatingActor = nullptr;
@@ -5200,6 +5213,89 @@ void MMOnline::DrawRemoteText(PlayState* play, Gfx** gfxP) {
     Message_DrawCapturedText(play, gfxP, &nearest->text, sShownText.frames++);
 }
 
+// The hidden Bombers run from the nearest player, not only from the player of this
+// machine. Their AI only knows one player, so it gets the distance and the direction
+// of the nearest one, and sees that player in place of the local one. A player of this machine within reach stays the one: only the
+// machine of a player catches a Bomber for them.
+// The dogs of Clock Town go after a Deku Scrub. With more players, the nearest one in
+// Deku form, not only the player of this machine. The machine of that player runs
+// its copy of the dog with its own player, so the bite reaches them there. Returns
+// true when the dog goes after another player.
+static bool TargetNearestDeku(Actor* actor) {
+    // The distance from which the dog notices a Deku Scrub (EnDg_ShouldReactToNonHumanPlayer).
+    constexpr f32 NOTICE_DIST = 250.0f;
+    Player* local = GET_PLAYER(gPlayState);
+    f32 bestSq = (local->transformation == PLAYER_FORM_DEKU) ? SQ(actor->xzDistToPlayer) : SQ(NOTICE_DIST);
+    const RemoteTarget* nearest = nullptr;
+    for (const RemoteTarget& target : sRemoteTargets) {
+        if (!target.sameRoom || target.frozen || !MMOnline_IsPuppetActor(target.puppet) ||
+            ((Player*)target.puppet)->transformation != PLAYER_FORM_DEKU) {
+            continue;
+        }
+        f32 distSq = DistSqXZ(actor->world.pos, target.pos);
+        if (distSq < bestSq) {
+            nearest = &target;
+            bestSq = distSq;
+        }
+    }
+    if (nearest == nullptr) {
+        return false;
+    }
+
+    sEnemyTargets[actor] = nearest->clientId;
+    actor->xzDistToPlayer = std::sqrt(bestSq);
+    actor->playerHeightRel = nearest->pos.y - actor->world.pos.y;
+    actor->xyzDistToPlayerSq = bestSq + SQ(actor->playerHeightRel);
+    actor->yawTowardsPlayer = Math_Vec3f_Yaw(&actor->world.pos, (Vec3f*)&nearest->pos);
+    sUpdateTarget = nearest->puppet;
+    // The dog only starts to run at a Deku Scrub that moves. A puppet is put where
+    // the other player is, so its speed comes from how far it went since the last
+    // frame.
+    Actor* puppet = nearest->puppet;
+    sTargetSpeed = puppet->speed;
+    sRestoreTargetSpeed = true;
+    puppet->speed = std::sqrt(DistSqXZ(puppet->world.pos, puppet->prevPos));
+    return true;
+}
+
+static void FleeFromNearestPlayer(Actor* actor) {
+    constexpr f32 OWN_REACH = 60.0f;
+    // A little more than the reach of a catch (40), so this machine never catches a
+    // Bomber for another player.
+    constexpr f32 MIN_OTHER_DIST = 41.0f;
+    if (!EnBomjimb_IsFleeing(actor) || actor->xzDistToPlayer < OWN_REACH) {
+        return;
+    }
+    const RemoteTarget* nearest = nullptr;
+    f32 nearestSq = SQ(actor->xzDistToPlayer);
+    for (const RemoteTarget& target : sRemoteTargets) {
+        f32 distSq = DistSqXZ(actor->world.pos, target.pos);
+        if (target.sameRoom && distSq < nearestSq) {
+            nearest = &target;
+            nearestSq = distSq;
+        }
+    }
+    if (nearest == nullptr) {
+        return;
+    }
+    actor->xzDistToPlayer = std::max(std::sqrt(nearestSq), MIN_OTHER_DIST);
+    actor->playerHeightRel = nearest->pos.y - actor->world.pos.y;
+    actor->xyzDistToPlayerSq = SQ(actor->xzDistToPlayer) + SQ(actor->playerHeightRel);
+    actor->yawTowardsPlayer = Math_Vec3f_Yaw(&actor->world.pos, (Vec3f*)&nearest->pos);
+    // The AI also reads the player itself: its height (the Bomber with the Cucco only
+    // jumps off for a player at its height) and whether it hides in a Deku flower. A
+    // catch cannot happen for the puppet, because it is never within reach here.
+    sUpdateTarget = MMOnline_IsPuppetActor(nearest->puppet) ? nearest->puppet : nullptr;
+}
+
+// The NPC is busy with the player of this machine, so it runs here and the copy of
+// another player does not move it.
+extern "C" void MMOnline_KeepNpcHere(Actor* actor) {
+    if (MMOnline::Instance != nullptr && MMOnline::Instance->isConnected) {
+        sBusyNpcs[actor] = NowMs() + NPC_BUSY_MS;
+    }
+}
+
 bool MMOnline::BeforeActorUpdate(Actor* actor) {
     RestoreGuardDraw();
     sUpdateTarget = nullptr;
@@ -5224,6 +5320,9 @@ bool MMOnline::BeforeActorUpdate(Actor* actor) {
         }
         if (isConnected && !MMOnline_IsPuppetActor(actor)) {
             sUpdatingNpc = actor;
+        }
+        if (isConnected && actor->id == ACTOR_EN_BOMJIMB) {
+            FleeFromNearestPlayer(actor);
         }
         return true;
     }
@@ -5403,6 +5502,13 @@ bool MMOnline::BeforeActorUpdate(Actor* actor) {
                 nearest = &target;
                 nearestSq = distSq;
             }
+        }
+
+        if (actor->id == ACTOR_EN_DG) {
+            if (!TargetNearestDeku(actor)) {
+                sEnemyTargets.erase(actor);
+            }
+            return true;
         }
 
         if (!canTarget || nearest == nullptr) {
@@ -7084,11 +7190,15 @@ void MMOnline::HandlePacket_WorldTime(nlohmann::json& payload) {
 // The game's own dawn also updates the day on the clock of the HUD and the
 // sky of the day. A day from the server must do the same, or the HUD keeps
 // the old day until the next scene.
+extern "C" void MMOnline_OnNewDay(int oldDay, int newDay);
+
 static void SetDayFromServer(u8 day) {
     if (gSaveContext.save.day == day) {
         return;
     }
+    int oldDay = gSaveContext.save.day;
     gSaveContext.save.day = day;
+    MMOnline_OnNewDay(oldDay, day);
     Interface_NewDay(gPlayState, CURRENT_DAY);
     Environment_NewDay(&gPlayState->envCtx);
 }

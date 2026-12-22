@@ -15,7 +15,12 @@ constexpr int WORD_COUNT = 12;
 constexpr int TEMP_WORDS[] = { 4, 5 };
 // 6 is an event flag of the story. The scene is the number of its byte.
 // Collectibles only come with their item, and 8 means no flag at all.
+constexpr int WORD_EVENT = 6;
 constexpr int WORD_COLLECTIBLE = 7;
+// The hidden Bombers of Clock Town: event byte 11, bits 0 to 4, set when one is
+// caught. They are the caught list of the room.
+constexpr int BOMBERS_EVENT_BYTE = 11;
+constexpr int BOMBER_COUNT = 5;
 constexpr int WORD_NONE = 8;
 // 9 to 11: owl statues, the map and the floors of a temple. They are kept like
 // the other flags.
@@ -115,6 +120,46 @@ bool Server::HandleWorldPacket(Client& client, const std::string& type, const nl
     if (type == "WORLD_SCENE_ENTER") {
         // The scene starts over for a player who is alone in it, as in the base game.
         ForgetEmptyScene(client.room, IntField(payload, "scene", -1), client.id);
+        return true;
+    }
+
+    // Jim sends his Bombers off. The players near him see it too.
+    if (type == "WORLD_BOMBERS_START") {
+        nlohmann::json out = payload;
+        out["clientId"] = client.id;
+        BroadcastToRoom(client.room, out, client.id);
+        return true;
+    }
+
+    // A player reached a hidden Bomber. The first one catches it. A player who comes
+    // later is told so, and their Bomber sits down as caught.
+    if (type == "WORLD_BOMBER_CATCH") {
+        int number = IntField(payload, "number", -1);
+        if (number < 0 || number >= BOMBER_COUNT) {
+            return true;
+        }
+        RoomWorld& world = m_worlds[client.room];
+        nlohmann::json& stored =
+            world.scenes[std::to_string(BOMBERS_EVENT_BYTE)][std::to_string(WORD_EVENT) + ":" + std::to_string(number)];
+        bool ok = !(stored.is_object() && BoolField(stored, "on"));
+        if (ok) {
+            // The flag of the catch, before the player's game sends it: the others
+            // see the Bomber sit down at once.
+            stored = nlohmann::json{ { "on", true }, { "keep", BoolField(payload, "keep") }, { "dungeon", -1 } };
+            nlohmann::json change = stored;
+            change["scene"] = BOMBERS_EVENT_BYTE;
+            change["word"] = WORD_EVENT;
+            change["bit"] = number;
+            BroadcastToRoom(client.room,
+                            nlohmann::json{ { "type", "WORLD_FLAG" },
+                                            { "clientId", client.id },
+                                            { "changes", nlohmann::json::array({ change }) } },
+                            client.id);
+        }
+        printf("MMOnlineServer: room '%s' Bomber %d %s by client %u\n", client.room.c_str(), number + 1,
+               ok ? "caught" : "already caught, refused", client.id);
+        fflush(stdout);
+        Send(client, nlohmann::json{ { "type", "WORLD_BOMBER_ANSWER" }, { "number", number }, { "ok", ok } });
         return true;
     }
 
@@ -293,6 +338,40 @@ void Server::ForgetEmptyScene(const std::string& room, int sceneNum, uint32_t ex
     it->second.temp.erase(scene);
     it->second.torches.erase(scene);
     BroadcastToRoom(room, nlohmann::json{ { "type", "WORLD_SCENE_CLEAR" }, { "scene", sceneNum } }, 0);
+}
+
+void Server::StartNewWorldDay(const std::string& room) {
+    // The game of the Bombers lasts for one day, as Sram_IncrementDay clears it in the
+    // game: with Jim for Deku Link (73_10) and for Link (85_02). Who was caught stays,
+    // and the next start clears it.
+    static const int DAILY_EVENTS[][2] = { { 73, 4 }, { 85, 1 } };
+    auto it = m_worlds.find(room);
+    if (it == m_worlds.end()) {
+        return;
+    }
+    nlohmann::json changes = nlohmann::json::array();
+    for (const auto& event : DAILY_EVENTS) {
+        std::string scene = std::to_string(event[0]);
+        std::string key = std::to_string(WORD_EVENT) + ":" + std::to_string(event[1]);
+        if (!it->second.scenes.contains(scene) || !it->second.scenes[scene].contains(key)) {
+            continue;
+        }
+        nlohmann::json& stored = it->second.scenes[scene][key];
+        if (!stored.is_object() || !BoolField(stored, "on")) {
+            continue;
+        }
+        bool keep = BoolField(stored, "keep");
+        it->second.scenes[scene].erase(key);
+        changes.push_back(nlohmann::json{
+            { "scene", event[0] }, { "word", WORD_EVENT }, { "bit", event[1] }, { "on", false }, { "keep", keep },
+            { "dungeon", -1 } });
+    }
+    if (changes.empty()) {
+        return;
+    }
+    printf("MMOnlineServer: room '%s' new day, the game of the Bombers is over\n", room.c_str());
+    fflush(stdout);
+    BroadcastToRoom(room, nlohmann::json{ { "type", "WORLD_FLAG" }, { "clientId", 0 }, { "changes", changes } }, 0);
 }
 
 void Server::StartNewWorldCycle(const std::string& room, bool moonCrash) {

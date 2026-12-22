@@ -672,12 +672,15 @@ void EnBomjima_Destroy(void);
 void EnBomjima_Draw(void);
 void EnBomjima_Init(void);
 void EnBomjima_OverrideLimbDraw(void);
+void EnBomjima_RemoteStart(void);
+void EnBomjima_RemoteWatch(void);
 void EnBomjima_Update(void);
 void EnBomjimb_Destroy(void);
 void EnBomjimb_Draw(void);
 void EnBomjimb_Init(void);
 void EnBomjimb_OverrideLimbDraw(void);
 void EnBomjimb_Update(void);
+void EnBomjimb_WaitForCatch(void);
 void EnBsb_Destroy(void);
 void EnBsb_Draw(void);
 void EnBsb_Init(void);
@@ -4538,12 +4541,15 @@ const SharedCode gSharedCode[] = {
     CODE(EnBomjima_Draw, 48),
     CODE(EnBomjima_Init, 48),
     CODE(EnBomjima_OverrideLimbDraw, 48),
+    CODE(EnBomjima_RemoteStart, 48),
+    CODE(EnBomjima_RemoteWatch, 48),
     CODE(EnBomjima_Update, 48),
     CODE(EnBomjimb_Destroy, 49),
     CODE(EnBomjimb_Draw, 49),
     CODE(EnBomjimb_Init, 49),
     CODE(EnBomjimb_OverrideLimbDraw, 49),
     CODE(EnBomjimb_Update, 49),
+    CODE(EnBomjimb_WaitForCatch, 49),
     CODE(EnBsb_Destroy, 50),
     CODE(EnBsb_Draw, 50),
     CODE(EnBsb_Init, 50),

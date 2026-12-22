@@ -13,6 +13,7 @@
 #include "2s2h/GameInteractor/GameInteractor.h"
 
 extern int MMOnline_IsConnected(void);
+extern void MMOnline_OnNewDay(int oldDay, int newDay);
 extern int MMOnline_GetServerDay(void);
 extern int MMOnline_GetDawnState(void);
 extern int MMOnline_IsMoonCrashPending(void);
@@ -80,7 +81,9 @@ void EnTest4_HandleDayNightSwapFromInit(EnTest4* this, PlayState* play) {
             } else {
                 int serverDay = MMOnline_GetServerDay();
                 if (serverDay > 0) {
+                    int oldDay = gSaveContext.save.day;
                     gSaveContext.save.day = serverDay;
+                    MMOnline_OnNewDay(oldDay, serverDay);
                 } else {
                     Sram_IncrementDay();
                 }
@@ -163,7 +166,9 @@ void EnTest4_HandleDayNightSwap(EnTest4* this, PlayState* play) {
         } else {
             int serverDay = MMOnline_GetServerDay();
             if (serverDay > 0) {
+                int oldDay = gSaveContext.save.day;
                 gSaveContext.save.day = serverDay;
+                MMOnline_OnNewDay(oldDay, serverDay);
             } else {
                 Sram_IncrementDay();
             }

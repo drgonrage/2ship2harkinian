@@ -678,7 +678,7 @@ class WorldClient:
         self.sock.close()
 
 
-PROTOCOL_VERSION = "MMO000009"
+PROTOCOL_VERSION = "MMO000010"
 WORLD_SCENE = 27  # Woodfall Temple
 SOUTH_CLOCK_TOWN = 0x6F
 EAST_CLOCK_TOWN = 0x6C
@@ -850,6 +850,25 @@ def run_world(args):
         check((beta.expect("WORLD_TRADE") or {}).get("item") == 255, "Beta lost the letter that Alpha handed over")
         alpha.trade(3, 0x29)
         check(beta.expect("WORLD_TRADE", 1.0) is None, "the server refuses a wrong slot")
+        # Jim sends his Bombers off: the others hear of it, with where he stands.
+        alpha.send_world({"type": "WORLD_BOMBERS_START", "scene": 0x6E, "pos": [1.0, 2.0, 3.0]})
+        start = beta.expect("WORLD_BOMBERS_START") or {}
+        check(start.get("scene") == 0x6E and start.get("pos") == [1.0, 2.0, 3.0] and start.get("clientId"),
+              "Beta hears that Alpha started the game of the Bombers (%s)" % start)
+        check(alpha.expect("WORLD_BOMBERS_START", 0.5) is None, "Alpha does not get its own start back")
+        # A hidden Bomber: the first player who reaches it catches it.
+        alpha.send_world({"type": "WORLD_BOMBER_CATCH", "number": 2, "bit": 2, "keep": False})
+        answer = alpha.expect("WORLD_BOMBER_ANSWER") or {}
+        check(answer.get("number") == 2 and answer.get("ok") is True, "Alpha catches Bomber 3 (%s)" % answer)
+        packet = beta.expect("WORLD_FLAG") or {}
+        check([(c["scene"], c["word"], c["bit"]) for c in packet.get("changes", [])] == [(11, 6, 2)],
+              "Beta sees Bomber 3 caught at once (%s)" % packet)
+        beta.send_world({"type": "WORLD_BOMBER_CATCH", "number": 2, "bit": 2, "keep": False})
+        answer = beta.expect("WORLD_BOMBER_ANSWER") or {}
+        check(answer.get("ok") is False, "Beta, who comes later, does not catch Bomber 3 again")
+        check(alpha.expect("WORLD_FLAG", 1.0) is None, "and Alpha hears nothing of it")
+        alpha.event(11, 2)
+        check(beta.expect("WORLD_FLAG", 1.0) is None, "Alpha's own flag of the catch is not sent twice")
         alpha.event(17, 7)
         alpha.event(84, 4, keep=True)
         check(beta.expect("WORLD_FLAG") is not None, "Beta knows that the scrub gave the deed")

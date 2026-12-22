@@ -57,4 +57,7 @@ typedef struct EnBomjima {
     /* 0x2F8 */ ColliderCylinder collider;
 } EnBomjima; // size = 0x344
 
+// 2S2H [MM Online] Another player started the game of the Bombers.
+s32 EnBomjima_MMOnlineStartRemote(Actor* thisx, PlayState* play);
+
 #endif // Z_EN_BOMJIMA_H

@@ -62,4 +62,8 @@ typedef struct EnBomjimb {
     /* 0x2E8 */ ColliderCylinder collider;
 } EnBomjimb; // size = 0x334
 
+// 2S2H [MM Online]
+void EnBomjimb_SitCaught(Actor* thisx);
+s32 EnBomjimb_IsFleeing(Actor* thisx);
+
 #endif // Z_EN_BOMJIMB_H

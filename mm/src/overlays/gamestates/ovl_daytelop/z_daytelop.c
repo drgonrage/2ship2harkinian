@@ -15,6 +15,7 @@
 #include "assets/2s2h_assets.h"
 
 extern int MMOnline_IsConnected(void);
+extern void MMOnline_OnNewDay(int oldDay, int newDay);
 extern int MMOnline_GetServerDay(void);
 
 // unused
@@ -261,7 +262,9 @@ void DayTelop_Init(GameState* thisx) {
         } else {
             int serverDay = MMOnline_GetServerDay();
             if (serverDay > 0) {
+                int oldDay = gSaveContext.save.day;
                 gSaveContext.save.day = serverDay;
+                MMOnline_OnNewDay(oldDay, serverDay);
             } else {
                 Sram_IncrementDay();
             }

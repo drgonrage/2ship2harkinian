@@ -534,7 +534,7 @@ class MMOnline : public Network {
   public:
     static MMOnline* Instance;
 
-    static constexpr const char* ClientVersion = "MMO000009";
+    static constexpr const char* ClientVersion = "MMO000010";
 
     // The state bits that change the player draw code. A puppet copies only
     // these:

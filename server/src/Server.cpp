@@ -8,7 +8,7 @@
 #include <vector>
 
 namespace {
-constexpr const char* ALLOWED_VERSION = "MMO000009";
+constexpr const char* ALLOWED_VERSION = "MMO000010";
 constexpr int IDLE_TIMEOUT_SECONDS = 20;
 constexpr int POLL_TIMEOUT_US = 20000;
 constexpr int RECV_CHUNK = 8192;
@@ -804,6 +804,7 @@ void Server::TickClocks() {
         }
         if (crossedDawn && clock.day <= LAST_DAY) {
             clock.day++;
+            StartNewWorldDay(room);
         }
 
         if (now - clock.lastSendMs >= 250) {
@@ -1133,6 +1134,7 @@ void Server::ApplySongOfDoubleTime(const std::string& room, uint32_t requesterId
     if (night) {
         if (clock.day <= LAST_DAY) {
             clock.day++;
+            StartNewWorldDay(room);
         }
         clock.time = DAY1_MORNING_TIME;
     } else {

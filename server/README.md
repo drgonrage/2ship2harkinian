@@ -58,7 +58,7 @@ Each JSON object has a `type` field:
 | `UPDATE_CLIENT_STATE` | both | One client's slow state changed (scene, room, entrance, form, name). The server stores it and relays it to the room. |
 | `PLAYER_UPDATE` | both | Realtime player position, rotation, pose, form, Tatl, weapon effects, sounds, the note of the instrument, the tip of the hookshot while it is out and the textbox of the NPC that the player talks to. Sent per frame, only when another client is in the same scene. The server forwards it to `targetClientId` only. |
 | `NPC_UPDATE` | both | NPC positions, angles, poses and AI state, twenty times a second. The server forwards it to the rest of the room. |
-| `ENEMY_UPDATE` | both | Enemy positions, angles, velocity, health and the colour filter of the last hit, ten times a second. Each enemy also carries the spawn point that names it. The server forwards it to the rest of the room. |
+| `ENEMY_UPDATE` | both | Enemy positions, angles, velocity, health and the colour filter of the last hit, twenty times a second. Each enemy also carries the spawn point that names it. The server forwards it to the rest of the room. |
 | `ENEMY_DEATH` | both | One enemy died: id, params and the spawn point that names it. Any client sends it for an enemy that it killed, and the other clients kill their copy. The server relays it to the rest of the room. |
 | `ENEMY_SPAWN` | both | One client made an enemy that the other clients may not have: id, params, home position, world position, rotation and health. The server sends it only to the clients that are in the same scene and within 4000 units of the spawn point. |
 | `ROOM_INFO` | server → client | `room` and `saveId`, the id of the room's save slots. Sent after the handshake. |
@@ -76,7 +76,7 @@ Each JSON object has a `type` field:
 | `HEARTBEAT` | client → server | Keeps an idle client connected. |
 | `SERVER_MESSAGE` | server → client | Info or error, for example a version mismatch. |
 
-The protocol version is `MMO000009`. The server refuses other versions.
+The protocol version is `MMO000010`. The server refuses other versions.
 
 ## Tests
 
@@ -99,7 +99,7 @@ python3 server/test/mmo_proxy_test.py --case clock   # one case
   `gMMOnline.DebugKillEnemies` test CVar. The follower must take the health,
   receive the death and kill its own Deku Baba.
 - `shared world` (`--case world`) needs no game. Two socket clients check the
-  flags, items, torches, a late join, the resets of the Song of Time and of a
+  flags, items, torches, the start of the Bombers' game, a hidden Bomber that two players reach, a late join, the resets of the Song of Time and of a
   moon crash, and a server restart.
 - `time songs` (`--case songs`) needs no game. Two socket clients vote on the
   Song of Double Time by day and by night, a refusal, Pierre's dance (by

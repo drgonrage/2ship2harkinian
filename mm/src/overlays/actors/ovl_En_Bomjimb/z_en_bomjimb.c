@@ -35,6 +35,13 @@ void func_80C02BCC(EnBomjimb* this, PlayState* play);
 void func_80C02CA4(EnBomjimb* this, PlayState* play);
 void func_80C02DAC(EnBomjimb* this, PlayState* play);
 
+// 2S2H [MM Online] The room decides who catches a Bomber (WorldSync.cpp).
+int MMOnline_ClaimBomber(int number);
+int MMOnline_BomberCatchAnswer(int number);
+void MMOnline_KeepNpcHere(Actor* actor);
+void EnBomjimb_WaitForCatch(EnBomjimb* this, PlayState* play);
+void EnBomjimb_SitCaught(Actor* thisx);
+
 static Actor* D_80C03170 = NULL;
 
 ActorProfile En_Bomjimb_Profile = {
@@ -277,6 +284,22 @@ s32 func_80C012FC(EnBomjimb* this, PlayState* play) {
     if (!Play_InCsMode(play) && (this->actor.xzDistToPlayer < 40.0f) &&
         (fabsf(player->actor.world.pos.y - this->actor.world.pos.y) < 50.0f) && (play->msgCtx.msgLength == 0)) {
         this->actor.speed = 0.0f;
+        // 2S2H [MM Online] A real catch needs the room: two players can reach the
+        // same Bomber, or another player has caught it already. A player in the
+        // wrong form only gets the text, as in the base game.
+        if (((player->transformation == PLAYER_FORM_DEKU) && CHECK_WEEKEVENTREG(WEEKEVENTREG_73_10)) ||
+            ((player->transformation == PLAYER_FORM_HUMAN) && CHECK_WEEKEVENTREG(WEEKEVENTREG_85_02))) {
+            s32 claim = MMOnline_ClaimBomber(this->unk_2C8);
+
+            if (claim == 0) {
+                this->actionFunc = EnBomjimb_WaitForCatch;
+                return true;
+            }
+            if (claim < 0) {
+                EnBomjimb_SitCaught(&this->actor);
+                return true;
+            }
+        }
         func_80C02740(this, play);
         return true;
     }
@@ -1001,11 +1024,43 @@ void EnBomjimb_Draw(Actor* thisx, PlayState* play) {
 void EnBomjimb_SitCaught(Actor* thisx) {
     EnBomjimb* this = (EnBomjimb*)thisx;
 
-    if ((this->actionFunc == func_80C0201C) || (this->actionFunc == func_80C02A14)) {
+    if ((this->actionFunc == func_80C0201C) || (this->actionFunc == func_80C02A14) ||
+        (this->actionFunc == EnBomjimb_WaitForCatch)) {
         return;
     }
     this->actor.speed = 0.0f;
     this->actor.gravity = -2.0f;
     func_80C01FD4(this);
+}
+
+// The player reached the Bomber. The room says if this player caught it, or if
+// another player was first. Both stand still meanwhile, a moment at most.
+void EnBomjimb_WaitForCatch(EnBomjimb* this, PlayState* play) {
+    Player* player = GET_PLAYER(play);
+    s32 answer = MMOnline_BomberCatchAnswer(this->unk_2C8);
+
+    // The Bomber is this player's until the answer: the copy of the room master
+    // would move it away.
+    MMOnline_KeepNpcHere(&this->actor);
+    this->actor.speed = 0.0f;
+    player->actor.freezeTimer = 3;
+    if (answer == 1) {
+        func_80C02740(this, play);
+    } else if (answer < 0) {
+        this->actionFunc = func_80C014E4;
+        EnBomjimb_SitCaught(&this->actor);
+    } else if (answer == 2) {
+        // No answer: the Bomber runs on, and the player can try again.
+        func_80C02108(this);
+    }
+}
+
+// The Bomber runs from the player or waits for them. The nearest player counts,
+// not only the player of this machine (MMOnline_BeforeBomberUpdate).
+s32 EnBomjimb_IsFleeing(Actor* thisx) {
+    EnBomjimb* this = (EnBomjimb*)thisx;
+
+    return (this->actionFunc == func_80C014E4) || (this->actionFunc == func_80C0217C) ||
+           (this->actionFunc == func_80C02570) || (this->actionFunc == func_80C01A24);
 }
 // #endregion

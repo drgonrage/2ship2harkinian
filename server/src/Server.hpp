@@ -172,6 +172,8 @@ class Server {
     // The flags that only last while somebody is in the scene.
     void ForgetEmptyScene(const std::string& room, int sceneNum, uint32_t exceptId = 0);
     void StartNewWorldCycle(const std::string& room, bool moonCrash);
+    // A new day: the flags that only last for one day go off (Sram_IncrementDay).
+    void StartNewWorldDay(const std::string& room);
 
     // Reads and writes the room clocks and the worlds in the state file next to the server.
     void LoadState();

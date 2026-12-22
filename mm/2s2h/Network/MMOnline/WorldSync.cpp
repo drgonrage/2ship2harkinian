@@ -15,7 +15,9 @@
 
 extern "C" {
 #include "z64horse.h"
+#include "2s2h/ObjectExtension/ActorListIndex.h"
 #include "overlays/actors/ovl_En_Akindonuts/z_en_akindonuts.h"
+#include "overlays/actors/ovl_En_Bomjima/z_en_bomjima.h"
 #include "overlays/actors/ovl_En_Bomjimb/z_en_bomjimb.h"
 #include "overlays/actors/ovl_En_Elforg/z_en_elforg.h"
 #include "overlays/actors/ovl_Obj_Syokudai/z_obj_syokudai.h"
@@ -594,6 +596,9 @@ void OnOwnEvent(int event, bool on) {
 // MARK: - The Bombers
 
 extern "C" void EnBomjimb_SitCaught(Actor* thisx);
+extern "C" void MMOnline_KeepNpcHere(Actor* actor);
+// z_actor.c: spawns an actor of the list of the room, as the scene does.
+extern "C" Actor* Actor_SpawnEntry(ActorContext* actorCtx, ActorEntry* actorEntry, PlayState* play);
 
 // The game of the Bombers belongs to the story: it leads to the Bombers' Notebook and
 // the hideout. The room has its flags, and each machine runs the Bombers for its own
@@ -606,6 +611,7 @@ constexpr int BOMBER_CAUGHT_EVENTS[] = { WEEKEVENTREG_11_01, WEEKEVENTREG_11_02,
 int sBombersCaughtElsewhere = 0;
 bool sBombersStartedElsewhere = false;
 bool sBombersWonElsewhere = false;
+void ResetBomberClaims();
 
 void OnBombersEvent(int event, bool on) {
     if (!on) {
@@ -620,13 +626,241 @@ void OnBombersEvent(int event, bool on) {
     sBombersWonElsewhere |= event == WEEKEVENTREG_75_40;
 }
 
+// Who catches a Bomber is the room's to say. The first player who reaches one gets
+// it: the server keeps the caught Bombers in their story flags. Without it two
+// players could catch the same Bomber, and count it twice or wait on each other.
+enum class BomberClaim { None, Waiting, Caught, Taken };
+struct BomberClaimState {
+    BomberClaim state = BomberClaim::None;
+    int64_t sinceMs = 0;
+};
+BomberClaimState sBomberClaims[ARRAY_COUNT(BOMBER_CAUGHT_EVENTS)];
+
+// The start of the game: Jim's Bombers run off, and the scene loads again, which
+// brings out the hidden Bombers. A player near the one who starts it sees the same
+// (EnBomjima_MMOnlineStartRemote). Any other player in a scene with hidden Bombers
+// gets them at once, without loading the scene again.
+struct BombersStart {
+    bool pending = false;
+    bool running = false;
+    int64_t sinceMs = 0;
+    Vec3f pos{};
+};
+BombersStart sBombersStart;
+
+void ReceiveBombersStart(const nlohmann::json& payload) {
+    // As far as the cutscenes of another player reach (IsNearCutscene in Packets.cpp).
+    constexpr f32 NEAR_DIST = 1000.0f;
+    if (!IsStoryOn() || Int(payload, "scene", -1) != (int)gPlayState->sceneId || !payload.contains("pos") ||
+        !payload["pos"].is_array() || payload["pos"].size() < 3) {
+        return;
+    }
+    Vec3f pos = { payload["pos"][0].get<f32>(), payload["pos"][1].get<f32>(), payload["pos"][2].get<f32>() };
+    Vec3f& own = GET_PLAYER(gPlayState)->actor.world.pos;
+    if (!(Math3D_Vec3fDistSq(&own, &pos) <= SQ(NEAR_DIST))) {
+        return;
+    }
+    sBombersStart = { true, false, NowMs(), pos };
+    SPDLOG_INFO("[MMOnline] Client {} starts the game of the Bombers next to this player",
+                Int(payload, "clientId", 0));
+}
+
+bool IsFreeForBombersStart() {
+    return gPlayState->msgCtx.msgMode == MSGMODE_NONE && !Play_InCsMode(gPlayState) &&
+           CutsceneManager_GetCurrentCsId() == CS_ID_NONE && gPlayState->transitionTrigger == TRANS_TRIGGER_OFF &&
+           gPlayState->transitionMode == TRANS_MODE_OFF && gPlayState->pauseCtx.state == PAUSE_STATE_OFF;
+}
+
+// Runs every frame, also in the cutscene.
+void UpdateBombersStart() {
+    // The player can be in a conversation or a menu when it starts.
+    constexpr int64_t START_WAIT_MS = 5000;
+    // Longer than the cutscene. The scene loads again at its end.
+    constexpr int64_t RUN_MS = 60000;
+    BombersStart& start = sBombersStart;
+    int64_t now = NowMs();
+
+    if (start.running) {
+        if (now - start.sinceMs > RUN_MS) {
+            start = {};
+            return;
+        }
+        // Jim and his Bombers run here, for this player's cutscene. The copies of
+        // another player must not move them.
+        for (Actor* actor = gPlayState->actorCtx.actorLists[ACTORCAT_NPC].first; actor != nullptr;
+             actor = actor->next) {
+            if (actor->id == ACTOR_EN_BOMJIMA && actor->update != nullptr) {
+                MMOnline_KeepNpcHere(actor);
+            }
+        }
+        return;
+    }
+    if (!start.pending) {
+        return;
+    }
+    if (now - start.sinceMs > START_WAIT_MS) {
+        // The hidden Bombers come out without the cutscene (UpdateBombers).
+        start = {};
+        return;
+    }
+    if (!IsFreeForBombersStart()) {
+        return;
+    }
+    Actor* jim = nullptr;
+    f32 bestSq = SQ(200.0f);
+    for (Actor* actor = gPlayState->actorCtx.actorLists[ACTORCAT_NPC].first; actor != nullptr; actor = actor->next) {
+        if (actor->id == ACTOR_EN_BOMJIMA && actor->update != nullptr) {
+            f32 distSq = Math3D_Vec3fDistSq(&actor->home.pos, &start.pos);
+            if (distSq < bestSq) {
+                bestSq = distSq;
+                jim = actor;
+            }
+        }
+    }
+    start.pending = false;
+    if (jim == nullptr || !EnBomjima_MMOnlineStartRemote(jim, gPlayState)) {
+        start = {};
+        return;
+    }
+    start.running = true;
+    start.sinceMs = now;
+    MMOnline_KeepNpcHere(jim);
+    // The other player popped the balloon already.
+    for (Actor* actor = gPlayState->actorCtx.actorLists[ACTORCAT_PROP].first; actor != nullptr; actor = actor->next) {
+        if (actor->id == ACTOR_EN_BOMBAL && actor->update != nullptr) {
+            Actor_Kill(actor);
+        }
+    }
+    SPDLOG_INFO("[MMOnline] The Bombers run off here too");
+}
+
+// An actor of this scene that left when it loaded, or since, comes back from the list
+// of the room, as the scene would spawn it. Its init decides whether it stays.
+void SpawnRoomActors(s16 id, s32 category, const char* what) {
+    ActorEntry* entries = gPlayState->setupActorList;
+    s32 count = ABS(gPlayState->numSetupActors);
+    if (entries == nullptr) {
+        return;
+    }
+    for (s32 i = 0; i < count; i++) {
+        ActorEntry* entry = &entries[i];
+        if ((entry->id & 0x1FFF) != id) {
+            continue;
+        }
+        s32 halfDays = ((entry->rot.x & 7) << 7) | (entry->rot.z & 0x7F);
+        if (halfDays != 0 && !(halfDays & gPlayState->actorCtx.halfDaysBit)) {
+            continue;
+        }
+        Vec3f home = { (f32)entry->pos.x, (f32)entry->pos.y, (f32)entry->pos.z };
+        bool there = false;
+        for (Actor* actor = gPlayState->actorCtx.actorLists[category].first; actor != nullptr; actor = actor->next) {
+            if (actor->id == id && actor->update != nullptr && Math3D_Vec3fDistSq(&actor->home.pos, &home) < 1.0f) {
+                there = true;
+                break;
+            }
+        }
+        if (there) {
+            continue;
+        }
+        currentActorListIndex = (s16)i;
+        Actor* actor = Actor_SpawnEntry(&gPlayState->actorCtx, entry, gPlayState);
+        currentActorListIndex = -1;
+        if (actor != nullptr) {
+            SPDLOG_INFO("[MMOnline] {} comes back", what);
+        }
+    }
+}
+
+// The hidden Bombers left when the scene loaded, because the game had not started.
+// A caught one leaves again in its init.
+void SpawnHiddenBombers() {
+    SpawnRoomActors(ACTOR_EN_BOMJIMB, ACTORCAT_NPC, "A hidden Bomber (another player started the game)");
+}
+
+// The game of the Bombers lasts for one day (Sram_IncrementDay). Each machine clears
+// it at its own dawn, and the room clears its flags at its dawn (StartNewWorldDay on
+// the server). Then the Bombers who hid or sat leave, and Jim and his balloon are
+// back, as when the scene loads again.
+s16 sBombersCsId = CS_ID_NONE;
+s16 sBombersCsScene = -1;
+bool sBombersNewDay = false;
+int64_t sBombersNewDayMs = 0;
+
+bool IsBombersGameOn() {
+    return CHECK_WEEKEVENTREG(WEEKEVENTREG_73_10) || CHECK_WEEKEVENTREG(WEEKEVENTREG_85_02);
+}
+
+void ClearBombersGame() {
+    // Without the hook: the room clears its own flags at its dawn. A message from this
+    // machine could come after a game that started there on the new day.
+    WEEKEVENTREG(WEEKEVENTREG_73_10 >> 8) &= ~(WEEKEVENTREG_73_10 & 0xFF);
+    WEEKEVENTREG(WEEKEVENTREG_85_02 >> 8) &= ~(WEEKEVENTREG_85_02 & 0xFF);
+    SaveInfo& info = gSaveContext.save.saveInfo;
+    info.bombersCaughtNum = 0;
+    memset(info.bombersCaughtOrder, 0, sizeof(info.bombersCaughtOrder));
+}
+
+// Returns true while the end of the game waits for this player.
+bool UpdateBombersNewDay() {
+    // The flags of the room come a moment after the dawn of this machine.
+    constexpr int64_t ROOM_WAIT_MS = 10000;
+    if (!sBombersNewDay) {
+        return false;
+    }
+    if (IsBombersGameOn() && NowMs() - sBombersNewDayMs < ROOM_WAIT_MS) {
+        return true;
+    }
+    if (Play_InCsMode(gPlayState) || gPlayState->msgCtx.msgMode != MSGMODE_NONE ||
+        gPlayState->transitionTrigger != TRANS_TRIGGER_OFF || gPlayState->transitionMode != TRANS_MODE_OFF) {
+        return true;
+    }
+    sBombersNewDay = false;
+    if (IsBombersGameOn()) {
+        // A player started it again on the new day.
+        return false;
+    }
+    sBombersStartedElsewhere = false;
+    sBombersCaughtElsewhere = 0;
+    sBombersStart = {};
+    ResetBomberClaims();
+    int left = 0;
+    for (Actor* actor = gPlayState->actorCtx.actorLists[ACTORCAT_NPC].first; actor != nullptr; actor = actor->next) {
+        if (actor->id == ACTOR_EN_BOMJIMB && actor->update != nullptr) {
+            Actor_Kill(actor);
+            left++;
+        }
+    }
+    SpawnRoomActors(ACTOR_EN_BOMJIMA, ACTORCAT_NPC, "Jim");
+    SpawnRoomActors(ACTOR_EN_BOMBAL, ACTORCAT_PROP, "Jim's balloon");
+    SPDLOG_INFO("[MMOnline] A new day: the game of the Bombers is over ({} Bombers leave)", left);
+    return false;
+}
+
+void ResetBomberClaims() {
+    for (BomberClaimState& claim : sBomberClaims) {
+        claim = {};
+    }
+}
+
+void ReceiveBomberAnswer(const nlohmann::json& payload) {
+    int number = Int(payload, "number", -1);
+    if (number < 0 || number >= (int)ARRAY_COUNT(sBomberClaims) ||
+        sBomberClaims[number].state != BomberClaim::Waiting) {
+        return;
+    }
+    bool ok = payload.value("ok", false);
+    sBomberClaims[number].state = ok ? BomberClaim::Caught : BomberClaim::Taken;
+    SPDLOG_INFO("[MMOnline] Bomber {}: {}", number + 1, ok ? "this player caught them" : "another player was first");
+}
+
 void UpdateBombers() {
     // The count follows the caught Bombers, the flags of the room. The game counts
     // them itself as each one is caught, so this only changes with the other players.
     SaveInfo& info = gSaveContext.save.saveInfo;
     int caught = 0;
+    // Who was caught stays in the flags after the day of the game, until the next start.
     for (int event : BOMBER_CAUGHT_EVENTS) {
-        caught += CHECK_WEEKEVENTREG(event) != 0 ? 1 : 0;
+        caught += (IsBombersGameOn() && CHECK_WEEKEVENTREG(event)) ? 1 : 0;
     }
     if (caught != info.bombersCaughtNum) {
         // The order: the ones that this player knew first, then the new ones.
@@ -650,10 +884,19 @@ void UpdateBombers() {
         SPDLOG_INFO("[MMOnline] The room has {} of the Bombers caught", caught);
     }
 
-    // A Bomber in a conversation or a cutscene with this player leaves after it.
-    if ((sBombersCaughtElsewhere == 0 && !sBombersStartedElsewhere && !sBombersWonElsewhere) ||
-        Play_InCsMode(gPlayState) || gPlayState->msgCtx.msgMode != MSGMODE_NONE) {
+    if (UpdateBombersNewDay()) {
         return;
+    }
+    UpdateBombersStart();
+    // A Bomber in a conversation or a cutscene with this player leaves after it. Jim
+    // sends the Bombers off here first, and the scene loads again after it.
+    if ((sBombersCaughtElsewhere == 0 && !sBombersStartedElsewhere && !sBombersWonElsewhere) ||
+        Play_InCsMode(gPlayState) || gPlayState->msgCtx.msgMode != MSGMODE_NONE || sBombersStart.pending ||
+        sBombersStart.running) {
+        return;
+    }
+    if (sBombersStartedElsewhere && !sBombersWonElsewhere) {
+        SpawnHiddenBombers();
     }
     // As their own code does when the scene loads with these flags.
     for (Actor* actor = gPlayState->actorCtx.actorLists[ACTORCAT_NPC].first; actor != nullptr; actor = actor->next) {
@@ -687,6 +930,89 @@ void UpdateBombers() {
     sBombersStartedElsewhere = false;
     sBombersWonElsewhere = false;
 }
+
+} // namespace
+
+// The day changed to the day of the room (EnTest4, DayTelop, the clock of the room) in
+// place of Sram_IncrementDay. What it clears for the next day is cleared here.
+extern "C" void MMOnline_OnNewDay(int oldDay, int newDay) {
+    if (newDay <= oldDay || oldDay == 0) {
+        return;
+    }
+    if (!SharesStory() || sCycle == 0) {
+        // The room does not keep the game: this game clears it, as offline.
+        ClearBombersGame();
+    } else {
+        SaveInfo& info = gSaveContext.save.saveInfo;
+        info.bombersCaughtNum = 0;
+        memset(info.bombersCaughtOrder, 0, sizeof(info.bombersCaughtOrder));
+    }
+    sBombersNewDay = gPlayState != nullptr;
+    sBombersNewDayMs = NowMs();
+}
+
+// Jim's cutscene of the start, while it runs. Every player near plays it in their own
+// game (EnBomjima_MMOnlineStartRemote), so it does not go to them as a cutscene to join:
+// they then waited for its end before their own start, and saw it all late.
+extern "C" int MMOnline_IsBombersCutscene(s16 csId) {
+    return csId != CS_ID_NONE && csId == sBombersCsId && gPlayState != nullptr &&
+           gPlayState->sceneId == sBombersCsScene;
+}
+
+extern "C" void MMOnline_OnBombersStart(Actor* jim, s16 csId, s32 own) {
+    sBombersCsId = csId;
+    sBombersCsScene = gPlayState->sceneId;
+    if (!own || !SharesStory() || sCycle == 0) {
+        return;
+    }
+    Send({ { "type", "WORLD_BOMBERS_START" },
+           { "scene", (int)gPlayState->sceneId },
+           { "pos", nlohmann::json::array({ jim->home.pos.x, jim->home.pos.y, jim->home.pos.z }) } });
+}
+
+extern "C" int MMOnline_ClaimBomber(int number) {
+    // Offline, or without the story of the room, the game catches it alone.
+    if (number < 0 || number >= (int)ARRAY_COUNT(sBomberClaims) || !SharesStory() || sCycle == 0) {
+        return 1;
+    }
+    int event = BOMBER_CAUGHT_EVENTS[number];
+    if (CHECK_WEEKEVENTREG(event)) {
+        return -1;
+    }
+    BomberClaimState& claim = sBomberClaims[number];
+    if (claim.state != BomberClaim::None) {
+        return 0;
+    }
+    claim = { BomberClaim::Waiting, NowMs() };
+    int bit = EventBit(event);
+    bool keep = ((sPersistentCycleWeekEventRegs[event >> 8] >> (2 * bit)) & 3) != 0;
+    Send({ { "type", "WORLD_BOMBER_CATCH" }, { "number", number }, { "bit", bit }, { "keep", keep } });
+    return 0;
+}
+
+extern "C" int MMOnline_BomberCatchAnswer(int number) {
+    // Longer than any answer of a server that is there.
+    constexpr int64_t WAIT_MS = 3000;
+    if (number < 0 || number >= (int)ARRAY_COUNT(sBomberClaims)) {
+        return 2;
+    }
+    BomberClaimState& claim = sBomberClaims[number];
+    BomberClaim state = claim.state;
+    if (state == BomberClaim::Waiting && SharesStory() && NowMs() - claim.sinceMs < WAIT_MS) {
+        return 0;
+    }
+    claim = {};
+    switch (state) {
+        case BomberClaim::Caught:
+            return 1;
+        case BomberClaim::Taken:
+            return -1;
+        default:
+            return 2;
+    }
+}
+
+namespace {
 
 void ApplyEvent(int event, bool on, bool isNew) {
     if (!IsSharedEvent(event) || (CHECK_WEEKEVENTREG(event) != 0) == on) {
@@ -1806,6 +2132,10 @@ void Handle(const std::string& type, const nlohmann::json& payload) {
         }
     } else if (type == "WORLD_TORCH") {
         ReceiveTorch(Int(payload, "scene", -1), payload.value("key", std::string()), Int(payload, "ms", 0));
+    } else if (type == "WORLD_BOMBERS_START") {
+        ReceiveBombersStart(payload);
+    } else if (type == "WORLD_BOMBER_ANSWER") {
+        ReceiveBomberAnswer(payload);
     } else if (type == "WORLD_SCENE_CLEAR") {
         int scene = Int(payload, "scene", -1);
         std::erase_if(sTempFlags, [scene](const auto& entry) { return entry.first.scene == scene; });
@@ -1820,6 +2150,14 @@ void TryHandle(const std::string& type, const nlohmann::json& payload) {
 }
 
 void OnSceneInit(s16 scene) {
+    sBombersStart = {};
+    sBombersCsId = CS_ID_NONE;
+    // The scene loads the Bombers as the flags say.
+    if (sBombersNewDay && !IsBombersGameOn()) {
+        sBombersNewDay = false;
+        sBombersStartedElsewhere = false;
+        sBombersCaughtElsewhere = 0;
+    }
     sKnownTorches.clear();
     sRemoteSwitches.clear();
     sActivity.clear();
@@ -1870,6 +2208,10 @@ void Reset() {
     sExpectedGives.clear();
     sOwnShowKey.clear();
     sShows.clear();
+    ResetBomberClaims();
+    sBombersStart = {};
+    sBombersNewDay = false;
+    sBombersCsId = CS_ID_NONE;
 }
 
 // A reset (Ctrl+R) can go to the file select without leaving the normal game mode,
