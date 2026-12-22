@@ -424,6 +424,7 @@ void MMOnline::Tick() {
     ApplySongOfTimeState();
     ApplySongOfDoubleTimeState();
     ApplyInvertedSongOfTimeState();
+    ApplyKakasiDanceState();
     ApplyRemoteNpcs();
     BossSync::Update();
     ApplyRemoteEnemies();
@@ -502,6 +503,14 @@ void MMOnline::ProcessIncoming() {
                 HandleSongVoteCancel(istVote, OCARINA_MODE_PROCESS_INVERTED_TIME, OCARINA_MODE_PROCESS_IST_MMO);
             } else if (type == IST_APPLY) {
                 HandleSongVoteApply(istVote, OCARINA_MODE_PROCESS_INVERTED_TIME, OCARINA_MODE_PROCESS_IST_MMO);
+            } else if (type == KAKASI_PROMPT) {
+                HandleKakasiPrompt(payload);
+            } else if (type == KAKASI_CANCEL) {
+                HandleKakasiCancel();
+            } else if (type == KAKASI_APPLY) {
+                HandleKakasiApply(payload);
+            } else if (type == KAKASI_DIG) {
+                HandleKakasiDig(payload);
             } else if (type == SERVER_MESSAGE) {
                 HandlePacket_ServerMessage(payload);
             } else if (type == ROOM_INFO) {

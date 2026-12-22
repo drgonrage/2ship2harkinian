@@ -9,6 +9,13 @@
 #include "objects/object_ka/object_ka.h"
 #include "2s2h/GameInteractor/GameInteractor.h"
 
+// 2S2H [MM Online] Everybody in the room must stand near Pierre to dance (Packets.cpp).
+int MMOnline_KakasiDanceChosen(Actor* kakasi);
+int MMOnline_KakasiDanceAnswer(void);
+int MMOnline_KakasiDanceTime(void);
+int MMOnline_KakasiDanceTalks(void);
+void MMOnline_KeepKakasiHere(Actor* kakasi);
+
 #define FLAGS                                                                                  \
     (ACTOR_FLAG_ATTENTION_ENABLED | ACTOR_FLAG_FRIENDLY | ACTOR_FLAG_UPDATE_CULLING_DISABLED | \
      ACTOR_FLAG_UPDATE_DURING_OCARINA)
@@ -40,6 +47,7 @@ void EnKakasi_IdleRisen(EnKakasi* this, PlayState* play);
 void EnKakasi_SetupRiseOutOfGround(EnKakasi* this, PlayState* play);
 void EnKakasi_RisingOutOfGround(EnKakasi* this, PlayState* play);
 void EnKakasi_DancingRemark(EnKakasi* this, PlayState* play);
+void EnKakasi_WaitForRoom(EnKakasi* this, PlayState* play);
 void EnKakasi_SetupDanceNightAway(EnKakasi* this);
 void EnKakasi_DancingNightAway(EnKakasi* this, PlayState* play);
 void EnKakasi_DoNothing(EnKakasi* this, PlayState* play);
@@ -203,6 +211,8 @@ void EnKakasi_Init(Actor* thisx, PlayState* play) {
             this->picto.validationFunc = EnKakasi_ValidatePictograph;
             if (CHECK_WEEKEVENTREG(WEEKEVENTREG_83_01)) {
                 EnKakasi_InitTimeSkipDialogue(this);
+                // 2S2H [MM Online] Before the sync of the NPCs sees him.
+                MMOnline_KeepKakasiHere(&this->picto.actor);
             } else {
                 EnKakasi_SetupIdleStanding(this);
             }
@@ -316,6 +326,9 @@ void EnKakasi_InitTimeSkipDialogue(EnKakasi* this) {
 
 void EnKakasi_TimeSkipDialogue(EnKakasi* this, PlayState* play) {
     Player* player = GET_PLAYER(play);
+
+    // 2S2H [MM Online] This talk is for the player of this game.
+    MMOnline_KeepKakasiHere(&this->picto.actor);
 
     if ((gSaveContext.respawnFlag != -4) && (gSaveContext.respawnFlag != -8)) {
         if ((CURRENT_TIME != CLOCK_TIME(6, 0)) && (CURRENT_TIME != CLOCK_TIME(18, 0)) && !CHECK_EVENTINF(EVENTINF_17)) {
@@ -464,6 +477,12 @@ void EnKakasi_RegularDialogue(EnKakasi* this, PlayState* play) {
             } else if ((this->picto.actor.textId == 0x165D) || (this->picto.actor.textId == 0x165F) ||
                        (this->picto.actor.textId == 0x1660) || (this->picto.actor.textId == 0x1652)) {
                 Player_SetCsActionWithHaltedActors(play, &this->picto.actor, PLAYER_CSACTION_4);
+                // 2S2H [MM Online] The time is the room's. Pierre waits until every
+                // player is near him.
+                if (MMOnline_KakasiDanceChosen(&this->picto.actor)) {
+                    this->actionFunc = EnKakasi_WaitForRoom;
+                    return;
+                }
                 if (CutsceneManager_GetCurrentCsId() == CS_ID_GLOBAL_TALK) {
                     CutsceneManager_Stop(CS_ID_GLOBAL_TALK);
                     CutsceneManager_Queue(this->csIdList[0]);
@@ -799,6 +818,51 @@ void EnKakasi_PostSongLearnDialogue(EnKakasi* this, PlayState* play) {
     }
 }
 
+// 2S2H [MM Online] The player chose to dance. The room answers: every player is
+// near him, so he dances, or somebody is not, so he does not.
+void EnKakasi_WaitForRoom(EnKakasi* this, PlayState* play) {
+    s32 answer = MMOnline_KakasiDanceAnswer();
+
+    Math_SmoothStepToS(&this->picto.actor.shape.rot.y, this->picto.actor.yawTowardsPlayer, 5, 0x7D0, 0);
+    if (answer > 0) {
+        // Starts the cutscene and the dance, as in the dialogue.
+        this->actionFunc = EnKakasi_DancingRemark;
+    } else if (answer < 0) {
+        if (CutsceneManager_GetCurrentCsId() == CS_ID_GLOBAL_TALK) {
+            CutsceneManager_Stop(CS_ID_GLOBAL_TALK);
+        }
+        Player_SetCsActionWithHaltedActors(play, &this->picto.actor, PLAYER_CSACTION_END);
+        EnKakasi_ChangeAnim(this, ENKAKASI_ANIM_ARMS_CROSSED_ROCKING);
+        EnKakasi_SetupIdleStanding(this);
+    }
+}
+
+s32 EnKakasi_MMOnlineStartDance(Actor* thisx, PlayState* play) {
+    EnKakasi* this = (EnKakasi*)thisx;
+
+    // Only the Pierre who stands above ground and talks about the time. The copy
+    // here can show the other player's conversation or dance.
+    if ((this->actionFunc != EnKakasi_IdleStanding) && (this->actionFunc != EnKakasi_RegularDialogue) &&
+        (this->actionFunc != EnKakasi_WaitForRoom) && (this->actionFunc != EnKakasi_DancingRemark) &&
+        (this->actionFunc != EnKakasi_DancingNightAway) && (this->actionFunc != EnKakasi_DoNothing) &&
+        (this->actionFunc != EnKakasi_TimeSkipDialogue)) {
+        return false;
+    }
+
+    this->picto.actor.shape.yOffset = 0.0f;
+    this->unk190 = 0;
+    this->unk204 = 0;
+    this->unkState1A8 = 0;
+    this->unkState196 = 1;
+    if (this->animIndex != ENKAKASI_ANIM_SIDEWAYS_SHAKING) {
+        EnKakasi_ChangeAnim(this, ENKAKASI_ANIM_SIDEWAYS_SHAKING);
+    }
+    Player_SetCsActionWithHaltedActors(play, &this->picto.actor, PLAYER_CSACTION_4);
+    // Dances, or on the third night digs away.
+    this->actionFunc = EnKakasi_DancingRemark;
+    return true;
+}
+
 /*
  * talking before dancing the night away, and cutscene setup
  */
@@ -957,7 +1021,13 @@ void EnKakasi_DancingNightAway(EnKakasi* this, PlayState* play) {
                 func_80169EFC(play);
 
                 if (GameInteractor_Should(VB_SCARECROW_DANCE_SET_TIME, true)) {
-                    if ((CURRENT_TIME > CLOCK_TIME(18, 0)) || (CURRENT_TIME < CLOCK_TIME(6, 0))) {
+                    // 2S2H [MM Online] The server already moved the room clock.
+                    s32 onlineTime = MMOnline_KakasiDanceTime();
+                    s32 toDawn = (onlineTime >= 0) ? (onlineTime == CLOCK_TIME(6, 0))
+                                                   : ((CURRENT_TIME > CLOCK_TIME(18, 0)) ||
+                                                      (CURRENT_TIME < CLOCK_TIME(6, 0)));
+
+                    if (toDawn) {
                         gSaveContext.save.time = CLOCK_TIME(6, 0);
                         gSaveContext.respawnFlag = -4;
                         SET_EVENTINF(EVENTINF_TRIGGER_DAYTELOP);
@@ -966,7 +1036,11 @@ void EnKakasi_DancingNightAway(EnKakasi* this, PlayState* play) {
                         gSaveContext.respawnFlag = -8;
                     }
                 }
-                SET_WEEKEVENTREG(WEEKEVENTREG_83_01);
+                // 2S2H [MM Online] Pierre talks after the dance only to the player
+                // who asked him, not to the others who danced along.
+                if (MMOnline_KakasiDanceTalks()) {
+                    SET_WEEKEVENTREG(WEEKEVENTREG_83_01);
+                }
                 this->unk190 = 0;
                 this->actionFunc = EnKakasi_DoNothing;
             }

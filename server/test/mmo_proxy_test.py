@@ -678,7 +678,7 @@ class WorldClient:
         self.sock.close()
 
 
-PROTOCOL_VERSION = "MMO000008"
+PROTOCOL_VERSION = "MMO000009"
 WORLD_SCENE = 27  # Woodfall Temple
 SOUTH_CLOCK_TOWN = 0x6F
 EAST_CLOCK_TOWN = 0x6C
@@ -968,8 +968,9 @@ SPAWN_RE = re.compile(
 def run_songs(args):
     """The three songs of time through the vote of the server, with two players
     without a game: the Song of Double Time by day and by night, a refusal, the
-    Inverted Song of Time there and back, and the Song of Time, which also ends
-    the slow time. A player without a save does not hold up a vote."""
+    dance of Pierre and his dig, the Inverted Song of Time there and back, and the
+    Song of Time, which also ends the slow time. A player without a save does not
+    hold up a vote."""
     print("\n== time songs ==", flush=True)
     port = args.server_port + 60
     home = tempfile.mkdtemp(prefix="mmo_test_")
@@ -1064,6 +1065,41 @@ def run_songs(args):
         check(all(cancels), "a no from Beta cancels the Song of Double Time for both")
         check(alpha.expect("SDT_APPLY", 1.0) is None, "and the clock does not move")
         check(last_clock(beta).get("day", 2) == 2, "the room stays on day 2")
+
+        # Pierre's dance: only Alpha chooses. Beta answers by where it stands.
+        pierre = {"type": "KAKASI_REQUEST", "sceneNum": WORLD_SCENE, "pos": [10.0, 0.0, -20.0]}
+        alpha.send(pierre)
+        prompt = beta.expect("KAKASI_PROMPT")
+        check(prompt is not None and prompt.get("pos") == [10.0, 0.0, -20.0] and prompt.get("sceneNum") == WORLD_SCENE,
+              "Beta is asked where Pierre stands (%s)" % prompt)
+        check(alpha.expect("KAKASI_PROMPT", 0.5) is None, "Alpha, who talks to Pierre, is not asked")
+        check(idle.expect("KAKASI_PROMPT", 0.5) is None, "the player without a save is not asked about Pierre")
+        # A late answer to another vote does not count.
+        beta.send({"type": "SDT_VOTE", "agree": False})
+        check(alpha.expect("KAKASI_CANCEL", 0.5) is None, "an answer to another vote does not cancel Pierre's")
+        beta.send({"type": "KAKASI_VOTE", "agree": True})
+        applied = [client.expect("KAKASI_APPLY") for client in (alpha, beta)]
+        check(all(a is not None and a.get("time") == 0xC000 for a in applied),
+              "both dance with Pierre to 18:00 (%s)" % [a and a.get("time") for a in applied])
+        clock = last_clock(beta)
+        check(clock.get("day") == 2 and 0xC000 <= clock.get("time", 0) < 0xC100,
+              "the room clock is at the night of day 2 (day %s, 0x%04X)" % (clock.get("day"), clock.get("time", 0)))
+
+        # Beta is not near Pierre: nobody dances.
+        alpha.send(pierre)
+        beta.expect("KAKASI_PROMPT")
+        beta.send({"type": "KAKASI_VOTE", "agree": False})
+        cancels = [client.expect("KAKASI_CANCEL") for client in (alpha, beta)]
+        check(all(cancels), "a player far from Pierre cancels the dance for both")
+        check(alpha.expect("KAKASI_APPLY", 1.0) is None, "and the clock does not move for Pierre")
+
+        # The third night: Pierre digs away. The others only hear of it.
+        alpha.send({"type": "KAKASI_DIG", "sceneNum": WORLD_SCENE, "pos": [10.0, 0.0, -20.0]})
+        dig = beta.expect("KAKASI_DIG")
+        check(dig is not None and dig.get("clientId") and dig.get("pos") == [10.0, 0.0, -20.0],
+              "Beta sees Pierre dig away, with who and where (%s)" % dig)
+        check(alpha.expect("KAKASI_DIG", 0.5) is None, "Alpha does not get its own dig back")
+        check(alpha.expect("KAKASI_APPLY", 0.5) is None, "and the dig does not move the clock")
 
         # The Inverted Song of Time: a third of the speed, then back.
         def speed():

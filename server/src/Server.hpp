@@ -96,11 +96,14 @@ enum class TimeVoteKind {
     SongOfTime,
     SongOfDoubleTime,
     InvertedSongOfTime,
+    // Pierre the scarecrow dances the night away. Nobody else gets a prompt: a
+    // client agrees when its player stands near him, and refuses otherwise.
+    ScarecrowDance,
 };
 
-// One open time vote of a room (Song of Time or Song of Double Time). The
-// client that played the song and every loaded client in the room must agree
-// before the server changes the clock.
+// One open time vote of a room (a time song, or the dance of Pierre). The
+// client that asked and every loaded client in the room must agree before the
+// server changes the clock.
 struct TimeVote {
     bool active = false;
     TimeVoteKind kind = TimeVoteKind::SongOfTime;
@@ -142,8 +145,10 @@ class Server {
     bool RoomAllPaused(const std::string& room) const;
     // Time vote (Song of Time or Song of Double Time). The clock changes when
     // every loaded client in the room agrees.
-    void StartTimeVote(const std::string& room, uint32_t requesterId, TimeVoteKind kind);
-    void HandleTimeVote(const std::string& room, uint32_t clientId, bool agree);
+    // extra goes into the prompt, for example where Pierre stands.
+    void StartTimeVote(const std::string& room, uint32_t requesterId, TimeVoteKind kind,
+                       const nlohmann::json& extra = nlohmann::json::object());
+    void HandleTimeVote(const std::string& room, uint32_t clientId, TimeVoteKind kind, bool agree);
     void CheckTimeVote(const std::string& room);
     void CancelTimeVote(const std::string& room);
     bool AllLoadedClientsAgree(const std::string& room, const TimeVote& vote) const;
@@ -151,7 +156,10 @@ class Server {
     void ResetRoomClockToDayOne(const std::string& room, uint32_t requesterId);
     // Song of Double Time: daytime goes to night, night goes to dawn of the
     // next day.
-    void ApplySongOfDoubleTime(const std::string& room, uint32_t requesterId);
+    // Daytime goes to the night, night to the next dawn. applyType is the packet
+    // that tells the clients: SDT_APPLY, or KAKASI_APPLY for the dance of Pierre.
+    void ApplySongOfDoubleTime(const std::string& room, uint32_t requesterId,
+                               const char* applyType = "SDT_APPLY");
     // Inverted Song of Time: toggle the clock between normal and one third
     // speed.
     void ApplyInvertedSongOfTime(const std::string& room, uint32_t requesterId);

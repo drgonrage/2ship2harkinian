@@ -51,4 +51,8 @@ typedef struct EnKakasi {
 // 2S2H [Enhancements] Externed for time savers
 void EnKakasi_DancingNightAway(EnKakasi* thisx, PlayState* play);
 
+// 2S2H [MM Online] Another player's Pierre dances the night away, or digs away
+// on the third night: this one does it too. Returns 0 when he cannot.
+s32 EnKakasi_MMOnlineStartDance(Actor* thisx, PlayState* play);
+
 #endif // Z_EN_KAKASI_H

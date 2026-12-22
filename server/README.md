@@ -76,7 +76,7 @@ Each JSON object has a `type` field:
 | `HEARTBEAT` | client → server | Keeps an idle client connected. |
 | `SERVER_MESSAGE` | server → client | Info or error, for example a version mismatch. |
 
-The protocol version is `MMO000008`. The server refuses other versions.
+The protocol version is `MMO000009`. The server refuses other versions.
 
 ## Tests
 
@@ -102,7 +102,9 @@ python3 server/test/mmo_proxy_test.py --case clock   # one case
   flags, items, torches, a late join, the resets of the Song of Time and of a
   moon crash, and a server restart.
 - `time songs` (`--case songs`) needs no game. Two socket clients vote on the
-  Song of Double Time by day and by night, a refusal, the Inverted Song of Time
+  Song of Double Time by day and by night, a refusal, Pierre's dance (by
+  distance, no prompt), a player far from him, his dig on the third night, the
+  Inverted Song of Time
   there and back (the clock must run at a third of the speed) and the Song of
   Time, which also ends the slow time. A player without a save is not asked.
 - `spawn` runs in the same spot. The proxy adds one `ENEMY_SPAWN` packet from
@@ -151,7 +153,18 @@ that is back in the new cycle (it reports day 1) starts the clock again at the
 morning of day 1.
 
 When a vote for the Song of Time or the Song of Double Time passes, the server
-sends `SOT_RESET` or `SDT_APPLY` and then the new clock. Each client plays the
+sends `SOT_RESET` or `SDT_APPLY` and then the new clock.
+
+Pierre the scarecrow can dance the night away too. The client whose player
+chose to dance sends `KAKASI_REQUEST` with the scene and the position of
+Pierre, and counts as a yes. The server sends `KAKASI_PROMPT` with them to the
+other loaded clients of the room, and each answers `KAKASI_VOTE` by itself: yes
+when its player stands within 400 units of Pierre in the same scene. Nobody
+gets a prompt. When everybody is near, the server moves the clock as for the
+Song of Double Time and sends `KAKASI_APPLY`: the Pierre of each client dances.
+Otherwise it sends `KAKASI_CANCEL`. On the third night Pierre digs away and the
+clock stays. The client sends `KAKASI_DIG`, and the server passes it to the
+others, so the Pierre near them digs away too. Each client plays the
 cutscene of the song first and the dawn or night transition after it, as the base
 game does. From the packet until that transition is done a client does not follow
 the clock of the server.

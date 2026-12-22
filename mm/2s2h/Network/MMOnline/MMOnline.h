@@ -534,7 +534,7 @@ class MMOnline : public Network {
   public:
     static MMOnline* Instance;
 
-    static constexpr const char* ClientVersion = "MMO000008";
+    static constexpr const char* ClientVersion = "MMO000009";
 
     // The state bits that change the player draw code. A puppet copies only
     // these:
@@ -577,6 +577,13 @@ class MMOnline : public Network {
     inline static const std::string IST_VOTE = "IST_VOTE";
     inline static const std::string IST_CANCEL = "IST_CANCEL";
     inline static const std::string IST_APPLY = "IST_APPLY";
+    // Pierre the scarecrow dances the night away (see KakasiDance).
+    inline static const std::string KAKASI_REQUEST = "KAKASI_REQUEST";
+    inline static const std::string KAKASI_PROMPT = "KAKASI_PROMPT";
+    inline static const std::string KAKASI_VOTE = "KAKASI_VOTE";
+    inline static const std::string KAKASI_CANCEL = "KAKASI_CANCEL";
+    inline static const std::string KAKASI_APPLY = "KAKASI_APPLY";
+    inline static const std::string KAKASI_DIG = "KAKASI_DIG";
     inline static const std::string SERVER_MESSAGE = "SERVER_MESSAGE";
     // The id of the save slots of the room. Sent after the handshake.
     inline static const std::string ROOM_INFO = "ROOM_INFO";
@@ -710,6 +717,46 @@ class MMOnline : public Network {
     MMOnlineTimeVoteState sotVote;
     MMOnlineTimeVoteState sdtVote;
     MMOnlineTimeVoteState istVote;
+
+    // Pierre the scarecrow dances the night away, a vote like the Song of Double
+    // Time. Only the player who talks to him chooses. Every other loaded player of
+    // the room agrees when it stands near him in the same scene, and refuses
+    // otherwise. When the vote passes, the Pierre near each of them dances too, and
+    // the clock goes to the night or the next dawn. On the third night he digs away
+    // instead and the clock stays: the players near him see that too.
+    //  Waiting:  this player asked. Its Pierre holds the dance.
+    //  Approved: every player is near. Its Pierre dances.
+    //  Refused:  somebody is not near, or the server did not answer.
+    enum class KakasiDance { None, Waiting, Approved, Refused };
+    KakasiDance kakasiDance = KakasiDance::None;
+    int64_t m_kakasiRequestMs = 0;
+    // This player was near the Pierre of another player's vote, or of its dig.
+    // Its own Pierre starts when the player is free.
+    bool m_kakasiAgreed = false;
+    bool m_kakasiStartPending = false;
+    // The pending start is the dig of the third night, not a dance.
+    bool m_kakasiDig = false;
+    int64_t m_kakasiStartMs = 0;
+    // The Pierre here dances for another player's vote. Only the player who talked
+    // to him gets his talk after the dance.
+    bool m_kakasiForOther = false;
+    // False when the dance here was another player's.
+    bool TakeKakasiTalks();
+    s16 m_kakasiScene = -1;
+    Vec3f m_kakasiPos{};
+    // Returns true when the dance must wait for the room.
+    bool OnKakasiDanceChosen(Actor* kakasi);
+    // 0 while waiting, 1 to dance, -1 when refused.
+    int TakeKakasiDanceAnswer();
+    // The time of the dance that the server set, or -1.
+    int TakeKakasiDanceTime();
+    void HandleKakasiPrompt(const nlohmann::json& payload);
+    void HandleKakasiApply(const nlohmann::json& payload);
+    void HandleKakasiCancel();
+    void HandleKakasiDig(const nlohmann::json& payload);
+    bool IsNearKakasi(const nlohmann::json& payload);
+    void ApplyKakasiDanceState();
+    void ResetKakasiDance();
     // Sends the death of one enemy to the other clients. Only the room master
     // calls this.
     // part: the enemy only lost a part, see MMOnline_NotifyEnemyPartGone.

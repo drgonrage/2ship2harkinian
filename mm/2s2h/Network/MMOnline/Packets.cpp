@@ -31,6 +31,7 @@ s32 Player_TryCsAction(PlayState* play, Player* player, PlayerCsAction csAction)
 bool MMOnline_IsPuppetActor(Actor* actor);
 extern ActorOverlay gActorOverlayTable[ACTOR_ID_MAX];
 #include "overlays/actors/ovl_En_Bomjimb/z_en_bomjimb.h"
+#include "overlays/actors/ovl_En_Kakasi/z_en_kakasi.h"
 #include "overlays/gamestates/ovl_title/z_title.h"
 #include "overlays/actors/ovl_En_Elf/z_en_elf.h"
 #include "overlays/actors/ovl_En_Horse/z_en_horse.h"
@@ -3203,6 +3204,7 @@ void MMOnline::ResetSongVoteStates() {
     sotVote.Reset();
     sdtVote.Reset();
     istVote.Reset();
+    ResetKakasiDance();
     timeSong = TimeSong::None;
 }
 
@@ -3427,6 +3429,245 @@ extern "C" void MMOnline_NotifySongOfTimeChoice(int agree) {
     if (MMOnline::Instance != nullptr) {
         MMOnline::Instance->OnSongChoice(MMOnline::Instance->sotVote, MMOnline::SOT_VOTE, agree != 0);
     }
+}
+
+// MARK: - Pierre's dance
+
+namespace {
+// How close a player must stand to Pierre to count as being with him.
+constexpr f32 KAKASI_NEAR_DIST = 400.0f;
+// The player who asked gives up when the server does not answer.
+constexpr int64_t KAKASI_WAIT_MS = 5000;
+// Another player starts its Pierre only when it is free. A player who stays busy
+// longer than this gets the Song of Double Time effect instead.
+constexpr int64_t KAKASI_START_MS = 30000;
+} // namespace
+
+void MMOnline::ResetKakasiDance() {
+    kakasiDance = KakasiDance::None;
+    m_kakasiAgreed = false;
+    m_kakasiStartPending = false;
+    m_kakasiDig = false;
+    m_kakasiForOther = false;
+}
+
+bool MMOnline::TakeKakasiTalks() {
+    bool talks = !m_kakasiForOther;
+    m_kakasiForOther = false;
+    return talks;
+}
+
+bool MMOnline::OnKakasiDanceChosen(Actor* kakasi) {
+    if (!isEnabled || !isConnected || !IsSaveLoaded() || gPlayState == nullptr) {
+        return false;
+    }
+
+    nlohmann::json payload{ { "clientId", ownClientId },
+                            { "sceneNum", (int)gPlayState->sceneId },
+                            { "pos", Vec3fToJson(kakasi->home.pos) } };
+
+    // The third night: Pierre only digs away, and the time stays. Nobody needs to
+    // agree, but the players near him see it.
+    if (gSaveContext.save.day == 3 && gSaveContext.save.isNight) {
+        payload["type"] = KAKASI_DIG;
+        SendJsonToRemote(payload);
+        return false;
+    }
+
+    ResetKakasiDance();
+    kakasiDance = KakasiDance::Waiting;
+    m_kakasiRequestMs = NowMs();
+    payload["type"] = KAKASI_REQUEST;
+    SendJsonToRemote(payload);
+    MMO_DEBUG_LOG("[MMOnline] Asked the room to dance with Pierre");
+    return true;
+}
+
+int MMOnline::TakeKakasiDanceAnswer() {
+    switch (kakasiDance) {
+        case KakasiDance::Approved:
+            kakasiDance = KakasiDance::None;
+            return 1;
+        case KakasiDance::Waiting:
+            if (isConnected && NowMs() - m_kakasiRequestMs < KAKASI_WAIT_MS) {
+                return 0;
+            }
+            // Ends the vote on the server too, if it is still open.
+            SendPacket_SongVote(KAKASI_VOTE, false);
+            Notification::Emit({ .message = "Pierre could not reach the other players.", .remainingTime = 6.0f });
+            break;
+        case KakasiDance::Refused:
+            Notification::Emit({ .message = "Everyone in the room must stand near Pierre to dance the night away.",
+                                 .remainingTime = 6.0f });
+            break;
+        default:
+            // The connection was lost and the vote is gone.
+            break;
+    }
+    kakasiDance = KakasiDance::None;
+    return -1;
+}
+
+int MMOnline::TakeKakasiDanceTime() {
+    if (timeSong != TimeSong::DoubleTime ||
+        (m_timeSongTarget != CLOCK_TIME(6, 0) && m_timeSongTarget != CLOCK_TIME(18, 0))) {
+        return -1;
+    }
+    // From here on as after the Song of Double Time: the clock stands at the new
+    // time until the dawn or the night has come.
+    timeSong = TimeSong::Settling;
+    return m_timeSongTarget;
+}
+
+bool MMOnline::IsNearKakasi(const nlohmann::json& payload) {
+    if (!isEnabled || gPlayState == nullptr || !IsSaveLoaded() || gSaveContext.gameMode != GAMEMODE_NORMAL ||
+        gPlayState->transitionTrigger != TRANS_TRIGGER_OFF) {
+        return false;
+    }
+    if (payload.value("sceneNum", -1) != (int)gPlayState->sceneId || !payload.contains("pos")) {
+        return false;
+    }
+    Player* player = GET_PLAYER(gPlayState);
+    if (player == nullptr) {
+        return false;
+    }
+
+    Vec3f pos = JsonToVec3f(payload["pos"], { NAN, NAN, NAN });
+    f32 dx = player->actor.world.pos.x - pos.x;
+    f32 dy = player->actor.world.pos.y - pos.y;
+    f32 dz = player->actor.world.pos.z - pos.z;
+    // The comparison is false for NaN, so bad data counts as far.
+    if (!(dx * dx + dy * dy + dz * dz <= KAKASI_NEAR_DIST * KAKASI_NEAR_DIST)) {
+        return false;
+    }
+
+    m_kakasiScene = gPlayState->sceneId;
+    m_kakasiPos = pos;
+    return true;
+}
+
+void MMOnline::HandleKakasiPrompt(const nlohmann::json& payload) {
+    // Standing near Pierre is the yes. There is no prompt.
+    m_kakasiAgreed = IsNearKakasi(payload);
+    MMO_DEBUG_LOG("[MMOnline] Client {} wants to dance with Pierre, near: {}", payload.value("requesterId", 0u),
+                  m_kakasiAgreed);
+    SendPacket_SongVote(KAKASI_VOTE, m_kakasiAgreed);
+}
+
+void MMOnline::HandleKakasiCancel() {
+    m_kakasiAgreed = false;
+    if (kakasiDance == KakasiDance::Waiting) {
+        kakasiDance = KakasiDance::Refused;
+    }
+}
+
+void MMOnline::HandleKakasiApply(const nlohmann::json& payload) {
+    bool own = payload.value("clientId", 0u) == ownClientId && kakasiDance == KakasiDance::Waiting;
+    bool agreed = m_kakasiAgreed;
+    m_kakasiAgreed = false;
+
+    if (gSaveContext.gameMode != GAMEMODE_NORMAL || !IsSaveLoaded()) {
+        // No game runs here. The next save that loads takes the server clock.
+        kakasiDance = KakasiDance::None;
+        return;
+    }
+
+    m_timeSongTarget = payload.value("time", -1);
+    StartTimeSong(TimeSong::DoubleTime);
+    if (own) {
+        kakasiDance = KakasiDance::Approved;
+    } else if (agreed) {
+        m_kakasiStartPending = true;
+        m_kakasiDig = false;
+        m_kakasiStartMs = NowMs();
+    } else {
+        // This player did not stand near Pierre, for example because its own wait
+        // ran out. It still goes to the new time, with the effect of the song.
+        sdtVote.applyPending = true;
+    }
+}
+
+void MMOnline::HandleKakasiDig(const nlohmann::json& payload) {
+    if (m_kakasiStartPending || !IsNearKakasi(payload)) {
+        return;
+    }
+    m_kakasiStartPending = true;
+    m_kakasiDig = true;
+    m_kakasiStartMs = NowMs();
+}
+
+void MMOnline::ApplyKakasiDanceState() {
+    if (!m_kakasiStartPending || gPlayState == nullptr || !IsSaveLoaded()) {
+        return;
+    }
+
+    bool late = NowMs() - m_kakasiStartMs > KAKASI_START_MS;
+    if (late || gPlayState->sceneId != m_kakasiScene) {
+        // The player left Pierre or stays busy. The time still changes.
+        m_kakasiStartPending = false;
+        if (!m_kakasiDig) {
+            sdtVote.applyPending = true;
+        }
+        return;
+    }
+    if (IsLocalPlayerOccupied() || gPlayState->transitionTrigger != TRANS_TRIGGER_OFF) {
+        return;
+    }
+    m_kakasiStartPending = false;
+
+    // The Pierre of the vote: the one that stands where the other player saw him.
+    Actor* kakasi = nullptr;
+    f32 bestSq = KAKASI_NEAR_DIST * KAKASI_NEAR_DIST;
+    for (Actor* actor = gPlayState->actorCtx.actorLists[ACTORCAT_NPC].first; actor != nullptr; actor = actor->next) {
+        if (actor->id != ACTOR_EN_KAKASI || actor->update == nullptr) {
+            continue;
+        }
+        f32 dx = actor->home.pos.x - m_kakasiPos.x;
+        f32 dy = actor->home.pos.y - m_kakasiPos.y;
+        f32 dz = actor->home.pos.z - m_kakasiPos.z;
+        f32 distSq = dx * dx + dy * dy + dz * dz;
+        if (distSq <= bestSq) {
+            bestSq = distSq;
+            kakasi = actor;
+        }
+    }
+
+    if (kakasi != nullptr && EnKakasi_MMOnlineStartDance(kakasi, gPlayState)) {
+        // This Pierre runs here now, with its own camera. The other player's copy
+        // of him must not hold it.
+        sBusyNpcs[kakasi] = NowMs() + NPC_BUSY_MS;
+        m_kakasiForOther = !m_kakasiDig;
+        MMO_DEBUG_LOG("[MMOnline] Pierre {} here", m_kakasiDig ? "digs away" : "dances");
+        return;
+    }
+    if (!m_kakasiDig) {
+        sdtVote.applyPending = true;
+    }
+}
+
+// After the dance the player who talked to Pierre gets his talk ("did you feel
+// that?"). It holds the player until the talk starts, so the Pierre here must run
+// here and not copy the Pierre of another player, or this player stays held.
+extern "C" void MMOnline_KeepKakasiHere(Actor* kakasi) {
+    if (MMOnline::Instance != nullptr && MMOnline::Instance->isConnected) {
+        sBusyNpcs[kakasi] = NowMs() + NPC_BUSY_MS;
+    }
+}
+
+extern "C" int MMOnline_KakasiDanceChosen(Actor* kakasi) {
+    return (MMOnline::Instance != nullptr && MMOnline::Instance->OnKakasiDanceChosen(kakasi)) ? 1 : 0;
+}
+
+extern "C" int MMOnline_KakasiDanceAnswer(void) {
+    return MMOnline::Instance != nullptr ? MMOnline::Instance->TakeKakasiDanceAnswer() : -1;
+}
+
+extern "C" int MMOnline_KakasiDanceTalks(void) {
+    return (MMOnline::Instance == nullptr || MMOnline::Instance->TakeKakasiTalks()) ? 1 : 0;
+}
+
+extern "C" int MMOnline_KakasiDanceTime(void) {
+    return MMOnline::Instance != nullptr ? MMOnline::Instance->TakeKakasiDanceTime() : -1;
 }
 
 extern "C" int MMOnline_IsConnected(void) {

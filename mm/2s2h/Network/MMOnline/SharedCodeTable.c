@@ -1452,6 +1452,7 @@ void EnKakasi_TeachingSong(void);
 void EnKakasi_TimeSkipDialogue(void);
 void EnKakasi_Update(void);
 void EnKakasi_ValidatePictograph(void);
+void EnKakasi_WaitForRoom(void);
 void EnKame_Attack(void);
 void EnKame_BurstIntoFlames(void);
 void EnKame_Damaged(void);
@@ -5317,6 +5318,7 @@ const SharedCode gSharedCode[] = {
     CODE(EnKakasi_TimeSkipDialogue, 119),
     CODE(EnKakasi_Update, 119),
     CODE(EnKakasi_ValidatePictograph, 119),
+    CODE(EnKakasi_WaitForRoom, 119),
     CODE(EnKame_Attack, 120),
     CODE(EnKame_BurstIntoFlames, 120),
     CODE(EnKame_Damaged, 120),

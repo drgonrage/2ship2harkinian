@@ -8,7 +8,7 @@
 #include <vector>
 
 namespace {
-constexpr const char* ALLOWED_VERSION = "MMO000008";
+constexpr const char* ALLOWED_VERSION = "MMO000009";
 constexpr int IDLE_TIMEOUT_SECONDS = 20;
 constexpr int POLL_TIMEOUT_US = 20000;
 constexpr int RECV_CHUNK = 8192;
@@ -40,6 +40,8 @@ const char* TimeVoteCancelType(MMOnline::TimeVoteKind kind) {
             return "SDT_CANCEL";
         case MMOnline::TimeVoteKind::InvertedSongOfTime:
             return "IST_CANCEL";
+        case MMOnline::TimeVoteKind::ScarecrowDance:
+            return "KAKASI_CANCEL";
         default:
             return "SOT_CANCEL";
     }
@@ -51,6 +53,8 @@ const char* TimeVotePromptType(MMOnline::TimeVoteKind kind) {
             return "SDT_PROMPT";
         case MMOnline::TimeVoteKind::InvertedSongOfTime:
             return "IST_PROMPT";
+        case MMOnline::TimeVoteKind::ScarecrowDance:
+            return "KAKASI_PROMPT";
         default:
             return "SOT_PROMPT";
     }
@@ -553,9 +557,39 @@ void Server::HandlePacket(Client& client, nlohmann::json& payload) {
         return;
     }
 
-    if (type == "SOT_VOTE" || type == "SDT_VOTE" || type == "IST_VOTE") {
+    // Pierre's dance: the client that talks to him says where he stands. The other
+    // clients answer by themselves, by the distance of their player.
+    if (type == "KAKASI_REQUEST") {
+        nlohmann::json extra = nlohmann::json::object();
+        for (const char* key : { "sceneNum", "pos" }) {
+            if (payload.contains(key)) {
+                extra[key] = payload[key];
+            }
+        }
+        StartTimeVote(client.room, client.id, TimeVoteKind::ScarecrowDance, extra);
+        return;
+    }
+
+    // The third night: Pierre digs away and the time stays. The players near him
+    // see it.
+    if (type == "KAKASI_DIG") {
+        nlohmann::json out = payload;
+        out["clientId"] = client.id;
+        BroadcastToRoom(client.room, out, client.id);
+        return;
+    }
+
+    if (type == "SOT_VOTE" || type == "SDT_VOTE" || type == "IST_VOTE" || type == "KAKASI_VOTE") {
         bool agree = payload.contains("agree") ? JsonFlag(payload["agree"], false) : false;
-        HandleTimeVote(client.room, client.id, agree);
+        TimeVoteKind kind = TimeVoteKind::SongOfTime;
+        if (type == "SDT_VOTE") {
+            kind = TimeVoteKind::SongOfDoubleTime;
+        } else if (type == "IST_VOTE") {
+            kind = TimeVoteKind::InvertedSongOfTime;
+        } else if (type == "KAKASI_VOTE") {
+            kind = TimeVoteKind::ScarecrowDance;
+        }
+        HandleTimeVote(client.room, client.id, kind, agree);
         return;
     }
 
@@ -945,7 +979,8 @@ void Server::SaveState() {
     }
 }
 
-void Server::StartTimeVote(const std::string& room, uint32_t requesterId, TimeVoteKind kind) {
+void Server::StartTimeVote(const std::string& room, uint32_t requesterId, TimeVoteKind kind,
+                           const nlohmann::json& extra) {
     auto& vote = m_timeVotes[room];
     bool hadPending = vote.active;
     std::string cancelType = TimeVoteCancelType(vote.kind);
@@ -961,6 +996,7 @@ void Server::StartTimeVote(const std::string& room, uint32_t requesterId, TimeVo
     }
 
     nlohmann::json prompt{ { "type", TimeVotePromptType(kind) }, { "requesterId", requesterId } };
+    prompt.update(extra);
     for (auto& [id, other] : m_clients) {
         if (id == requesterId || !other->Connected() || !other->handshaken || other->room != room) {
             continue;
@@ -971,11 +1007,22 @@ void Server::StartTimeVote(const std::string& room, uint32_t requesterId, TimeVo
         Send(*other, prompt);
         FlushClient(*other);
     }
+
+    // The player who talks to Pierre already said yes. Alone in the room, the
+    // dance starts at once.
+    if (kind == TimeVoteKind::ScarecrowDance) {
+        vote.votes[requesterId] = true;
+        CheckTimeVote(room);
+    }
 }
 
-void Server::HandleTimeVote(const std::string& room, uint32_t clientId, bool agree) {
+void Server::HandleTimeVote(const std::string& room, uint32_t clientId, TimeVoteKind kind, bool agree) {
     auto it = m_timeVotes.find(room);
     if (it == m_timeVotes.end() || !it->second.active) {
+        return;
+    }
+    // A late answer to a vote that another one replaced.
+    if (it->second.kind != kind) {
         return;
     }
 
@@ -1009,6 +1056,9 @@ void Server::CheckTimeVote(const std::string& room) {
             break;
         case TimeVoteKind::InvertedSongOfTime:
             ApplyInvertedSongOfTime(room, requesterId);
+            break;
+        case TimeVoteKind::ScarecrowDance:
+            ApplySongOfDoubleTime(room, requesterId, "KAKASI_APPLY");
             break;
         default:
             ResetRoomClockToDayOne(room, requesterId);
@@ -1068,7 +1118,7 @@ void Server::ResetRoomClockToDayOne(const std::string& room, uint32_t requesterI
     SaveState();
 }
 
-void Server::ApplySongOfDoubleTime(const std::string& room, uint32_t requesterId) {
+void Server::ApplySongOfDoubleTime(const std::string& room, uint32_t requesterId, const char* applyType) {
     RoomClock& clock = m_roomClocks[room];
 
     if (!clock.valid) {
@@ -1100,7 +1150,7 @@ void Server::ApplySongOfDoubleTime(const std::string& room, uint32_t requesterId
     fflush(stdout);
 
     BroadcastToRoom(
-        room, nlohmann::json{ { "type", "SDT_APPLY" }, { "clientId", requesterId }, { "time", (int)clock.time } }, 0);
+        room, nlohmann::json{ { "type", applyType }, { "clientId", requesterId }, { "time", (int)clock.time } }, 0);
     BroadcastWorldTime(room);
     SaveState();
 }
