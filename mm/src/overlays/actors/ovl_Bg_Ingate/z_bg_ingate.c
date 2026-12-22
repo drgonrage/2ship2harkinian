@@ -381,6 +381,13 @@ void BgIngate_Update(Actor* thisx, PlayState* play) {
     this->actionFunc(this, play);
 }
 
+// 2S2H [MM Online] Idle at the pier, it can show the boat of another player.
+s32 BgIngate_MMOnlineIsActive(Actor* thisx) {
+    BgIngate* this = (BgIngate*)thisx;
+
+    return (this->actionFunc != NULL) && (this->actionFunc != func_80953F8C);
+}
+
 void BgIngate_Draw(Actor* thisx, PlayState* play) {
     OPEN_DISPS(play->state.gfxCtx);
 

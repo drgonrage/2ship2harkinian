@@ -425,6 +425,7 @@ void MMOnline::Tick() {
     ApplySongOfDoubleTimeState();
     ApplyInvertedSongOfTimeState();
     ApplyKakasiDanceState();
+    ApplyRemoteBoat();
     ApplyRemoteNpcs();
     BossSync::Update();
     ApplyRemoteEnemies();

@@ -30,6 +30,7 @@ void MMOnline_StartInvertedSongOfTimePrompt(PlayState* play);
 s32 Player_TryCsAction(PlayState* play, Player* player, PlayerCsAction csAction);
 bool MMOnline_IsPuppetActor(Actor* actor);
 extern ActorOverlay gActorOverlayTable[ACTOR_ID_MAX];
+#include "overlays/actors/ovl_Bg_Ingate/z_bg_ingate.h"
 #include "overlays/actors/ovl_En_Bomjimb/z_en_bomjimb.h"
 #include "overlays/actors/ovl_En_Kakasi/z_en_kakasi.h"
 #include "overlays/gamestates/ovl_title/z_title.h"
@@ -2914,6 +2915,95 @@ static void OpenRemoteDoor(uint32_t clientId, s16 id, s16 params, f32 x, f32 z, 
     MMO_DEBUG_LOG("[MMOnline] Remote door: client {} id {} params {} not found", clientId, id, params);
 }
 
+// MARK: - The swamp tour boat
+
+// The boat of Koume's tour and of her boat archery (Bg_Ingate) is a background actor,
+// so no enemy or NPC sync moves it. It only goes along its path in the game of the
+// player it carries: everyone else saw them glide over the water without it. That
+// game sends where the boat is in PLAYER_UPDATE, and each other game in the scene puts
+// its own boat there while it waits at the pier, and back at the pier after.
+static Actor* FindSwampBoat() {
+    if (gPlayState == nullptr) {
+        return nullptr;
+    }
+    for (Actor* actor = gPlayState->actorCtx.actorLists[ACTORCAT_BG].first; actor != nullptr; actor = actor->next) {
+        if (actor->id == ACTOR_BG_INGATE && actor->update != nullptr) {
+            return actor;
+        }
+    }
+    return nullptr;
+}
+
+struct ShownBoat {
+    Actor* actor = nullptr;
+    uint32_t clientId = 0;
+    Vec3f homePos{};
+    s16 homeYaw = 0;
+};
+static ShownBoat sShownBoat;
+
+void MMOnline::ApplyRemoteBoat() {
+    // A little more than the time between two packets, with some loss.
+    constexpr int64_t BOAT_STALE_MS = 1000;
+    Actor* boat = (isConnected && IsSaveLoaded()) ? FindSwampBoat() : nullptr;
+    if (boat != sShownBoat.actor) {
+        // A new scene, with its boat at the pier.
+        sShownBoat = ShownBoat{};
+        sShownBoat.actor = boat;
+    }
+    if (boat == nullptr || BgIngate_MMOnlineIsActive(boat)) {
+        // This player's own ride.
+        sShownBoat.clientId = 0;
+        return;
+    }
+
+    // The rider it follows already, or else the one with the lowest id. Two players
+    // on two tours at once each have their own boat, and the others see one of them.
+    const MMOnlineClientState* rider = nullptr;
+    int64_t now = NowMs();
+    for (const auto& [id, client] : clients) {
+        bool rides = !client.self && client.online && client.hasBoat && client.sceneNum == gPlayState->sceneId &&
+                     now - client.boatTimeMs < BOAT_STALE_MS;
+        if (!rides) {
+            continue;
+        }
+        if (id == sShownBoat.clientId) {
+            rider = &client;
+            break;
+        }
+        if (rider == nullptr || id < rider->clientId) {
+            rider = &client;
+        }
+    }
+
+    if (rider == nullptr) {
+        if (sShownBoat.clientId != 0) {
+            boat->world.pos = sShownBoat.homePos;
+            boat->world.rot.y = boat->shape.rot.y = sShownBoat.homeYaw;
+            sShownBoat.clientId = 0;
+            MMO_DEBUG_LOG("[MMOnline] The swamp boat is back at the pier");
+        }
+        return;
+    }
+    if (sShownBoat.clientId == 0) {
+        sShownBoat.homePos = boat->world.pos;
+        sShownBoat.homeYaw = boat->shape.rot.y;
+        MMO_DEBUG_LOG("[MMOnline] The swamp boat goes with client {}", rider->clientId);
+    }
+    sShownBoat.clientId = rider->clientId;
+
+    // Between two packets it glides on, as in the rider's game.
+    Vec3f from = boat->world.pos;
+    Math_ApproachF(&boat->world.pos.x, rider->boatPos.x, 0.5f, 20.0f);
+    Math_ApproachF(&boat->world.pos.y, rider->boatPos.y, 0.5f, 20.0f);
+    Math_ApproachF(&boat->world.pos.z, rider->boatPos.z, 0.5f, 20.0f);
+    Math_SmoothStepToS(&boat->shape.rot.y, rider->boatYaw, 2, 0x800, 0x10);
+    boat->world.rot.y = boat->shape.rot.y;
+    if (Math_Vec3f_DistXZ(&from, &boat->world.pos) > 0.5f) {
+        Actor_PlaySfx(boat, NA_SE_EV_CRUISER - SFX_FLAG);
+    }
+}
+
 void MMOnline::SendPacket_PlayerUpdate() {
     if (!isConnected || !IsSaveLoaded()) {
         return;
@@ -2971,6 +3061,10 @@ void MMOnline::SendPacket_PlayerUpdate() {
     payload["frozen"] = (int)sOwnFrozenActors;
     if (CHECK_WEEKEVENTREG(WEEKEVENTREG_31_80)) {
         payload["inCart"] = true;
+    }
+    if (Actor* boat = FindSwampBoat(); boat != nullptr && BgIngate_MMOnlineIsActive(boat)) {
+        payload["boat"] = nlohmann::json::array(
+            { boat->world.pos.x, boat->world.pos.y, boat->world.pos.z, (int)boat->shape.rot.y });
     }
 
     // The pose that Player_Draw reads for the form-specific visuals: the Deku
@@ -4113,6 +4207,13 @@ void MMOnline::HandlePacket_PlayerUpdate(nlohmann::json& payload) {
     client.currentMask = (u8)payload.value("mask", 0);
     client.frozenActors = (u8)payload.value("frozen", 0);
     client.isInCart = payload.value("inCart", false);
+    client.hasBoat = payload.contains("boat") && payload["boat"].is_array() && payload["boat"].size() >= 4;
+    if (client.hasBoat) {
+        const auto& boat = payload["boat"];
+        client.boatPos = { boat[0].get<f32>(), boat[1].get<f32>(), boat[2].get<f32>() };
+        client.boatYaw = (s16)boat[3].get<int>();
+        client.boatTimeMs = NowMs();
+    }
     client.sword = (u8)payload.value("sword", (int)client.sword);
     client.shield = (u8)payload.value("shield", (int)client.shield);
     if (payload.contains("hook") && payload["hook"].is_array()) {

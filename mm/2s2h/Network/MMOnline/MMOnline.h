@@ -333,6 +333,12 @@ struct MMOnlineClientState {
     bool isSaveLoaded = false;
     // On the ride with Cremia. Its cart is only in this player's game.
     bool isInCart = false;
+    // The swamp tour boat that carries this player, or waits for them at its stop.
+    // It only moves in their game (ApplyRemoteBoat).
+    bool hasBoat = false;
+    Vec3f boatPos{};
+    s16 boatYaw = 0;
+    int64_t boatTimeMs = 0;
 
     // Slow changing data, sent on scene changes.
     s16 sceneNum = -1;
@@ -756,6 +762,7 @@ class MMOnline : public Network {
     void HandleKakasiDig(const nlohmann::json& payload);
     bool IsNearKakasi(const nlohmann::json& payload);
     void ApplyKakasiDanceState();
+    void ApplyRemoteBoat();
     void ResetKakasiDance();
     // Sends the death of one enemy to the other clients. Only the room master
     // calls this.

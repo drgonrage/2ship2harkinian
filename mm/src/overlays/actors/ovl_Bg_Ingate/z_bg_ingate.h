@@ -26,4 +26,8 @@ typedef struct BgIngate {
     /* 0x18C */ s32 timePathElapsedTime;
 } BgIngate; // size = 0x190
 
+// 2S2H [MM Online] The boat carries this player or waits for them: the others see it
+// where it is in this game.
+s32 BgIngate_MMOnlineIsActive(Actor* thisx);
+
 #endif // Z_BG_INGATE_H
