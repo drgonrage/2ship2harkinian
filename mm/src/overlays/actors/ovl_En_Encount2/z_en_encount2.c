@@ -151,7 +151,11 @@ void EnEncount2_Idle(EnEncount2* this, PlayState* play) {
     this->dyna.actor.velocity.y = Math_SinS(this->oscillationAngle);
     Math_ApproachF(&this->scale, 0.1f, 0.3f, 0.01f);
 
-    if ((this->collider.base.acFlags & AC_HIT) && (this->dyna.actor.colChkInfo.damageEffect == 0xE)) {
+    // 2S2H [MM Online] Another player popped it: its switch flag came from the room.
+    // The base game sets the flag only when the balloon is gone, so this does not
+    // happen offline.
+    if (((this->collider.base.acFlags & AC_HIT) && (this->dyna.actor.colChkInfo.damageEffect == 0xE)) ||
+        ((this->switchFlag > SWITCH_FLAG_NONE) && Flags_GetSwitch(play, this->switchFlag))) {
         this->dyna.actor.colChkInfo.health = 0;
         this->isPopped = true;
         this->actionFunc = EnEncount2_Popped;
