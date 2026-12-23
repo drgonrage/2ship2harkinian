@@ -284,7 +284,13 @@ void Puppet_Init(Actor* thisx, PlayState* play) {
     // Build the hand, sheath and waist display lists. Player_Draw uses them,
     // and they are normally set up by Player_SetEquipmentData in Player_Init.
     // Without this the puppet has null display lists and crashes on draw.
+    // It also loads the movement of the puppet's form and boots (run speed,
+    // gravity, deceleration) into the global REGs that the local player moves by:
+    // a Deku puppet made everyone else walk like a Deku. Keep the local ones.
+    static s16 sSavedRegs[ARRAY_COUNT(gRegEditor->data)];
+    memcpy(sSavedRegs, gRegEditor->data, sizeof(sSavedRegs));
     Player_SetEquipmentData(play, player);
+    memcpy(gRegEditor->data, sSavedRegs, sizeof(sSavedRegs));
 
     player->prevMask = player->currentMask;
     player->maskId = player->currentMask;
