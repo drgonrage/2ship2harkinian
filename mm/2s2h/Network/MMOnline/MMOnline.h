@@ -480,6 +480,19 @@ extern bool gMMOnlineDebugPressA;
 
 // Puppets stand in for the other players (RemotePlayer.cpp).
 extern "C" bool MMOnline_IsPuppetActor(Actor* actor);
+
+// The object slots, for objects that the online code needs in the middle of a scene.
+// Object_SpawnPersistent is for the start of a scene only. Later it makes every slot of
+// the rooms persistent, so each room change adds the objects of the new room after
+// them, and past the 35 slots it writes into the RoomContext that follows: a wrong
+// room, a crash in the collision check, or an exit to entrance 0 (the Mayor's
+// Residence). See RemotePlayer.cpp.
+// The slot of the object if the scene has it, else the slot of gameplay_keep. The port
+// loads no object data into the slots, so any loaded slot draws the same.
+s32 MMOnline_ObjectSlotOrKeep(PlayState* play, s16 objectId);
+// Adds the object for a test aid: not persistent, so the next room change drops it as
+// the game does, and never past the slots. OBJECT_SLOT_NONE when full.
+s32 MMOnline_AddObjectForTest(PlayState* play, s16 objectId);
 extern "C" int MMOnline_DebugPuppetHorses(void);
 // An enemy, or a boss that is synced like one.
 bool MMOnline_IsSyncedEnemy(const Actor* actor);

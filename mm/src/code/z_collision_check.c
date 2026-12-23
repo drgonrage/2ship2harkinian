@@ -3703,7 +3703,8 @@ s32 CollisionCheck_LineOC(struct PlayState* play, CollisionCheckContext* colChkC
     s32 result = false;
 
     for (colP = colChkCtx->colOC; colP < &colChkCtx->colOC[colChkCtx->colOCCount]; colP++) {
-        if (CollisionCheck_SkipOC(*colP)) {
+        // 2S2H [MMOnline] A freed actor leaves an empty place, see Actor_DropColliders
+        if ((*colP == NULL) || CollisionCheck_SkipOC(*colP)) {
             continue;
         }
 

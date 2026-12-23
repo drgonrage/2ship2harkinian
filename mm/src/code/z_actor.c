@@ -26,6 +26,17 @@
 #include <string.h>
 #include "2s2h/Enhancements/FrameInterpolation/FrameInterpolation.h"
 #include "2s2h/GameInteractor/GameInteractor.h"
+#include <libultraship/log/luslog.h>
+#ifdef _MSC_VER
+#include <intrin.h>
+#define ACTOR_CALLER_ADDRESS() _ReturnAddress()
+#else
+#define ACTOR_CALLER_ADDRESS() __builtin_return_address(0)
+#endif
+
+// 2S2H [MMOnline] Set while the game frees actors on a path that clears the lists of
+// colliders right after: a room change and the end of the scene. See Actor_DropColliders.
+static s32 sClearsCollisionLists = false;
 #include "2s2h/BenPort.h"
 #include "2s2h/ShipUtils.h"
 #include "2s2h/ObjectExtension/ObjectExtension.h"
@@ -3529,6 +3540,7 @@ void func_800BA798(PlayState* play, ActorContext* actorCtx) {
     Actor* actor;
     s32 category;
 
+    sClearsCollisionLists = true; // 2S2H [MMOnline]
     for (category = 0; category < ACTORCAT_MAX; category++) {
         actor = actorCtx->actorLists[category].first;
 
@@ -3548,6 +3560,7 @@ void func_800BA798(PlayState* play, ActorContext* actorCtx) {
         }
     }
 
+    sClearsCollisionLists = false; // 2S2H [MMOnline]
     CollisionCheck_ClearContext(play, &play->colChkCtx);
     actorCtx->sceneFlags.clearedRoomTemp = 0;
     actorCtx->sceneFlags.switches[3] = 0;
@@ -3590,6 +3603,7 @@ void Actor_CleanupContext(ActorContext* actorCtx, PlayState* play) {
 
     // Fault_RemoveClient(&sActorFaultClient);
 
+    sClearsCollisionLists = true; // 2S2H [MMOnline] The scene ends: nothing checks the lists again
     for (category = 0; category < ACTORCAT_MAX; category++) {
         if (category != ACTORCAT_PLAYER) {
             Actor* actor = actorCtx->actorLists[category].first;
@@ -3612,6 +3626,7 @@ void Actor_CleanupContext(ActorContext* actorCtx, PlayState* play) {
 
     Play_SaveCycleSceneFlags(play);
     ActorOverlayTable_Cleanup();
+    sClearsCollisionLists = false; // 2S2H [MMOnline]
 }
 
 /**
@@ -3917,6 +3932,47 @@ Actor* Actor_SpawnEntry(ActorContext* actorCtx, ActorEntry* actorEntry, PlayStat
                                          actorEntry->rot.y & 0x7F, /* 2S2H (see above) */ halfDaysBits, NULL);
 }
 
+// #region 2S2H [MMOnline] Collision lists
+// The game frees an actor only where the lists of colliders are cleared just after.
+// When another path frees it, the lists of this frame still point into its memory,
+// and the collision check reads it, or writes its hits into the actor that takes the
+// memory next. The colliders of the actor leave the lists here. Each check skips an empty place, and no place moves, as SAC colliders
+// keep theirs.
+static s32 Actor_DropFromCollisionList(Collider** list, s32 count, uintptr_t start, uintptr_t end) {
+    s32 dropped = 0;
+    s32 i;
+
+    for (i = 0; i < count; i++) {
+        uintptr_t at = (uintptr_t)list[i];
+
+        if ((list[i] != NULL) && (at >= start) && (at < end)) {
+            list[i] = NULL;
+            dropped++;
+        }
+    }
+    return dropped;
+}
+
+static void Actor_DropColliders(PlayState* play, Actor* actor, void* caller) {
+    CollisionCheckContext* colChkCtx = &play->colChkCtx;
+    uintptr_t start = (uintptr_t)actor;
+    uintptr_t end = start + actor->overlayEntry->profile->instanceSize;
+    s32 dropped = 0;
+
+    dropped += Actor_DropFromCollisionList(colChkCtx->colAT, colChkCtx->colATCount, start, end);
+    dropped += Actor_DropFromCollisionList(colChkCtx->colAC, colChkCtx->colACCount, start, end);
+    dropped += Actor_DropFromCollisionList(colChkCtx->colOC, colChkCtx->colOCCount, start, end);
+    if ((dropped != 0) && !sClearsCollisionLists) {
+        // Which path freed it: the address of the caller, from Actor_Kill as in
+        // SharedCodeTable.c (nm 2s2h.elf names it).
+        LUSLOG_WARN("Actor_Delete: actor 0x%X (params 0x%X, room %d) still had %d colliders in the lists, frame %u, "
+                    "caller Actor_Kill + %lld",
+                    actor->id, (u16)actor->params, actor->room, dropped, play->state.frames,
+                    (long long)((uintptr_t)caller - (uintptr_t)&Actor_Kill));
+    }
+}
+// #endregion
+
 Actor* Actor_Delete(ActorContext* actorCtx, Actor* actor, PlayState* play) {
     s32 pad;
     Player* player = GET_PLAYER(play);
@@ -3951,6 +4007,8 @@ Actor* Actor_Delete(ActorContext* actorCtx, Actor* actor, PlayState* play) {
     // #region 2S2H [ObjectExtension]
     ObjectExtension_Free(actor);
     // #endregion
+
+    Actor_DropColliders(play, actor, ACTOR_CALLER_ADDRESS()); // 2S2H [MMOnline]
 
     ZeldaArena_Free(actor);
 

@@ -6331,9 +6331,7 @@ void MMOnline::DebugBlockStep() {
     if (gPlayState == nullptr || !IsSaveLoaded() || !HasOtherPlayerInScene()) {
         return;
     }
-    if (Object_GetSlot(&gPlayState->objectCtx, GAMEPLAY_DANGEON_KEEP) <= OBJECT_SLOT_NONE) {
-        Object_SpawnPersistent(&gPlayState->objectCtx, GAMEPLAY_DANGEON_KEEP);
-    }
+    MMOnline_AddObjectForTest(gPlayState, GAMEPLAY_DANGEON_KEEP);
     int64_t now = NowMs();
     if (sStartMs == 0) {
         sStartMs = now;
@@ -6561,8 +6559,8 @@ void MMOnline::DebugEnemyStep() {
     s16 objectId = OBJECT_UNSET_0;
     if (id > 0 && id < ACTOR_ID_MAX && gActorOverlayTable[id].profile != nullptr) {
         objectId = gActorOverlayTable[id].profile->objectId;
-        if (objectId > GAMEPLAY_DANGEON_KEEP && Object_GetSlot(&gPlayState->objectCtx, objectId) <= OBJECT_SLOT_NONE) {
-            Object_SpawnPersistent(&gPlayState->objectCtx, objectId);
+        if (objectId > GAMEPLAY_DANGEON_KEEP) {
+            MMOnline_AddObjectForTest(gPlayState, objectId);
         }
     }
 

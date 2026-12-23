@@ -70,6 +70,36 @@ void func_80872648(PlayState* play, Vec3f* arg1);
 // MMOnline_IsPuppetActor helper can read it from other translation units.
 static std::unordered_map<Actor*, uint32_t> sPuppetClientId;
 
+s32 MMOnline_ObjectSlotOrKeep(PlayState* play, s16 objectId) {
+    ObjectContext* objectCtx = &play->objectCtx;
+    for (s32 i = 0; i < objectCtx->numEntries; i++) {
+        if (objectCtx->slots[i].id == objectId) {
+            return i;
+        }
+    }
+    return objectCtx->mainKeepSlot;
+}
+
+s32 MMOnline_AddObjectForTest(PlayState* play, s16 objectId) {
+    ObjectContext* objectCtx = &play->objectCtx;
+    s32 slot = Object_GetSlot(objectCtx, objectId);
+    if (slot > OBJECT_SLOT_NONE && objectCtx->slots[slot].id != 0 && ABS_ALT(objectCtx->slots[slot].id) == objectId) {
+        return slot;
+    }
+    // Room for the objects of the next room too.
+    constexpr s32 KEEP_FREE = 12;
+    slot = objectCtx->numEntries;
+    if (slot >= (s32)ARRAY_COUNT(objectCtx->slots) - KEEP_FREE) {
+        return OBJECT_SLOT_NONE;
+    }
+    // As Object_SpawnPersistent, but numPersistentEntries stays. Nothing is copied:
+    // the port has the data by name.
+    objectCtx->slots[slot].id = objectId;
+    objectCtx->slots[slot + 1].segment = objectCtx->slots[slot].segment;
+    objectCtx->numEntries++;
+    return slot;
+}
+
 namespace {
 
 // Do not fill the actor list or the arena with puppets.
@@ -234,16 +264,11 @@ void Puppet_Init(Actor* thisx, PlayState* play) {
         return;
     }
 
-    // Each form's meshes live in its own object. Spawn that object for the
-    // puppet if the scene has not loaded it yet, so transformed players can be
-    // drawn instead of crashing on a missing mesh. If the object is not loaded
-    // yet, cancel the spawn instead of drawing through the wrong object.
-    s16 formObjectId = gPlayerFormObjectIds[form];
-    s32 formObjectSlot = Object_GetSlot(&play->objectCtx, formObjectId);
-    if (formObjectSlot == OBJECT_SLOT_NONE) {
-        formObjectSlot = Object_SpawnPersistent(&play->objectCtx, formObjectId);
-    }
-    if (formObjectSlot == OBJECT_SLOT_NONE || !Object_IsLoaded(&play->objectCtx, formObjectSlot)) {
+    // The slot of the form's object, else gameplay_keep: the meshes come from the
+    // game data by name, not from the slot. Adding a slot here would break the
+    // object slots of the scene, see MMOnline_ObjectSlotOrKeep.
+    s32 formObjectSlot = MMOnline_ObjectSlotOrKeep(play, gPlayerFormObjectIds[form]);
+    if (formObjectSlot <= OBJECT_SLOT_NONE || !Object_IsLoaded(&play->objectCtx, formObjectSlot)) {
         Actor_Kill(thisx);
         return;
     }
@@ -497,11 +522,8 @@ void UpdateHorse(PuppetExtras& extras, PlayState* play, const MMOnlineHorseState
     }
 
     if (!extras.horseReady) {
-        // The scene may not have her object. It loads in the next frames.
-        s32 slot = Object_GetSlot(&play->objectCtx, OBJECT_HORSE_LINK_CHILD);
-        if (slot <= OBJECT_SLOT_NONE) {
-            slot = Object_SpawnPersistent(&play->objectCtx, OBJECT_HORSE_LINK_CHILD);
-        }
+        // Her object, or gameplay_keep, see MMOnline_ObjectSlotOrKeep.
+        s32 slot = MMOnline_ObjectSlotOrKeep(play, OBJECT_HORSE_LINK_CHILD);
         if (slot <= OBJECT_SLOT_NONE || !Object_IsLoaded(&play->objectCtx, slot)) {
             return;
         }
