@@ -662,6 +662,9 @@ class WorldClient:
     def trade(self, slot, item):
         self.send_world({"type": "WORLD_TRADE", "slot": slot, "item": item})
 
+    def egg(self, count, add=True):
+        self.send_world({"type": "WORLD_EGG", "count": count, "add": add})
+
     def clock(self, day, clock_time=0x6000, scene=None):
         self.send(
             {
@@ -850,6 +853,30 @@ def run_world(args):
         check((beta.expect("WORLD_TRADE") or {}).get("item") == 255, "Beta lost the letter that Alpha handed over")
         alpha.trade(3, 0x29)
         check(beta.expect("WORLD_TRADE", 1.0) is None, "the server refuses a wrong slot")
+        # Lulu's eggs: every player's eggs go into the one tank of the lab.
+        check(alpha.load_world().get("eggs") is None, "the tank of a new room has no count")
+        alpha.egg(2, add=False)  # Alpha comes with two eggs in the tank
+        check((alpha.expect("WORLD_EGG") or {}).get("count") == 2, "Alpha's two eggs are the room's")
+        check((beta.expect("WORLD_EGG") or {}).get("count") == 2, "Beta's tank has them too")
+        beta.egg(3)  # Beta puts one in: 3 on Beta's machine
+        check((beta.expect("WORLD_EGG") or {}).get("count") == 3, "Beta's egg counts")
+        check((alpha.expect("WORLD_EGG") or {}).get("count") == 3, "Alpha sees Beta's egg")
+        alpha.egg(4)
+        beta.egg(4)  # both at once: each machine had 3
+        counts = [(alpha.expect("WORLD_EGG") or {}).get("count") for _ in range(2)]
+        check(counts == [4, 5], "two eggs at the same time both count: %s" % counts)
+        for _ in range(2):
+            beta.expect("WORLD_EGG")
+        alpha.egg(6)
+        alpha.egg(7)
+        alpha.egg(7)
+        counts = [(beta.expect("WORLD_EGG") or {}).get("count") for _ in range(3)]
+        check(counts == [6, 7, 7], "the tank holds seven eggs: %s" % counts)
+        alpha.egg(9)
+        check(beta.expect("WORLD_EGG", 1.0) is None, "the server refuses a wrong count")
+        while alpha.expect("WORLD_EGG", 0.5) is not None:
+            pass
+
         # Jim sends his Bombers off: the others hear of it, with where he stands.
         alpha.send_world({"type": "WORLD_BOMBERS_START", "scene": 0x6E, "pos": [1.0, 2.0, 3.0]})
         start = beta.expect("WORLD_BOMBERS_START") or {}
@@ -891,6 +918,7 @@ def run_world(args):
         world = late.load_world()
         check(world.get("codes") == codes, "a late player gets the codes of the room")
         check(world.get("trades") == {"0": 0x29, "2": 255}, "a late player gets the traded items")
+        check(world.get("eggs") == 7, "a late player gets the eggs of the tank")
         check("6:7" in world.get("scenes", {}).get("17", {}), "a late player knows about the scrub")
         check(
             "9:3" in world["scenes"].get("0", {}) and "10:5" in world["scenes"].get("7", {})
@@ -923,6 +951,7 @@ def run_world(args):
             "the trades start over, the lasting quest flag stays",
         )
         check(not world.get("temp") and not world.get("torches"), "temporary switches and torches are reset")
+        check(world.get("eggs") is None, "the Song of Time empties the tank")
         check(
             "9:3" in world["scenes"].get("0", {}) and "10:5" in world["scenes"].get("7", {})
             and not world["scenes"].get("16"),
@@ -935,6 +964,8 @@ def run_world(args):
         alpha.flag(0, 23, keep=True)
         alpha.item("g:27:107", 107, keep=True)
         alpha.trade(0, 0x28)
+        alpha.egg(1)
+        alpha.expect("WORLD_EGG")
         time.sleep(0.5)
         for client in clients:
             client.close()
@@ -946,6 +977,7 @@ def run_world(args):
         check(world_flags(world) == ["0:22", "0:23"], "a restart keeps the flags: %s" % world_flags(world))
         check(len(world.get("items", {})) == 2 and world.get("cycle") == 2, "a restart keeps the items and the cycle")
         check(world.get("trades") == {"0": 0x28}, "a restart keeps the traded items")
+        check(world.get("eggs") == 1, "a restart keeps the eggs of the tank")
         check(world.get("codes") == codes, "a restart keeps the codes")
         check(alpha.room_info.get("saveId") == save_id, "a restart keeps the id of the save slots")
 

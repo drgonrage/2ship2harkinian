@@ -2084,6 +2084,31 @@ void ReceiveFlags(const nlohmann::json& scenes) {
     }
 }
 
+// MARK: - Lulu's eggs
+
+// The tank of the Marine Research Lab keeps the number of eggs in it in the save of
+// each player (EnZoraegg, the low bits of unk_14 of the lab). The eggs of every
+// player go into the one tank: the server counts them for the room, and seven hatch.
+// The Song of Time empties it, on the server too.
+constexpr u32 LAB_EGG_MASK = 7;
+constexpr int LAB_EGG_MAX = 7;
+
+int LabEggs() {
+    return (int)(gSaveContext.save.saveInfo.permanentSceneFlags[SCENE_LABO].unk_14 & LAB_EGG_MASK);
+}
+
+void ApplyLabEggs(int count) {
+    if (!IsQuestOn() || count < 0 || count > LAB_EGG_MAX || count == LabEggs()) {
+        return;
+    }
+    u32& word = gSaveContext.save.saveInfo.permanentSceneFlags[SCENE_LABO].unk_14;
+    word = (word & ~LAB_EGG_MASK) | (u32)count;
+    if (gPlayState != nullptr && gPlayState->sceneId == SCENE_LABO) {
+        EnZoraegg_MMOnlineShowTankEggs(gPlayState);
+    }
+    SPDLOG_INFO("[MMOnline] The lab's tank has {} eggs of the room", count);
+}
+
 void Handle(const std::string& type, const nlohmann::json& payload) {
     if (type == "WORLD_STATE") {
         sCycle = Int(payload, "cycle", 0);
@@ -2103,6 +2128,13 @@ void Handle(const std::string& type, const nlohmann::json& payload) {
         }
         // The trade slots that this player had before are their own.
         ReadOwnTrades();
+        // The eggs of the room's tank. The eggs of a room that has none yet come
+        // from this player's save.
+        if (payload.contains("eggs")) {
+            ApplyLabEggs(Int(payload, "eggs", -1));
+        } else if (IsQuestOn() && LabEggs() > 0) {
+            Send({ { "type", "WORLD_EGG" }, { "count", LabEggs() }, { "add", false } });
+        }
         ReadOwnPowers();
         for (const auto& [scene, torches] : payload.at("torches").items()) {
             for (const auto& [key, lastsMs] : torches.items()) {
@@ -2121,6 +2153,8 @@ void Handle(const std::string& type, const nlohmann::json& payload) {
         if (IsStoryOn()) {
             ReceiveActivity(payload);
         }
+    } else if (type == "WORLD_EGG") {
+        ApplyLabEggs(Int(payload, "count", -1));
     } else if (type == "WORLD_TRADE") {
         ApplyTrade(Int(payload, "slot", -1), Int(payload, "item", -1), (uint32_t)Int(payload, "clientId", 0));
     } else if (type == "WORLD_ITEM_SHOWN") {
@@ -2402,6 +2436,13 @@ extern "C" void MMOnline_OnStrayFairy(s32 flagKind, s32 flag) {
     SharedItem item = NewItem(ITEM_STRAY_FAIRIES, GI_STRAY_FAIRY, id);
     item.dungeon = gSaveContext.dungeonSceneSharedIndex;
     SendItem(item, StaysInNewCycle(id));
+}
+
+extern "C" void MMOnline_OnZoraEggAdded(s32 count) {
+    if (!IsReady() || !IsQuestOn()) {
+        return;
+    }
+    Send({ { "type", "WORLD_EGG" }, { "count", (int)count }, { "add", true } });
 }
 
 extern "C" void MMOnline_OnKeyUsed(void) {

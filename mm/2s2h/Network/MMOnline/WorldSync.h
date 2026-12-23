@@ -23,6 +23,8 @@ void MMOnline_OnPickup(Actor* actor, s32 getItemId, s32 collectibleFlag);
 void MMOnline_OnSkullToken(s32 chestFlag);
 typedef enum { FAIRY_FLAG_SWITCH, FAIRY_FLAG_CHEST, FAIRY_FLAG_COLLECTIBLE } FairyFlagKind;
 void MMOnline_OnStrayFairy(s32 flagKind, s32 flag);
+// An egg went into the tank of the Marine Research Lab: `count` are in it now.
+void MMOnline_OnZoraEggAdded(s32 count);
 // Call it before the switch flag of a door is set that takes a small key.
 void MMOnline_OnKeyUsed(void);
 // `frames` is -1 for a torch that does not go out.
@@ -35,6 +37,8 @@ void MMOnline_NotifyDoorOpened(Player* player, Actor* door, s32 animIndex);
 // MARK: - Called by the sync
 
 void ObjSyokudai_LightRemote(Actor* thisx, PlayState* play, s32 frames);
+// Shows the eggs of the lab's tank up to the count in the save (z_en_zoraegg.c).
+void EnZoraegg_MMOnlineShowTankEggs(PlayState* play);
 // Starts the get item scene. False when the player cannot do it now.
 s32 Player_StartSharedGetItem(PlayState* play, Player* player, s32 getItemId, s32 fromChest);
 s32 Player_IsRaisingItem(Player* player);

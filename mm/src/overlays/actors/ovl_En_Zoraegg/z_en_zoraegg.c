@@ -6,6 +6,7 @@
 
 #include "z_en_zoraegg.h"
 #include "objects/gameplay_keep/gameplay_keep.h"
+#include "2s2h/Network/MMOnline/WorldSync.h" // 2S2H [MMOnline]
 
 #define FLAGS (ACTOR_FLAG_UPDATE_CULLING_DISABLED)
 
@@ -355,6 +356,7 @@ void func_80B321D0(EnZoraegg* this, PlayState* play) {
     if (CutsceneManager_GetCurrentCsId() != this->actor.csId) {
         this->actionFunc = func_80B322BC;
         func_80B319D0(play, func_80B319A8(play) + 1);
+        MMOnline_OnZoraEggAdded(func_80B319A8(play)); // 2S2H [MMOnline]
     }
 }
 
@@ -567,6 +569,27 @@ void func_80B32B3C(EnZoraegg* this, PlayState* play) {
         this->actor.draw = EnZoraegg_Draw;
     }
 }
+
+// #region 2S2H [MMOnline]
+// Another player put an egg in the tank. The eggs of the tank count from the number
+// in the save when the lab loads: the ones up to it show, the others wait for the
+// hatching. The new ones show now, as if the lab had loaded with them.
+void EnZoraegg_MMOnlineShowTankEggs(PlayState* play) {
+    Actor* actor;
+
+    for (actor = play->actorCtx.actorLists[ACTORCAT_ITEMACTION].first; actor != NULL; actor = actor->next) {
+        EnZoraegg* egg = (EnZoraegg*)actor;
+        s32 type = ZORA_EGG_GET_TYPE(actor);
+
+        if ((actor->id == ACTOR_EN_ZORAEGG) && (actor->update != NULL) && (type >= ZORA_EGG_TYPE_03) &&
+            (type <= ZORA_EGG_TYPE_09) && ((type - ZORA_EGG_TYPE_03) < func_80B319A8(play)) &&
+            (egg->actionFunc == func_80B32B3C)) {
+            egg->actionFunc = func_80B32B10;
+            actor->draw = EnZoraegg_Draw;
+        }
+    }
+}
+// #endregion
 
 void func_80B32B70(EnZoraegg* this, PlayState* play) {
     func_80B31C40(this, play);

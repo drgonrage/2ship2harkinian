@@ -888,6 +888,7 @@ void Server::LoadState() {
                 }
             }
             world.saveId = entry["world"].value("saveId", std::string());
+            world.labEggs = JsonInt(entry["world"], "labEggs", -1);
         }
 
         RoomClock& clock = m_roomClocks[room];
@@ -945,10 +946,10 @@ void Server::SaveState() {
 
     for (auto& [room, world] : m_worlds) {
         if (!world.scenes.empty() || !world.items.empty() || !world.saved.empty() || !world.trades.empty() ||
-            !world.codes.empty() || !world.saveId.empty() || world.cycle > 1) {
+            !world.codes.empty() || !world.saveId.empty() || world.cycle > 1 || world.labEggs >= 0) {
             rooms[room]["world"] = { { "scenes", world.scenes }, { "items", world.items }, { "saved", world.saved },
                                      { "trades", world.trades }, { "codes", world.codes }, { "cycle", world.cycle },
-                                     { "saveId", world.saveId } };
+                                     { "saveId", world.saveId }, { "labEggs", world.labEggs } };
         }
     }
 

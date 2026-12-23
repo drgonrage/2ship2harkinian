@@ -84,6 +84,9 @@ struct RoomWorld {
     // Goes up with every new cycle. The clients send it back, so a late packet of
     // the old cycle cannot change the new one.
     int cycle = 1;
+    // The eggs in the tank of the Marine Research Lab: the eggs of every player go
+    // into it. -1 while nobody has put one in this cycle.
+    int labEggs = -1;
     // The codes that the game draws for each save: "lottery", "spiders" and
     // "bombers". Drawn once for the room, and the same for every player.
     nlohmann::json codes = nlohmann::json::object();

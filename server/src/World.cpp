@@ -239,6 +239,30 @@ bool Server::HandleWorldPacket(Client& client, const std::string& type, const nl
         return true;
     }
 
+    // A player put an egg in the lab's tank ("add"), or joins with eggs in a tank
+    // that the room has none in yet. The room counts them, and everyone gets the
+    // count, the sender too: two eggs at once both count.
+    if (type == "WORLD_EGG") {
+        constexpr int LAB_EGG_MAX = 7;
+        int count = IntField(payload, "count", -1);
+        if (count < 0 || count > LAB_EGG_MAX) {
+            return true;
+        }
+        RoomWorld& world = m_worlds[client.room];
+        int before = world.labEggs;
+        if (BoolField(payload, "add") && world.labEggs >= 0) {
+            world.labEggs = std::min(LAB_EGG_MAX, std::max(world.labEggs + 1, count));
+        } else {
+            world.labEggs = std::max(world.labEggs, count);
+        }
+        printf("MMOnlineServer: room '%s' lab tank %d -> %d eggs (client %u)\n", client.room.c_str(), before,
+               world.labEggs, client.id);
+        fflush(stdout);
+        BroadcastToRoom(client.room, nlohmann::json{ { "type", type }, { "count", world.labEggs } }, 0);
+        SaveState();
+        return true;
+    }
+
     if (type == "WORLD_ITEM_SHOWN") {
         // The player who opened the chest holds the item up now.
         BroadcastToRoom(client.room,
@@ -309,14 +333,13 @@ void Server::SendWorldState(Client& client) {
         }
     }
 
-    Send(client, nlohmann::json{ { "type", "WORLD_STATE" },
-                                 { "cycle", world.cycle },
-                                 { "scenes", world.scenes },
-                                 { "temp", world.temp },
-                                 { "torches", torches },
-                                 { "items", world.items },
-                                 { "trades", world.trades },
-                                 { "codes", world.codes } });
+    nlohmann::json state{ { "type", "WORLD_STATE" }, { "cycle", world.cycle },  { "scenes", world.scenes },
+                          { "temp", world.temp },      { "torches", torches },      { "items", world.items },
+                          { "trades", world.trades },  { "codes", world.codes } };
+    if (world.labEggs >= 0) {
+        state["eggs"] = world.labEggs;
+    }
+    Send(client, state);
     FlushClient(client);
 }
 
@@ -380,6 +403,9 @@ void Server::StartNewWorldCycle(const std::string& room, bool moonCrash) {
     world.temp = nlohmann::json::object();
     world.torches.clear();
     world.trades = nlohmann::json::object();
+    // The Song of Time empties the tank, and so does the moon: the save of the last
+    // new cycle had none.
+    world.labEggs = -1;
 
     if (moonCrash) {
         // The clients load their save of the last new cycle.
