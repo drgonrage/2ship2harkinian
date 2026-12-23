@@ -445,6 +445,41 @@ bool IsGrabberCategory(const Actor* actor) {
 // The machine of the player that is nearest to an enemy that grabs runs it, so it
 // goes after that player and grabs them in the right frame. The margin keeps it
 // from going back and forth between two players at the same distance.
+// The dogs of Clock Town bite a Deku Scrub. The bite is the dog's AT collider, and
+// only the local player of a machine has a collider for it: a puppet takes no hit.
+// So the machine of the Deku player that is nearest to the dog runs it, and the dog
+// goes after that player and bites them there. The others follow that copy. The room
+// master keeps it when its own player is that Deku, or when there is none.
+bool RunsDogHere(Actor* actor, bool runsNow) {
+    // The distance from which the dog notices a Deku Scrub (EnDg_ShouldReactToNonHumanPlayer),
+    // and a longer one to keep it while it runs after this player.
+    constexpr f32 NOTICE_DIST = 250.0f;
+    constexpr f32 KEEP_DIST = 400.0f;
+    constexpr f32 MARGIN = 40.0f;
+    if (actor->id != ACTOR_EN_DG || MMOnline::Instance == nullptr || MMOnline::Instance->IsEnemyRoomMaster()) {
+        return false;
+    }
+    Player* player = GET_PLAYER(gPlayState);
+    if (player->transformation != PLAYER_FORM_DEKU || IsLocalPlayerOccupied()) {
+        return false;
+    }
+    f32 own = std::sqrt(DistSqXZ(actor->world.pos, player->actor.world.pos));
+    if (own > (runsNow ? KEEP_DIST : NOTICE_DIST)) {
+        return false;
+    }
+    for (const RemoteTarget& target : sRemoteTargets) {
+        if (!target.sameRoom || target.frozen || !MMOnline_IsPuppetActor(target.puppet) ||
+            ((Player*)target.puppet)->transformation != PLAYER_FORM_DEKU) {
+            continue;
+        }
+        f32 other = std::sqrt(DistSqXZ(actor->world.pos, target.pos));
+        if (runsNow ? (other < own - MARGIN) : (other < own + MARGIN)) {
+            return false;
+        }
+    }
+    return true;
+}
+
 bool RunsGrabberHere(Actor* actor, bool runsNow) {
     constexpr f32 MAX_DIST = 600.0f;
     constexpr f32 MARGIN = 40.0f;
@@ -1022,6 +1057,8 @@ void UpdateOwnCarried() {
                 sOwnCarried[actor] = now + HOLD_RELEASE_MS;
                 LogHold(sLoggedOwnHolds, actor, true, "this player");
             } else if (IsGrabberCategory(actor) && RunsGrabberHere(actor, sOwnCarried.count(actor) != 0)) {
+                sOwnCarried[actor] = now + GRABBER_RELEASE_MS;
+            } else if (RunsDogHere(actor, sOwnCarried.count(actor) != 0)) {
                 sOwnCarried[actor] = now + GRABBER_RELEASE_MS;
             } else if (category == ACTORCAT_ENEMY && IsTalkingTo(actor)) {
                 // The Gibdos under the well talk. The text stays with this player.
