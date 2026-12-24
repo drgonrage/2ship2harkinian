@@ -204,6 +204,7 @@ def run_relay(args):
         check("connect=+connect_lobby %s" % lobby in presence, "Steam friends see Join Game (rich presence)")
 
         # Steam is busy for every 7th message, so the friend's helper must retry.
+        friend.env["MOCK_STEAM_BLOCK_STREAM"] = "3"
         friend.start(["join", lobby, "--no-game", "--local-port", str(local_port)], busy=7)
         check(friend.wait_for(r"Joined .*'s game", 60 if friend.wine else 10), "the friend joined the lobby")
         check(friend.wait_for(r"Start the game yourself.*port %d" % local_port), "the friend listens for the game")
@@ -265,12 +266,29 @@ def run_relay(args):
             after = handle.read().count("connection from client")
         check(after == before, "the stranger got no connection to the server")
 
+        # Steam never accepts the third stream's OPEN. The first must still
+        # work in both directions before the three-second retry timeout.
+        stalled = socket.create_connection(("127.0.0.1", local_port))
+        clients.append(stalled)
+        check(friend.wait_for("Mock blocking stream 3"), "one stream is stuck sending to Steam")
+        beta.flag(2, 3, keep=True)
+        flag = alpha.expect("WORLD_FLAG", 1.0)
+        check(flag and flag["changes"][0]["bit"] == 3, "a blocked stream does not stall another sender")
+        alpha.flag(2, 4, keep=True)
+        flag = beta.expect("WORLD_FLAG", 1.0)
+        check(flag and flag["changes"][0]["bit"] == 4, "a blocked stream does not stall incoming messages")
+
         for client in clients:
             client.close()
         clients.clear()
         friend.stop()
         check(re.search(r"Sent \d+ bytes, received \d+ bytes", friend.output()), "the friend's helper stopped cleanly")
         host.stop()
+        for side in (host, friend):
+            output = side.output()
+            check("Mock shutdown: 0 open sessions, dispatched after leave: 1" in output
+                  and "Mock left lobby with sessions open" not in output,
+                  "%s closed Steam sessions before leaving and dispatched before shutdown" % side.name)
         if server is not None:
             server.send_signal(signal.SIGTERM)
             server.wait(timeout=10)

@@ -74,6 +74,8 @@ typedef struct {
 
 static struct {
     bool started;
+    bool leftLobby;
+    bool dispatchedAfterLeave;
     uint64_t self;
     char name[64];
     char dir[512];
@@ -186,6 +188,11 @@ EXPORT bool SteamAPI_InitSafe(void) {
 }
 
 EXPORT void SteamAPI_Shutdown(void) {
+    fprintf(stderr, "Mock shutdown: %d open sessions, dispatched after leave: %d\n", mock.acceptedCount,
+            mock.dispatchedAfterLeave);
+    for (int i = 0; i < mock.queueCount; i++) {
+        free(mock.queue[i].data);
+    }
 #ifdef _WIN32
     closesocket(mock.sock);
 #else
@@ -218,6 +225,7 @@ static void Accept(uint64_t peer) {
 // Reads the datagrams that came. A new peer raises a session request.
 EXPORT void SteamAPI_ManualDispatch_RunFrame(int32_t pipe) {
     (void)pipe;
+    mock.dispatchedAfterLeave = mock.leftLobby;
     static uint8_t buffer[70000];
     for (;;) {
         int got = (int)recv(mock.sock, (char*)buffer, sizeof(buffer), 0);
@@ -456,6 +464,10 @@ EXPORT uint64_t SteamAPI_ISteamMatchmaking_JoinLobby(void* self, uint64_t lobby)
 EXPORT void SteamAPI_ISteamMatchmaking_LeaveLobby(void* self, uint64_t lobby) {
     (void)self;
     (void)lobby;
+    mock.leftLobby = true;
+    if (mock.acceptedCount) {
+        fprintf(stderr, "Mock left lobby with sessions open\n");
+    }
 }
 
 EXPORT bool SteamAPI_ISteamMatchmaking_SetLobbyData(void* self, uint64_t lobby, const char* key, const char* value) {
@@ -515,6 +527,20 @@ EXPORT int SteamAPI_ISteamNetworkingMessages_SendMessageToUser(void* self, const
     uint64_t to = SteamAPI_SteamNetworkingIdentity_GetSteamID64(peer);
     // Whoever sends first has the session open.
     Accept(to);
+    const char* blocked = getenv("MOCK_STEAM_BLOCK_STREAM");
+    if (blocked != NULL && size >= 5) {
+        uint32_t id;
+        memcpy(&id, (const uint8_t*)data + 1, 4);
+        if (id == (uint32_t)atoi(blocked)) {
+            static bool reported = false;
+            if (!reported) {
+                fprintf(stderr, "Mock blocking stream %u\n", id);
+                fflush(stderr);
+                reported = true;
+            }
+            return 25;
+        }
+    }
     static uint8_t buffer[70000];
     if (size + 12 > sizeof(buffer)) {
         return 2;
@@ -570,8 +596,14 @@ EXPORT bool SteamAPI_ISteamNetworkingMessages_AcceptSessionWithUser(void* self, 
 
 EXPORT bool SteamAPI_ISteamNetworkingMessages_CloseSessionWithUser(void* self, const Identity* peer) {
     (void)self;
-    (void)peer;
-    return true;
+    uint64_t id = SteamAPI_SteamNetworkingIdentity_GetSteamID64(peer);
+    for (int i = 0; i < mock.acceptedCount; i++) {
+        if (mock.accepted[i] == id) {
+            mock.accepted[i] = mock.accepted[--mock.acceptedCount];
+            return true;
+        }
+    }
+    return false;
 }
 
 EXPORT void SteamAPI_ISteamNetworkingUtils_InitRelayNetworkAccess(void* self) {

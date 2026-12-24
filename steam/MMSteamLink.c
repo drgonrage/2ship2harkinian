@@ -62,6 +62,10 @@
 #define DEFAULT_LOCAL_PORT 21061
 #define MAX_LINKS 64
 #define MAX_PAYLOAD 16384
+#define MAX_MEMBERS 8
+#define TCP_BACKLOG_BYTES (512 * 1024)
+#define SEND_TIMEOUT_MS 3000
+#define DRAIN_MS 250
 #define HOST_SILENCE_MS 20000
 #define PATH_SIZE 4096
 
@@ -250,12 +254,13 @@ static void CloseSocket(Socket sock) {
 #endif
 }
 
-static void SetNonBlocking(Socket sock) {
+static bool SetNonBlocking(Socket sock) {
 #ifdef _WIN32
     u_long on = 1;
-    ioctlsocket(sock, FIONBIO, &on);
+    return ioctlsocket(sock, FIONBIO, &on) == 0;
 #else
-    fcntl(sock, F_SETFL, fcntl(sock, F_GETFL) | O_NONBLOCK);
+    int flags = fcntl(sock, F_GETFL);
+    return flags >= 0 && fcntl(sock, F_SETFL, flags | O_NONBLOCK) == 0;
 #endif
 }
 
@@ -429,6 +434,9 @@ static SteamID sHost = 0;
 static SteamAPICall sPendingCall = 0;
 static bool sLobbyFailed = false;
 static SteamID sInviteLobby = 0;
+// The host checks membership on session request and evicts peers on lobby leave.
+static SteamID sPeers[MAX_MEMBERS];
+static bool sClosing = false;
 
 // One TCP stream that the relay carries. On the host it is a connection to the
 // server, on a friend it is a connection from the game.
@@ -437,6 +445,18 @@ typedef struct {
     SteamID peer;
     uint32_t id;
     Socket socket;
+    bool connecting;
+    // Stop reading TCP while Steam is full. Only one frame needs a retry.
+    uint8_t frame[5 + MAX_PAYLOAD];
+    uint32_t frameSize;
+    int64_t retryAt;
+    int64_t retryUntil;
+    // Steam can deliver more bytes while a local write is blocked.
+    uint8_t* backlog;
+    size_t offset;
+    size_t pending;
+    int64_t writeUntil;
+    bool remoteClosed;
 } Link;
 
 static Link sLinks[MAX_LINKS];
@@ -806,19 +826,6 @@ static bool StartSteam(void) {
     return true;
 }
 
-static void StopSteam(void) {
-    if (!steam.running) {
-        return;
-    }
-    if (sLobby != 0) {
-        steam.LeaveLobby(steam.matchmaking, sLobby);
-        sLobby = 0;
-    }
-    steam.ClearRichPresence(steam.friends);
-    steam.Shutdown();
-    steam.running = false;
-}
-
 static Identity PeerIdentity(SteamID id) {
     Identity identity;
     memset(&identity, 0, sizeof(identity));
@@ -855,6 +862,15 @@ static bool LobbyHasMember(SteamID lobby, SteamID user) {
 }
 
 static void CloseLinksOf(SteamID peer);
+
+static int PeerSlot(SteamID peer) {
+    for (int i = 0; i < MAX_MEMBERS; i++) {
+        if (sPeers[i] == peer) {
+            return i;
+        }
+    }
+    return -1;
+}
 
 static void OnCallback(int id, const uint8_t* data, int size) {
     switch (id) {
@@ -931,9 +947,18 @@ static void OnCallback(int id, const uint8_t* data, int size) {
             Identity identity;
             memcpy(&identity, data, sizeof(identity));
             SteamID peer = steam.GetSteamID64(&identity);
+            if (!peer) {
+                break;
+            }
             if (options.mode == MODE_HOST && sLobby != 0 && LobbyHasMember(sLobby, peer)) {
-                steam.AcceptSessionWithUser(steam.messages, &identity);
-                Say("%s connected.", steam.GetFriendPersonaName(steam.friends, peer));
+                int slot = PeerSlot(peer);
+                if (slot < 0) {
+                    slot = PeerSlot(0);
+                }
+                if (slot >= 0 && steam.AcceptSessionWithUser(steam.messages, &identity)) {
+                    sPeers[slot] = peer;
+                    Say("%s connected.", steam.GetFriendPersonaName(steam.friends, peer));
+                }
             } else if (options.mode == MODE_JOIN && peer == sHost) {
                 steam.AcceptSessionWithUser(steam.messages, &identity);
             } else {
@@ -942,6 +967,14 @@ static void OnCallback(int id, const uint8_t* data, int size) {
             break;
         }
         case CB_SESSION_FAILED:
+            if (size >= (int)sizeof(Identity)) {
+                Identity identity;
+                memcpy(&identity, data, sizeof(identity));
+                SteamID peer = steam.GetSteamID64(&identity);
+                if (peer && (PeerSlot(peer) >= 0 || (options.mode == MODE_JOIN && peer == sHost))) {
+                    CloseLinksOf(peer);
+                }
+            }
             Say("Steam lost the connection to a player.");
             break;
         default:
@@ -952,7 +985,12 @@ static void OnCallback(int id, const uint8_t* data, int size) {
 static void PumpSteam(void) {
     steam.DispatchRunFrame(steam.pipe);
     CallbackMsg message;
-    while (steam.DispatchNextCallback(steam.pipe, &message)) {
+    for (int i = 0; i < 64 && steam.DispatchNextCallback(steam.pipe, &message); i++) {
+        if (sClosing) {
+            // Release late callbacks without accepting new sessions during teardown.
+            steam.DispatchFreeLastCallback(steam.pipe);
+            continue;
+        }
         if (message.callback == CB_API_CALL_COMPLETED && message.paramSize >= 16) {
             // SteamAPICallCompleted_t: the call, its callback id, its size.
             SteamAPICall call = ReadU64(message.param);
@@ -977,33 +1015,6 @@ static void PumpSteam(void) {
     }
 }
 
-// Reliable and in order. Steam can be busy for a moment: wait up to 3 s.
-static bool SendFrame(SteamID peer, uint8_t type, uint32_t link, const void* payload, size_t size) {
-    static uint8_t frame[5 + MAX_PAYLOAD];
-    frame[0] = type;
-    memcpy(frame + 1, &link, 4);
-    if (size > 0) {
-        memcpy(frame + 5, payload, size);
-    }
-    Identity identity = PeerIdentity(peer);
-    for (int attempt = 0; attempt < 1500; attempt++) {
-        int result =
-            steam.SendMessageToUser(steam.messages, &identity, frame, (uint32_t)(5 + size), SEND_RELIABLE_NO_NAGLE, 0);
-        if (result == RESULT_OK) {
-            sBytesSent += size;
-            return true;
-        }
-        if (result != RESULT_LIMIT_EXCEEDED) {
-            Say("Steam did not send a message (result %d).", result);
-            return false;
-        }
-        SleepMs(2);
-        PumpSteam();
-    }
-    Say("Steam stayed busy for 3 s.");
-    return false;
-}
-
 // MARK: - Links
 
 static Link* FindLink(SteamID peer, uint32_t id) {
@@ -1018,49 +1029,124 @@ static Link* FindLink(SteamID peer, uint32_t id) {
 static Link* NewLink(SteamID peer, uint32_t id, Socket sock) {
     for (int i = 0; i < MAX_LINKS; i++) {
         if (!sLinks[i].used) {
-            sLinks[i] = (Link){ true, peer, id, sock };
-            return &sLinks[i];
+            Link* link = &sLinks[i];
+            link->used = true;
+            link->peer = peer;
+            link->id = id;
+            link->socket = sock;
+            memcpy(link->frame + 1, &id, 4);
+            return link;
         }
     }
     return NULL;
 }
 
-static void DropLink(Link* link, bool tellPeer) {
-    if (tellPeer) {
-        SendFrame(link->peer, FRAME_CLOSE, link->id, NULL, 0);
+static void DropLink(Link* link) {
+    if (link->socket != BAD_SOCKET) {
+        CloseSocket(link->socket);
     }
-    CloseSocket(link->socket);
-    link->used = false;
+    free(link->backlog);
+    memset(link, 0, sizeof(*link));
 }
 
 static void CloseLinksOf(SteamID peer) {
     for (int i = 0; i < MAX_LINKS; i++) {
         if (sLinks[i].used && sLinks[i].peer == peer) {
-            DropLink(&sLinks[i], false);
+            DropLink(&sLinks[i]);
         }
+    }
+    int slot = PeerSlot(peer);
+    if (slot >= 0) {
+        sPeers[slot] = 0;
     }
     Identity identity = PeerIdentity(peer);
     steam.CloseSessionWithUser(steam.messages, &identity);
 }
 
-static bool WriteAll(Socket sock, const uint8_t* data, size_t size) {
-    while (size > 0) {
-        int chunk = size > 65536 ? 65536 : (int)size;
-        int written = (int)send(sock, (const char*)data, chunk, SEND_FLAGS);
-        if (written < 0) {
-            if (SocketMustWait()) {
-                PollFd wait = { 0 };
-                wait.fd = sock;
-                wait.events = POLLOUT;
-                PollSockets(&wait, 1, 100);
-                continue;
-            }
-            return false;
-        }
-        data += written;
-        size -= (size_t)written;
+// A busy peer keeps its frame until the next pass. Do not dispatch callbacks
+// inside a send: a lobby departure can invalidate the link being sent.
+static void FlushFrame(Link* link) {
+    Identity identity = PeerIdentity(link->peer);
+    int result =
+        steam.SendMessageToUser(steam.messages, &identity, link->frame, link->frameSize, SEND_RELIABLE_NO_NAGLE, 0);
+    if (result == RESULT_LIMIT_EXCEEDED && NowMs() < link->retryUntil) {
+        link->retryAt = NowMs() + 5;
+        return;
     }
-    return true;
+    if (result != RESULT_OK) {
+        Say("Steam send failed on stream %u (result %d).", link->id, result);
+        DropLink(link);
+        return;
+    }
+    sBytesSent += link->frameSize - 5;
+    link->frameSize = 0;
+    if (link->frame[0] == FRAME_CLOSE) {
+        DropLink(link);
+    }
+}
+
+static void SendFrame(Link* link, uint8_t type, uint32_t size) {
+    link->frame[0] = type;
+    link->frameSize = 5 + size;
+    link->retryUntil = NowMs() + SEND_TIMEOUT_MS;
+    FlushFrame(link);
+}
+
+static void CloseLocal(Link* link) {
+    if (link->remoteClosed) {
+        DropLink(link);
+        return;
+    }
+    if (link->socket != BAD_SOCKET) {
+        CloseSocket(link->socket);
+        link->socket = BAD_SOCKET;
+    }
+    SendFrame(link, FRAME_CLOSE, 0);
+}
+
+static void QueueLocal(Link* link, const uint8_t* data, size_t size) {
+    if (link->pending == 0 && !link->connecting) {
+        int written = (int)send(link->socket, (const char*)data, (int)size, SEND_FLAGS);
+        if (written == (int)size) {
+            return;
+        }
+        if (written > 0) {
+            data += written;
+            size -= (size_t)written;
+        } else if (written == 0 || !SocketMustWait()) {
+            CloseLocal(link);
+            return;
+        }
+        link->writeUntil = NowMs() + SEND_TIMEOUT_MS;
+    }
+    if (link->backlog == NULL) {
+        link->backlog = malloc(TCP_BACKLOG_BYTES);
+    }
+    if (link->backlog == NULL || link->pending + size > TCP_BACKLOG_BYTES) {
+        Say("Local write queue full on stream %u.", link->id);
+        CloseLocal(link);
+        return;
+    }
+    if (link->offset + link->pending + size > TCP_BACKLOG_BYTES) {
+        memmove(link->backlog, link->backlog + link->offset, link->pending);
+        link->offset = 0;
+    }
+    memcpy(link->backlog + link->offset + link->pending, data, size);
+    link->pending += size;
+}
+
+static void FlushLocal(Link* link) {
+    int written = (int)send(link->socket, (const char*)link->backlog + link->offset, (int)link->pending, SEND_FLAGS);
+    if (written > 0) {
+        link->pending -= (size_t)written;
+        link->offset = link->pending ? link->offset + (size_t)written : 0;
+        link->writeUntil = NowMs() + SEND_TIMEOUT_MS;
+        if (!link->pending && link->remoteClosed) {
+            DropLink(link);
+        }
+    } else if (written == 0 || !SocketMustWait()) {
+        CloseLocal(link);
+    }
 }
 
 static struct sockaddr_in LoopbackAddress(int port) {
@@ -1072,18 +1158,31 @@ static struct sockaddr_in LoopbackAddress(int port) {
     return address;
 }
 
-static Socket ConnectLocal(int port) {
+// The startup port probe can wait. A relay connection must let other streams progress.
+static Socket ConnectLocal(int port, Link* link) {
     Socket sock = socket(AF_INET, SOCK_STREAM, 0);
     if (sock == BAD_SOCKET) {
         return BAD_SOCKET;
     }
-    struct sockaddr_in address = LoopbackAddress(port);
-    if (connect(sock, (struct sockaddr*)&address, sizeof(address)) != 0) {
+    if (link != NULL && !SetNonBlocking(sock)) {
         CloseSocket(sock);
         return BAD_SOCKET;
     }
+    struct sockaddr_in address = LoopbackAddress(port);
+    if (connect(sock, (struct sockaddr*)&address, sizeof(address)) != 0) {
+#ifdef _WIN32
+        bool pending = WSAGetLastError() == WSAEWOULDBLOCK;
+#else
+        bool pending = errno == EINPROGRESS;
+#endif
+        if (!pending || link == NULL) {
+            CloseSocket(sock);
+            return BAD_SOCKET;
+        }
+        link->connecting = true;
+        link->writeUntil = NowMs() + SEND_TIMEOUT_MS;
+    }
     SetNoDelay(sock);
-    SetNonBlocking(sock);
     return sock;
 }
 
@@ -1098,16 +1197,15 @@ static Socket ListenLocal(int port) {
     setsockopt(sock, SOL_SOCKET, SO_REUSEADDR, (const char*)&on, sizeof(on));
 #endif
     struct sockaddr_in address = LoopbackAddress(port);
-    if (bind(sock, (struct sockaddr*)&address, sizeof(address)) != 0 || listen(sock, 8) != 0) {
+    if (bind(sock, (struct sockaddr*)&address, sizeof(address)) != 0 || listen(sock, 8) != 0 || !SetNonBlocking(sock)) {
         CloseSocket(sock);
         return BAD_SOCKET;
     }
-    SetNonBlocking(sock);
     return sock;
 }
 
 static bool IsPortTaken(int port) {
-    Socket sock = ConnectLocal(port);
+    Socket sock = ConnectLocal(port, NULL);
     if (sock != BAD_SOCKET) {
         CloseSocket(sock);
         return true;
@@ -1115,66 +1213,72 @@ static bool IsPortTaken(int port) {
     return false;
 }
 
-// Frames from Steam go to their TCP stream.
+// Limit the batch so a continuous stream cannot starve sockets or callbacks.
 static void ReceiveFrames(void) {
     NetMessage* messages[32];
-    int count;
-    while ((count = steam.ReceiveMessagesOnChannel(steam.messages, 0, messages, 32)) > 0) {
-        for (int i = 0; i < count; i++) {
-            NetMessage* message = messages[i];
-            SteamID peer = steam.GetSteamID64(&message->peer);
-            const uint8_t* data = (const uint8_t*)message->data;
-            bool fromHost = options.mode == MODE_JOIN && peer == sHost;
-            bool fromMember = options.mode == MODE_HOST && sLobby != 0 && LobbyHasMember(sLobby, peer);
-            if (message->size >= 5 && (fromHost || fromMember)) {
-                uint8_t type = data[0];
-                uint32_t id = ReadU32(data + 1);
-                Link* link = FindLink(peer, id);
-                if (fromHost) {
-                    sLastFromHostMs = NowMs();
+    int count = steam.ReceiveMessagesOnChannel(steam.messages, 0, messages, 32);
+    for (int i = 0; i < count; i++) {
+        NetMessage* message = messages[i];
+        SteamID peer = steam.GetSteamID64(&message->peer);
+        const uint8_t* data = (const uint8_t*)message->data;
+        bool fromHost = options.mode == MODE_JOIN && peer == sHost;
+        if (peer && message->size >= 5 && message->size <= 5 + MAX_PAYLOAD && (fromHost || PeerSlot(peer) >= 0)) {
+            uint8_t type = data[0];
+            uint32_t id = ReadU32(data + 1);
+            Link* link = FindLink(peer, id);
+            if (fromHost) {
+                sLastFromHostMs = NowMs();
+            }
+            if (type == FRAME_OPEN && options.mode == MODE_HOST && link == NULL) {
+                link = NewLink(peer, id, BAD_SOCKET);
+                if (link == NULL) {
+                    uint8_t reject[5] = { FRAME_CLOSE };
+                    memcpy(reject + 1, &id, 4);
+                    steam.SendMessageToUser(steam.messages, &message->peer, reject, 5, SEND_RELIABLE_NO_NAGLE, 0);
+                } else {
+                    link->socket = ConnectLocal(options.serverPort, link);
+                    if (link->socket == BAD_SOCKET) {
+                        CloseLocal(link);
+                    }
                 }
-                if (type == FRAME_OPEN && options.mode == MODE_HOST && link == NULL) {
-                    Socket sock = ConnectLocal(options.serverPort);
-                    if (sock == BAD_SOCKET || NewLink(peer, id, sock) == NULL) {
-                        if (sock != BAD_SOCKET) {
-                            CloseSocket(sock);
-                        }
-                        SendFrame(peer, FRAME_CLOSE, id, NULL, 0);
-                    }
-                } else if (type == FRAME_DATA && link != NULL) {
+            } else if (link != NULL && link->socket != BAD_SOCKET && !link->remoteClosed) {
+                if (type == FRAME_DATA && message->size > 5) {
                     sBytesReceived += (uint64_t)(message->size - 5);
-                    if (!WriteAll(link->socket, data + 5, (size_t)(message->size - 5))) {
-                        DropLink(link, true);
+                    QueueLocal(link, data + 5, (size_t)(message->size - 5));
+                } else if (type == FRAME_CLOSE) {
+                    // Deliver bytes already received before closing the TCP stream.
+                    link->remoteClosed = true;
+                    link->frameSize = 0;
+                    if (!link->pending) {
+                        DropLink(link);
                     }
-                } else if (type == FRAME_CLOSE && link != NULL) {
-                    DropLink(link, false);
                 }
             }
-            steam.ReleaseMessage(message);
         }
+        steam.ReleaseMessage(message);
     }
 }
 
 static void AcceptGameStreams(void) {
-    for (;;) {
+    for (int i = 0; i < 8; i++) {
         Socket sock = accept(sListenSocket, NULL, NULL);
         if (sock == BAD_SOCKET) {
             return;
         }
         SetNoDelay(sock);
-        SetNonBlocking(sock);
-        uint32_t id = sNextLinkId++;
-        Link* link = NewLink(sHost, id, sock);
-        if (link == NULL || !SendFrame(sHost, FRAME_OPEN, id, NULL, 0)) {
-            if (link != NULL) {
-                link->used = false;
-            }
+        if (!SetNonBlocking(sock)) {
             CloseSocket(sock);
+            continue;
+        }
+        Link* link = NewLink(sHost, sNextLinkId++, sock);
+        if (link == NULL) {
+            CloseSocket(sock);
+        } else {
+            SendFrame(link, FRAME_OPEN, 0);
         }
     }
 }
 
-// Bytes from the TCP streams go to Steam. Waits up to `waitMs` for them.
 static void PumpSockets(int waitMs) {
     PollFd fds[MAX_LINKS + 1];
     Link* owners[MAX_LINKS + 1];
@@ -1186,42 +1290,98 @@ static void PumpSockets(int waitMs) {
         owners[count++] = NULL;
     }
     for (int i = 0; i < MAX_LINKS; i++) {
-        if (sLinks[i].used) {
-            fds[count].fd = sLinks[i].socket;
-            fds[count].events = POLLIN;
-            owners[count++] = &sLinks[i];
+        Link* link = &sLinks[i];
+        if (!link->used) {
+            continue;
+        }
+        if (link->frameSize && NowMs() >= link->retryAt) {
+            FlushFrame(link);
+        }
+        if (!link->used || link->socket == BAD_SOCKET) {
+            continue;
+        }
+        if ((link->pending || link->connecting) && NowMs() >= link->writeUntil) {
+            Say("Local socket timed out on stream %u.", link->id);
+            CloseLocal(link);
+            continue;
+        }
+        if (!link->frameSize && !link->remoteClosed && !sClosing) {
+            fds[count].events |= POLLIN;
+        }
+        if (link->pending || link->connecting) {
+            fds[count].events |= POLLOUT;
+        }
+        if (fds[count].events) {
+            fds[count].fd = link->socket;
+            owners[count++] = link;
         }
     }
     if (PollSockets(fds, count, waitMs) <= 0) {
         return;
     }
     for (int i = 0; i < count; i++) {
-        if (fds[i].revents == 0) {
-            continue;
-        }
-        if (owners[i] == NULL) {
-            AcceptGameStreams();
+        if (!fds[i].revents) {
             continue;
         }
         Link* link = owners[i];
-        if (!link->used) {
+        if (link == NULL) {
+            AcceptGameStreams();
             continue;
         }
-        static uint8_t buffer[MAX_PAYLOAD];
-        for (;;) {
-            int got = (int)recv(link->socket, (char*)buffer, sizeof(buffer), 0);
-            if (got > 0) {
-                if (!SendFrame(link->peer, FRAME_DATA, link->id, buffer, (size_t)got)) {
-                    DropLink(link, false);
-                    break;
-                }
+        if (link->connecting) {
+            int error = 0;
+#ifdef _WIN32
+            int length = sizeof(error);
+#else
+            socklen_t length = sizeof(error);
+#endif
+            if (getsockopt(link->socket, SOL_SOCKET, SO_ERROR, (char*)&error, &length) != 0 || error != 0) {
+                CloseLocal(link);
                 continue;
             }
-            if (got == 0 || !SocketMustWait()) {
-                DropLink(link, true);
-            }
-            break;
+            link->connecting = false;
         }
+        if (link->pending && (fds[i].revents & POLLOUT)) {
+            FlushLocal(link);
+        }
+        if (!link->used || link->socket == BAD_SOCKET) {
+            continue;
+        }
+        if (link->frameSize || link->remoteClosed || sClosing) {
+            if (fds[i].revents & (POLLERR | POLLHUP | POLLNVAL)) {
+                CloseLocal(link);
+            }
+            continue;
+        }
+        for (int frame = 0; frame < 4; frame++) {
+            int got = (int)recv(link->socket, (char*)link->frame + 5, MAX_PAYLOAD, 0);
+            if (got <= 0) {
+                if (got == 0 || !SocketMustWait()) {
+                    CloseLocal(link);
+                }
+                break;
+            }
+            SendFrame(link, FRAME_DATA, (uint32_t)got);
+            if (!link->used || link->frameSize) {
+                break;
+            }
+        }
+    }
+}
+
+static void RelayStep(void) {
+    int64_t start = NowMs();
+    PumpSteam();
+    int64_t callbacks = NowMs();
+    ReceiveFrames();
+    int64_t received = NowMs();
+    PumpSockets(5);
+    int64_t end = NowMs();
+    static int64_t nextReport;
+    if (end - start >= 50 && end >= nextReport) {
+        Say("Slow relay pass (ms): callbacks %lld, Steam receive %lld, sockets and sends %lld.",
+            (long long)(callbacks - start), (long long)(received - callbacks), (long long)(end - received));
+        nextReport = end + 5000;
     }
 }
 
@@ -1335,12 +1495,35 @@ static bool HasExited(Program* program) {
     }
 #ifdef _WIN32
     if (WaitForSingleObject(program->handle, 0) == WAIT_OBJECT_0) {
+        if (program == &sGame) {
+            DWORD code;
+            if (!GetExitCodeProcess(program->handle, &code)) {
+                Say("The game closed. Could not read the exit code (Windows error %lu).",
+                    (unsigned long)GetLastError());
+            } else if (code == 0) {
+                Say("The game closed normally (exit code 0).");
+            } else {
+                Say("The game exited with code %lu (0x%08lX). Check logs for the game log and any crash dump.",
+                    (unsigned long)code, (unsigned long)code);
+            }
+        }
         CloseHandle(program->handle);
         program->handle = NULL;
         return true;
     }
 #else
-    if (waitpid(program->id, NULL, WNOHANG) == program->id) {
+    int status;
+    if (waitpid(program->id, &status, WNOHANG) == program->id) {
+        if (program == &sGame) {
+            if (WIFSIGNALED(status)) {
+                Say("The game stopped on signal %d (%s). Check the game log in logs/.", WTERMSIG(status),
+                    strsignal(WTERMSIG(status)));
+            } else if (WEXITSTATUS(status) != 0) {
+                Say("The game exited with code %d. Check the game log in logs/.", WEXITSTATUS(status));
+            } else {
+                Say("The game closed normally (exit code 0).");
+            }
+        }
         program->id = 0;
         return true;
     }
@@ -1490,19 +1673,57 @@ static bool WaitForLobby(int timeoutMs) {
     return sLobby != 0;
 }
 
-static void CloseAllLinks(void) {
-    for (int i = 0; i < MAX_LINKS; i++) {
-        if (sLinks[i].used) {
-            DropLink(&sLinks[i], true);
+static void StopSteam(void) {
+    if (!steam.running) {
+        return;
+    }
+    sClosing = true;
+    if (sListenSocket != BAD_SOCKET) {
+        CloseSocket(sListenSocket);
+        sListenSocket = BAD_SOCKET;
+    }
+    // Give queued bytes and close frames one shared deadline for all streams.
+    int64_t deadline = NowMs() + DRAIN_MS;
+    while (NowMs() < deadline) {
+        bool waiting = false;
+        for (int i = 0; i < MAX_LINKS; i++) {
+            Link* link = &sLinks[i];
+            if (link->used && !link->pending && !link->frameSize) {
+                CloseLocal(link);
+            }
+            waiting |= link->used;
+        }
+        if (!waiting) {
+            break;
+        }
+        PumpSteam();
+        PumpSockets(5);
+    }
+    for (int i = 0; i < MAX_MEMBERS; i++) {
+        if (sPeers[i]) {
+            CloseLinksOf(sPeers[i]);
         }
     }
+    if (options.mode == MODE_JOIN && sHost) {
+        CloseLinksOf(sHost);
+    }
+    if (sLobby != 0) {
+        steam.LeaveLobby(steam.matchmaking, sLobby);
+        sLobby = 0;
+    }
+    if (steam.friends != NULL) {
+        steam.ClearRichPresence(steam.friends);
+    }
+    PumpSteam();
+    steam.Shutdown();
+    steam.running = false;
 }
 
 static int RunHost(void) {
     if (!StartServer()) {
         return 1;
     }
-    sPendingCall = steam.CreateLobby(steam.matchmaking, LOBBY_FRIENDS_ONLY, 8);
+    sPendingCall = steam.CreateLobby(steam.matchmaking, LOBBY_FRIENDS_ONLY, MAX_MEMBERS);
     if (!WaitForLobby(20000)) {
         if (!sLobbyFailed) {
             Fail("Steam did not create the lobby in time.");
@@ -1525,13 +1746,9 @@ static int RunHost(void) {
     if (!StartGame(options.serverPort, true)) {
         return 1;
     }
-    bool hadGame = IsRunning(&sGame);
     while (!sStop) {
-        PumpSteam();
-        ReceiveFrames();
-        PumpSockets(5);
-        if (hadGame && HasExited(&sGame)) {
-            Say("The game closed.");
+        RelayStep();
+        if (HasExited(&sGame)) {
             break;
         }
         if (HasExited(&sServer)) {
@@ -1548,9 +1765,6 @@ static int RunHost(void) {
             }
         }
     }
-    CloseAllLinks();
-    Say("Stopping the server, it saves the room.");
-    StopProgram(&sServer, "The server");
     return 0;
 }
 
@@ -1665,15 +1879,11 @@ static int RunJoin(void) {
     if (!StartGame(options.localPort, false)) {
         return 1;
     }
-    bool hadGame = IsRunning(&sGame);
     sLastFromHostMs = NowMs();
     bool warned = false;
     while (!sStop) {
-        PumpSteam();
-        ReceiveFrames();
-        PumpSockets(5);
-        if (hadGame && HasExited(&sGame)) {
-            Say("The game closed.");
+        RelayStep();
+        if (HasExited(&sGame)) {
             break;
         }
         bool hasLinks = false;
@@ -1691,10 +1901,6 @@ static int RunJoin(void) {
             break;
         }
     }
-    CloseAllLinks();
-    CloseSocket(sListenSocket);
-    sListenSocket = BAD_SOCKET;
-    Say("Sent %llu bytes, received %llu bytes.", (unsigned long long)sBytesSent, (unsigned long long)sBytesReceived);
     return 0;
 }
 
@@ -1851,8 +2057,14 @@ int main(int argc, char** argv) {
     if (StartSteam()) {
         result = options.mode == MODE_HOST ? RunHost() : RunJoin();
     }
-    StopProgram(&sServer, "The server");
     StopSteam();
+    if (options.mode == MODE_JOIN && result == 0) {
+        Say("Sent %llu bytes, received %llu bytes.", (unsigned long long)sBytesSent, (unsigned long long)sBytesReceived);
+    }
+    if (IsRunning(&sServer)) {
+        Say("Stopping the server, it saves the room.");
+        StopProgram(&sServer, "The server");
+    }
 #ifdef _WIN32
     WSACleanup();
     sCleanedUp = 1;
