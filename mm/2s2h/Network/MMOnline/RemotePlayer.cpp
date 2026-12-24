@@ -859,20 +859,7 @@ void Puppet_Update(Actor* actor, PlayState* play) {
 
     // Keep the last good position when the packet holds bad data.
     if (IsFinite(client.posRot.pos)) {
-        Vec3f target = client.posRot.pos;
-        f32 dx = target.x - actor->world.pos.x;
-        f32 dy = target.y - actor->world.pos.y;
-        f32 dz = target.z - actor->world.pos.z;
-
-        // Snap when the gap is large, for example after a teleport.
-        if ((dx * dx + dy * dy + dz * dz) > (2000.0f * 2000.0f)) {
-            actor->world.pos = target;
-        } else {
-            actor->world.pos.x += dx * 0.5f;
-            actor->world.pos.y += dy * 0.5f;
-            actor->world.pos.z += dz * 0.5f;
-        }
-
+        actor->world.pos = client.motion.Position(actor->world.pos, client.posRot.pos, RemoteMotion::Now());
         actor->prevPos = actor->world.pos;
         actor->focus.pos = actor->world.pos;
     }

@@ -8,6 +8,7 @@
 #include <mutex>
 #include <queue>
 #include <string>
+#include <tuple>
 #include <vector>
 
 #include <nlohmann/json.hpp>
@@ -17,6 +18,7 @@
 #include "ActorSync.h"
 #include "RemoteAudio.h"
 #include "RemoteText.h"
+#include "RemoteMotion.h"
 
 extern "C" {
 #include "z64.h"
@@ -348,6 +350,7 @@ struct MMOnlineClientState {
 
     // Realtime data, sent every frame while another player is in the scene.
     PosRot posRot{};
+    RemoteMotion motion;
     // In the small copy of Twinmold's arena (Giant's Mask). posRot is in the arena of
     // this machine already.
     bool inGiantArena = false;
@@ -417,6 +420,7 @@ struct MMOnlineEnemyState {
     // the same on every client while the enemy walks.
     Vec3f home{};
     Vec3f pos{};
+    RemoteMotion motion;
     s16 worldRotX = 0;
     s16 worldRotY = 0;
     s16 worldRotZ = 0;
@@ -879,6 +883,7 @@ class MMOnline : public Network {
     std::queue<nlohmann::json> m_incoming;
     // Counts the connections and disconnections. Messages of an older one are dropped.
     std::atomic<uint32_t> m_connection{ 0 };
+    std::tuple<uint32_t, int, int, bool> m_motionContext{};
 
     time_t m_lastPlayerUpdate = 0;
     int64_t m_lastNpcUpdateMs = 0;

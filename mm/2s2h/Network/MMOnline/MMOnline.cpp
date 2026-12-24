@@ -1,4 +1,5 @@
 #include "MMOnline.h"
+#include "BossSync.h"
 #include "WorldSync.h"
 
 #include <algorithm>
@@ -445,6 +446,24 @@ void MMOnline::ProcessIncoming() {
         std::lock_guard<std::mutex> lock(m_incomingMutex);
         packets.swap(m_incoming);
         connection = m_connection;
+    }
+
+    // A room change can reuse the same actor IDs and spawn points. Clear the
+    // old samples on the game thread, before the first packet for this room.
+    auto context = std::make_tuple(connection, gPlayState ? gPlayState->sceneId : -1,
+                                   gPlayState ? gPlayState->roomCtx.curRoom.num : -1,
+                                   gPlayState && Boss02_IsGiantSpace());
+    if (context != m_motionContext) {
+        m_motionContext = context;
+        for (auto& [id, client] : clients) {
+            client.motion = {};
+        }
+        remoteNpcs.clear();
+        remoteEnemies.clear();
+        remoteCarried.clear();
+        remoteNpcTimeMs.clear();
+        remoteEnemyTimeMs.clear();
+        remoteCarriedTimeMs.clear();
     }
 
     // Stops when the connection closes or changes in the middle: the rest is old.

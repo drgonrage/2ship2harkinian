@@ -1169,17 +1169,8 @@ bool OffersInteraction(Actor* actor) {
     }
 }
 
-// Moves an actor toward its remote position. `from` is where it was drawn last.
-// A short gap is closed over a few frames. A long one is a jump or a late
-// packet, so the actor goes there at once.
-void MoveActorToward(Actor* actor, const Vec3f& from, const Vec3f& target) {
-    constexpr f32 SNAP_DIST = 300.0f;
-
-    f32 dx = target.x - from.x;
-    f32 dy = target.y - from.y;
-    f32 dz = target.z - from.z;
-    f32 t = ((dx * dx) + (dy * dy) + (dz * dz) > (SNAP_DIST * SNAP_DIST)) ? 1.0f : 0.6f;
-    Vec3f pos = { from.x + (dx * t), from.y + (dy * t), from.z + (dz * t) };
+void MoveActorToward(Actor* actor, const Vec3f& from, const MMOnlineEnemyState& state) {
+    Vec3f pos = state.motion.Position(from, state.pos, NowMs());
 
     // The focus point is above the feet, so it moves by the same distance.
     actor->focus.pos.x += pos.x - actor->world.pos.x;
@@ -1203,7 +1194,7 @@ bool IsPoseOnlyNpc(const Actor* actor) {
 
 // Sets the transform, the pose and the AI state.
 void ApplyNpcState(Actor* actor, MMOnlineEnemyState& npc, const Vec3f& from) {
-    MoveActorToward(actor, from, npc.pos);
+    MoveActorToward(actor, from, npc);
 
     actor->world.rot.x = npc.worldRotX;
     actor->world.rot.y = npc.worldRotY;
@@ -1267,7 +1258,7 @@ bool ApplyEnemyAction(Actor* actor, const MMOnlineEnemyState& enemy) {
 }
 
 void ApplyEnemyState(Actor* actor, MMOnlineEnemyState& enemy, const Vec3f& from) {
-    MoveActorToward(actor, from, enemy.pos);
+    MoveActorToward(actor, from, enemy);
 
     actor->world.rot.x = enemy.worldRotX;
     actor->world.rot.y = enemy.worldRotY;
@@ -4133,7 +4124,13 @@ void MMOnline::HandlePacket_AllClientState(nlohmann::json& payload) {
         auto existing = clients.find(clientId);
         if (existing != clients.end()) {
             // Keep the realtime fields that ALL_CLIENT_STATE does not carry.
-            client.posRot = existing->second.posRot;
+            const auto& old = existing->second;
+            client.posRot = old.posRot;
+            if (client.sceneNum == old.sceneNum && client.roomNum == old.roomNum && client.form == old.form &&
+                client.isSaveLoaded && old.isSaveLoaded) {
+                client.motion = old.motion;
+                client.inGiantArena = old.inGiantArena;
+            }
             std::copy(std::begin(existing->second.joints), std::end(existing->second.joints),
                       std::begin(client.joints));
             client.puppet = existing->second.puppet;
@@ -4172,6 +4169,12 @@ void MMOnline::HandlePacket_AllClientState(nlohmann::json& payload) {
     for (auto& [clientId, client] : clients) {
         if (updated.find(clientId) == updated.end()) {
             KillPuppetForClient(clientId);
+            remoteNpcs.erase(clientId);
+            remoteEnemies.erase(clientId);
+            remoteCarried.erase(clientId);
+            remoteNpcTimeMs.erase(clientId);
+            remoteEnemyTimeMs.erase(clientId);
+            remoteCarriedTimeMs.erase(clientId);
         }
     }
 
@@ -4209,10 +4212,16 @@ void MMOnline::HandlePacket_UpdateClientState(nlohmann::json& payload) {
     client.isSaveLoaded = state.value("isSaveLoaded", false);
 
     s16 previousScene = client.sceneNum;
+    s8 previousRoom = client.roomNum;
+    u8 previousForm = client.form;
     client.sceneNum = (s16)state.value("sceneNum", -1);
     client.roomNum = (s8)state.value("roomNum", -1);
     client.entranceIndex = state.value("entranceIndex", 0);
     client.form = (u8)state.value("form", (int)PLAYER_FORM_HUMAN);
+    if (!client.isSaveLoaded || previousScene != client.sceneNum || previousRoom != client.roomNum ||
+        previousForm != client.form) {
+        client.motion = {};
+    }
 
     if (previousScene != client.sceneNum) {
         RefreshPuppets();
@@ -4236,6 +4245,8 @@ void MMOnline::HandlePacket_PlayerUpdate(nlohmann::json& payload) {
     client.clientId = clientId;
 
     s16 previousScene = client.sceneNum;
+    s8 previousRoom = client.roomNum;
+    u8 previousForm = client.form;
     client.sceneNum = (s16)payload.value("sceneNum", client.sceneNum);
     client.roomNum = (s8)payload.value("roomNum", client.roomNum);
     client.entranceIndex = payload.value("entranceIndex", client.entranceIndex);
@@ -4264,6 +4275,7 @@ void MMOnline::HandlePacket_PlayerUpdate(nlohmann::json& payload) {
         client.posRot.pos = JsonToVec3f(payload["pos"], client.posRot.pos);
         // Twinmold's arena has a small copy, for the Giant's Mask. Show the player
         // where they are in the arena of this machine.
+        bool previousGiant = client.inGiantArena;
         client.inGiantArena = payload.value("giantArena", false) && client.sceneNum == SCENE_INISIE_BS;
         bool ownGiantArena = gPlayState != nullptr && Boss02_IsGiantSpace();
         if (client.inGiantArena && !ownGiantArena) {
@@ -4271,6 +4283,11 @@ void MMOnline::HandlePacket_PlayerUpdate(nlohmann::json& payload) {
         } else if (!client.inGiantArena && ownGiantArena && client.sceneNum == SCENE_INISIE_BS) {
             Boss02_ToGiantSpace(&client.posRot.pos);
         }
+        if (previousScene != client.sceneNum || previousRoom != client.roomNum || previousForm != client.form ||
+            previousGiant != client.inGiantArena) {
+            client.motion = {};
+        }
+        client.motion.Push(client.posRot.pos, NowMs());
     }
     if (payload.contains("rot")) {
         client.posRot.rot = JsonToVec3s(payload["rot"], client.posRot.rot);
@@ -4384,12 +4401,26 @@ void MMOnline::HandlePacket_PlayerUpdate(nlohmann::json& payload) {
 }
 
 // Reads a list that EnemyToJson made.
-static std::vector<MMOnlineEnemyState> ParseSyncList(const nlohmann::json& entries, bool sameTable) {
+static void ParseSyncList(const nlohmann::json& entries, bool sameTable, std::vector<MMOnlineEnemyState>& previous,
+                          int64_t now, bool smooth) {
     std::vector<MMOnlineEnemyState> list;
+    list.reserve(entries.size());
     for (const auto& entry : entries) {
         MMOnlineEnemyState state;
         try {
             if (EnemyFromJson(entry, sameTable, state)) {
+                // Preserve every sample even when several packets arrive in one tick.
+                // A spawn point stays the same when the list changes order.
+                if (smooth && state.carry == MMONLINE_CARRY_NONE && !state.freezeTimer) {
+                    auto found = std::find_if(previous.begin(), previous.end(), [&](const auto& old) {
+                        return old.id == state.id && old.params == state.params && old.home.x == state.home.x &&
+                               old.home.y == state.home.y && old.home.z == state.home.z;
+                    });
+                    if (found != previous.end()) {
+                        state.motion = found->motion;
+                    }
+                    state.motion.Push(state.pos, now);
+                }
                 list.push_back(std::move(state));
             }
         } catch (const nlohmann::json::exception&) {
@@ -4397,7 +4428,7 @@ static std::vector<MMOnlineEnemyState> ParseSyncList(const nlohmann::json& entri
             // still good.
         }
     }
-    return list;
+    previous = std::move(list);
 }
 
 void MMOnline::HandlePacket_NpcUpdate(nlohmann::json& payload) {
@@ -4416,9 +4447,10 @@ void MMOnline::HandlePacket_NpcUpdate(nlohmann::json& payload) {
         return;
     }
 
-    remoteNpcTimeMs[clientId] = NowMs();
-
-    remoteNpcs[clientId] = ParseSyncList(payload["npcs"], payload.value("table", 0u) == ActorSync::TableId());
+    int64_t now = NowMs();
+    remoteNpcTimeMs[clientId] = now;
+    ParseSyncList(payload["npcs"], payload.value("table", 0u) == ActorSync::TableId(), remoteNpcs[clientId], now,
+                  clientId == sNpcSync.lastAuthority);
 }
 
 // The lowest client id in this scene, or in this scene and room, that updates
@@ -4717,13 +4749,10 @@ void MMOnline::HandlePacket_EnemyUpdate(nlohmann::json& payload) {
         return;
     }
 
-    if (carried) {
-        remoteCarriedTimeMs[clientId] = NowMs();
-    } else {
-        remoteEnemyTimeMs[clientId] = NowMs();
-    }
-
-    lists[clientId] = ParseSyncList(payload["enemies"], payload.value("table", 0u) == ActorSync::TableId());
+    int64_t now = NowMs();
+    (carried ? remoteCarriedTimeMs : remoteEnemyTimeMs)[clientId] = now;
+    ParseSyncList(payload["enemies"], payload.value("table", 0u) == ActorSync::TableId(), lists[clientId], now,
+                  !carried && clientId == sEnemySync.lastMaster);
     if (!carried) {
         BossSync::ReadEffects(payload);
     }
