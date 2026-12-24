@@ -422,6 +422,8 @@ def run_games(args):
             game = side.session_log("game.log")
             check("[MMOnline] Connected" in game and "peak batch" in game and "longest gap" in game,
                   "%s logged the game connection and packet timing" % side.name)
+            check("Client queues in/out" in game and "skipped snapshots" in game and "blocked writes" in game,
+                  "%s logged queue sizes, skipped movement and blocked writes" % side.name)
         check(re.search(r"packets \(player [1-9]", friend.session_log("game.log")),
               "the friend's session log recorded player updates with Debug off")
         with open(os.path.join(host.dir, "MMOnlineServer.log"), encoding="utf-8") as handle:

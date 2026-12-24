@@ -3,24 +3,21 @@
 #ifdef __cplusplus
 
 #include <atomic>
+#include <chrono>
+#include <condition_variable>
 #include <cstdint>
-#include <ctime>
+#include <deque>
 #include <mutex>
 #include <string>
 #include <thread>
-#include <vector>
 
 #include <nlohmann/json.hpp>
 
 #include "FrameCodec.h"
 #include "sox.hpp"
 
-// Threaded TCP client that exchanges newline-free JSON documents.
-//
-// Every message on the wire is: 4 byte little endian length, then that many
-// bytes of JSON text, mostly compressed (see FrameCodec.h). The receive thread
-// never touches game state. It parses the JSON and hands whole payloads to the game thread through the virtual
-// OnIncomingJson(), which subclasses must forward to their own queue.
+// The worker owns the socket and both compression streams. The game thread
+// observes session changes before consuming any messages from that session.
 class Network {
   public:
     virtual ~Network();
@@ -31,42 +28,79 @@ class Network {
 
     void Enable(const char* host, uint16_t port);
     void Disable();
+    void SendJsonToRemote(const nlohmann::json& payload);
 
-    void SendJsonToRemote(nlohmann::json payload);
-
-    // Called from the network thread.
-    virtual void OnIncomingJson(nlohmann::json payload) {}
+  protected:
     virtual void OnConnected() {}
     virtual void OnDisconnected() {}
+    void PollConnection();
+    bool TakeIncoming(nlohmann::json& payload, size_t& bytes);
+    uint32_t SessionId() const { return m_session; }
+
+    struct QueueStats {
+        size_t incoming, outgoing, incomingBytes, outgoingBytes;
+        uint64_t skippedIncoming, skippedOutgoing, blockedWrites;
+    };
+    QueueStats GetQueueStats();
 
   private:
     void ThreadMain();
     bool TryConnect();
     void ReadAvailable();
-    // False when the connection was closed.
-    bool DeliverFrames();
     void FlushSendQueue();
     void CloseConnection(const std::string& reason);
-    void CloseSocket();
 
-    SoxHandle m_socket = INVALID_SOCKET;
-    struct addrinfo* m_address = nullptr;
-    uint16_t m_port = 0;
+    // Empty for events. Only snapshots for the same recipient, sender and
+    // location can replace one another, before compression or after decoding.
+    struct Snapshot {
+        enum Kind { Event, Player, Npc, Enemy } kind = Event;
+        uint32_t sender = 0, target = 0;
+        int scene = -1, room = -1, form = -1, frozen = 0;
+        bool operator==(const Snapshot&) const = default;
+    };
+    static Snapshot Classify(const nlohmann::json& payload);
 
-    std::thread m_thread;
-    std::atomic<bool> m_stopRequested{ false };
-
-    std::mutex m_sendMutex;
-    struct OutgoingMessage {
+    struct Outgoing {
         std::string text;
         bool compress = true;
     };
-    std::vector<OutgoingMessage> m_sendQueue;
-    // Only the network thread uses it.
-    FrameCodec m_codec;
 
+    template <class T> struct Queue {
+        struct Entry {
+            T data;
+            size_t bytes;
+            Snapshot snapshot;
+        };
+        std::deque<Entry> entries;
+        size_t bytes = 0;
+        uint64_t skipped = 0;
+        bool Push(T data, size_t size, Snapshot snapshot);
+        T Pop();
+    };
+
+    // Shared only under m_mutex. A reconnect invalidates both queues at once.
+    std::mutex m_mutex;
+    Queue<Outgoing> m_sendQueue;
+    Queue<nlohmann::json> m_incoming;
+    uint32_t m_generation = 0;
+    bool m_open = false;
+    bool m_overflow = false;
+    std::string m_closeReason;
+    uint64_t m_blockedWrites = 0;
+
+    uint32_t m_session = 0; // game thread's last observed generation
+    struct addrinfo* m_address = nullptr;
+    uint16_t m_port = 0;
+    std::thread m_thread;
+    std::atomic<bool> m_stopRequested{ false };
+    std::condition_variable m_wake;
+
+    SoxHandle m_socket = INVALID_SOCKET;
+    FrameCodec m_codec;
     std::string m_recvBuffer;
-    time_t m_lastConnectAttempt = 0;
+    std::string m_frame;
+    size_t m_sent = 0;
+    std::chrono::steady_clock::time_point m_lastProgress;
 };
 
 #endif // __cplusplus

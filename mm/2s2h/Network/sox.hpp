@@ -49,7 +49,7 @@ bool soxTcpIp(SoxHandle socketId, struct sockaddr_in6* out);
 void soxCloseSocket(SoxHandle socketId);
 void soxShutdownSocket(SoxHandle socketId);
 void soxBlockSocket(SoxHandle socketId);
-void soxUnblockSocket(SoxHandle socketId);
+bool soxUnblockSocket(SoxHandle socketId);
 
 bool soxTcpConnect(SoxHandle socketId, struct addrinfo* addr, int port);
 int soxTcpWrite(SoxHandle socketId, const char* data, size_t len);
@@ -58,7 +58,8 @@ int soxTcpRead(SoxHandle socketId, char* out, size_t outLen);
 int soxTcpReadLine(SoxHandle socketId, char* out, size_t outLen);
 int soxTcpPeek(SoxHandle socketId, char* out, size_t outLen);
 
-bool soxTcpConnected(SoxHandle socketId);
+// -1 failed, 0 pending, 1 connected.
+int soxTcpConnectStatus(SoxHandle socketId);
 
 void soxEnableNagle(SoxHandle socketId);
 void soxDisableNagle(SoxHandle socketId);

@@ -61,8 +61,8 @@ void Update();
 void Reset();
 // A save was loaded: it asks the room for its state again.
 void OnSaveLoad();
-// False for another packet type.
-bool HandlePacket(const std::string& type, const nlohmann::json& payload);
+// Consumes a world packet, or returns false and leaves other packets untouched.
+bool HandlePacket(const std::string& type, nlohmann::json& payload, size_t bytes);
 } // namespace WorldSync
 #endif
 

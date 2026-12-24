@@ -5,8 +5,6 @@
 #include <cstdint>
 #include <ctime>
 #include <map>
-#include <mutex>
-#include <queue>
 #include <string>
 #include <tuple>
 #include <vector>
@@ -654,7 +652,6 @@ class MMOnline : public Network {
 
     void OnConnected() override;
     void OnDisconnected() override;
-    void OnIncomingJson(nlohmann::json payload) override;
 
     // Runs on the game thread once per frame.
     void Tick();
@@ -817,7 +814,6 @@ class MMOnline : public Network {
     void HandlePacket_WorldTime(nlohmann::json& payload);
     // Sets the local clock to the clock of the server.
     void ApplyServerTime();
-    void DropQueuedPackets();
     // Collects the arrows, nuts and bombs of the local player, for the next packet.
     void UpdateOwnShots();
     // Finds the cutscene that the local player started, for the next packet.
@@ -879,10 +875,6 @@ class MMOnline : public Network {
     uint32_t RoomAuthorityClientId() const;
     uint32_t LowestActiveClientId(bool sameRoom, u8 frozenMask) const;
 
-    std::mutex m_incomingMutex;
-    std::queue<nlohmann::json> m_incoming;
-    // Counts the connections and disconnections. Messages of an older one are dropped.
-    std::atomic<uint32_t> m_connection{ 0 };
     std::tuple<uint32_t, int, int, bool> m_motionContext{};
 
     time_t m_lastPlayerUpdate = 0;

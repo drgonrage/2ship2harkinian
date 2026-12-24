@@ -1,11 +1,26 @@
 #include "Network.h"
 
+#include <algorithm>
 #include <chrono>
-#include <cstring>
+#include <iterator>
+#include <utility>
 
 namespace {
 constexpr int RECV_CHUNK = 8192;
-constexpr int CONNECT_RETRY_SECONDS = 2;
+using namespace std::chrono_literals;
+constexpr size_t MAX_QUEUE_BYTES = 2 * FrameCodec::MAX_FRAME;
+constexpr size_t MAX_MESSAGES = 512;
+constexpr int MAX_FRAMES_PER_PASS = 32;
+constexpr int MAX_READS_PER_PASS = 8;
+constexpr size_t MAX_WRITE_PER_PASS = 128 * 1024;
+
+bool RetrySocketOperation(int error) {
+#ifdef _WIN32
+    return error == WSAEWOULDBLOCK || error == WSAEINTR;
+#else
+    return error == EWOULDBLOCK || error == EAGAIN || error == EINTR;
+#endif
+}
 
 // Starts the socket library once and stops it at exit. Windows needs this.
 struct SocketLibrary {
@@ -46,233 +61,321 @@ void Network::Disable() {
         return;
     }
 
-    m_stopRequested = true;
+    {
+        std::lock_guard lock(m_mutex);
+        m_stopRequested = true;
+    }
+    m_wake.notify_one();
+    m_thread.join();
+    PollConnection();
+    isEnabled = false;
+    soxReleaseAddress(m_address);
+    m_address = nullptr;
+}
 
-    if (m_thread.joinable()) {
-        m_thread.join();
+void Network::PollConnection() {
+    bool open;
+    {
+        std::lock_guard lock(m_mutex);
+        if (m_session == m_generation) {
+            return;
+        }
+        m_session = m_generation;
+        disconnectReason = m_closeReason;
+        open = m_open;
     }
 
-    CloseConnection("Disable()");
-    isEnabled = false;
-
-    if (m_address != nullptr) {
-        soxReleaseAddress(m_address);
-        m_address = nullptr;
+    // Even if both transitions happened between ticks, clean up the old
+    // actors before building a handshake from the current game state.
+    if (isConnected.exchange(false)) {
+        OnDisconnected();
+    }
+    if (open) {
+        disconnectReason.clear();
+        isConnected = true;
+        OnConnected();
     }
 }
 
-void Network::SendJsonToRemote(nlohmann::json payload) {
-    // The handshake stays plain, so a server of another version can read it.
-    // The network thread compresses the rest when it sends them, in order.
-    bool compress = !(payload.contains("type") && payload["type"] == "HANDSHAKE");
-    std::string text = payload.dump();
+Network::Snapshot Network::Classify(const nlohmann::json& payload) {
+    Snapshot key;
+    const auto& type = payload.at("type");
+    if (type == "NPC_UPDATE") {
+        key.kind = Snapshot::Npc;
+    } else if (type == "ENEMY_UPDATE" && !payload.contains("carried") && !payload.contains("bossEffects")) {
+        key.kind = Snapshot::Enemy;
+    } else if (type == "PLAYER_UPDATE") {
+        // These player packets also carry actions that the next pose cannot reproduce.
+        for (const char* field : { "shotEvents", "sfx", "note", "song", "door", "cutscene", "cutsceneExit",
+                                   "text", "push", "boss", "minibosses", "goneHeads", "ruins" }) {
+            if (payload.contains(field)) {
+                return {};
+            }
+        }
+        key.kind = Snapshot::Player;
+    } else {
+        return {};
+    }
+    key.sender = payload.value("clientId", 0u);
+    key.target = payload.value("targetClientId", 0u);
+    key.scene = payload.value("sceneNum", -1);
+    key.room = payload.value("roomNum", -1);
+    key.form = payload.value("form", -1);
+    key.frozen = payload.value("frozen", 0);
+    return key;
+}
 
-    std::lock_guard<std::mutex> lock(m_sendMutex);
-    m_sendQueue.push_back({ std::move(text), compress });
+template <class T> bool Network::Queue<T>::Push(T data, size_t size, Snapshot snapshot) {
+    // Keep a short burst for interpolation. Remove old samples in place so
+    // events between them stay ordered and precede the newest position.
+    if (snapshot.kind != Snapshot::Event && entries.size() >= 4) {
+        int matches = 0;
+        for (auto it = entries.rbegin(); it != entries.rend(); ++it) {
+            if (it->snapshot == snapshot && ++matches == 4) {
+                bytes -= it->bytes;
+                entries.erase(std::prev(it.base()));
+                ++skipped;
+                break;
+            }
+        }
+    }
+
+    while (entries.size() >= MAX_MESSAGES || bytes + size > MAX_QUEUE_BYTES) {
+        auto stale = std::find_if(entries.begin(), entries.end(), [](const Entry& e) {
+            return e.snapshot.kind != Snapshot::Event;
+        });
+        if (stale == entries.end()) {
+            if (snapshot.kind == Snapshot::Event) {
+                return false; // reconnect instead of silently losing ordered events
+            }
+            ++skipped;
+            return true;
+        }
+        bytes -= stale->bytes;
+        entries.erase(stale);
+        ++skipped;
+    }
+    entries.push_back({ std::move(data), size, snapshot });
+    bytes += size;
+    return true;
+}
+
+template <class T> T Network::Queue<T>::Pop() {
+    auto& first = entries.front();
+    bytes -= first.bytes;
+    T data = std::move(first.data);
+    entries.pop_front();
+    return data;
+}
+
+Network::QueueStats Network::GetQueueStats() {
+    std::lock_guard lock(m_mutex);
+    return { m_incoming.entries.size(), m_sendQueue.entries.size(), m_incoming.bytes, m_sendQueue.bytes,
+             m_incoming.skipped, m_sendQueue.skipped, m_blockedWrites };
+}
+
+void Network::SendJsonToRemote(const nlohmann::json& payload) {
+    if (!isConnected) {
+        return;
+    }
+    Snapshot snapshot = Classify(payload);
+    std::string text = payload.dump();
+    size_t size = text.size();
+    std::lock_guard lock(m_mutex);
+    if (!m_open || m_session != m_generation || m_overflow) {
+        return;
+    }
+    m_overflow = size > FrameCodec::MAX_FRAME ||
+                 !m_sendQueue.Push({ std::move(text), payload.at("type") != "HANDSHAKE" }, size, snapshot);
+}
+
+bool Network::TakeIncoming(nlohmann::json& payload, size_t& bytes) {
+    std::lock_guard lock(m_mutex);
+    if (m_session != m_generation || m_incoming.entries.empty()) {
+        return false;
+    }
+    bytes = m_incoming.entries.front().bytes;
+    payload = m_incoming.Pop();
+    return true;
 }
 
 void Network::ThreadMain() {
     while (!m_stopRequested) {
-        if (!isConnected) {
-            if (TryConnect()) {
-                m_codec.Reset();
-                isConnected = true;
-                m_recvBuffer.clear();
-                OnConnected();
-            } else {
-                std::this_thread::sleep_for(std::chrono::milliseconds(200));
-                continue;
-            }
+        if (m_socket == INVALID_SOCKET && TryConnect()) {
+            m_codec.Reset();
+            std::lock_guard lock(m_mutex);
+            m_open = true;
+            ++m_generation;
         }
 
-        ReadAvailable();
-        FlushSendQueue();
-
-        if (!isConnected) {
-            continue;
+        if (m_socket != INVALID_SOCKET) {
+            ReadAvailable();
         }
-
-        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        if (m_socket != INVALID_SOCKET && !m_stopRequested) {
+            FlushSendQueue();
+        }
+        if (m_socket == INVALID_SOCKET) {
+            std::unique_lock lock(m_mutex);
+            m_wake.wait_for(lock, 2s, [this] { return m_stopRequested.load(); });
+        } else {
+            std::this_thread::sleep_for(2ms);
+        }
     }
-
     CloseConnection("Stopped");
 }
 
 bool Network::TryConnect() {
-    time_t now = time(nullptr);
-    if (now - m_lastConnectAttempt < CONNECT_RETRY_SECONDS && m_lastConnectAttempt != 0) {
-        return false;
-    }
-    m_lastConnectAttempt = now;
-
-    if (m_address == nullptr) {
-        return false;
-    }
-
     SoxHandle socket = soxCreateTcpSocket(m_address);
     if (socket == INVALID_SOCKET) {
         return false;
     }
-
-    soxUnblockSocket(socket);
+    if (!soxUnblockSocket(socket)) {
+        soxCloseSocket(socket);
+        return false;
+    }
     soxDisableNagle(socket);
     soxEnableKeepAlive(socket);
 
     if (!soxTcpConnect(socket, m_address, m_port)) {
-        int err = soxLastError();
-        bool inProgress = err == EINPROGRESS || err == EWOULDBLOCK;
-#if defined(_WIN32) || defined(WIN32)
-        inProgress = err == WSAEWOULDBLOCK;
+        int error = soxLastError();
+#ifdef _WIN32
+        bool pending = error == WSAEWOULDBLOCK;
+#else
+        bool pending = error == EINPROGRESS || error == EWOULDBLOCK;
 #endif
-        if (!inProgress) {
-            soxCloseSocket(socket);
-            return false;
-        }
-
-        // Wait up to 3 seconds for the handshake to finish.
-        for (int i = 0; i < 300; i++) {
-            if (m_stopRequested) {
-                soxCloseSocket(socket);
-                return false;
-            }
-            if (soxTcpConnected(socket)) {
+        int status = 0;
+        for (int i = 0; pending && !m_stopRequested && i < 300; ++i) {
+            status = soxTcpConnectStatus(socket);
+            if (status != 0) {
                 break;
             }
-            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+            std::this_thread::sleep_for(10ms);
         }
-
-        if (!soxTcpConnected(socket)) {
+        if (status != 1) {
             soxCloseSocket(socket);
             return false;
         }
     }
-
     m_socket = socket;
     return true;
 }
 
 void Network::ReadAvailable() {
-    if (m_socket == INVALID_SOCKET) {
-        return;
-    }
-
-    for (;;) {
-        char chunk[RECV_CHUNK];
-        int got = soxTcpRead(m_socket, chunk, sizeof(chunk));
-
-        if (got > 0) {
-            m_recvBuffer.append(chunk, (size_t)got);
-            if (!DeliverFrames()) {
+    int reads = 0;
+    for (int i = 0; i < MAX_FRAMES_PER_PASS && !m_stopRequested;) {
+        std::string text, error;
+        auto result = m_codec.TakeFrame(m_recvBuffer, text, error);
+        if (result == FrameCodec::Result::Incomplete) {
+            if (++reads > MAX_READS_PER_PASS) {
                 return;
             }
-            continue;
-        }
-
-        if (got == 0) {
-            CloseConnection("Peer closed the connection");
+            char chunk[RECV_CHUNK];
+            int got = soxTcpRead(m_socket, chunk, sizeof(chunk));
+            if (got > 0) {
+                m_recvBuffer.append(chunk, (size_t)got);
+                continue;
+            }
+            if (got == 0) {
+                CloseConnection("Peer closed the connection");
+            } else {
+                int err = soxLastError();
+                if (!RetrySocketOperation(err)) {
+                    CloseConnection("Read error " + std::to_string(err));
+                }
+            }
             return;
-        }
-
-        int err = soxLastError();
-        if (err == EWOULDBLOCK) {
-            return;
-        }
-#if !defined(_WIN32) && !defined(WIN32)
-        if (err == EINTR) {
-            continue;
-        }
-#endif
-        CloseConnection("Read error " + std::to_string(err));
-        return;
-    }
-}
-
-bool Network::DeliverFrames() {
-    for (;;) {
-        std::string text;
-        std::string error;
-        FrameCodec::Result result = m_codec.TakeFrame(m_recvBuffer, text, error);
-        if (result == FrameCodec::Result::Incomplete) {
-            return true;
         }
         if (result == FrameCodec::Result::Error) {
             CloseConnection("Bad data from the server: " + error);
-            return false;
+            return;
         }
-
-        nlohmann::json payload;
+        ++i;
         try {
-            payload = nlohmann::json::parse(text);
-        } catch (const std::exception&) {
+            auto payload = nlohmann::json::parse(text);
+            if (!payload.contains("type") || !payload["type"].is_string()) {
+                continue;
+            }
+            Snapshot snapshot = Classify(payload);
+            std::lock_guard lock(m_mutex);
+            if (m_incoming.Push(std::move(payload), text.size(), snapshot)) {
+                continue;
+            }
+        } catch (const nlohmann::json::exception&) {
             continue;
         }
-
-        OnIncomingJson(payload);
+        CloseConnection("Incoming event queue full");
+        return;
     }
 }
 
 void Network::FlushSendQueue() {
-    std::vector<OutgoingMessage> queue;
-    {
-        std::lock_guard<std::mutex> lock(m_sendMutex);
-        queue.swap(m_sendQueue);
-    }
-
-    if (queue.empty()) {
-        return;
-    }
-
-    if (m_socket == INVALID_SOCKET || !isConnected) {
-        return;
-    }
-
-    for (const OutgoingMessage& message : queue) {
-        std::string frame;
-        m_codec.AppendFrame(frame, message.text, message.compress);
-        size_t sent = 0;
-        while (sent < frame.size()) {
-            int wrote = soxTcpWrite(m_socket, frame.data() + sent, frame.size() - sent);
-            if (wrote > 0) {
-                sent += (size_t)wrote;
-                continue;
+    size_t budget = MAX_WRITE_PER_PASS;
+    for (int i = 0; i < MAX_FRAMES_PER_PASS && budget && !m_stopRequested; ++i) {
+        Outgoing message;
+        {
+            std::unique_lock lock(m_mutex);
+            if (m_overflow) {
+                lock.unlock();
+                CloseConnection("Outgoing event queue full");
+                return;
             }
+            if (m_frame.empty()) {
+                if (m_sendQueue.entries.empty()) {
+                    return;
+                }
+                message = m_sendQueue.Pop();
+            }
+        }
+        if (m_frame.empty()) {
+            // Once encoded, this frame is part of the continuous deflate stream.
+            m_codec.AppendFrame(m_frame, message.text, message.compress);
+            m_lastProgress = std::chrono::steady_clock::now();
+        }
 
-            int err = soxLastError();
-            if (err == EWOULDBLOCK) {
-                std::this_thread::sleep_for(std::chrono::milliseconds(1));
-                continue;
+        size_t size = std::min(budget, m_frame.size() - m_sent);
+        int wrote = soxTcpWrite(m_socket, m_frame.data() + m_sent, size);
+        if (wrote <= 0) {
+            int error = soxLastError();
+            if (wrote == 0 || !RetrySocketOperation(error)) {
+                CloseConnection("Write error " + std::to_string(error));
+            } else if (std::chrono::steady_clock::now() - m_lastProgress >= 5s) {
+                CloseConnection("Send stalled for 5 seconds");
+            } else {
+                std::lock_guard lock(m_mutex);
+                ++m_blockedWrites;
             }
-#if !defined(_WIN32) && !defined(WIN32)
-            if (err == EINTR) {
-                continue;
-            }
-#endif
-            CloseConnection("Write error " + std::to_string(err));
-            return;
+            return; // resume this frame after servicing incoming packets
+        }
+
+        m_lastProgress = std::chrono::steady_clock::now();
+        m_sent += (size_t)wrote;
+        budget -= (size_t)wrote;
+        if (m_sent == m_frame.size()) {
+            m_frame.clear();
+            m_sent = 0;
         }
     }
 }
 
-void Network::CloseSocket() {
-    if (m_socket != INVALID_SOCKET) {
-        soxCloseSocket(m_socket);
-        m_socket = INVALID_SOCKET;
-    }
-}
-
 void Network::CloseConnection(const std::string& reason) {
-    bool wasConnected = isConnected;
-    isConnected = false;
-    CloseSocket();
+    if (m_socket == INVALID_SOCKET) {
+        return;
+    }
+    soxCloseSocket(m_socket);
+    m_socket = INVALID_SOCKET;
     m_recvBuffer.clear();
-
-    {
-        std::lock_guard<std::mutex> lock(m_sendMutex);
-        m_sendQueue.clear();
-    }
-
-    if (wasConnected) {
-        disconnectReason = reason;
-        OnDisconnected();
-    }
+    m_frame.clear();
+    m_sent = 0;
+    // Release parsed JSON outside the lock. A large backlog should not
+    // stall the game thread while it checks the connection.
+    Queue<nlohmann::json> incoming;
+    Queue<Outgoing> outgoing;
+    std::lock_guard lock(m_mutex);
+    m_open = false;
+    ++m_generation;
+    m_closeReason = reason;
+    std::swap(outgoing, m_sendQueue);
+    std::swap(incoming, m_incoming);
+    m_overflow = false;
+    m_blockedWrites = 0;
 }

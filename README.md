@@ -62,6 +62,8 @@ Players in the same room play together. Changing the room connects the game agai
 
 Everyone needs the same build: the game, the server and the Steam helper of one release go together.
 
+See the [MM Online roadmap](docs/MULTIPLAYER_ROADMAP.md) for recent fixes, open tests and planned features.
+
 # Mouse Controls
 
 Open **Settings → Controls** in the menu (F1):

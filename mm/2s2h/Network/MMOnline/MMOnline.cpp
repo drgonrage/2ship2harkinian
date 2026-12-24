@@ -79,6 +79,22 @@ void MMOnline::Disable() {
     }
 
     Network::Disable();
+    // An automatic reconnect keeps the ID to reclaim the same player.
+    ownClientId = 0;
+    wasConnected = false;
+    hasLostConnection = false;
+}
+
+void MMOnline::OnConnected() {
+    SPDLOG_INFO("[MMOnline] Connected");
+    ResetEnemySyncState();
+    SendPacket_Handshake();
+}
+
+void MMOnline::OnDisconnected() {
+    SPDLOG_INFO("[MMOnline] Disconnected: {}", disconnectReason);
+    roomSaveId.clear();
+    MMOnline_ClearShotEvents();
     RemovePuppets();
     clients.clear();
     RemoteAudio::EndFrame(false);
@@ -96,63 +112,11 @@ void MMOnline::Disable() {
     serverTime = 0;
     serverDay = 0;
     serverTimeSpeedOffset = 0;
-    ownClientId = 0;
     m_lastSignature.clear();
     ResetSongVoteStates();
     WorldSync::Reset();
 }
 
-void MMOnline::OnConnected() {
-    SPDLOG_INFO("[MMOnline] Connected");
-    // A new session may load different actors. The saved enemy home positions
-    // of the old session must not be used.
-    ResetEnemySyncState();
-    DropQueuedPackets();
-    // The clock of the old server is gone. This one sends its own, or none
-    // when its room clock has not started.
-    hasServerTime = false;
-    serverTimeMs = 0;
-    serverTime = 0;
-    serverDay = 0;
-    serverTimeSpeedOffset = 0;
-    SendPacket_Handshake();
-}
-
-// Messages still queued from a closed connection are old: a clock or a world
-// state from a server that is gone. The next server sends everything again.
-void MMOnline::DropQueuedPackets() {
-    std::lock_guard<std::mutex> lock(m_incomingMutex);
-    m_incoming = {};
-    m_connection++;
-}
-
-void MMOnline::OnDisconnected() {
-    SPDLOG_INFO("[MMOnline] Disconnected: {}", disconnectReason);
-    DropQueuedPackets();
-    roomSaveId.clear();
-    ResetEnemySyncState();
-    // A new server or room may have another clock, or none yet.
-    hasServerTime = false;
-    serverTimeMs = 0;
-    serverTime = 0;
-    serverDay = 0;
-    serverTimeSpeedOffset = 0;
-    ResetSongVoteStates();
-    WorldSync::Reset();
-}
-
-void MMOnline::OnIncomingJson(nlohmann::json payload) {
-    if (!payload.contains("type")) {
-        return;
-    }
-
-    // The network thread only queues. The game thread parses the contents.
-    std::lock_guard<std::mutex> lock(m_incomingMutex);
-    m_incoming.push(std::move(payload));
-}
-
-// The network thread sets isConnected. The notifications are made here, on the
-// game thread.
 void MMOnline::NotifyConnection() {
     bool connected = isConnected;
     if (connected == wasConnected) {
@@ -272,9 +236,6 @@ void MMOnline::Tick() {
         Enable();
     } else if (!wantEnabled && isEnabled) {
         Disable();
-        // The player turned it off, so there is nothing to tell.
-        wasConnected = false;
-        hasLostConnection = false;
         return;
     }
 
@@ -302,6 +263,8 @@ void MMOnline::Tick() {
         }
     }
 
+    PollConnection();
+
     // Runs without a connection too, so a lost connection during the cutscene
     // does not leave an old state.
     UpdateMoonCrash();
@@ -328,14 +291,6 @@ void MMOnline::Tick() {
     }
 
     if (!isConnected) {
-        // Drop stale puppets once after a disconnect. Keep ownClientId so the
-        // next handshake can ask for the same id and avoid a duplicate entry.
-        if (!clients.empty()) {
-            RemovePuppets();
-            clients.clear();
-            RemoteAudio::EndFrame(false);
-            RemoteAudio::StopAll();
-        }
         return;
     }
 
@@ -444,13 +399,9 @@ void MMOnline::Tick() {
 }
 
 void MMOnline::ProcessIncoming() {
-    std::queue<nlohmann::json> packets;
-    uint32_t connection;
-    {
-        std::lock_guard<std::mutex> lock(m_incomingMutex);
-        packets.swap(m_incoming);
-        connection = m_connection;
-    }
+    const uint32_t connection = SessionId();
+    const auto queue = GetQueueStats();
+    const size_t batch = std::min<size_t>(queue.incoming, 64);
 
     // A room change can reuse the same actor IDs and spawn points. Clear the
     // old samples on the game thread, before the first packet for this room.
@@ -492,30 +443,36 @@ void MMOnline::ProcessIncoming() {
                         ownClientId, now - stats.start, stats.messages, stats.players, stats.npcs, stats.enemies,
                         stats.peak, stats.maxGap, stats.maxTick, std::get<1>(context), std::get<2>(context),
                         AuthorityClientId(), RoomAuthorityClientId());
+            SPDLOG_INFO("[MMOnline] Client queues in/out: {}/{} packets, {}/{} bytes, {}/{} skipped snapshots, "
+                        "{} blocked writes since connection",
+                        queue.incoming, queue.outgoing, queue.incomingBytes, queue.outgoingBytes, queue.skippedIncoming,
+                        queue.skippedOutgoing, queue.blockedWrites);
             stats = { .connection = connection, .start = now, .lastBatch = now, .lastTick = now };
         }
-        if (!packets.empty()) {
+        if (batch) {
             stats.lastBatch = now;
-            stats.messages += packets.size();
-            stats.peak = std::max(stats.peak, packets.size());
         }
     } else {
         stats = {};
     }
 
-    // Stops when the connection closes or changes in the middle: the rest is old.
-    while (!packets.empty() && connection == m_connection) {
-        nlohmann::json payload = std::move(packets.front());
-        packets.pop();
-
-        if (!payload.contains("type")) {
-            continue;
+    // A burst after a stall should not take the entire game tick. TakeIncoming
+    // also stops us if the socket changed while a handler was running.
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(4);
+    for (size_t i = 0; i < batch; ++i) {
+        nlohmann::json payload;
+        size_t bytes;
+        if ((i && std::chrono::steady_clock::now() >= deadline) || !TakeIncoming(payload, bytes)) {
+            break;
         }
-
+        if (logDelivery) {
+            ++stats.messages;
+            stats.peak = std::max(stats.peak, i + 1);
+        }
         std::string type = payload["type"].get<std::string>();
 
         try {
-            if (WorldSync::HandlePacket(type, payload)) {
+            if (WorldSync::HandlePacket(type, payload, bytes)) {
                 continue;
             }
             if (type == ALL_CLIENT_STATE) {

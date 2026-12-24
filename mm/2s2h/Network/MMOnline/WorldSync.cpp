@@ -2258,12 +2258,29 @@ void OnSaveLoad() {
     Reset();
 }
 
-bool HandlePacket(const std::string& type, const nlohmann::json& payload) {
+bool HandlePacket(const std::string& type, nlohmann::json& payload, size_t bytes) {
     if (!type.starts_with("WORLD_") || type == MMOnline::WORLD_TIME) {
         return false;
     }
-    // Between two scenes there is no game that could take it.
-    sWaiting.emplace_back(type, payload);
+    // Until the first state request, Update will discard these anyway.
+    if (!sWasReady) {
+        return true;
+    }
+
+    // A scene transition can delay Update. If the backlog gets too large,
+    // ask for a fresh state on the next ready frame.
+    static size_t waitingBytes = 0;
+    if (sWaiting.empty()) {
+        waitingBytes = 0;
+    }
+    if (sWaiting.size() >= 512 || waitingBytes + bytes > 2 * FrameCodec::MAX_FRAME) {
+        SPDLOG_WARN("[MMOnline] World queue full, requesting fresh state");
+        sWaiting.clear();
+        sWasReady = false;
+        return true;
+    }
+    waitingBytes += bytes;
+    sWaiting.emplace_back(type, std::move(payload));
     return true;
 }
 

@@ -149,15 +149,14 @@ void soxBlockSocket(SoxHandle socketId)
 #endif
 }
 
-void soxUnblockSocket(SoxHandle socketId)
+bool soxUnblockSocket(SoxHandle socketId)
 {
 #if defined(_WIN32) || defined(WIN32)
     unsigned long opt = 1;
-    ioctlsocket(socketId, FIONBIO, &opt);
+    return ioctlsocket(socketId, FIONBIO, &opt) == 0;
 #else
     int flags = fcntl(socketId, F_GETFL);
-    if (flags != -1)
-        fcntl(socketId, F_SETFL, flags | O_NONBLOCK);
+    return flags != -1 && fcntl(socketId, F_SETFL, flags | O_NONBLOCK) == 0;
 #endif
 }
 
@@ -182,12 +181,16 @@ bool soxTcpConnect(SoxHandle socketId, struct addrinfo* address, int port)
 
 int soxTcpWrite(SoxHandle socketId, const char* data, size_t len)
 {
+#ifdef MSG_NOSIGNAL
+    return (int)send(socketId, data, (int)len, MSG_NOSIGNAL);
+#else
     return (int)send(socketId, data, (int)len, 0);
+#endif
 }
 
 int soxTcpWriteString(SoxHandle socketId, const char* str)
 {
-    return (int)send(socketId, str, (int)strlen(str), 0);
+    return soxTcpWrite(socketId, str, strlen(str));
 }
 
 int soxTcpRead(SoxHandle socketId, char* out, size_t outLen)
@@ -220,8 +223,12 @@ int soxTcpPeek(SoxHandle socketId, char* out, size_t outLen)
     return (int)recv(socketId, out, (int)outLen, MSG_PEEK);
 }
 
-bool soxTcpConnected(SoxHandle socketId)
+int soxTcpConnectStatus(SoxHandle socketId)
 {
+#ifndef _WIN32
+    if (socketId >= FD_SETSIZE)
+        return -1;
+#endif
     fd_set writeSet, errSet;
     struct timeval timeout;
     FD_ZERO(&writeSet);
@@ -231,16 +238,16 @@ bool soxTcpConnected(SoxHandle socketId)
     FD_SET(socketId, &errSet);
 
     int r = select((int)socketId + 1, NULL, &writeSet, &errSet, &timeout);
-    if (r <= 0)
-        return false;
-    if (FD_ISSET(socketId, &errSet))
-        return false;
+    if (r == 0)
+        return 0;
+    if (r < 0 || FD_ISSET(socketId, &errSet))
+        return -1;
 
     int err = 0;
     socklen_t len = sizeof(err);
     if (getsockopt(socketId, SOL_SOCKET, SO_ERROR, (char*)&err, &len) != 0)
-        return false;
-    return err == 0;
+        return -1;
+    return err == 0 ? 1 : -1;
 }
 
 void soxEnableNagle(SoxHandle socketId)
