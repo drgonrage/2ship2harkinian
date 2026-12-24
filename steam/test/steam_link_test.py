@@ -24,7 +24,9 @@ starts (Wine cannot stop a Linux program the Windows way).
 """
 
 import argparse
+import json
 import os
+from pathlib import Path
 import random
 import re
 import shutil
@@ -130,14 +132,19 @@ class Side:
         with open(self.out_path, "r", encoding="utf-8", errors="replace") as handle:
             return handle.read().replace("\r\n", "\n")
 
-    def wait_for(self, pattern, seconds=10.0):
+    def session_log(self, name="relay.log"):
+        files = list(Path(self.dir, "logs").glob("MMOnline-*/" + name))
+        return files[0].read_text(errors="replace") if len(files) == 1 else ""
+
+    def wait_for(self, pattern, seconds=10.0, session=False):
+        read = self.session_log if session else self.output
         deadline = time.time() + seconds
         while time.time() < deadline:
-            match = re.search(pattern, self.output())
+            match = re.search(pattern, read())
             if match:
                 return match
             if self.process.poll() is not None:
-                return re.search(pattern, self.output())
+                return re.search(pattern, read())
             time.sleep(0.1)
         return None
 
@@ -270,7 +277,7 @@ def run_relay(args):
         # work in both directions before the three-second retry timeout.
         stalled = socket.create_connection(("127.0.0.1", local_port))
         clients.append(stalled)
-        check(friend.wait_for("Mock blocking stream 3"), "one stream is stuck sending to Steam")
+        check(friend.wait_for("Mock blocking stream 3", session=True), "Steam diagnostics captured for a blocked stream")
         beta.flag(2, 3, keep=True)
         flag = alpha.expect("WORLD_FLAG", 1.0)
         check(flag and flag["changes"][0]["bit"] == 3, "a blocked stream does not stall another sender")
@@ -285,10 +292,16 @@ def run_relay(args):
         check(re.search(r"Sent \d+ bytes, received \d+ bytes", friend.output()), "the friend's helper stopped cleanly")
         host.stop()
         for side in (host, friend):
-            output = side.output()
+            output = side.session_log()
+            check("Session logs:" in side.output() and "Stream opened:" in output and
+                  "slowest_pass_ms=" in output and "Steam shutdown complete" in output and
+                  "MMSteamLink exit code 0" in output, "%s logged relay activity and shutdown" % side.name)
             check("Mock shutdown: 0 open sessions, dispatched after leave: 1" in output
                   and "Mock left lobby with sessions open" not in output,
                   "%s closed Steam sessions before leaving and dispatched before shutdown" % side.name)
+        check(re.search(r"retries=[1-9]", friend.session_log()), "the friend logged retries during congestion")
+        if not host.wine:
+            check("stopped, state saved" in host.session_log("server.log"), "host archived the final server log")
         if server is not None:
             server.send_signal(signal.SIGTERM)
             server.wait(timeout=10)
@@ -367,13 +380,19 @@ def run_games(args):
         wine_game = None
         wine_prefix = None
 
-    place = dict(boss_test.PLACES["story"])
+    place = dict(boss_test.PLACES["story"], fresh_save=False)
     homes = []
     try:
         for index, side in enumerate((host, friend)):
             home = os.path.join(root, "home-%d" % index)
             # The address in the settings is wrong on purpose: MMO_SERVER wins.
             boss_test.prepare_home(Options, home, "Wrong", 1, place, index, 0)
+            # A normal installation has multiplayer debug logging disabled.
+            settings = Path(home, "2ship2harkinian.json")
+            config = json.loads(settings.read_text())
+            config["CVars"]["gMMOnline"]["Debug"] = 0
+            config["CVars"].setdefault("gEnhancements", {}).setdefault("Cutscenes", {})["SkipToFileSelect"] = 0
+            settings.write_text(json.dumps(config))
             homes.append(home)
         host_game = write_game_wrapper(host, homes[0], root, 0)
         friend_game = write_game_wrapper(friend, homes[1], root, 1)
@@ -394,11 +413,17 @@ def run_games(args):
             time.sleep(3)
             host_log = boss_test.read_game_log(homes[0])
             friend_log = boss_test.read_game_log(homes[1])
-            if "Notice: Friendo joined" in host_log:
+            if "Notice: Friendo joined" in host_log and re.search(r"packets \(player [1-9]", friend_log):
                 break
         check("Connecting to 127.0.0.1:%d" % server_port in host_log, "the host's game used MMO_SERVER")
         check("Connecting to 127.0.0.1:%d" % local_port in friend_log, "the friend's game went to its helper")
         check("Notice: Friendo joined" in host_log, "the host's game saw the friend join, with the Steam name")
+        for side in (host, friend):
+            game = side.session_log("game.log")
+            check("[MMOnline] Connected" in game and "peak batch" in game and "longest gap" in game,
+                  "%s logged the game connection and packet timing" % side.name)
+        check(re.search(r"packets \(player [1-9]", friend.session_log("game.log")),
+              "the friend's session log recorded player updates with Debug off")
         with open(os.path.join(host.dir, "MMOnlineServer.log"), encoding="utf-8") as handle:
             server_log = handle.read()
         check("as Hosty" in server_log and "as Friendo" in server_log, "the server knows both by their Steam names")

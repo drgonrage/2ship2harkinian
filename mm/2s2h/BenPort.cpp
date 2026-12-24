@@ -4,6 +4,8 @@
 #include <filesystem>
 #include <fstream>
 #include <chrono>
+#include <cstdlib>
+#include <spdlog/sinks/rotating_file_sink.h>
 
 #include <ship/resource/ResourceManager.h>
 #include <fast/Fast3dWindow.h>
@@ -626,6 +628,23 @@ void OTRGlobals::Initialize() {
     context->InitConsoleVariables();
     auto logLevel = static_cast<spdlog::level::level_enum>(CVarGetInteger("gDeveloperTools.LogLevel", defaultLogLevel));
     context->InitLogging(logLevel, logLevel);
+    if (const char* session = std::getenv("MMO_LOG_DIR"); session && *session) {
+        try {
+            auto path = std::filesystem::path(session) / "game.log";
+            auto sink = std::make_shared<spdlog::sinks::rotating_file_sink_mt>(path.string(), 5 * 1024 * 1024, 2);
+            sink->set_level(spdlog::level::info);
+            auto logger = context->GetLogger();
+            if (logLevel > spdlog::level::info) {
+                for (auto& existing : logger->sinks()) {
+                    existing->set_level(std::max(existing->level(), logLevel));
+                }
+                logger->set_level(spdlog::level::info);
+            }
+            logger->sinks().push_back(sink);
+        } catch (const std::exception& e) {
+            SPDLOG_WARN("[MMOnline] Could not open the session game log: {}", e.what());
+        }
+    }
     Ship::Context::GetRawInstance()->GetLogger()->set_pattern("[%H:%M:%S.%e] [%s:%#] [%^%l%$] %v");
 
     std::dynamic_pointer_cast<Fast::Fast3dWindow>(Ship::Context::GetRawInstance()->GetWindow())->GetGfxDebugger();

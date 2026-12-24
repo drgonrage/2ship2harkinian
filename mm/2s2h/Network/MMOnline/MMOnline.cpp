@@ -24,7 +24,11 @@ extern FileSelectState* gFileSelectState;
 MMOnline* MMOnline::Instance = nullptr;
 
 bool MMOnline::DebugLogsEnabled() {
-    return CVarGetInteger(MMOnlineCVar::Debug, 0) != 0;
+    static const bool sessionLogging = [] {
+        const char* dir = std::getenv("MMO_LOG_DIR");
+        return dir && *dir;
+    }();
+    return sessionLogging || CVarGetInteger(MMOnlineCVar::Debug, 0) != 0;
 }
 
 void MMOnline_RegisterHooks();
@@ -466,6 +470,39 @@ void MMOnline::ProcessIncoming() {
         remoteCarriedTimeMs.clear();
     }
 
+    // Measure delivery on the game thread, including bursts after a stall.
+    struct DeliveryStats {
+        uint32_t connection = 0;
+        int64_t start = 0, lastBatch = 0, maxGap = 0, lastTick = 0, maxTick = 0;
+        size_t messages = 0, peak = 0, players = 0, npcs = 0, enemies = 0;
+    };
+    static DeliveryStats stats;
+    const bool logDelivery = isConnected && DebugLogsEnabled();
+    if (logDelivery) {
+        const int64_t now = RemoteMotion::Now();
+        if (connection != stats.connection || !stats.start) {
+            stats = { .connection = connection, .start = now, .lastBatch = now, .lastTick = now };
+        }
+        stats.maxTick = std::max(stats.maxTick, now - stats.lastTick);
+        stats.lastTick = now;
+        stats.maxGap = std::max(stats.maxGap, now - stats.lastBatch);
+        if (now - stats.start >= 5000) {
+            SPDLOG_INFO("[MMOnline] Client {} over {} ms: {} packets (player {}, NPC {}, enemy {}), peak batch {}, "
+                        "longest gap {} ms, longest game tick {} ms, scene {}, room {}, NPC authority {}, enemy authority {}",
+                        ownClientId, now - stats.start, stats.messages, stats.players, stats.npcs, stats.enemies,
+                        stats.peak, stats.maxGap, stats.maxTick, std::get<1>(context), std::get<2>(context),
+                        AuthorityClientId(), RoomAuthorityClientId());
+            stats = { .connection = connection, .start = now, .lastBatch = now, .lastTick = now };
+        }
+        if (!packets.empty()) {
+            stats.lastBatch = now;
+            stats.messages += packets.size();
+            stats.peak = std::max(stats.peak, packets.size());
+        }
+    } else {
+        stats = {};
+    }
+
     // Stops when the connection closes or changes in the middle: the rest is old.
     while (!packets.empty() && connection == m_connection) {
         nlohmann::json payload = std::move(packets.front());
@@ -486,10 +523,13 @@ void MMOnline::ProcessIncoming() {
             } else if (type == UPDATE_CLIENT_STATE) {
                 HandlePacket_UpdateClientState(payload);
             } else if (type == PLAYER_UPDATE) {
+                stats.players += logDelivery;
                 HandlePacket_PlayerUpdate(payload);
             } else if (type == NPC_UPDATE) {
+                stats.npcs += logDelivery;
                 HandlePacket_NpcUpdate(payload);
             } else if (type == ENEMY_UPDATE) {
+                stats.enemies += logDelivery;
                 HandlePacket_EnemyUpdate(payload);
             } else if (type == ENEMY_DEATH) {
                 HandlePacket_EnemyDeath(payload);

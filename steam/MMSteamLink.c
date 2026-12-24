@@ -465,18 +465,130 @@ static Socket sListenSocket = BAD_SOCKET;
 static uint64_t sBytesSent = 0;
 static uint64_t sBytesReceived = 0;
 static int64_t sLastFromHostMs = 0;
+static uint64_t sRetries = 0;
+static size_t sPeakPending = 0;
+static int64_t sSlowestPass = 0;
 
 enum { FRAME_OPEN = 1, FRAME_DATA = 2, FRAME_CLOSE = 3 };
 
 // MARK: - Output
 
-static void Say(const char* format, ...) {
+static char sSessionDir[PATH_SIZE];
+static bool sStartedServer;
+
+// Keep stderr from the Steam library (including its shutdown assertions) in
+// the same timeline as the relay. The interactive console stays on stdout.
+static bool OpenSessionLog(void) {
+    char stamp[64];
+#ifdef _WIN32
+    SYSTEMTIME now;
+    GetLocalTime(&now);
+    snprintf(stamp, sizeof(stamp), "%04u%02u%02u-%02u%02u%02u", now.wYear, now.wMonth, now.wDay,
+             now.wHour, now.wMinute, now.wSecond);
+    unsigned long pid = GetCurrentProcessId();
+    CreateDirectoryA("logs", NULL);
+#else
+    time_t now = time(NULL);
+    strftime(stamp, sizeof(stamp), "%Y%m%d-%H%M%S", localtime(&now));
+    unsigned long pid = (unsigned long)getpid();
+    mkdir("logs", 0700);
+#endif
+    char dir[PATH_SIZE];
+    int length = snprintf(dir, sizeof(dir), "%s" SEP "logs" SEP "MMOnline-%s-%s-%lu", sDir, stamp,
+                          options.mode == MODE_HOST ? "host" : "join", pid);
+    if (length < 0 || (size_t)length + 32 >= sizeof(dir)) {
+        return false;
+    }
+#ifdef _WIN32
+    if (!CreateDirectoryA(dir, NULL)) {
+#else
+    if (mkdir(dir, 0700) != 0) {
+#endif
+        return false;
+    }
+    char path[PATH_SIZE];
+    snprintf(path, sizeof(path), "%s" SEP "relay.log", dir);
+    FILE* file = fopen(path, "a");
+    if (!file) {
+        return false;
+    }
+#ifdef _WIN32
+    int result = _dup2(_fileno(file), _fileno(stderr));
+    if (result == 0) {
+        SetStdHandle(STD_ERROR_HANDLE, (HANDLE)_get_osfhandle(_fileno(stderr)));
+    }
+#else
+    int result = dup2(fileno(file), STDERR_FILENO);
+#endif
+    fclose(file);
+    if (result < 0) {
+        return false;
+    }
+    strcpy(sSessionDir, dir);
+    return true;
+}
+
+static void Trace(const char* format, ...) {
+    if (!sSessionDir[0]) {
+        return;
+    }
+    char text[PATH_SIZE + 256];
     va_list args;
     va_start(args, format);
-    vprintf(format, args);
+    vsnprintf(text, sizeof(text), format, args);
     va_end(args);
-    printf("\n");
+#ifdef _WIN32
+    SYSTEMTIME now;
+    GetLocalTime(&now);
+    fprintf(stderr, "[%02u:%02u:%02u.%03u] %s\n", now.wHour, now.wMinute, now.wSecond, now.wMilliseconds, text);
+#else
+    struct timespec now;
+    struct tm tm;
+    clock_gettime(CLOCK_REALTIME, &now);
+    localtime_r(&now.tv_sec, &tm);
+    fprintf(stderr, "[%02d:%02d:%02d.%03ld] %s\n", tm.tm_hour, tm.tm_min, tm.tm_sec, now.tv_nsec / 1000000, text);
+#endif
+    fflush(stderr);
+}
+
+// Keep MMOnlineServer.log at its usual location while the server is running.
+// Archive only the log of a server we started ourselves.
+static void ArchiveServerLog(void) {
+    char path[PATH_SIZE];
+    snprintf(path, sizeof(path), "%s" SEP "server.log", sSessionDir);
+    FILE* source = fopen("MMOnlineServer.log", "rb");
+    FILE* dest = source ? fopen(path, "wb") : NULL;
+    bool ok = dest != NULL;
+    if (dest) {
+        char buffer[8192];
+        size_t count;
+        while ((count = fread(buffer, 1, sizeof(buffer), source)) != 0) {
+            if (fwrite(buffer, 1, count, dest) != count) {
+                ok = false;
+                break;
+            }
+        }
+        if (fclose(dest) != 0 || ferror(source)) {
+            ok = false;
+        }
+    }
+    if (source) {
+        fclose(source);
+    }
+    if (!ok) {
+        Trace("Could not archive MMOnlineServer.log");
+    }
+}
+
+static void Say(const char* format, ...) {
+    char text[PATH_SIZE + 256];
+    va_list args;
+    va_start(args, format);
+    vsnprintf(text, sizeof(text), format, args);
+    va_end(args);
+    puts(text);
     fflush(stdout);
+    Trace("%s", text);
 }
 
 // Without a terminal (started by Steam) the error also shows in a window.
@@ -486,8 +598,12 @@ static void Fail(const char* format, ...) {
     va_start(args, format);
     vsnprintf(text, sizeof(text), format, args);
     va_end(args);
-    fprintf(stderr, "MMSteamLink: %s\n", text);
-    fflush(stderr);
+    if (sSessionDir[0]) {
+        Say("MMSteamLink: %s", text);
+    } else {
+        fprintf(stderr, "MMSteamLink: %s\n", text);
+        fflush(stderr);
+    }
     if (!options.quietErrors && !HasTerminal()) {
         ShowErrorWindow(text);
     }
@@ -1035,6 +1151,7 @@ static Link* NewLink(SteamID peer, uint32_t id, Socket sock) {
             link->id = id;
             link->socket = sock;
             memcpy(link->frame + 1, &id, 4);
+            Trace("Stream opened: slot=%d id=%u", i, id);
             return link;
         }
     }
@@ -1042,6 +1159,8 @@ static Link* NewLink(SteamID peer, uint32_t id, Socket sock) {
 }
 
 static void DropLink(Link* link) {
+    Trace("Stream closed: slot=%d id=%u local_pending=%zu steam_pending=%u remote_closed=%d",
+          (int)(link - sLinks), link->id, link->pending, link->frameSize, link->remoteClosed);
     if (link->socket != BAD_SOCKET) {
         CloseSocket(link->socket);
     }
@@ -1070,6 +1189,7 @@ static void FlushFrame(Link* link) {
     int result =
         steam.SendMessageToUser(steam.messages, &identity, link->frame, link->frameSize, SEND_RELIABLE_NO_NAGLE, 0);
     if (result == RESULT_LIMIT_EXCEEDED && NowMs() < link->retryUntil) {
+        sRetries++;
         link->retryAt = NowMs() + 5;
         return;
     }
@@ -1133,6 +1253,9 @@ static void QueueLocal(Link* link, const uint8_t* data, size_t size) {
     }
     memcpy(link->backlog + link->offset + link->pending, data, size);
     link->pending += size;
+    if (link->pending > sPeakPending) {
+        sPeakPending = link->pending;
+    }
 }
 
 static void FlushLocal(Link* link) {
@@ -1369,6 +1492,21 @@ static void PumpSockets(int waitMs) {
     }
 }
 
+static void LogTraffic(void) {
+    int streams = 0, blocked = 0;
+    for (int i = 0; i < MAX_LINKS; i++) {
+        if (sLinks[i].used) {
+            streams++;
+            blocked += sLinks[i].frameSize != 0;
+        }
+    }
+    Trace("Relay: streams=%d waiting_for_steam=%d sent_bytes=%llu received_bytes=%llu retries=%llu "
+          "peak_local_queue_bytes=%zu slowest_pass_ms=%lld", streams, blocked, (unsigned long long)sBytesSent,
+          (unsigned long long)sBytesReceived, (unsigned long long)sRetries, sPeakPending, (long long)sSlowestPass);
+    sSlowestPass = 0;
+    sPeakPending = 0;
+}
+
 static void RelayStep(void) {
     int64_t start = NowMs();
     PumpSteam();
@@ -1377,6 +1515,14 @@ static void RelayStep(void) {
     int64_t received = NowMs();
     PumpSockets(5);
     int64_t end = NowMs();
+    if (end - start > sSlowestPass) {
+        sSlowestPass = end - start;
+    }
+    static int64_t nextStats;
+    if (sSessionDir[0] && end >= nextStats) {
+        LogTraffic();
+        nextStats = end + 5000;
+    }
     static int64_t nextReport;
     if (end - start >= 50 && end >= nextReport) {
         Say("Slow relay pass (ms): callbacks %lld, Steam receive %lld, sockets and sends %lld.",
@@ -1404,6 +1550,7 @@ static bool Launch(Program* program, const char* exe, const char* const args[], 
     if (serverAddress != NULL) {
         SetEnvironmentVariableA("MMO_SERVER", serverAddress);
         SetEnvironmentVariableA("MMO_NAME", playerName != NULL && playerName[0] != '\0' ? playerName : NULL);
+        SetEnvironmentVariableA("MMO_LOG_DIR", sSessionDir[0] ? sSessionDir : NULL);
     }
     STARTUPINFOA startup;
     memset(&startup, 0, sizeof(startup));
@@ -1431,6 +1578,7 @@ static bool Launch(Program* program, const char* exe, const char* const args[], 
     if (serverAddress != NULL) {
         SetEnvironmentVariableA("MMO_SERVER", NULL);
         SetEnvironmentVariableA("MMO_NAME", NULL);
+        SetEnvironmentVariableA("MMO_LOG_DIR", NULL);
     }
     if (!started) {
         Fail("Could not start %s (Windows error %lu).", exe, (unsigned long)GetLastError());
@@ -1459,6 +1607,9 @@ static bool Launch(Program* program, const char* exe, const char* const args[], 
     }
     if (serverAddress != NULL) {
         setenv("MMO_SERVER", serverAddress, 1);
+        if (sSessionDir[0]) {
+            setenv("MMO_LOG_DIR", sSessionDir, 1);
+        }
         if (playerName != NULL && playerName[0] != '\0') {
             setenv("MMO_NAME", playerName, 1);
         }
@@ -1495,6 +1646,12 @@ static bool HasExited(Program* program) {
     }
 #ifdef _WIN32
     if (WaitForSingleObject(program->handle, 0) == WAIT_OBJECT_0) {
+        if (program == &sServer) {
+            DWORD code;
+            if (GetExitCodeProcess(program->handle, &code)) {
+                Trace("Server exit code %lu", (unsigned long)code);
+            }
+        }
         if (program == &sGame) {
             DWORD code;
             if (!GetExitCodeProcess(program->handle, &code)) {
@@ -1514,6 +1671,10 @@ static bool HasExited(Program* program) {
 #else
     int status;
     if (waitpid(program->id, &status, WNOHANG) == program->id) {
+        if (program == &sServer) {
+            Trace("Server exit code %d, signal %d", WIFEXITED(status) ? WEXITSTATUS(status) : -1,
+                  WIFSIGNALED(status) ? WTERMSIG(status) : 0);
+        }
         if (program == &sGame) {
             if (WIFSIGNALED(status)) {
                 Say("The game stopped on signal %d (%s). Check the game log in logs/.", WTERMSIG(status),
@@ -1647,6 +1808,7 @@ static bool StartServer(void) {
     if (!Launch(&sServer, options.serverExe, args, "MMOnlineServer.log", NULL, NULL)) {
         return false;
     }
+    sStartedServer = true;
     for (int i = 0; i < 100; i++) {
         SleepMs(50);
         if (HasExited(&sServer)) {
@@ -1678,6 +1840,8 @@ static void StopSteam(void) {
         return;
     }
     sClosing = true;
+    Trace("Closing Steam sessions");
+    LogTraffic();
     if (sListenSocket != BAD_SOCKET) {
         CloseSocket(sListenSocket);
         sListenSocket = BAD_SOCKET;
@@ -1715,7 +1879,9 @@ static void StopSteam(void) {
         steam.ClearRichPresence(steam.friends);
     }
     PumpSteam();
+    Trace("Calling SteamAPI_Shutdown");
     steam.Shutdown();
+    Trace("Steam shutdown complete");
     steam.running = false;
 }
 
@@ -2053,6 +2219,13 @@ int main(int argc, char** argv) {
         }
     }
 
+    if (OpenSessionLog()) {
+        Say("Session logs: %s", sSessionDir);
+        Trace("MMSteamLink protocol %s, mode=%s, server_port=%d local_port=%d", LINK_VERSION,
+              options.mode == MODE_HOST ? "host" : "join", options.serverPort, options.localPort);
+    } else {
+        Say("Could not create session logs. Continuing with console output.");
+    }
     int result = 1;
     if (StartSteam()) {
         result = options.mode == MODE_HOST ? RunHost() : RunJoin();
@@ -2065,6 +2238,10 @@ int main(int argc, char** argv) {
         Say("Stopping the server, it saves the room.");
         StopProgram(&sServer, "The server");
     }
+    if (sStartedServer && sSessionDir[0]) {
+        ArchiveServerLog();
+    }
+    Trace("MMSteamLink exit code %d", result);
 #ifdef _WIN32
     WSACleanup();
     sCleanedUp = 1;
