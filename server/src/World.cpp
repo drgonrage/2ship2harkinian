@@ -217,7 +217,7 @@ bool Server::HandleWorldPacket(Client& client, const std::string& type, const nl
         }
         world.items[key] = item;
         BroadcastToRoom(client.room, item, client.id);
-        SaveState();
+        m_saveRequested = true;
         return true;
     }
 
@@ -235,7 +235,7 @@ bool Server::HandleWorldPacket(Client& client, const std::string& type, const nl
         BroadcastToRoom(client.room,
                         nlohmann::json{ { "type", type }, { "clientId", client.id }, { "slot", slot }, { "item", item } },
                         client.id);
-        SaveState();
+        m_saveRequested = true;
         return true;
     }
 
@@ -259,7 +259,7 @@ bool Server::HandleWorldPacket(Client& client, const std::string& type, const nl
                world.labEggs, client.id);
         fflush(stdout);
         BroadcastToRoom(client.room, nlohmann::json{ { "type", type }, { "count", world.labEggs } }, 0);
-        SaveState();
+        m_saveRequested = true;
         return true;
     }
 
@@ -308,7 +308,7 @@ void Server::SendRoomInfo(Client& client) {
         char text[33];
         snprintf(text, sizeof(text), "%016llx%016llx", (unsigned long long)random(), (unsigned long long)random());
         world.saveId = text;
-        SaveState();
+        m_saveRequested = true;
     }
     Send(client, nlohmann::json{ { "type", "ROOM_INFO" }, { "room", client.room }, { "saveId", world.saveId } });
 }
@@ -318,7 +318,7 @@ void Server::SendWorldState(Client& client) {
     int64_t now = NowMs();
     if (world.codes.empty()) {
         world.codes = DrawCodes();
-        SaveState();
+        m_saveRequested = true;
     }
 
     nlohmann::json torches = nlohmann::json::object();
@@ -340,7 +340,6 @@ void Server::SendWorldState(Client& client) {
         state["eggs"] = world.labEggs;
     }
     Send(client, state);
-    FlushClient(client);
 }
 
 void Server::ForgetEmptyScene(const std::string& room, int sceneNum, uint32_t exceptId) {

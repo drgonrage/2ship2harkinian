@@ -3,6 +3,7 @@
 
 #include <cstdint>
 #include <ctime>
+#include <future>
 #include <memory>
 #include <string>
 #include <unordered_map>
@@ -22,6 +23,9 @@ struct Client {
     SoxHandle socket = INVALID_SOCKET;
     std::string recvBuffer;
     std::string sendBuffer;
+    size_t sendOffset = 0;
+    bool outputFull = false;
+    bool framesPending = false;
     // The compression streams of this connection.
     FrameCodec codec;
     std::string room = "default";
@@ -128,14 +132,14 @@ class Server {
     void PollClients();
     void ReadClient(Client& client);
     void FlushClient(Client& client);
-    void ProcessFrames(Client& client);
     void HandlePacket(Client& client, nlohmann::json& payload);
     void Disconnect(Client& client, const std::string& reason);
     void ReapClients();
 
-    void Send(Client& client, nlohmann::json payload);
+    void Send(Client& client, const nlohmann::json& payload);
+    void QueueFrame(Client& client, const std::string& text);
     void BroadcastState(const std::string& room);
-    void BroadcastToRoom(const std::string& room, nlohmann::json payload, uint32_t exceptId = 0);
+    void BroadcastToRoom(const std::string& room, const nlohmann::json& payload, uint32_t exceptId = 0);
 
     // Smallest handshaken client id in the room. Its clock wins.
     uint32_t LowestClientIdInRoom(const std::string& room) const;
@@ -180,13 +184,15 @@ class Server {
 
     // Reads and writes the room clocks and the worlds in the state file next to the server.
     void LoadState();
-    void SaveState();
+    nlohmann::json StateSnapshot() const;
+    void ScheduleSave(uint64_t now);
 
     int m_port;
     SoxHandle m_listenSocket = INVALID_SOCKET;
     bool m_running = false;
     uint32_t m_nextClientId = 1;
-    uint32_t m_nextPendingId = 0x80000000u;
+    static constexpr uint32_t FIRST_PENDING_ID = 0x80000000u;
+    uint32_t m_nextPendingId = FIRST_PENDING_ID;
 
     std::unordered_map<uint32_t, std::unique_ptr<Client>> m_clients;
     std::unordered_map<std::string, RoomClock> m_roomClocks;
@@ -195,6 +201,8 @@ class Server {
 
     std::string m_statePath;
     uint64_t m_lastSaveMs = 0;
+    bool m_saveRequested = false;
+    std::future<bool> m_writer;
 
     // --one-room: the room of the last room owner that joined, empty before one did.
     bool m_oneRoom = false;

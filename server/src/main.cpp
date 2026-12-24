@@ -27,6 +27,9 @@ bool MMOnline::StopRequested() {
 int main(int argc, char** argv) {
     std::signal(SIGINT, OnStopSignal);
     std::signal(SIGTERM, OnStopSignal);
+#ifdef SIGPIPE
+    std::signal(SIGPIPE, SIG_IGN);
+#endif
 #ifdef SIGBREAK
     // Windows: MMSteamLink stops the server with Ctrl+Break.
     std::signal(SIGBREAK, OnStopSignal);

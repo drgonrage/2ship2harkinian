@@ -1,5 +1,6 @@
 #include "Server.hpp"
 
+#include <algorithm>
 #include <chrono>
 #include <cstdio>
 #include <filesystem>
@@ -12,6 +13,18 @@ constexpr const char* ALLOWED_VERSION = "MMO000010";
 constexpr int IDLE_TIMEOUT_SECONDS = 20;
 constexpr int POLL_TIMEOUT_US = 20000;
 constexpr int RECV_CHUNK = 8192;
+constexpr int MAX_READS_PER_POLL = 8;
+constexpr int MAX_FRAMES_PER_POLL = 32;
+constexpr size_t MAX_WRITE_PER_POLL = 128 * 1024;
+constexpr size_t MAX_QUEUED_BYTES = FrameCodec::MAX_FRAME + 4;
+
+bool RetrySocketOperation(int error) {
+#ifdef _WIN32
+    return error == WSAEWOULDBLOCK || error == WSAEINTR;
+#else
+    return error == EWOULDBLOCK || error == EAGAIN || error == EINTR;
+#endif
+}
 
 // The game moves the clock by 3 units per logic frame, and it runs 20 logic
 // frames a second. The Inverted Song of Time subtracts 2 from the speed.
@@ -127,6 +140,28 @@ void StartNewCycle(MMOnline::RoomClock& clock) {
     clock.unitRemainder = 0;
 }
 
+// Only the detached snapshot and its destination are used by the writer.
+bool WriteStateFile(const std::string& path, const nlohmann::json& snapshot) {
+    if (path.empty() || snapshot.empty()) {
+        return true;
+    }
+
+    const std::string temp = path + ".tmp";
+    try {
+        std::ofstream file;
+        file.exceptions(std::ios::failbit | std::ios::badbit);
+        file.open(temp, std::ios::trunc);
+        file << snapshot.dump(2) << "\n";
+        file.close();
+        std::filesystem::rename(temp, path);
+        return true;
+    } catch (const std::exception& e) {
+        printf("MMOnlineServer: could not save %s: %s\n", path.c_str(), e.what());
+        fflush(stdout);
+        return false;
+    }
+}
+
 } // namespace
 
 namespace MMOnline {
@@ -136,6 +171,11 @@ Server::Server(int port, std::string statePath, bool oneRoom)
 }
 
 Server::~Server() {
+    for (auto& [id, client] : m_clients) {
+        if (client->Connected()) {
+            soxCloseSocket(client->socket);
+        }
+    }
     if (m_listenSocket != INVALID_SOCKET) {
         soxCloseSocket(m_listenSocket);
     }
@@ -163,6 +203,7 @@ int Server::Run() {
     fflush(stdout);
 
     LoadState();
+    m_lastSaveMs = SteadyMs();
 
     m_running = true;
 
@@ -175,18 +216,34 @@ int Server::Run() {
         std::this_thread::sleep_for(std::chrono::milliseconds(1));
     }
 
-    // Stopped by a signal (the Steam helper, Ctrl+C): keep the last changes.
-    SaveState();
+    // The last snapshot includes changes made while the writer was busy.
+    if (m_writer.valid()) {
+        m_writer.get();
+    }
+    if (!WriteStateFile(m_statePath, StateSnapshot())) {
+        printf("MMOnlineServer: stopped, state save failed\n");
+        return 1;
+    }
     printf("MMOnlineServer: stopped, state saved\n");
     fflush(stdout);
     return 0;
 }
 
 void Server::AcceptClients() {
-    for (;;) {
+    for (int i = 0; i < 16; ++i) {
         SoxHandle socket = soxTcpAccept(m_listenSocket);
         if (socket == INVALID_SOCKET) {
             return;
+        }
+
+        // Winsock limits the number of entries, POSIX limits the descriptor value.
+#ifdef _WIN32
+        if (m_clients.size() >= FD_SETSIZE) {
+#else
+        if (socket >= FD_SETSIZE) {
+#endif
+            soxCloseSocket(socket);
+            continue;
         }
 
         soxUnblockSocket(socket);
@@ -200,7 +257,12 @@ void Server::AcceptClients() {
 
         // Buffer the client until the handshake assigns an id. The high
         // range cannot collide with the ids handed out after a handshake.
-        client->id = m_nextPendingId++;
+        do {
+            client->id = m_nextPendingId++;
+            if (m_nextPendingId == 0) {
+                m_nextPendingId = FIRST_PENDING_ID;
+            }
+        } while (m_clients.contains(client->id));
 
         printf("MMOnlineServer: connection from client, waiting for handshake\n");
         fflush(stdout);
@@ -216,11 +278,13 @@ void Server::PollClients() {
     FD_ZERO(&writeSet);
 
     SoxHandle maxSocket = m_listenSocket;
+    bool buffered = false;
 
     for (auto& [id, client] : m_clients) {
         if (!client->Connected()) {
             continue;
         }
+        buffered |= client->framesPending;
         FD_SET(client->socket, &readSet);
         if (!client->sendBuffer.empty()) {
             FD_SET(client->socket, &writeSet);
@@ -232,76 +296,65 @@ void Server::PollClients() {
 
     struct timeval timeout;
     timeout.tv_sec = 0;
-    timeout.tv_usec = POLL_TIMEOUT_US;
+    timeout.tv_usec = buffered ? 0 : POLL_TIMEOUT_US;
 
     int ready = select((int)maxSocket + 1, &readSet, &writeSet, nullptr, &timeout);
-    if (ready <= 0) {
+    if (ready < 0 || (ready == 0 && !buffered)) {
         return;
     }
 
-    std::vector<Client*> toRead;
-    std::vector<Client*> toWrite;
-
+    // A handshake can replace a disconnected client while this batch is being
+    // processed. Only service the connection that was actually polled.
+    std::vector<std::pair<uint32_t, SoxHandle>> toRead;
     for (auto& [id, client] : m_clients) {
         if (!client->Connected()) {
             continue;
         }
-        if (FD_ISSET(client->socket, &readSet)) {
-            toRead.push_back(client.get());
+        if (client->framesPending || FD_ISSET(client->socket, &readSet)) {
+            toRead.emplace_back(id, client->socket);
         }
         if (FD_ISSET(client->socket, &writeSet)) {
-            toWrite.push_back(client.get());
+            FlushClient(*client);
         }
     }
-
-    for (Client* client : toRead) {
-        ReadClient(*client);
-    }
-
-    for (Client* client : toWrite) {
-        FlushClient(*client);
+    for (auto [id, socket] : toRead) {
+        auto it = m_clients.find(id);
+        if (it != m_clients.end() && it->second->socket == socket && !it->second->outputFull) {
+            ReadClient(*it->second);
+        }
     }
 }
 
 void Server::ReadClient(Client& client) {
-    for (;;) {
-        char chunk[RECV_CHUNK];
-        int got = soxTcpRead(client.socket, chunk, sizeof(chunk));
-
-        if (got > 0) {
-            client.recvBuffer.append(chunk, (size_t)got);
-            client.lastReceivedAt = time(nullptr);
-            ProcessFrames(client);
-            continue;
-        }
-
-        if (got == 0) {
-            Disconnect(client, "peer closed");
-            return;
-        }
-
-        int err = soxLastError();
-        if (err == EWOULDBLOCK) {
-            return;
-        }
-#if !defined(_WIN32) && !defined(WIN32)
-        if (err == EINTR) {
-            continue;
-        }
-#endif
-        Disconnect(client, "read error " + std::to_string(err));
-        return;
-    }
-}
-
-void Server::ProcessFrames(Client& client) {
-    for (;;) {
+    client.framesPending = false;
+    int reads = 0;
+    int frames = 0;
+    while (frames < MAX_FRAMES_PER_POLL) {
         std::string text;
         std::string error;
         FrameCodec::Result result = client.codec.TakeFrame(client.recvBuffer, text, error);
         if (result == FrameCodec::Result::Incomplete) {
+            if (++reads > MAX_READS_PER_POLL) {
+                return;
+            }
+            char chunk[RECV_CHUNK];
+            int got = soxTcpRead(client.socket, chunk, sizeof(chunk));
+            if (got > 0) {
+                client.recvBuffer.append(chunk, (size_t)got);
+                client.lastReceivedAt = time(nullptr);
+                continue;
+            }
+            if (got == 0) {
+                Disconnect(client, "peer closed");
+                return;
+            }
+            int err = soxLastError();
+            if (!RetrySocketOperation(err)) {
+                Disconnect(client, "read error " + std::to_string(err));
+            }
             return;
         }
+        ++frames;
         if (result == FrameCodec::Result::Error) {
             Disconnect(client, error);
             return;
@@ -322,10 +375,12 @@ void Server::ProcessFrames(Client& client) {
             fflush(stdout);
         }
 
-        if (!client.Connected()) {
+        if (!client.Connected() || client.outputFull) {
             return;
         }
     }
+    // A complete frame may still be in memory even if no more TCP bytes arrive.
+    client.framesPending = !client.recvBuffer.empty();
 }
 
 void Server::HandlePacket(Client& client, nlohmann::json& payload) {
@@ -351,62 +406,59 @@ void Server::HandlePacket(Client& client, nlohmann::json& payload) {
             return;
         }
 
+        // Read the fields that can throw before changing ownership of the connection.
         uint32_t requested = payload.value("clientId", 0u);
+        bool roomOwner = payload.value("roomOwner", false);
+        bool roomChosen = payload.value("roomChosen", false);
+        client.room = payload.value("room", std::string("default"));
+        client.state = payload.at("state");
+        std::string name = client.state.value("name", std::string("Player"));
+
+        // The high range belongs to pending connections, including this one.
         uint32_t newId = 0;
-
-        if (requested != 0) {
+        if (requested && requested < FIRST_PENDING_ID) {
             auto existing = m_clients.find(requested);
-            if (existing == m_clients.end()) {
-                newId = requested;
-            } else if (!existing->second->Connected() || !existing->second->handshaken) {
-                // The old connection for this id is dead or half open. Take
-                // the id back so a reconnect does not create a duplicate.
-                printf("MMOnlineServer: replacing stale client id %u\n", requested);
-                fflush(stdout);
-                m_clients.erase(existing);
+            if (existing == m_clients.end() || !existing->second->Connected()) {
                 newId = requested;
             }
         }
-
-        if (newId == 0) {
-            newId = m_nextClientId++;
-            while (newId == 0 || m_clients.find(newId) != m_clients.end()) {
+        if (!newId) {
+            do {
                 newId = m_nextClientId++;
-            }
+                if (m_nextClientId == FIRST_PENDING_ID) {
+                    m_nextClientId = 1;
+                }
+            } while (m_clients.contains(newId));
         }
-
-        // Move the object to the new key. The object itself does not move.
-        std::unique_ptr<Client> owner = std::move(m_clients[client.id]);
-        m_clients.erase(client.id);
-
-        owner->id = newId;
-        owner->handshaken = true;
-        owner->room = payload.value("room", std::string("default"));
-        owner->state = payload.contains("state") ? payload["state"] : nlohmann::json::object();
 
         // --one-room: the room owner (the game of the host) picks the room, and the
         // others play in it, whatever room they have set. A player who picks another
         // room in the game (roomChosen) gets that room.
-        bool roomOwner = payload.value("roomOwner", false);
         bool movedEveryone = false;
         if (m_oneRoom) {
             if (roomOwner) {
-                movedEveryone = !m_ownerRoom.empty() && m_ownerRoom != owner->room;
-                m_ownerRoom = owner->room;
-            } else if (!payload.value("roomChosen", false)) {
-                owner->followsOwner = true;
+                movedEveryone = !m_ownerRoom.empty() && m_ownerRoom != client.room;
+                m_ownerRoom = client.room;
+            } else if (!roomChosen) {
+                client.followsOwner = true;
                 if (!m_ownerRoom.empty()) {
-                    owner->room = m_ownerRoom;
+                    client.room = m_ownerRoom;
                 }
             }
         }
 
-        m_clients[newId] = std::move(owner);
-
-        Client& joined = *m_clients[newId];
-        printf("MMOnlineServer: client %u joined room '%s' as %s%s\n", joined.id, joined.room.c_str(),
-               joined.state.value("name", std::string("Player")).c_str(),
-               !m_oneRoom ? "" : roomOwner ? " (the room owner)" : joined.followsOwner ? " (the room of the owner)" : " (picked by the player)");
+        auto node = m_clients.extract(client.id);
+        m_clients.erase(newId); // only a disconnected client can still own this id
+        node.key() = newId;
+        m_clients.insert(std::move(node));
+        client.id = newId;
+        client.handshaken = true;
+        const char* role = "";
+        if (m_oneRoom) {
+            role = roomOwner ? " (the room owner)"
+                             : client.followsOwner ? " (the room of the owner)" : " (picked by the player)";
+        }
+        printf("MMOnlineServer: client %u joined room '%s' as %s%s\n", client.id, client.room.c_str(), name.c_str(), role);
         fflush(stdout);
 
         // A client that follows the owner but is in another room (it joined before the
@@ -421,11 +473,11 @@ void Server::HandlePacket(Client& client, nlohmann::json& payload) {
             }
         }
 
-        SendRoomInfo(joined);
-        BroadcastState(joined.room);
+        SendRoomInfo(client);
+        BroadcastState(client.room);
         // Give the new client the clock at once, so it does not run on its own
         // clock until the next NPC update.
-        SendWorldTime(joined);
+        SendWorldTime(client);
         return;
     }
 
@@ -436,7 +488,7 @@ void Server::HandlePacket(Client& client, nlohmann::json& payload) {
 
     if (type == "UPDATE_CLIENT_STATE") {
         int oldScene = JsonInt(client.state, "sceneNum", -1);
-        if (payload.contains("state")) {
+        if (payload.contains("state") && payload["state"].is_object()) {
             client.state = payload["state"];
         }
         if (JsonInt(client.state, "sceneNum", -1) != oldScene) {
@@ -469,21 +521,46 @@ void Server::HandlePacket(Client& client, nlohmann::json& payload) {
 
         uint32_t targetId = payload.value("targetClientId", 0u);
         auto it = m_clients.find(targetId);
-        if (it == m_clients.end() || !it->second->Connected() || !it->second->handshaken) {
+        if (it == m_clients.end() || !it->second->Connected() || !it->second->handshaken ||
+            it->second->room != client.room || targetId == client.id) {
             return;
         }
 
-        nlohmann::json out = payload;
-        out["clientId"] = client.id;
-        Send(*it->second, out);
+        payload["clientId"] = client.id;
+        Send(*it->second, payload);
         return;
     }
 
-    if (type == "NPC_UPDATE") {
-        // Actor positions only matter to the other players in the room.
-        nlohmann::json out = payload;
-        out["clientId"] = client.id;
-        BroadcastToRoom(client.room, out, client.id);
+    if (type == "ENEMY_HIT" || type == "ENEMY_DEATH") {
+        // A viewer may have crossed a door since its last location report.
+        // Let the game check its current location for these one-time events.
+        payload["clientId"] = client.id;
+        BroadcastToRoom(client.room, payload, client.id);
+        return;
+    }
+
+    if (type == "NPC_UPDATE" || type == "ENEMY_UPDATE") {
+        // NPCs and carried actors sync across doors within a scene.
+        // Other enemies only exist in the current in-game room.
+        const bool sceneWide = type == "NPC_UPDATE" || payload.value("carried", false);
+        const int scene = JsonInt(payload, "sceneNum", -1);
+        const int room = JsonInt(payload, "roomNum", -1);
+        if (scene < 0) {
+            return;
+        }
+        payload["clientId"] = client.id;
+        std::string text;
+        for (auto& [id, viewer] : m_clients) {
+            if (id == client.id || !viewer->Connected() || !viewer->handshaken || viewer->room != client.room ||
+                JsonInt(viewer->state, "sceneNum", -1) != scene ||
+                (!sceneWide && JsonInt(viewer->state, "roomNum", -1) != room)) {
+                continue;
+            }
+            if (text.empty()) {
+                text = payload.dump();
+            }
+            QueueFrame(*viewer, text);
+        }
         return;
     }
 
@@ -518,7 +595,7 @@ void Server::HandlePacket(Client& client, nlohmann::json& payload) {
                    client.room.c_str(), clock.time, (unsigned)clock.day, client.id);
             fflush(stdout);
             BroadcastWorldTime(client.room);
-            SaveState();
+            m_saveRequested = true;
         }
 
         if (!clock.valid) {
@@ -534,7 +611,7 @@ void Server::HandlePacket(Client& client, nlohmann::json& payload) {
                    client.id);
             fflush(stdout);
             BroadcastWorldTime(client.room);
-            SaveState();
+            m_saveRequested = true;
             return;
         }
 
@@ -590,14 +667,6 @@ void Server::HandlePacket(Client& client, nlohmann::json& payload) {
             kind = TimeVoteKind::ScarecrowDance;
         }
         HandleTimeVote(client.room, client.id, kind, agree);
-        return;
-    }
-
-    if (type == "ENEMY_UPDATE" || type == "ENEMY_DEATH" || type == "ENEMY_HIT") {
-        // Enemy data only matters to the other players in the room.
-        nlohmann::json out = payload;
-        out["clientId"] = client.id;
-        BroadcastToRoom(client.room, out, client.id);
         return;
     }
 
@@ -660,39 +729,42 @@ void Server::HandlePacket(Client& client, nlohmann::json& payload) {
     Send(client, nlohmann::json{ { "type", "SERVER_MESSAGE" }, { "message", "Unknown packet type " + type } });
 }
 
-void Server::Send(Client& client, nlohmann::json payload) {
-    if (!client.Connected()) {
+void Server::Send(Client& client, const nlohmann::json& payload) {
+    QueueFrame(client, payload.dump());
+}
+
+void Server::QueueFrame(Client& client, const std::string& text) {
+    if (!client.Connected() || client.outputFull) {
         return;
     }
 
-    // Plain until the handshake is accepted, so a client of another version
-    // can read the version error.
-    client.codec.AppendFrame(client.sendBuffer, payload.dump(), client.handshaken);
+    // Deflate frames depend on earlier frames. Dropping bytes in the middle
+    // would corrupt the stream. Reap the slow client outside the broadcast.
+    client.codec.AppendFrame(client.sendBuffer, text, client.handshaken);
+    if (client.sendBuffer.size() - client.sendOffset > MAX_QUEUED_BYTES) {
+        client.outputFull = true;
+    }
 }
 
 void Server::FlushClient(Client& client) {
-    if (!client.Connected()) {
+    if (!client.Connected() || client.outputFull || client.sendBuffer.empty()) {
         return;
     }
 
-    while (!client.sendBuffer.empty()) {
-        int wrote = soxTcpWrite(client.socket, client.sendBuffer.data(), client.sendBuffer.size());
-        if (wrote > 0) {
-            client.sendBuffer.erase(0, (size_t)wrote);
-            continue;
+    size_t size = std::min(MAX_WRITE_PER_POLL, client.sendBuffer.size() - client.sendOffset);
+    int wrote = soxTcpWrite(client.socket, client.sendBuffer.data() + client.sendOffset, size);
+    if (wrote > 0) {
+        client.sendOffset += (size_t)wrote;
+        if (client.sendOffset == client.sendBuffer.size() || client.sendOffset >= MAX_WRITE_PER_POLL) {
+            client.sendBuffer.erase(0, client.sendOffset);
+            client.sendOffset = 0;
         }
-
-        int err = soxLastError();
-        if (err == EWOULDBLOCK) {
-            return;
-        }
-#if !defined(_WIN32) && !defined(WIN32)
-        if (err == EINTR) {
-            continue;
-        }
-#endif
-        Disconnect(client, "write error " + std::to_string(err));
         return;
+    }
+
+    int err = soxLastError();
+    if (wrote == 0 || !RetrySocketOperation(err)) {
+        Disconnect(client, "write error " + std::to_string(err));
     }
 }
 
@@ -721,17 +793,16 @@ void Server::BroadcastState(const std::string& room) {
         out["type"] = "ALL_CLIENT_STATE";
         out["state"] = array;
         Send(*viewer, out);
-        FlushClient(*viewer);
     }
 }
 
-void Server::BroadcastToRoom(const std::string& room, nlohmann::json payload, uint32_t exceptId) {
+void Server::BroadcastToRoom(const std::string& room, const nlohmann::json& payload, uint32_t exceptId) {
+    const std::string text = payload.dump();
     for (auto& [id, client] : m_clients) {
         if (id == exceptId || !client->Connected() || !client->handshaken || client->room != room) {
             continue;
         }
-        Send(*client, payload);
-        FlushClient(*client);
+        QueueFrame(*client, text);
     }
 }
 
@@ -813,11 +884,27 @@ void Server::TickClocks() {
         }
     }
 
-    // Keep the file fresh. The clock moves slowly, so every two seconds is
-    // enough.
-    if (now - m_lastSaveMs >= 2000) {
-        m_lastSaveMs = now;
-        SaveState();
+    ScheduleSave(now);
+}
+
+void Server::ScheduleSave(uint64_t now) {
+    // Keep one writer. Coalesce bursts of item changes into the next snapshot.
+    if (m_statePath.empty() || now - m_lastSaveMs < (m_saveRequested ? 50u : 2000u)) {
+        return;
+    }
+    if (m_writer.valid()) {
+        if (m_writer.wait_for(std::chrono::milliseconds(0)) != std::future_status::ready) {
+            return;
+        }
+        m_writer.get();
+    }
+    m_lastSaveMs = now;
+    m_saveRequested = false;
+    try {
+        m_writer = std::async(std::launch::async, WriteStateFile, m_statePath, StateSnapshot());
+    } catch (const std::system_error& e) {
+        printf("MMOnlineServer: could not start save writer: %s\n", e.what());
+        fflush(stdout);
     }
 }
 
@@ -842,15 +929,9 @@ void Server::LoadState() {
         std::error_code ec;
         std::filesystem::create_directories(std::filesystem::path(m_statePath).parent_path(), ec);
 
-        std::string tempPath = m_statePath + ".tmp";
-        {
-            std::ofstream outFile(tempPath, std::ios::trunc);
-            if (outFile) {
-                outFile << out.dump(2) << "\n";
-            }
+        if (!WriteStateFile(m_statePath, out)) {
+            return;
         }
-        std::filesystem::rename(tempPath, m_statePath, ec);
-
         file.open(m_statePath);
         if (!file) {
             return;
@@ -923,11 +1004,7 @@ void Server::LoadState() {
     }
 }
 
-void Server::SaveState() {
-    if (m_statePath.empty()) {
-        return;
-    }
-
+nlohmann::json Server::StateSnapshot() const {
     nlohmann::json rooms = nlohmann::json::object();
 
     for (auto& [room, clock] : m_roomClocks) {
@@ -954,31 +1031,12 @@ void Server::SaveState() {
     }
 
     if (rooms.empty()) {
-        // Nothing has started yet. Do not write an empty file.
-        return;
+        return {};
     }
 
-    nlohmann::json out{ { "version", 1 }, { "rooms", rooms } };
-
-    // Write a temporary file first, so a crash cannot leave a half file.
-    std::string tempPath = m_statePath + ".tmp";
-
-    {
-        std::ofstream file(tempPath, std::ios::trunc);
-        if (!file) {
-            printf("MMOnlineServer: could not write %s\n", tempPath.c_str());
-            fflush(stdout);
-            return;
-        }
-        file << out.dump(2) << "\n";
-    }
-
-    std::error_code ec;
-    std::filesystem::rename(tempPath, m_statePath, ec);
-    if (ec) {
-        printf("MMOnlineServer: could not replace %s: %s\n", m_statePath.c_str(), ec.message().c_str());
-        fflush(stdout);
-    }
+    nlohmann::json out = { { "version", 1 } };
+    out["rooms"] = std::move(rooms);
+    return out;
 }
 
 void Server::StartTimeVote(const std::string& room, uint32_t requesterId, TimeVoteKind kind,
@@ -1007,7 +1065,6 @@ void Server::StartTimeVote(const std::string& room, uint32_t requesterId, TimeVo
             continue;
         }
         Send(*other, prompt);
-        FlushClient(*other);
     }
 
     // The player who talks to Pierre already said yes. Alone in the room, the
@@ -1117,7 +1174,7 @@ void Server::ResetRoomClockToDayOne(const std::string& room, uint32_t requesterI
     BroadcastToRoom(room, nlohmann::json{ { "type", "SOT_RESET" }, { "clientId", requesterId } }, 0);
     StartNewWorldCycle(room, false);
     BroadcastWorldTime(room);
-    SaveState();
+    m_saveRequested = true;
 }
 
 void Server::ApplySongOfDoubleTime(const std::string& room, uint32_t requesterId, const char* applyType) {
@@ -1155,7 +1212,7 @@ void Server::ApplySongOfDoubleTime(const std::string& room, uint32_t requesterId
     BroadcastToRoom(
         room, nlohmann::json{ { "type", applyType }, { "clientId", requesterId }, { "time", (int)clock.time } }, 0);
     BroadcastWorldTime(room);
-    SaveState();
+    m_saveRequested = true;
 }
 
 void Server::ApplyInvertedSongOfTime(const std::string& room, uint32_t requesterId) {
@@ -1181,7 +1238,7 @@ void Server::ApplyInvertedSongOfTime(const std::string& room, uint32_t requester
 
     BroadcastWorldTime(room);
     BroadcastToRoom(room, nlohmann::json{ { "type", "IST_APPLY" }, { "clientId", requesterId } }, 0);
-    SaveState();
+    m_saveRequested = true;
 }
 
 bool Server::RoomAllPaused(const std::string& room) const {
@@ -1267,6 +1324,10 @@ void Server::ReapClients() {
 
     for (auto it = m_clients.begin(); it != m_clients.end();) {
         Client& client = *it->second;
+
+        if (client.Connected() && client.outputFull) {
+            Disconnect(client, "outgoing queue full");
+        }
 
         if (client.Connected() && client.handshaken && now - client.lastReceivedAt > IDLE_TIMEOUT_SECONDS) {
             Disconnect(client, "idle timeout");

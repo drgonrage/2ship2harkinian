@@ -600,7 +600,7 @@ def run_death(args, repo):
 class WorldClient:
     """A player without a game. It speaks the wire protocol of the server."""
 
-    def __init__(self, port, name, scene, room="default"):
+    def __init__(self, port, name, scene, room="default", game_room=0, requested_id=0):
         self.name = name
         self.cycle = 0
         self.sock = socket.create_connection(("127.0.0.1", port), timeout=5)
@@ -610,10 +610,12 @@ class WorldClient:
             "version": PROTOCOL_VERSION,
             "isSaveLoaded": True,
             "sceneNum": scene,
+            "roomNum": game_room,
         }
-        self.send({"type": "HANDSHAKE", "room": room, "clientId": 0, "state": self.state})
+        self.send({"type": "HANDSHAKE", "room": room, "clientId": requested_id, "state": self.state})
         self.room_info = self.expect("ROOM_INFO") or {}
-        self.expect("ALL_CLIENT_STATE")
+        roster = self.expect("ALL_CLIENT_STATE") or {}
+        self.client_id = next((entry["clientId"] for entry in roster.get("state", []) if entry.get("self")), None)
 
     def send(self, packet):
         data = json.dumps(packet).encode()
