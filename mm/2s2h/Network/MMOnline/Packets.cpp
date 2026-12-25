@@ -1614,6 +1614,10 @@ void MMOnline::SendPacket_Handshake() {
     const char* roomOwner = getenv("MMO_ROOM_OWNER");
     if (roomOwner != nullptr && roomOwner[0] == '1') {
         payload["roomOwner"] = true;
+        // The server got the same key from MMSteamLink. No other player has it.
+        if (const char* key = getenv("MMO_ROOM_KEY"); key != nullptr) {
+            payload["roomKey"] = key;
+        }
     }
     if (MMOnline_IsRoomChosen()) {
         payload["roomChosen"] = true;
@@ -3316,7 +3320,15 @@ void MMOnline::CloseSongVoteTextbox(u8 promptMode, u8 remotePromptMode) {
     }
 }
 
-void MMOnline::HandleSongVoteCancel(MMOnlineTimeVoteState& state, u8 promptMode, u8 remotePromptMode) {
+void MMOnline::HandleSongVoteCancel(const nlohmann::json& payload, MMOnlineTimeVoteState& state, u8 promptMode,
+                                    u8 remotePromptMode) {
+    if (payload.value("reason", std::string()) == "timeout" && IsSaveLoaded()) {
+        // Also for the players who said yes and wait for the others.
+        SPDLOG_INFO("[MMOnline] Notice: vote timed out");
+        Notification::Emit(
+            { .message = "The song was not played: not every player answered in time.", .remainingTime = 6.0f });
+    }
+
     bool involved = state.localRequest || state.promptOpen || state.promptQueued;
     state.Reset();
 

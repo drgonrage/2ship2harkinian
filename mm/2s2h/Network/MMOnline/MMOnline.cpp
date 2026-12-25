@@ -548,7 +548,7 @@ void MMOnline::ProcessIncoming() {
             } else if (type == SOT_PROMPT) {
                 HandleSongVotePrompt(sotVote, SOT_VOTE);
             } else if (type == SOT_CANCEL) {
-                HandleSongVoteCancel(sotVote, OCARINA_MODE_PROCESS_SOT, OCARINA_MODE_PROCESS_SOT_MMO);
+                HandleSongVoteCancel(payload, sotVote, OCARINA_MODE_PROCESS_SOT, OCARINA_MODE_PROCESS_SOT_MMO);
             } else if (type == SOT_RESET) {
                 if (moonCrash == MoonCrash::Pending) {
                     moonCrash = MoonCrash::None;
@@ -558,7 +558,7 @@ void MMOnline::ProcessIncoming() {
             } else if (type == SDT_PROMPT) {
                 HandleSongVotePrompt(sdtVote, SDT_VOTE);
             } else if (type == SDT_CANCEL) {
-                HandleSongVoteCancel(sdtVote, OCARINA_MODE_PROCESS_DOUBLE_TIME, OCARINA_MODE_PROCESS_SDT_MMO);
+                HandleSongVoteCancel(payload, sdtVote, OCARINA_MODE_PROCESS_DOUBLE_TIME, OCARINA_MODE_PROCESS_SDT_MMO);
             } else if (type == SDT_APPLY) {
                 m_timeSongTarget = payload.value("time", -1);
                 StartTimeSong(TimeSong::DoubleTime);
@@ -566,7 +566,8 @@ void MMOnline::ProcessIncoming() {
             } else if (type == IST_PROMPT) {
                 HandleSongVotePrompt(istVote, IST_VOTE);
             } else if (type == IST_CANCEL) {
-                HandleSongVoteCancel(istVote, OCARINA_MODE_PROCESS_INVERTED_TIME, OCARINA_MODE_PROCESS_IST_MMO);
+                HandleSongVoteCancel(payload, istVote, OCARINA_MODE_PROCESS_INVERTED_TIME,
+                                     OCARINA_MODE_PROCESS_IST_MMO);
             } else if (type == IST_APPLY) {
                 HandleSongVoteApply(istVote, OCARINA_MODE_PROCESS_INVERTED_TIME, OCARINA_MODE_PROCESS_IST_MMO);
             } else if (type == KAKASI_PROMPT) {

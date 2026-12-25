@@ -7,6 +7,7 @@
 #include <memory>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 
 #include <nlohmann/json.hpp>
 
@@ -32,6 +33,7 @@ struct Client {
     // --one-room: it plays in the room of the room owner, because its player did not
     // pick a room in this run. It goes along when the owner changes the room.
     bool followsOwner = false;
+    bool ownsRoom = false;
     nlohmann::json state = nlohmann::json::object();
     time_t connectedAt = 0;
     time_t lastReceivedAt = 0;
@@ -129,13 +131,20 @@ struct TimeVote {
     TimeVoteKind kind = TimeVoteKind::SongOfTime;
     uint32_t requesterId = 0;
     std::unordered_map<uint32_t, bool> votes;
+    // What the others are asked, and who got it. A player who joins or loads a save
+    // while the vote is open is asked too, because the vote waits for them.
+    nlohmann::json prompt;
+    std::unordered_set<uint32_t> asked;
+    // Then the vote ends without a change.
+    uint64_t deadlineMs = 0;
 };
 
 class Server {
   public:
     // statePath is the JSON file that keeps the room clocks across a restart.
     // oneRoom: every client plays in the room of the room owner (see --one-room).
-    Server(int port, std::string statePath, bool oneRoom = false);
+    // ownerKey: what the room owner has to show in its handshake (MMO_ROOM_KEY).
+    Server(int port, std::string statePath, bool oneRoom = false, std::string ownerKey = "", int voteSeconds = 60);
     ~Server();
 
     int Run();
@@ -173,7 +182,12 @@ class Server {
                        const nlohmann::json& extra = nlohmann::json::object());
     void HandleTimeVote(const std::string& room, uint32_t clientId, TimeVoteKind kind, bool agree);
     void CheckTimeVote(const std::string& room);
-    void CancelTimeVote(const std::string& room);
+    // reason: goes to the clients, for example "timeout". Empty after a no.
+    void CancelTimeVote(const std::string& room, const char* reason = "");
+    // Asks everybody with a loaded save who was not asked yet.
+    void AskVoters(const std::string& room, TimeVote& vote);
+    // Late players and votes that take too long.
+    void UpdateTimeVotes();
     bool AllLoadedClientsAgree(const std::string& room, const TimeVote& vote) const;
     // Song of Time: the clock goes to day 1 morning.
     void ResetRoomClockToDayOne(const std::string& room, uint32_t requesterId);
@@ -222,6 +236,10 @@ class Server {
 
     // --one-room: the room of the last room owner that joined, empty before one did.
     bool m_oneRoom = false;
+    std::string m_ownerKey;
+    // True when this handshake may pick the room for everybody.
+    bool IsRoomOwner(const Client& client, const nlohmann::json& handshake) const;
+    uint64_t m_voteMs;
     std::string m_ownerRoom;
 };
 

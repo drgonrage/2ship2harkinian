@@ -37,6 +37,9 @@ int main(int argc, char** argv) {
 
     int port = 21051;
     bool oneRoom = false;
+    int voteSeconds = 60;
+    // From the environment, because everybody on the machine can read the arguments.
+    const char* ownerKey = getenv("MMO_ROOM_KEY");
     std::string statePath = std::string(MMONLINE_SERVER_DIR) + "/mmo_server_state.json";
 
     for (int i = 1; i < argc; i++) {
@@ -44,18 +47,22 @@ int main(int argc, char** argv) {
             port = atoi(argv[++i]);
         } else if (strcmp(argv[i], "--state") == 0 && i + 1 < argc) {
             statePath = argv[++i];
+        } else if (strcmp(argv[i], "--vote-seconds") == 0 && i + 1 < argc) {
+            voteSeconds = atoi(argv[++i]);
         } else if (strcmp(argv[i], "--one-room") == 0) {
             oneRoom = true;
         } else if (strcmp(argv[i], "--help") == 0) {
-            printf("Usage: MMOnlineServer [--port <number>] [--state <file>] [--one-room]\n");
+            printf("Usage: MMOnlineServer [--port <number>] [--state <file>] [--one-room] [--vote-seconds <number>]\n");
             printf("  --state     JSON file for the room clocks (default: %s)\n", statePath.c_str());
             printf("  --one-room  everybody plays in the room of the room owner (the game of the\n"
                    "              host, which MMSteamLink starts), whatever room they have set,\n"
-                   "              until they pick another room in the game\n");
+                   "              until they pick another room in the game. Set MMO_ROOM_KEY to the\n"
+                   "              same secret for the server and the owner's game\n");
+            printf("  --vote-seconds  how long a vote for a time song stays open (default: 60)\n");
             return 0;
         }
     }
 
-    MMOnline::Server server(port, statePath, oneRoom);
+    MMOnline::Server server(port, statePath, oneRoom, ownerKey != nullptr ? ownerKey : "", voteSeconds);
     return server.Run();
 }

@@ -148,6 +148,14 @@ class Side:
             time.sleep(0.1)
         return None
 
+    def wait_for_server(self, text, seconds=5.0):
+        deadline = time.time() + seconds
+        while time.time() < deadline:
+            if text in Path(self.dir, "MMOnlineServer.log").read_text(errors="replace"):
+                return True
+            time.sleep(0.1)
+        return False
+
     def stop(self):
         if self.process is None or self.process.poll() is not None:
             return
@@ -211,7 +219,8 @@ def run_relay(args):
         check("connect=+connect_lobby %s" % lobby in presence, "Steam friends see Join Game (rich presence)")
 
         # Steam is busy for every 7th message, so the friend's helper must retry.
-        friend.env["MOCK_STEAM_BLOCK_STREAM"] = "3"
+        blocked = 3 if host.wine else 4  # after Beta, Thief and Gamma
+        friend.env["MOCK_STEAM_BLOCK_STREAM"] = str(blocked)
         friend.start(["join", lobby, "--no-game", "--local-port", str(local_port)], busy=7)
         check(friend.wait_for(r"Joined .*'s game", 60 if friend.wine else 10), "the friend joined the lobby")
         check(friend.wait_for(r"Start the game yourself.*port %d" % local_port), "the friend listens for the game")
@@ -223,6 +232,13 @@ def run_relay(args):
         save_id = alpha.room_info.get("saveId")
         check(save_id and beta.room_info.get("saveId") == save_id, "the friend got the room from the server: %s" % save_id)
         check(host.wait_for(r"Friend 730 connected"), "the host let the lobby member in")
+
+        if not host.wine:
+            # Only the host's game gets the key of the room from the helper.
+            thief = WorldClient(local_port, "Thief", 0x6F, room="trap", handshake={"roomOwner": True})
+            check(thief.room_info.get("room") == "trap" and host.wait_for_server("Thief is not the room owner"),
+                  "a friend cannot say that they are the host")
+            thief.close()
 
         world = beta.load_world()
         check("codes" in world, "the friend got the whole world through Steam")
@@ -273,11 +289,11 @@ def run_relay(args):
             after = handle.read().count("connection from client")
         check(after == before, "the stranger got no connection to the server")
 
-        # Steam never accepts the third stream's OPEN. The first must still
+        # Steam never accepts the OPEN of this stream. The first must still
         # work in both directions before the three-second retry timeout.
         stalled = socket.create_connection(("127.0.0.1", local_port))
         clients.append(stalled)
-        check(friend.wait_for("Mock blocking stream 3", session=True), "Steam diagnostics captured for a blocked stream")
+        check(friend.wait_for("Mock blocking stream %d" % blocked, session=True), "Steam diagnostics captured for a blocked stream")
         beta.flag(2, 3, keep=True)
         flag = alpha.expect("WORLD_FLAG", 1.0)
         check(flag and flag["changes"][0]["bit"] == 3, "a blocked stream does not stall another sender")
@@ -428,6 +444,8 @@ def run_games(args):
               "the friend's session log recorded player updates with Debug off")
         with open(os.path.join(host.dir, "MMOnlineServer.log"), encoding="utf-8") as handle:
             server_log = handle.read()
+        check("as Hosty (the room owner)" in server_log, "the host's game showed the key of the room")
+        check("as Friendo (the room of the owner)" in server_log, "the friend's game plays in the room of the host")
         check("as Hosty" in server_log and "as Friendo" in server_log, "the server knows both by their Steam names")
     finally:
         for side in (friend, host):

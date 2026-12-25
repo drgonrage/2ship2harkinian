@@ -182,8 +182,9 @@ bool WriteStateFile(const std::string& path, const nlohmann::json& snapshot) {
 
 namespace MMOnline {
 
-Server::Server(int port, std::string statePath, bool oneRoom)
-    : m_port(port), m_statePath(std::move(statePath)), m_oneRoom(oneRoom) {
+Server::Server(int port, std::string statePath, bool oneRoom, std::string ownerKey, int voteSeconds)
+    : m_port(port), m_statePath(std::move(statePath)), m_oneRoom(oneRoom), m_ownerKey(std::move(ownerKey)),
+      m_voteMs((uint64_t)std::max(1, voteSeconds) * 1000) {
 }
 
 Server::~Server() {
@@ -227,6 +228,7 @@ int Server::Run() {
         AcceptClients();
         PollClients();
         ReapClients();
+        UpdateTimeVotes();
         TickClocks();
 
         std::this_thread::sleep_for(std::chrono::milliseconds(1));
@@ -431,12 +433,12 @@ void Server::HandlePacket(Client& client, nlohmann::json& payload) {
 
         // Read the fields that can throw before changing ownership of the connection.
         uint32_t requested = payload.value("clientId", 0u);
-        bool roomOwner = payload.value("roomOwner", false);
         bool roomChosen = payload.value("roomChosen", false);
         client.room = payload.value("room", std::string("default"));
         client.state = payload.at("state");
         std::string name = client.state.value("name", std::string("Player"));
         std::string session = payload.value("session", std::string());
+        const bool claimsRoom = m_oneRoom && payload.value("roomOwner", false);
 
         // The high range belongs to pending connections, including this one.
         uint32_t newId = 0;
@@ -464,6 +466,13 @@ void Server::HandlePacket(Client& client, nlohmann::json& payload) {
         // --one-room: the room owner (the game of the host) picks the room, and the
         // others play in it, whatever room they have set. A player who picks another
         // room in the game (roomChosen) gets that room.
+        // The owner check comes after the old connection of the same player is gone.
+        bool roomOwner = claimsRoom && IsRoomOwner(client, payload);
+        client.ownsRoom = roomOwner;
+        if (claimsRoom && !roomOwner) {
+            printf("MMOnlineServer: %s is not the room owner, its claim is ignored\n", name.c_str());
+            fflush(stdout);
+        }
         bool movedEveryone = false;
         if (m_oneRoom) {
             if (roomOwner) {
@@ -796,6 +805,16 @@ void Server::FlushClient(Client& client) {
     }
 }
 
+bool Server::IsRoomOwner(const Client& client, const nlohmann::json& handshake) const {
+    if (!m_ownerKey.empty()) {
+        return handshake.value("roomKey", std::string()) == m_ownerKey;
+    }
+    // Started by hand without a key: nobody can take the room from an owner who is here.
+    return std::none_of(m_clients.begin(), m_clients.end(), [&](const auto& entry) {
+        return entry.second.get() != &client && entry.second->Connected() && entry.second->ownsRoom;
+    });
+}
+
 void Server::BroadcastState(const std::string& room) {
     std::vector<Client*> viewers;
 
@@ -1101,23 +1120,53 @@ void Server::StartTimeVote(const std::string& room, uint32_t requesterId, TimeVo
         BroadcastToRoom(room, nlohmann::json{ { "type", cancelType } }, 0);
     }
 
-    nlohmann::json prompt{ { "type", TimeVotePromptType(kind) }, { "requesterId", requesterId } };
-    prompt.update(extra);
-    for (auto& [id, other] : m_clients) {
-        if (id == requesterId || !other->Connected() || !other->handshaken || other->room != room) {
-            continue;
-        }
-        if (!other->state.contains("isSaveLoaded") || !JsonFlag(other->state["isSaveLoaded"], false)) {
-            continue;
-        }
-        Send(*other, prompt);
-    }
+    vote.prompt = nlohmann::json{ { "type", TimeVotePromptType(kind) }, { "requesterId", requesterId } };
+    vote.prompt.update(extra);
+    vote.deadlineMs = SteadyMs() + m_voteMs;
+    AskVoters(room, vote);
 
     // The player who talks to Pierre already said yes. Alone in the room, the
     // dance starts at once.
     if (kind == TimeVoteKind::ScarecrowDance) {
         vote.votes[requesterId] = true;
         CheckTimeVote(room);
+    }
+}
+
+void Server::AskVoters(const std::string& room, TimeVote& vote) {
+    for (auto& [id, client] : m_clients) {
+        if (id == vote.requesterId || !client->Connected() || !client->handshaken || client->room != room) {
+            continue;
+        }
+        if (!client->state.contains("isSaveLoaded") || !JsonFlag(client->state["isSaveLoaded"], false)) {
+            // Its game may have lost the question with the save.
+            vote.asked.erase(id);
+            continue;
+        }
+        if (!vote.votes.contains(id) && vote.asked.insert(id).second) {
+            Send(*client, vote.prompt);
+            // Somebody who was asked late gets time to answer too.
+            vote.deadlineMs = std::max(vote.deadlineMs, SteadyMs() + m_voteMs / 2);
+        }
+    }
+}
+
+void Server::UpdateTimeVotes() {
+    std::vector<std::string> late;
+    for (auto& [room, vote] : m_timeVotes) {
+        if (!vote.active) {
+            continue;
+        }
+        if (SteadyMs() >= vote.deadlineMs) {
+            late.push_back(room);
+        } else {
+            AskVoters(room, vote);
+        }
+    }
+    for (const std::string& room : late) {
+        printf("MMOnlineServer: room '%s' vote ended, not everybody answered\n", room.c_str());
+        fflush(stdout);
+        CancelTimeVote(room, "timeout");
     }
 }
 
@@ -1196,15 +1245,18 @@ bool Server::AllLoadedClientsAgree(const std::string& room, const TimeVote& vote
     return true;
 }
 
-void Server::CancelTimeVote(const std::string& room) {
+void Server::CancelTimeVote(const std::string& room, const char* reason) {
     auto it = m_timeVotes.find(room);
     if (it == m_timeVotes.end() || !it->second.active) {
         return;
     }
 
-    std::string cancelType = TimeVoteCancelType(it->second.kind);
+    nlohmann::json out{ { "type", TimeVoteCancelType(it->second.kind) } };
+    if (reason[0] != '\0') {
+        out["reason"] = reason;
+    }
     m_timeVotes.erase(it);
-    BroadcastToRoom(room, nlohmann::json{ { "type", cancelType } }, 0);
+    BroadcastToRoom(room, out, 0);
 }
 
 void Server::ResetRoomClockToDayOne(const std::string& room, uint32_t requesterId) {
@@ -1357,6 +1409,9 @@ void Server::Disconnect(Client& client, const std::string& reason) {
         if (voteIt->second.requesterId == client.id) {
             CancelTimeVote(room);
         } else {
+            // A player who comes back, or a new one with this id, is asked again.
+            voteIt->second.votes.erase(client.id);
+            voteIt->second.asked.erase(client.id);
             CheckTimeVote(room);
         }
     }

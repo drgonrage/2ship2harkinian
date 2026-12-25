@@ -29,6 +29,8 @@
 #include <windows.h>
 #include <conio.h>
 #include <io.h>
+// RtlGenRandom, in advapi32. ntsecapi.h names it with a macro.
+BOOLEAN NTAPI SystemFunction036(PVOID buffer, ULONG size);
 #else
 #define _GNU_SOURCE
 #include <dirent.h>
@@ -1740,18 +1742,53 @@ static bool FindGame(void) {
     return false;
 }
 
+// For the programs that this helper starts. NULL removes it.
+static void SetVariable(const char* name, const char* value) {
+#ifdef _WIN32
+    SetEnvironmentVariableA(name, value);
+#else
+    if (value != NULL) {
+        setenv(name, value, 1);
+    } else {
+        unsetenv(name);
+    }
+#endif
+}
+
 // roomOwner: the game of the host. Its room is the room of everybody (the server
 // runs with --one-room), so a friend never ends up alone in a room of their own.
 static void SetRoomOwner(bool roomOwner) {
+    SetVariable("MMO_ROOM_OWNER", roomOwner ? "1" : NULL);
+}
+
+// The server and the game of the host both get this key, so that no friend can say
+// that they are the host and move everybody to another room. With --no-server the
+// server has its own key or none: a key that is already set is kept for that.
+static bool PrepareRoomKey(void) {
+    const char* given = getenv("MMO_ROOM_KEY");
+    if (given != NULL && given[0] != '\0') {
+        return true;
+    }
+    uint8_t bytes[16];
 #ifdef _WIN32
-    SetEnvironmentVariableA("MMO_ROOM_OWNER", roomOwner ? "1" : NULL);
+    bool isRandom = SystemFunction036(bytes, sizeof(bytes)) != 0;
 #else
-    if (roomOwner) {
-        setenv("MMO_ROOM_OWNER", "1", 1);
-    } else {
-        unsetenv("MMO_ROOM_OWNER");
+    int file = open("/dev/urandom", O_RDONLY | O_CLOEXEC);
+    bool isRandom = file >= 0 && read(file, bytes, sizeof(bytes)) == (ssize_t)sizeof(bytes);
+    if (file >= 0) {
+        close(file);
     }
 #endif
+    if (!isRandom) {
+        Fail("Could not make a key for the room.");
+        return false;
+    }
+    char key[2 * sizeof(bytes) + 1];
+    for (size_t i = 0; i < sizeof(bytes); i++) {
+        snprintf(key + 2 * i, 3, "%02x", bytes[i]);
+    }
+    SetVariable("MMO_ROOM_KEY", key);
+    return true;
 }
 
 static bool StartGame(int port, bool roomOwner) {
@@ -1886,7 +1923,7 @@ static void StopSteam(void) {
 }
 
 static int RunHost(void) {
-    if (!StartServer()) {
+    if (!PrepareRoomKey() || !StartServer()) {
         return 1;
     }
     sPendingCall = steam.CreateLobby(steam.matchmaking, LOBBY_FRIENDS_ONLY, MAX_MEMBERS);
@@ -2013,6 +2050,7 @@ static SteamID ChooseLobby(void) {
 }
 
 static int RunJoin(void) {
+    SetVariable("MMO_ROOM_KEY", NULL);
     SteamID lobby = ChooseLobby();
     if (lobby == 0) {
         return 1;

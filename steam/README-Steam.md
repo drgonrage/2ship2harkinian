@@ -89,7 +89,8 @@ MMSteamLink [host | join [lobby id]]
   --server-exe <p>   the server (default: MMOnlineServer(.exe) next to MMSteamLink)
   --state <p>        the state file of the server
   --game-exe <p>     the game (default: 2ship.appimage or 2ship.exe next to MMSteamLink)
-  --no-server        use a server that already runs on --port
+  --no-server        use a server that already runs on --port. If that server was
+                     started with MMO_ROOM_KEY, set the same value here
   --no-game          do not start the game; start it yourself
   --quiet-errors     no error windows
 ```

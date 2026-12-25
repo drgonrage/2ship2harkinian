@@ -724,7 +724,8 @@ class MMOnline : public Network {
     void OnLocalSongPlayed(MMOnlineTimeVoteState& state, const std::string& requestType);
     void OnSongChoice(MMOnlineTimeVoteState& state, const std::string& voteType, bool agree);
     void HandleSongVotePrompt(MMOnlineTimeVoteState& state, const std::string& voteType);
-    void HandleSongVoteCancel(MMOnlineTimeVoteState& state, u8 promptMode, u8 remotePromptMode);
+    void HandleSongVoteCancel(const nlohmann::json& payload, MMOnlineTimeVoteState& state, u8 promptMode,
+                              u8 remotePromptMode);
     void HandleSongVoteApply(MMOnlineTimeVoteState& state, u8 promptMode, u8 remotePromptMode);
     void CloseSongVoteTextbox(u8 promptMode, u8 remotePromptMode);
     // Run every frame. Show the queued prompt and start the local effect when

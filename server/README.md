@@ -161,6 +161,12 @@ morning of day 1.
 When a vote for the Song of Time or the Song of Double Time passes, the server
 sends `SOT_RESET` or `SDT_APPLY` and then the new clock.
 
+A vote waits for every player in the room with a loaded save. A player who joins
+or loads a save while the vote is open is asked too. The vote stays open for 60
+seconds (`--vote-seconds`), and a player who is asked late gets at least half of
+that. Then the server sends the cancel packet with `"reason": "timeout"`, and
+each game says that not every player answered.
+
 Pierre the scarecrow can dance the night away too. The client whose player
 chose to dance sends `KAKASI_REQUEST` with the scene and the position of
 Pierre, and counts as a yes. The server sends `KAKASI_PROMPT` with them to the
@@ -370,6 +376,11 @@ offline. Changes made in the room while the connection is down are lost.
 `MMOnlineServer --one-room` puts every player into the room of the room owner,
 whatever room they have set. The owner is the game that says `roomOwner` in its
 handshake: the game of the host, which MMSteamLink starts with `MMO_ROOM_OWNER=1`.
+MMSteamLink also makes a random `MMO_ROOM_KEY` for each run and gives it to the
+server and to the host's game only, which sends it as `roomKey`. Without the
+right key the server ignores the claim and the player follows the owner. A server
+that was started without a key accepts a claim only while no other owner is
+connected.
 A player who picks another room in the game during the run (`roomChosen`) gets
 that room. When the owner changes the room, the server drops the players who
 follow it, and their games connect again into the new room.

@@ -1966,7 +1966,7 @@
       <li>While online with Share World/Sync Quests/Sync Story on, the file select shows slots in <code>saves/online/&lt;saveId&gt;/</code> instead of <code>saves/</code>. Offline saves are never changed by a room.</li>
       <li>A loaded save keeps its slots until the next file select. A non-room save shares nothing; players still see each other.</li>
       <li>A new state file gives the room a new id (new saves). The debug save and warp-point boot are never written (count as the room's save).</li>
-      <li><code>--one-room</code> puts every player in the room owner's room; the owner is the game sending <code>roomOwner</code> (MMSteamLink with <code>MMO_ROOM_OWNER=1</code>).</li>
+      <li><code>--one-room</code> puts every player in the room owner's room; the owner is the game sending <code>roomOwner</code> (MMSteamLink with <code>MMO_ROOM_OWNER=1</code>) with the server's <code>MMO_ROOM_KEY</code>.</li>
     </ul>
   </div>
 

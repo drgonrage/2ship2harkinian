@@ -15,7 +15,10 @@ import unittest
 from mmo_proxy_test import WorldClient, new_inflater, recv_frame
 
 
-class ServerRelayTest(unittest.TestCase):
+class ServerCase(unittest.TestCase):
+    arguments = ()
+    room_key = None
+
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
@@ -27,9 +30,13 @@ class ServerRelayTest(unittest.TestCase):
         server = Path(__file__).resolve().parents[1] / "build" / "MMOnlineServer"
         if os.name == "nt":
             server = server.with_suffix(".exe")
+        env = {name: value for name, value in os.environ.items() if name != "MMO_ROOM_KEY"}
+        if self.room_key:
+            env["MMO_ROOM_KEY"] = self.room_key
         with self.log.open("wb") as log:
             self.server = subprocess.Popen(
-                [os.getenv("MMO_TEST_SERVER", server), "--port", str(self.port), "--state", self.state],
+                [os.getenv("MMO_TEST_SERVER", server), "--port", str(self.port), "--state", self.state,
+                 *self.arguments], env=env,
                 stdout=log, stderr=subprocess.STDOUT,
                 creationflags=subprocess.CREATE_NEW_PROCESS_GROUP if os.name == "nt" else 0,
             )
@@ -54,6 +61,8 @@ class ServerRelayTest(unittest.TestCase):
         self.assertTrue(client.client_id)
         return client
 
+
+class ServerRelayTest(ServerCase):
     def test_destinations(self):
         sender = self.join("Alpha")
         nearby = self.join("Beta")
@@ -267,6 +276,117 @@ class ServerRelayTest(unittest.TestCase):
         self.assertIn("outgoing queue full", self.log.read_text())
         self.assertIn("cycle", viewer.load_world())
         self.assertIn("cycle", sender.load_world())
+
+
+class TimeVoteTest(ServerCase):
+    arguments = ("--vote-seconds", "3")
+
+    def start_vote(self, requester, kind="SOT"):
+        requester.send(dict(type=kind + "_REQUEST"))
+        requester.send(dict(type=kind + "_VOTE", agree=True))
+
+    def set_loaded(self, client, loaded):
+        client.state["isSaveLoaded"] = loaded
+        client.send(dict(type="UPDATE_CLIENT_STATE", state=client.state))
+
+    def test_late_player_is_asked(self):
+        for kind, applied in (("SOT", "SOT_RESET"), ("SDT", "SDT_APPLY"), ("IST", "IST_APPLY")):
+            with self.subTest(kind):
+                alpha, beta = self.join("Alpha"), self.join("Beta")
+                self.start_vote(alpha, kind)
+                self.assertTrue(beta.expect(kind + "_PROMPT"))
+                late = self.join("Late")
+                self.assertEqual(late.expect(kind + "_PROMPT", 1)["requesterId"], alpha.client_id)
+                beta.send(dict(type=kind + "_VOTE", agree=True))
+                self.assertIsNone(alpha.expect(applied, 0.3), "the vote waits for the late player")
+                late.send(dict(type=kind + "_VOTE", agree=True))
+                self.assertTrue(alpha.expect(applied, 1))
+                for client in (alpha, beta, late):
+                    client.close()
+
+    def test_loading_a_save_during_the_vote(self):
+        alpha, beta = self.join("Alpha"), self.join("Beta")
+        gamma = self.join("Gamma")  # keeps the vote open
+        self.set_loaded(beta, False)
+        self.assertIn("cycle", beta.load_world())
+        self.start_vote(alpha)
+        self.assertIsNone(beta.expect("SOT_PROMPT", 0.3))
+        self.set_loaded(beta, True)
+        self.assertTrue(beta.expect("SOT_PROMPT", 1))
+        self.assertIsNone(beta.expect("SOT_PROMPT", 0.3), "asked once")
+        # Its game forgets the question with the save.
+        self.set_loaded(beta, False)
+        self.assertIn("cycle", beta.load_world())
+        self.set_loaded(beta, True)
+        self.assertTrue(beta.expect("SOT_PROMPT", 1))
+        beta.send(dict(type="SOT_VOTE", agree=True))
+        gamma.send(dict(type="SOT_VOTE", agree=True))
+        self.assertTrue(alpha.expect("SOT_RESET", 1))
+
+    def test_an_old_yes_does_not_count_for_a_new_player(self):
+        alpha, beta, gamma = self.join("Alpha"), self.join("Beta"), self.join("Gamma")
+        self.start_vote(alpha)
+        beta.send(dict(type="SOT_VOTE", agree=True))
+        beta.close()
+        self.assertEqual(len(alpha.expect("ALL_CLIENT_STATE")["state"]), 2)
+        again = self.join("Somebody", requested_id=beta.client_id)
+        self.assertEqual(again.client_id, beta.client_id)
+        self.assertTrue(again.expect("SOT_PROMPT", 1))
+        gamma.send(dict(type="SOT_VOTE", agree=True))
+        self.assertIsNone(alpha.expect("SOT_RESET", 0.3))
+        again.send(dict(type="SOT_VOTE", agree=True))
+        self.assertTrue(alpha.expect("SOT_RESET", 1))
+
+    def test_timeout(self):
+        alpha, beta = self.join("Alpha"), self.join("Beta")
+        self.start_vote(alpha)
+        start = time.monotonic()
+        for client in (alpha, beta):
+            self.assertEqual(client.expect("SOT_CANCEL", 5).get("reason"), "timeout")
+        self.assertGreater(time.monotonic() - start, 2.5)
+        # A late answer changes nothing, and the next vote works. A no has no reason.
+        beta.send(dict(type="SOT_VOTE", agree=True))
+        self.assertIsNone(alpha.expect("SOT_RESET", 0.3))
+        self.start_vote(alpha)
+        self.assertTrue(beta.expect("SOT_PROMPT", 1))
+        beta.send(dict(type="SOT_VOTE", agree=False))
+        self.assertNotIn("reason", alpha.expect("SOT_CANCEL", 1))
+
+
+class RoomKeyTest(ServerCase):
+    arguments = ("--one-room",)
+    room_key = "0123456789abcdef"
+
+    def claim(self, name, room, **fields):
+        return self.join(name, room=room, handshake=dict(roomOwner=True, **fields))
+
+    def test_only_the_key_makes_an_owner(self):
+        host = self.claim("Host", "home", roomKey=self.room_key)
+        guest = self.join("Guest", room="elsewhere")
+        self.assertEqual(guest.room_info["room"], "home")
+        for fields in ({}, dict(roomKey=""), dict(roomKey="wrong")):
+            thief = self.claim("Thief", "trap", **fields)
+            self.assertEqual(thief.room_info["room"], "home")
+        self.assertIn("cycle", guest.load_world())  # still connected
+        # The real host still moves everybody.
+        self.claim("Host", "second", roomKey=self.room_key)
+        self.assertEqual(self.join("Guest", room="x").room_info["room"], "second")
+        self.assertNotIn(self.room_key, self.log.read_text())
+        self.assertIn("Thief is not the room owner", self.log.read_text())
+        host.close()
+
+
+class NoRoomKeyTest(ServerCase):
+    arguments = ("--one-room",)
+
+    def test_nobody_replaces_an_owner_who_is_here(self):
+        host = self.join("Host", room="home", handshake=dict(roomOwner=True))
+        thief = self.join("Thief", room="trap", handshake=dict(roomOwner=True))
+        self.assertEqual(thief.room_info["room"], "home")
+        # The host itself may come back while its old connection is still open.
+        again = self.join("Host", room="new", requested_id=host.client_id, session=host.room_info["session"],
+                          handshake=dict(roomOwner=True))
+        self.assertEqual(again.room_info["room"], "new")
 
 
 if __name__ == "__main__":
