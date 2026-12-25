@@ -212,10 +212,11 @@ void Window::Draw() {
     if (sIsTyping || first < sLines.size()) {
         ImGuiViewport* viewport = ImGui::GetMainViewport();
         const float scale = std::max(1.0f, viewport->Size.y / 720.0f);
-        // Above the rupees and the keys.
+        // The bottom left corner. New lines push the older ones up.
         ImGui::SetNextWindowViewport(viewport->ID);
-        ImGui::SetNextWindowPos(ImVec2(viewport->Pos.x + 20.0f * scale, viewport->Pos.y + viewport->Size.y * 0.78f),
-                                ImGuiCond_Always, ImVec2(0.0f, 1.0f));
+        ImGui::SetNextWindowPos(
+            ImVec2(viewport->Pos.x + 20.0f * scale, viewport->Pos.y + viewport->Size.y - 20.0f * scale),
+            ImGuiCond_Always, ImVec2(0.0f, 1.0f));
         ImGui::SetNextWindowSize(ImVec2(std::min(420.0f * scale, viewport->Size.x * 0.6f), 0.0f));
         ImGui::SetNextWindowBgAlpha(sIsTyping ? 0.7f : 0.35f);
         ImGuiWindowFlags flags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoMove |

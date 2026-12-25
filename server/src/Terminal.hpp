@@ -1,29 +1,25 @@
 #pragma once
 
-#include <deque>
-#include <memory>
-#include <mutex>
 #include <string>
 
 namespace MMOnline {
 
-// The lines that are typed in the terminal of the server. A thread reads them, because
-// a Windows console cannot be polled like a socket.
+// Writes to the output of the server. In a terminal the line goes above the prompt, and
+// what was typed so far stays.
+#if defined(__GNUC__)
+__attribute__((format(printf, 1, 2)))
+#endif
+void Log(const char* format, ...);
+
+// The lines that are typed in the terminal of the server, or come through a pipe. A
+// thread reads them, because a pipe of Windows cannot be polled like a socket.
 class Terminal {
   public:
     void Start();
+    // Takes the prompt away and gives the terminal back as it was.
+    void Stop();
     // The next typed line. False when there is none.
     bool TakeLine(std::string& line);
-
-  private:
-    // Shared with the thread, which still waits for input when the server stops.
-    struct Lines {
-        std::mutex mutex;
-        std::deque<std::string> waiting;
-    };
-    static void Read(std::shared_ptr<Lines> lines);
-
-    std::shared_ptr<Lines> m_lines;
 };
 
 } // namespace MMOnline

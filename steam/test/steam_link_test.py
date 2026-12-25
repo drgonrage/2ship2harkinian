@@ -6,12 +6,13 @@ helper runs the real MMOnlineServer and a friend's helper relays to it.
 
   relay: clients that speak the protocol of the server, one connected straight
          to the server and one through the friend's helper.
+  prompt: the host's helper in a terminal, where commands are typed.
   games: two headless games, each started by its helper. Needs cage.
 
 Build first:
   cmake -S steam -B steam/build && cmake --build steam/build
   cmake --build server/build
-  python3 steam/test/steam_link_test.py [--case relay|games|all]
+  python3 steam/test/steam_link_test.py [--case relay|prompt|games|all]
 
 The Windows helper can play either side of the relay case under Wine, with
 --wine host|friend|both. Build it and the stand-in Steam DLL with winegcc:
@@ -30,6 +31,7 @@ import pty
 from pathlib import Path
 import random
 import re
+import select
 import shutil
 import signal
 import socket
@@ -37,6 +39,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import termios
 import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -366,6 +369,57 @@ def run_relay(args):
     return results
 
 
+def run_prompt(args):
+    """The helper of the host in a terminal: the prompt, and a message while something is typed."""
+    from server_relay_test import screen
+
+    root = tempfile.mkdtemp(prefix="mmsl")
+    host = Side(root, "Hosty", HOST_ID, args)
+    keyboard, terminal = pty.openpty()
+    mode = termios.tcgetattr(terminal)
+    port = free_port()
+    output = b""
+
+    def shows(last, seconds=10.0):
+        nonlocal output
+        deadline = time.time() + seconds
+        while time.time() < deadline:
+            while select.select([keyboard], [], [], 0.2)[0]:
+                output += os.read(keyboard, 65536)
+            if screen(output)[-1] == last:
+                return screen(output)
+        print("\n".join(screen(output)[-6:]))
+        return None
+
+    try:
+        host.process = subprocess.Popen(
+            host.command + ["host", "--no-game", "--port", str(port), "--server-exe", args.server, "--quiet-errors"],
+            env=host.env, stdin=terminal, stdout=terminal, stderr=terminal, start_new_session=True)
+        yield bool(shows("command:")), "the host has a prompt for commands"
+        os.write(keyboard, b"/timx\x7f")
+        yield bool(shows("command: /tim")), "it shows what is typed"
+        # Any message of the helper: a friend who is not in the lobby.
+        send_as_stranger(HOST_ID, struct.pack("<BI", 1, 99))
+        rows = shows("command: /tim")
+        time.sleep(0.5)
+        rows = shows("command: /tim")
+        yield rows and "Ignored a connection" in rows[-2], "a message goes above it, and the text stays"
+        os.write(keyboard, b"e\r")
+        time.sleep(0.5)
+        rows = shows("command:")
+        yield rows and rows[-3:-1] and "command: /time" in rows and any(
+            row.startswith("The clock of the room") for row in rows), "Enter sends it to the server"
+        os.write(keyboard, b"q\r")
+        host.process.wait(timeout=15)
+        yield host.process.returncode == 0 and termios.tcgetattr(terminal) == mode, \
+            "q stops, and the terminal works as before"
+    finally:
+        host.stop()
+        os.close(keyboard)
+        os.close(terminal)
+        shutil.rmtree(root, ignore_errors=True)
+
+
 def write_game_wrapper(side, home, run_dir, index):
     """The helper starts this as the game: a headless game in cage."""
     runtime = os.path.join(run_dir, "wl-%d" % index)
@@ -487,7 +541,7 @@ def run_games(args):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--case", choices=("relay", "games", "all"), default="relay")
+    parser.add_argument("--case", choices=("relay", "prompt", "games", "all"), default="relay")
     parser.add_argument("--helper", default=os.path.join(REPO, "steam", "build", "MMSteamLink"))
     parser.add_argument("--mock", default=os.path.join(REPO, "steam", "build", "libsteam_api_mock.so"))
     parser.add_argument("--server", default=os.path.join(REPO, "server", "build", "MMOnlineServer"))
@@ -503,6 +557,12 @@ def main():
     if args.case in ("relay", "all"):
         print("== relay ==", flush=True)
         part = run_relay(args)
+        for ok, message in part:
+            print("  %s %s" % ("PASS" if ok else "FAIL", message), flush=True)
+        results += part
+    if args.case in ("prompt", "all") or (args.case == "relay" and args.wine not in ("host", "friend", "both")):
+        print("== prompt ==", flush=True)
+        part = list(run_prompt(args))
         for ok, message in part:
             print("  %s %s" % ("PASS" if ok else "FAIL", message), flush=True)
         results += part

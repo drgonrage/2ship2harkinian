@@ -72,7 +72,7 @@ along.
 ## Chat and commands
 
 In the game, Y opens the chat of the room, and Enter sends. The host can also type commands in the
-window of MMSteamLink, for example `/time` or `/settime 2 14:30` for the clock of the
+window of MMSteamLink, after `command:`, for example `/time` or `/settime 2 14:30` for the clock of the
 room. The host can type them in the chat too, and let a friend do it with
 `/admin <name>`. `/help` lists them, see
 [Chat and commands](../server/README.md#chat-and-commands).

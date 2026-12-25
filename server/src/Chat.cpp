@@ -280,9 +280,8 @@ std::string Server::ChangeAdmin(const std::string& room, const std::string& want
         m_admins.erase(player.session);
         SendNotice(player, "You are not an admin any more.");
     }
-    printf("MMOnlineServer: client %u (%s) is %s of the room '%s'\n", player.id, name.c_str(),
-           isAdmin ? "now an admin" : "no longer an admin", room.c_str());
-    fflush(stdout);
+    Log("MMOnlineServer: client %u (%s) is %s of the room '%s'\n", player.id, name.c_str(),
+        isAdmin ? "now an admin" : "no longer an admin", room.c_str());
     return name + (isAdmin ? " is an admin now." : " is not an admin any more.");
 }
 
@@ -295,9 +294,8 @@ void Server::ReadTerminal() {
         }
         for (const std::string& reply : RunCommand(line, nullptr)) {
             // MMSteamLink finds the replies in the log by this mark.
-            printf("> %s\n", reply.c_str());
+            Log("> %s\n", reply.c_str());
         }
-        fflush(stdout);
     }
 }
 

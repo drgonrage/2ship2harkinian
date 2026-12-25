@@ -172,8 +172,7 @@ bool WriteStateFile(const std::string& path, const nlohmann::json& snapshot) {
         std::filesystem::rename(temp, path);
         return true;
     } catch (const std::exception& e) {
-        printf("MMOnlineServer: could not save %s: %s\n", path.c_str(), e.what());
-        fflush(stdout);
+        MMOnline::Log("MMOnlineServer: could not save %s: %s\n", path.c_str(), e.what());
         return false;
     }
 }
@@ -204,20 +203,19 @@ int Server::Run() {
 
     m_listenSocket = soxCreateTcpSocket();
     if (m_listenSocket == INVALID_SOCKET) {
-        printf("MMOnlineServer: could not create listen socket\n");
+        Log("MMOnlineServer: could not create listen socket\n");
         return 1;
     }
 
     soxUnblockSocket(m_listenSocket);
 
     if (!soxTcpListen(m_listenSocket, m_port)) {
-        printf("MMOnlineServer: could not listen on port %d\n", m_port);
+        Log("MMOnlineServer: could not listen on port %d\n", m_port);
         return 1;
     }
 
-    printf("MMOnlineServer listening on port %d\n", m_port);
-    printf("MMOnlineServer state file: %s\n", m_statePath.c_str());
-    fflush(stdout);
+    Log("MMOnlineServer listening on port %d\n", m_port);
+    Log("MMOnlineServer state file: %s\n", m_statePath.c_str());
 
     LoadState();
     m_lastSaveMs = SteadyMs();
@@ -236,16 +234,17 @@ int Server::Run() {
         std::this_thread::sleep_for(std::chrono::milliseconds(1));
     }
 
+    m_terminal.Stop();
+
     // The last snapshot includes changes made while the writer was busy.
     if (m_writer.valid()) {
         m_writer.get();
     }
     if (!WriteStateFile(m_statePath, StateSnapshot())) {
-        printf("MMOnlineServer: stopped, state save failed\n");
+        Log("MMOnlineServer: stopped, state save failed\n");
         return 1;
     }
-    printf("MMOnlineServer: stopped, state saved\n");
-    fflush(stdout);
+    Log("MMOnlineServer: stopped, state saved\n");
     return 0;
 }
 
@@ -285,8 +284,7 @@ void Server::AcceptClients() {
             }
         } while (m_clients.contains(client->id));
 
-        printf("MMOnlineServer: connection from client, waiting for handshake\n");
-        fflush(stdout);
+        Log("MMOnlineServer: connection from client, waiting for handshake\n");
 
         m_clients[client->id] = std::move(client);
     }
@@ -395,10 +393,7 @@ void Server::ReadClient(Client& client) {
         // A malformed packet must not stop the server.
         try {
             HandlePacket(client, payload);
-        } catch (const std::exception& e) {
-            printf("MMOnlineServer: bad packet: %s\n", e.what());
-            fflush(stdout);
-        }
+        } catch (const std::exception& e) { Log("MMOnlineServer: bad packet: %s\n", e.what()); }
 
         if (!client.Connected() || client.outputFull) {
             return;
@@ -427,9 +422,8 @@ void Server::HandlePacket(Client& client, nlohmann::json& payload) {
             Send(client, nlohmann::json{ { "type", "SERVER_MESSAGE" },
                                          { "message", "Version " + std::string(ALLOWED_VERSION) + " is required" } });
             client.closeAtMs = SteadyMs() + REFUSED_CLOSE_MS;
-            printf("MMOnlineServer: refused a client: it has version '%.32s', %s is required\n", version.c_str(),
-                   ALLOWED_VERSION);
-            fflush(stdout);
+            Log("MMOnlineServer: refused a client: it has version '%s', %s is required\n",
+                CleanText(version, 32).c_str(), ALLOWED_VERSION);
             return;
         }
 
@@ -440,7 +434,7 @@ void Server::HandlePacket(Client& client, nlohmann::json& payload) {
         // The terminal shows it. A name without such characters stays as it is.
         client.room = CleanText(client.room, client.room.size());
         client.state = payload.at("state");
-        std::string name = client.state.value("name", std::string("Player"));
+        std::string name = NameOf(client);
         std::string session = payload.value("session", std::string());
         const bool claimsRoom = m_oneRoom && payload.value("roomOwner", false);
 
@@ -478,8 +472,7 @@ void Server::HandlePacket(Client& client, nlohmann::json& payload) {
         bool roomOwner = claimsRoom && IsRoomOwner(client, payload);
         client.ownsRoom = roomOwner;
         if (claimsRoom && !roomOwner) {
-            printf("MMOnlineServer: %s is not the room owner, its claim is ignored\n", name.c_str());
-            fflush(stdout);
+            Log("MMOnlineServer: %s is not the room owner, its claim is ignored\n", name.c_str());
         }
         bool movedEveryone = false;
         if (m_oneRoom) {
@@ -514,8 +507,7 @@ void Server::HandlePacket(Client& client, nlohmann::json& payload) {
             role = roomOwner ? " (the room owner)"
                              : client.followsOwner ? " (the room of the owner)" : " (picked by the player)";
         }
-        printf("MMOnlineServer: client %u joined room '%s' as %s%s\n", client.id, client.room.c_str(), name.c_str(), role);
-        fflush(stdout);
+        Log("MMOnlineServer: client %u joined room '%s' as %s%s\n", client.id, client.room.c_str(), name.c_str(), role);
 
         // A client that follows the owner but is in another room (it joined before the
         // owner, or the owner changed the room) is dropped. Its game connects again by
@@ -669,9 +661,8 @@ void Server::HandlePacket(Client& client, nlohmann::json& payload) {
             StartNewCycle(clock);
             clock.visited = true;
             clock.sourceId = 0;
-            printf("MMOnlineServer: room '%s' clock started at 0x%04X day %u, client %u reached Clock Town\n",
-                   client.room.c_str(), clock.time, (unsigned)clock.day, client.id);
-            fflush(stdout);
+            Log("MMOnlineServer: room '%s' clock started at 0x%04X day %u, client %u reached Clock Town\n",
+                client.room.c_str(), clock.time, (unsigned)clock.day, client.id);
             BroadcastWorldTime(client.room);
             m_saveRequested = true;
         }
@@ -685,9 +676,8 @@ void Server::HandlePacket(Client& client, nlohmann::json& payload) {
         if (clock.day > LAST_DAY && loaded && (day == 1 || day == 2)) {
             StartNewCycle(clock);
             StartNewWorldCycle(client.room, true);
-            printf("MMOnlineServer: room '%s' new cycle after the moon crash, client %u\n", client.room.c_str(),
-                   client.id);
-            fflush(stdout);
+            Log("MMOnlineServer: room '%s' new cycle after the moon crash, client %u\n", client.room.c_str(),
+                client.id);
             BroadcastWorldTime(client.room);
             m_saveRequested = true;
             return;
@@ -897,8 +887,7 @@ void Server::BroadcastClientState(const Client& client) {
 void Server::SetAway(Client& client, bool away) {
     client.away = away;
     client.backAtMs = 0;
-    printf("MMOnlineServer: client %u is %s\n", client.id, away ? "silent" : "back");
-    fflush(stdout);
+    Log("MMOnlineServer: client %u is %s\n", client.id, away ? "silent" : "back");
     BroadcastClientState(client);
 }
 
@@ -1008,10 +997,7 @@ void Server::ScheduleSave(uint64_t now) {
     m_saveRequested = false;
     try {
         m_writer = std::async(std::launch::async, WriteStateFile, m_statePath, StateSnapshot());
-    } catch (const std::system_error& e) {
-        printf("MMOnlineServer: could not start save writer: %s\n", e.what());
-        fflush(stdout);
-    }
+    } catch (const std::system_error& e) { Log("MMOnlineServer: could not start save writer: %s\n", e.what()); }
 }
 
 void Server::LoadState() {
@@ -1048,8 +1034,7 @@ void Server::LoadState() {
     try {
         file >> in;
     } catch (const std::exception& e) {
-        printf("MMOnlineServer: bad state file %s: %s\n", m_statePath.c_str(), e.what());
-        fflush(stdout);
+        Log("MMOnlineServer: bad state file %s: %s\n", m_statePath.c_str(), e.what());
         return;
     }
 
@@ -1112,9 +1097,8 @@ void Server::LoadState() {
         clock.lastSendMs = 0;
         clock.unitRemainder = 0;
 
-        printf("MMOnlineServer: room '%s' clock restored at 0x%04X day %u\n", room.c_str(), clock.time,
-               (unsigned)clock.day);
-        fflush(stdout);
+        Log("MMOnlineServer: room '%s' clock restored at 0x%04X day %u\n", room.c_str(), clock.time,
+            (unsigned)clock.day);
     }
 }
 
@@ -1221,8 +1205,7 @@ void Server::UpdateTimeVotes() {
         }
     }
     for (const std::string& room : late) {
-        printf("MMOnlineServer: room '%s' vote ended, not everybody answered\n", room.c_str());
-        fflush(stdout);
+        Log("MMOnlineServer: room '%s' vote ended, not everybody answered\n", room.c_str());
         CancelTimeVote(room, "timeout");
     }
 }
@@ -1321,8 +1304,7 @@ void Server::ResetRoomClockToDayOne(const std::string& room, uint32_t requesterI
     StartNewCycle(clock);
     clock.sourceId = requesterId;
 
-    printf("MMOnlineServer: room '%s' clock reset to day 1 morning by client %u\n", room.c_str(), requesterId);
-    fflush(stdout);
+    Log("MMOnlineServer: room '%s' clock reset to day 1 morning by client %u\n", room.c_str(), requesterId);
 
     // The song first. The clients then play its cutscene before they follow the
     // new clock.
@@ -1360,9 +1342,8 @@ void Server::ApplySongOfDoubleTime(const std::string& room, uint32_t requesterId
     clock.lastSendMs = 0;
     clock.unitRemainder = 0;
 
-    printf("MMOnlineServer: room '%s' clock forwarded to 0x%04X day %u by client %u\n", room.c_str(), clock.time,
-           (unsigned)clock.day, requesterId);
-    fflush(stdout);
+    Log("MMOnlineServer: room '%s' clock forwarded to 0x%04X day %u by client %u\n", room.c_str(), clock.time,
+        (unsigned)clock.day, requesterId);
 
     BroadcastToRoom(
         room, nlohmann::json{ { "type", applyType }, { "clientId", requesterId }, { "time", (int)clock.time } }, 0);
@@ -1386,9 +1367,8 @@ void Server::SetRoomClock(const std::string& room, uint8_t day, uint16_t time, i
     clock.lastSendMs = clock.lastTickMs;
     clock.unitRemainder = 0;
 
-    printf("MMOnlineServer: room '%s' clock set to 0x%04X day %u, speed offset %d, by %s\n", room.c_str(), clock.time,
-           (unsigned)clock.day, (int)clock.timeSpeedOffset, who.c_str());
-    fflush(stdout);
+    Log("MMOnlineServer: room '%s' clock set to 0x%04X day %u, speed offset %d, by %s\n", room.c_str(), clock.time,
+        (unsigned)clock.day, (int)clock.timeSpeedOffset, who.c_str());
 
     // Also while everybody is paused, when TickClocks sends nothing.
     BroadcastWorldTime(room);
@@ -1416,9 +1396,8 @@ void Server::ApplyInvertedSongOfTime(const std::string& room, uint32_t requester
     clock.lastSendMs = 0;
     clock.unitRemainder = 0;
 
-    printf("MMOnlineServer: room '%s' clock speed offset set to %d by client %u\n", room.c_str(),
-           (int)clock.timeSpeedOffset, requesterId);
-    fflush(stdout);
+    Log("MMOnlineServer: room '%s' clock speed offset set to %d by client %u\n", room.c_str(),
+        (int)clock.timeSpeedOffset, requesterId);
 
     BroadcastWorldTime(room);
     BroadcastToRoom(room, nlohmann::json{ { "type", "IST_APPLY" }, { "clientId", requesterId } }, 0);
@@ -1484,8 +1463,7 @@ void Server::Disconnect(Client& client, const std::string& reason) {
         return;
     }
 
-    printf("MMOnlineServer: client %u left (%s)\n", client.id, reason.c_str());
-    fflush(stdout);
+    Log("MMOnlineServer: client %u left (%s)\n", client.id, reason.c_str());
 
     std::string room = client.room;
     client.handshaken = false;
@@ -1533,8 +1511,7 @@ void Server::ReapClients() {
         }
 
         if (client.Connected() && !client.handshaken && now - client.connectedAt > 10) {
-            printf("MMOnlineServer: dropping connection (handshake timeout)\n");
-            fflush(stdout);
+            Log("MMOnlineServer: dropping connection (handshake timeout)\n");
             Disconnect(client, "handshake timeout");
         }
 

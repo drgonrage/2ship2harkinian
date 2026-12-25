@@ -260,6 +260,9 @@ to every client at once, also when all of them are paused, and the chat says it.
 day ends the game of the Bombers, as at dawn. An open vote stays open, and its song then
 counts from the new time.
 
+A terminal shows `command: ` where the commands go. Lines of the log appear above it, and
+what is typed stays. Into a file or a pipe the server writes only the log.
+
 With [MMSteamLink](../steam/README-Steam.md) the terminal is that of the helper. It gives
 each line with a slash to the server through a pipe, and shows the lines of the server's
 log that start with `> `, which are the replies.

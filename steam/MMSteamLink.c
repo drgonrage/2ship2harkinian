@@ -36,6 +36,8 @@ BOOLEAN NTAPI SystemFunction036(PVOID buffer, ULONG size);
 #include <dirent.h>
 #include <dlfcn.h>
 #include <fcntl.h>
+#include <sys/ioctl.h>
+#include <termios.h>
 #include <netinet/in.h>
 #include <netinet/tcp.h>
 #include <poll.h>
@@ -151,54 +153,166 @@ static bool HasKeyboard(void) {
 #endif
 }
 
-// The longest line that a terminal takes. The rest of a longer one would count as the
-// next line, and a q in front stops the host.
+// The longest line that can be typed.
 #define MAX_TYPED 4097
+
+// What is typed so far. This program shows it itself, because a message would otherwise
+// break it apart. See Say.
+static char sTyped[MAX_TYPED];
+static size_t sTypedLength;
+// Stands in front of it, such as "command: ".
+static const char* sPrompt = "";
+static bool sPromptShown;
+
+static bool IsInForeground(void) {
+#ifdef _WIN32
+    return true;
+#else
+    // -1: a terminal without such groups, which has no background.
+    const pid_t group = tcgetpgrp(STDIN_FILENO);
+    return group == -1 || group == getpgrp();
+#endif
+}
+
+static int TerminalWidth(void) {
+#ifdef _WIN32
+    CONSOLE_SCREEN_BUFFER_INFO info;
+    if (GetConsoleScreenBufferInfo(GetStdHandle(STD_OUTPUT_HANDLE), &info)) {
+        return info.srWindow.Right - info.srWindow.Left + 1;
+    }
+#else
+    struct winsize size;
+    if (ioctl(STDOUT_FILENO, TIOCGWINSZ, &size) == 0 && size.ws_col > 0) {
+        return size.ws_col;
+    }
+#endif
+    return 80;
+}
+
+static void ErasePrompt(void) {
+    if (sPromptShown) {
+        sPromptShown = false;
+        printf("\r%*s\r", TerminalWidth() - 1, "");
+        fflush(stdout);
+    }
+}
+
+static void DrawPrompt(void) {
+    ErasePrompt();
+    if (!HasKeyboard() || !HasTerminal() || !IsInForeground() || (sPrompt[0] == '\0' && sTypedLength == 0)) {
+        return;
+    }
+    // The end of a text that is too long for one row.
+    int room = TerminalWidth() - (int)strlen(sPrompt) - 1;
+    size_t start = room > 0 && sTypedLength > (size_t)room ? sTypedLength - (size_t)room : 0;
+    while (start < sTypedLength && ((unsigned char)sTyped[start] & 0xC0) == 0x80) {
+        start++;
+    }
+    printf("%s%.*s", sPrompt, (int)(sTypedLength - start), sTyped + start);
+    fflush(stdout);
+    sPromptShown = true;
+}
+
+#ifndef _WIN32
+static struct termios sSavedMode;
+
+static void RestoreTerminal(void) {
+    if (IsInForeground()) {
+        tcsetattr(STDIN_FILENO, TCSANOW, &sSavedMode);
+    }
+}
+
+// The terminal gives each key at once and does not show it itself.
+static void TakeKeys(void) {
+    static bool saved = false;
+    struct termios mode;
+    if (tcgetattr(STDIN_FILENO, &mode) != 0 || !(mode.c_lflag & ICANON)) {
+        return;
+    }
+    if (!saved) {
+        saved = true;
+        sSavedMode = mode;
+        atexit(RestoreTerminal);
+    }
+    mode.c_lflag &= ~(tcflag_t)(ICANON | ECHO);
+    mode.c_cc[VMIN] = 1;
+    mode.c_cc[VTIME] = 0;
+    tcsetattr(STDIN_FILENO, TCSANOW, &mode);
+}
+#endif
+
+// The next key that is waiting, or -1.
+static int NextKey(void) {
+#ifdef _WIN32
+    if (!_kbhit()) {
+        return -1;
+    }
+    int key = _getch();
+    if (key == 0 || key == 0xE0) {
+        _getch(); // the second half of an arrow or function key
+        return 0;
+    }
+    return key < 127 ? key : 0;
+#else
+    struct pollfd input = { STDIN_FILENO, POLLIN, 0 };
+    unsigned char key;
+    if (!IsInForeground()) {
+        return -1;
+    }
+    TakeKeys();
+    return poll(&input, 1, 0) > 0 && read(STDIN_FILENO, &key, 1) == 1 ? key : -1;
+#endif
+}
 
 // A line typed on the terminal, without waiting for it. True when Enter was
 // pressed; the line is in `line` then.
 static bool ReadTypedLine(char* line, size_t size) {
+    // Inside of an arrow or function key: 1 after Escape, 2 until its last letter.
+    static int sequence = 0;
     if (!HasKeyboard()) {
         return false;
     }
-#ifdef _WIN32
-    static char typed[MAX_TYPED];
-    static size_t length = 0;
-    while (_kbhit()) {
-        int key = _getch();
+    int key;
+    bool changed = !sPromptShown && sPrompt[0] != '\0';
+    while ((key = NextKey()) >= 0) {
+        if (sequence == 2) {
+            sequence = key >= 0x40 && key < 0x7F ? 0 : 2;
+            continue;
+        }
+        if (sequence == 1) {
+            sequence = 0;
+            if (key == '[' || key == 'O') {
+                sequence = 2;
+                continue;
+            }
+        }
+        changed = true;
         if (key == '\r' || key == '\n') {
+            DrawPrompt();
+            sPromptShown = false;
             putchar('\n');
-            typed[length] = '\0';
-            snprintf(line, size, "%s", typed);
-            length = 0;
+            fflush(stdout);
+            snprintf(line, size, "%.*s", (int)sTypedLength, sTyped);
+            sTypedLength = 0;
             return true;
         }
-        if (key == '\b') {
-            if (length > 0) {
-                length--;
-                fputs("\b \b", stdout);
+        if (key == '\b' || key == 0x7F) {
+            while (sTypedLength > 0 && ((unsigned char)sTyped[sTypedLength - 1] & 0xC0) == 0x80) {
+                sTypedLength--;
             }
-        } else if (key >= 32 && key < 127 && length + 1 < sizeof(typed)) {
-            typed[length++] = (char)key;
-            putchar(key);
-        } else if (key == 0 || key == 0xE0) {
-            _getch(); // the second half of an arrow or function key
+            sTypedLength -= sTypedLength > 0;
+        } else if (key == 0x15) { // Ctrl+U
+            sTypedLength = 0;
+        } else if (key == 0x1B) {
+            sequence = 1;
+        } else if (key >= 32 && sTypedLength + 1 < sizeof(sTyped)) {
+            sTyped[sTypedLength++] = (char)key;
         }
-        fflush(stdout);
+    }
+    if (changed) {
+        DrawPrompt();
     }
     return false;
-#else
-    struct pollfd input = { STDIN_FILENO, POLLIN, 0 };
-    if (poll(&input, 1, 0) <= 0) {
-        return false;
-    }
-    if (fgets(line, (int)size, stdin) == NULL) {
-        line[0] = '\0';
-        return true;
-    }
-    line[strcspn(line, "\r\n")] = '\0';
-    return true;
-#endif
 }
 
 static void ShowErrorWindow(const char* text) {
@@ -592,8 +706,13 @@ static void Say(const char* format, ...) {
     va_start(args, format);
     vsnprintf(text, sizeof(text), format, args);
     va_end(args);
+    bool hadPrompt = sPromptShown;
+    ErasePrompt();
     puts(text);
     fflush(stdout);
+    if (hadPrompt) {
+        DrawPrompt();
+    }
     Trace("%s", text);
 }
 
@@ -2030,6 +2149,7 @@ static int RunHost(void) {
     if (sStartedServer) {
         Say("Type /help and Enter for the commands of the server.");
     }
+    sPrompt = "command: ";
     Say("");
 
     if (!StartGame(options.serverPort, true)) {
@@ -2058,6 +2178,8 @@ static int RunHost(void) {
             }
         }
     }
+    ErasePrompt();
+    sPrompt = "";
     return 0;
 }
 

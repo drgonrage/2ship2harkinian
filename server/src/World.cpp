@@ -197,9 +197,8 @@ bool Server::HandleWorldPacket(Client& client, const std::string& type, const nl
                                             { "changes", nlohmann::json::array({ change }) } },
                             client.id);
         }
-        printf("MMOnlineServer: room '%s' Bomber %d %s by client %u\n", client.room.c_str(), number + 1,
-               ok ? "caught" : "already caught, refused", client.id);
-        fflush(stdout);
+        Log("MMOnlineServer: room '%s' Bomber %d %s by client %u\n", client.room.c_str(), number + 1,
+            ok ? "caught" : "already caught, refused", client.id);
         Send(client, nlohmann::json{ { "type", "WORLD_BOMBER_ANSWER" }, { "number", number }, { "ok", ok } });
         return true;
     }
@@ -312,9 +311,8 @@ bool Server::HandleWorldPacket(Client& client, const std::string& type, const nl
         } else {
             world.labEggs = std::max(world.labEggs, count);
         }
-        printf("MMOnlineServer: room '%s' lab tank %d -> %d eggs (client %u)\n", client.room.c_str(), before,
-               world.labEggs, client.id);
-        fflush(stdout);
+        Log("MMOnlineServer: room '%s' lab tank %d -> %d eggs (client %u)\n", client.room.c_str(), before,
+            world.labEggs, client.id);
         BroadcastToRoom(client.room, nlohmann::json{ { "type", type }, { "count", world.labEggs } }, 0);
         m_saveRequested = true;
         return true;
@@ -449,8 +447,7 @@ void Server::StartNewWorldDay(const std::string& room) {
     if (changes.empty()) {
         return;
     }
-    printf("MMOnlineServer: room '%s' new day, the game of the Bombers is over\n", room.c_str());
-    fflush(stdout);
+    Log("MMOnlineServer: room '%s' new day, the game of the Bombers is over\n", room.c_str());
     BroadcastToRoom(room, nlohmann::json{ { "type", "WORLD_FLAG" }, { "clientId", 0 }, { "changes", changes } }, 0);
 }
 
@@ -476,9 +473,8 @@ void Server::StartNewWorldCycle(const std::string& room, bool moonCrash) {
         DropCycleEntries(world.items);
         world.saved = nlohmann::json{ { "scenes", world.scenes }, { "items", world.items } };
     }
-    printf("MMOnlineServer: room '%s' world starts cycle %d with %zu items\n", room.c_str(), world.cycle,
-           world.items.size());
-    fflush(stdout);
+    Log("MMOnlineServer: room '%s' world starts cycle %d with %zu items\n", room.c_str(), world.cycle,
+        world.items.size());
 }
 
 } // namespace MMOnline

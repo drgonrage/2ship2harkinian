@@ -746,6 +746,114 @@ class ChatTest(ChatCase):
         self.assertEqual(self.texts(alpha), ["still here"])
 
 
+def screen(data):
+    """What a terminal shows after this output: only new lines and returns move the cursor."""
+    rows, column = [""], 0
+    for letter in data.decode(errors="replace"):
+        if letter == "\n":
+            rows.append("")
+        elif letter == "\r":
+            column = 0
+        else:
+            rows[-1] = rows[-1][:column].ljust(column) + letter + rows[-1][column + 1:]
+            column += 1
+    return [row.rstrip() for row in rows]
+
+
+@unittest.skipIf(os.name == "nt", "needs a pseudo terminal")
+class PromptTest(ServerCase):
+    """The server in a terminal: a prompt that the log does not break."""
+
+    def start_server(self):
+        import pty
+        import termios
+        self.keyboard, terminal = pty.openpty()
+        self.addCleanup(os.close, self.keyboard)
+        self.addCleanup(os.close, terminal)
+        termios.tcsetwinsize(terminal, (30, 100))
+        self.mode = termios.tcgetattr(terminal)
+        self.terminal = terminal
+        self.output = b""
+        server = os.getenv("MMO_TEST_SERVER", Path(__file__).resolve().parents[1] / "build" / "MMOnlineServer")
+        # A session with this terminal, as in a real window.
+        self.server = subprocess.Popen([server, "--port", str(self.port), "--state", self.state], stdin=terminal,
+                                       stdout=terminal, stderr=terminal, start_new_session=True,
+                                       preexec_fn=lambda: __import__("fcntl").ioctl(0, termios.TIOCSCTTY, 0))
+        self.wait_for("command:")
+
+    def stop_server(self):
+        import termios
+        self.server.send_signal(signal.SIGTERM)
+        self.assertEqual(self.server.wait(timeout=10), 0)
+        rows = self.read()
+        self.assertIn("state saved", rows[-2])
+        self.assertEqual(rows[-1], "", "no prompt is left")
+        self.assertEqual(termios.tcgetattr(self.terminal), self.mode, "the terminal works as before")
+
+    def read(self):
+        import select
+        while select.select([self.keyboard], [], [], 0.25)[0]:
+            self.output += os.read(self.keyboard, 65536)
+        return screen(self.output)
+
+    def wait_for(self, last, wait=5.0):
+        deadline = time.monotonic() + wait
+        while time.monotonic() < deadline:
+            rows = self.read()
+            if rows[-1] == last:
+                return rows
+        self.fail(rows)
+
+    def type(self, text):
+        os.write(self.keyboard, text.encode())
+
+    def test_prompt(self):
+        self.assertIn("Type /help and Enter for the commands, Ctrl+C to stop the server.", self.read())
+        self.type("/ti")
+        self.wait_for("command: /ti")
+        # The log comes in between, and the text stays.
+        alpha = self.join("Alpha\x1b[2J")
+        rows = self.wait_for("command: /ti")
+        self.assertIn("joined room 'default' as Alpha[2J", rows[-2])
+        self.type("me\r")
+        rows = self.wait_for("command:")
+        self.assertEqual(rows[-4], "command: /time")
+        self.assertIn("> The clock of the room: day 1", rows[-3])
+        alpha.close()
+
+    def test_keys(self):
+        self.type("/say \u00e9x\x7f\x7f\x1b[A\x1bOCok\x1b[1;5D")
+        self.wait_for("command: /say ok")
+        self.type("\x15")
+        self.wait_for("command:")
+        # A long text shows its end, and goes to the server as a whole.
+        alpha = self.join("Alpha")
+        self.type("/say " + "ab" * 80 + "END")
+        rows = self.wait_for("command: " + ("ab" * 80 + "END")[-90:])
+        self.assertTrue(all(len(row) < 100 for row in rows), rows)
+        self.type("\n")
+        self.assertEqual(alpha.expect("CHAT")["text"], "Server: " + "ab" * 80 + "END")
+
+    def test_no_prompt_in_a_log_file(self):
+        # What the others get, with the same input but another output.
+        with self.log.open("wb") as log:
+            with socket.socket() as probe:
+                probe.bind(("127.0.0.1", 0))
+                port = probe.getsockname()[1]
+            server = subprocess.Popen([self.server.args[0], "--port", str(port), "--state",
+                                       self.state.with_name("other.json")], stdin=subprocess.PIPE, stdout=log)
+            server.stdin.write(b"/time\n")
+            server.stdin.flush()
+            time.sleep(0.5)
+            server.terminate()
+            server.wait(timeout=10)
+            server.stdin.close()
+        text = self.log.read_text()
+        self.assertIn("\n> The clock", text)
+        self.assertNotIn("command:", text)
+        self.assertNotIn("\r", text)
+
+
 class AdminTest(ChatCase):
     """The players who can use the commands of the terminal in the game."""
 
