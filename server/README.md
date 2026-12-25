@@ -98,6 +98,10 @@ python3 server/test/mmo_proxy_test.py --case clock   # one case
   authority's enemies to 1, and the authority kills its enemies with the
   `gMMOnline.DebugKillEnemies` test CVar. The follower must take the health,
   receive the death and kill its own Deku Baba.
+- `--case hearts` spawns the boss heart container in North Clock Town on
+  two temporary debug saves. The host, guest and both together collect it.
+  A fourth run disconnects the guest before the shared animation starts.
+  Each player should gain one heart of maximum health and have no pickup left.
 - `shared world` (`--case world`) needs no game. Two socket clients check the
   flags, items, torches, the start of the Bombers' game, a hidden Bomber that two players reach, a late join, the resets of the Song of Time and of a
   moon crash, and a server restart.

@@ -1708,6 +1708,54 @@ def run_grass(args):
     yield finished(after) and "Grass owner 1" not in after, "the returning player followed the new owner"
 
 
+class HeartRewriter:
+    """Exercise simultaneous pickups and a disconnect before the shared animation."""
+
+    def __init__(self, proxy, scenario):
+        self.proxy = proxy
+        self.scenario = scenario
+        self.drop_at = None
+
+    def __call__(self, packet):
+        # North Clock Town, collectible word, boss reward bit.
+        if packet.get("key") == "f:110:7:31":
+            if packet["type"] == "WORLD_ITEM":
+                self.proxy.notes.append(("collector", packet["clientId"]))
+                if self.scenario == "simultaneous":
+                    # Both clients must be able to accept their own offer before
+                    # either sees the other's message.
+                    time.sleep(0.6)
+                if self.scenario == "reconnect":
+                    self.drop_at = time.monotonic() + 0.5
+            elif packet["type"] == "WORLD_ITEM_SHOWN" and self.scenario == "reconnect":
+                return []
+        if (self.drop_at and time.monotonic() >= self.drop_at and packet["type"] == "PLAYER_UPDATE"
+                and packet.get("clientId") == 2):
+            self.drop_at = None
+            self.proxy.notes.append("dropped")
+            return None
+        return packet
+
+
+def run_hearts(args):
+    for scenario, alpha, beta in (("host", 1, 2), ("guest", 2, 1), ("simultaneous", 1, 1), ("reconnect", 1, 2)):
+        _, proxy = run_case(
+            args, args.repo, "Boss heart " + scenario, lambda p: HeartRewriter(p, scenario), 35,
+            args.server_port + 100, args.proxy_port + 100, 0x6B << 9, (54., 240., -2324.),
+            {"DebugHeartTest": alpha}, {"DebugHeartTest": beta},
+            ready=lambda a, b: all("Boss heart frame 180 " in log for log in (a, b)),
+        )
+        collectors = sorted(note[1] for note in proxy.notes if isinstance(note, tuple) and note[0] == "collector")
+        expected = [i for i, mode in enumerate((alpha, beta), 1) if mode == 1]
+        yield collectors == expected, f"{scenario} pickup came from the expected player(s) {expected}"
+        if scenario == "reconnect":
+            yield ("dropped" in proxy.notes and proxy.beta_text.count("[MMOnline] Connected") >= 2), "guest reconnected"
+        for name, log in (("host", proxy.alpha_text), ("guest", proxy.beta_text)):
+            yield ("Boss heart frame 20 live 1 HP gain 0 collected 0" in log and
+                   all(f"Boss heart frame {frame} live 0 HP gain 16 collected 1" in log for frame in (100, 180))), (
+                       f"{name} gained exactly one heart and had no container left to collect")
+
+
 class RepeatBreaks:
     """Deliver two copies of each break. A duplicate must not award another drop."""
 
@@ -1818,7 +1866,7 @@ def main():
     parser.add_argument("--wayland-display", default=os.environ.get("WAYLAND_DISPLAY", "wayland-0"))
     parser.add_argument(
         "--case",
-        choices=("all", "stable", "clock", "enemy", "death", "world", "songs", "spawn", "kill", "owner", "grass", "environment"),
+        choices=("all", "stable", "clock", "enemy", "death", "world", "songs", "spawn", "kill", "owner", "grass", "environment", "hearts"),
         default="all",
     )
     args = parser.parse_args()
@@ -1886,6 +1934,11 @@ def main():
     if args.case in ("all", "owner"):
         text, proxy = run_owner(args, args.repo)
         for ok, message in check_nearest_owner(proxy.alpha_text):
+            print("  %s %s" % ("PASS" if ok else "FAIL", message))
+            passed = passed and ok
+
+    if args.case in ("all", "hearts"):
+        for ok, message in run_hearts(args):
             print("  %s %s" % ("PASS" if ok else "FAIL", message))
             passed = passed and ok
 

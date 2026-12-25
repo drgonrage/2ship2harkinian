@@ -118,7 +118,7 @@ void MMOnline::OnDisconnected() {
     serverTimeSpeedOffset = 0;
     m_lastSignature.clear();
     ResetSongVoteStates();
-    WorldSync::Reset();
+    WorldSync::OnDisconnect();
 }
 
 void MMOnline::NotifyConnection() {

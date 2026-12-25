@@ -1426,6 +1426,37 @@ bool IsNearby(const SharedItem& item) {
     return item.scene == gPlayState->sceneId && Math_Vec3f_DistXYZ(&pos, &itemPos) < NEAR_DIST;
 }
 
+bool IsBossHeart(const SharedItem& item) {
+    return item.item == ITEM_HEART_CONTAINER && item.flag.word == WORD_COLLECTIBLE && item.flag.bit == 0x1F;
+}
+
+// Item_B_Heart lives in the boss list, including the two scales in Twinmold's
+// arena. An offer can already be waiting for the player's next update.
+bool RemoveBossHearts(const FlagId& flag) {
+    if (!IsLive(flag)) {
+        return false;
+    }
+    Player* player = GET_PLAYER(gPlayState);
+    bool acceptedHere = false;
+    for (Actor* actor = gPlayState->actorCtx.actorLists[ACTORCAT_BOSS].first; actor; actor = actor->next) {
+        if (actor->id != ACTOR_ITEM_B_HEART || !actor->update) {
+            continue;
+        }
+        if (actor->parent == &player->actor) {
+            // The native get-item action is committed. Let it give the heart
+            // and finish its own cleanup instead of starting a second award.
+            acceptedHere = true;
+            continue;
+        }
+        if (player->interactRangeActor == actor && player->getItemId == GI_HEART_CONTAINER) {
+            player->interactRangeActor = nullptr;
+            player->getItemId = GI_NONE;
+        }
+        Actor_Kill(actor);
+    }
+    return acceptedHere;
+}
+
 // Another player took this item, so it cannot lie here any more.
 void RemovePickups(const FlagId& flag) {
     if (!IsLive(flag)) {
@@ -1441,8 +1472,6 @@ void RemovePickups(const FlagId& flag) {
             bool taken = false;
             if (actor->id == ACTOR_EN_ITEM00 && actor->init == nullptr) {
                 taken = flag.word == WORD_COLLECTIBLE && ((EnItem00*)actor)->collectibleFlag == flag.bit;
-            } else if (actor->id == ACTOR_ITEM_B_HEART) {
-                taken = flag.word == WORD_COLLECTIBLE && flag.bit == 0x1F;
             } else if (actor->id == ACTOR_EN_ELFORG) {
                 int type = STRAY_FAIRY_TYPE(actor);
                 int word = type == STRAY_FAIRY_TYPE_COLLECTIBLE ? WORD_COLLECTIBLE
@@ -1476,8 +1505,10 @@ void ReceiveItem(const nlohmann::json& payload, bool isOld) {
     }
 
     if (HasFlag(item)) {
-        if (IsSet(item.flag)) {
-            return; // this player already took it
+        // Repeat cleanup on reconnect even if this save already has the heart.
+        bool acceptedHere = IsBossHeart(item) && RemoveBossHearts(item.flag);
+        if (acceptedHere || IsSet(item.flag)) {
+            return;
         }
         SetFlag(item.flag, true);
         RemovePickups(item.flag);
@@ -2224,11 +2255,52 @@ void OnSceneInit(s16 scene) {
     }
 }
 
+// The proxy test uses a debug save and the real pickup actor. Place it away
+// from both players first, then move it into reach of the designated collector.
+constexpr const char* DebugHeartTest = "gMMOnline.DebugHeartTest";
+void TestBossHeart(int mode) {
+    if (gSaveContext.fileNum < 0xFE || gPlayState->sceneId != SCENE_BACKTOWN) {
+        return;
+    }
+    auto& clients = MMOnline::Instance->clients;
+    if (std::none_of(clients.begin(), clients.end(), [](const auto& entry) {
+            const auto& c = entry.second;
+            return !c.self && c.online && c.isSaveLoaded && c.sceneNum == SCENE_BACKTOWN;
+        })) {
+        return;
+    }
+    static int frame = 0;
+    static int startCapacity = 0;
+    int capacity = gSaveContext.save.saveInfo.playerData.healthCapacity;
+    Vec3f pos = GET_PLAYER(gPlayState)->actor.world.pos;
+    if (++frame == 1) {
+        startCapacity = capacity;
+        MMOnline_AddObjectForTest(gPlayState, OBJECT_GI_HEARTS);
+        Actor_Spawn(&gPlayState->actorCtx, gPlayState, ACTOR_ITEM_B_HEART, pos.x + 100, pos.y, pos.z, 0, 0, 0, 0);
+    }
+    int live = 0;
+    for (Actor* a = gPlayState->actorCtx.actorLists[ACTORCAT_BOSS].first; a; a = a->next) {
+        if (a->id != ACTOR_ITEM_B_HEART || !a->update || a->init) {
+            continue;
+        }
+        ++live;
+        if ((frame == 40 && mode == 1) || frame == 120) {
+            a->world.pos = pos;
+            a->world.pos.y += 20.0f;
+            a->flags |= ACTOR_FLAG_UPDATE_CULLING_DISABLED;
+        }
+    }
+    if (frame == 20 || frame == 100 || frame == 180) {
+        SPDLOG_INFO("[MMOnline] Boss heart frame {} live {} HP gain {} collected {}", frame, live,
+                    capacity - startCapacity, (int)!!Flags_GetCollectible(gPlayState, 0x1F));
+    }
+}
+
 } // namespace
 
 namespace WorldSync {
 
-void Reset() {
+static void Reset() {
     sWasReady = false;
     sCycle = 0;
     sOutFlags = nlohmann::json::array();
@@ -2246,6 +2318,19 @@ void Reset() {
     sBombersStart = {};
     sBombersNewDay = false;
     sBombersCsId = CS_ID_NONE;
+}
+
+void OnDisconnect() {
+    // The collectible flag was recorded before the shared animation. Only
+    // queued shows still need an award. Started shows finish in the player.
+    if (MMOnline::Instance->IsSaveLoaded()) {
+        for (const auto& show : sShows) {
+            if (IsBossHeart(show.item) && IsSet(show.item.flag)) {
+                GiveSilently(show.item);
+            }
+        }
+    }
+    Reset();
 }
 
 // A reset (Ctrl+R) can go to the file select without leaving the normal game mode,
@@ -2335,6 +2420,9 @@ void Update() {
         return;
     }
 
+    if (int mode = CVarGetInteger(DebugHeartTest, 0)) {
+        TestBossHeart(mode);
+    }
     if (!sOwnShowKey.empty()) {
         constexpr int64_t LOST_MS = 15000;
         bool isRaising = Player_IsRaisingItem(GET_PLAYER(gPlayState));
@@ -2371,6 +2459,7 @@ void Update() {
 }
 
 void RegisterHooks() {
+    CVarRegisterInteger(DebugHeartTest, 0);
     COND_HOOK(OnSaveLoad, true, [](s16 fileNum) {
         FillEmptyMagicOfRoomSave();
         // Test aid: Horse_SpawnOverworld puts the player on Epona.
