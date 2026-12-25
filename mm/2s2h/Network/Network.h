@@ -25,6 +25,10 @@ class Network {
     bool isEnabled = false;
     std::atomic<bool> isConnected{ false };
     std::string disconnectReason;
+    // The server answered the handshake with a message and closed the connection, for
+    // example because it needs another version. disconnectReason is that message. It
+    // stays set until a server accepts the client or the network starts again.
+    bool isRefused = false;
 
     void Enable(const char* host, uint16_t port);
     void Disable();
@@ -86,6 +90,7 @@ class Network {
     bool m_open = false;
     bool m_overflow = false;
     std::string m_closeReason;
+    bool m_refused = false;
     uint64_t m_blockedWrites = 0;
 
     uint32_t m_session = 0; // game thread's last observed generation
@@ -97,6 +102,9 @@ class Network {
 
     SoxHandle m_socket = INVALID_SOCKET;
     FrameCodec m_codec;
+    // Worker only: what the server said before it accepted this connection.
+    bool m_accepted = false;
+    std::string m_serverMessage;
     std::string m_recvBuffer;
     std::string m_frame;
     size_t m_sent = 0;

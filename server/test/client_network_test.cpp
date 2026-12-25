@@ -223,6 +223,44 @@ int main() {
         assert(Clock::now() - start < 500ms);
         assert(client.transitions == "+-+-+-+-");
     }
+    {
+        // The server refuses the handshake and closes at once, before the game thread
+        // looks at the queue. The reason must survive, and the retry must slow down.
+        client.Enable("127.0.0.1", ntohs(local.sin_port));
+        {
+            Peer peer(listener);
+            peer.Send({ { { "type", "SERVER_MESSAGE" }, { "message", "Version X is required" } } });
+        }
+        WaitFor([&] {
+            client.PollConnection();
+            return client.isRefused;
+        });
+        assert(!client.isConnected && client.disconnectReason == "Version X is required");
+        auto start = Clock::now();
+        while (Clock::now() - start < 2500ms) { // the normal retry comes after 2 seconds
+            assert(soxTcpAccept(listener) == INVALID_SOCKET);
+            std::this_thread::sleep_for(10ms);
+        }
+        start = Clock::now();
+        client.Disable();
+        assert(Clock::now() - start < 500ms); // interrupt the long delay too
+
+        // A message after the server accepted the client is no refusal.
+        client.Enable("127.0.0.1", ntohs(local.sin_port));
+        assert(!client.isRefused);
+        {
+            Peer peer(listener);
+            peer.Send({ { { "type", "ALL_CLIENT_STATE" } },
+                        { { "type", "SERVER_MESSAGE" }, { "message", "Unknown packet type" } } });
+        }
+        Peer again(listener); // the normal retry
+        WaitFor([&] {
+            client.PollConnection();
+            return client.isConnected.load();
+        });
+        assert(!client.isRefused);
+        client.Disable();
+    }
     soxCloseSocket(listener);
-    std::puts("Client congestion, ordering, reconnect, overflow and shutdown passed");
+    std::puts("Client congestion, ordering, reconnect, refusal, overflow and shutdown passed");
 }

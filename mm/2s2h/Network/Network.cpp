@@ -13,6 +13,9 @@ constexpr size_t MAX_MESSAGES = 512;
 constexpr int MAX_FRAMES_PER_PASS = 32;
 constexpr int MAX_READS_PER_PASS = 8;
 constexpr size_t MAX_WRITE_PER_PASS = 128 * 1024;
+constexpr auto RETRY_DELAY = 2s;
+// Another try gives the same answer until somebody updates the server.
+constexpr auto REFUSED_RETRY_DELAY = 30s;
 
 bool RetrySocketOperation(int error) {
 #ifdef _WIN32
@@ -50,6 +53,8 @@ void Network::Enable(const char* host, uint16_t port) {
     }
 
     m_port = port;
+    isRefused = false;
+    m_refused = false;
     m_stopRequested = false;
     isEnabled = true;
 
@@ -82,6 +87,7 @@ void Network::PollConnection() {
         }
         m_session = m_generation;
         disconnectReason = m_closeReason;
+        isRefused = m_refused;
         open = m_open;
     }
 
@@ -203,6 +209,8 @@ void Network::ThreadMain() {
     while (!m_stopRequested) {
         if (m_socket == INVALID_SOCKET && TryConnect()) {
             m_codec.Reset();
+            m_accepted = false;
+            m_serverMessage.clear();
             std::lock_guard lock(m_mutex);
             m_open = true;
             ++m_generation;
@@ -216,7 +224,8 @@ void Network::ThreadMain() {
         }
         if (m_socket == INVALID_SOCKET) {
             std::unique_lock lock(m_mutex);
-            m_wake.wait_for(lock, 2s, [this] { return m_stopRequested.load(); });
+            const auto delay = m_refused ? REFUSED_RETRY_DELAY : RETRY_DELAY;
+            m_wake.wait_for(lock, delay, [this] { return m_stopRequested.load(); });
         } else {
             std::this_thread::sleep_for(2ms);
         }
@@ -295,8 +304,18 @@ void Network::ReadAvailable() {
             if (!payload.contains("type") || !payload["type"].is_string()) {
                 continue;
             }
+            if (!m_accepted) {
+                // Closing the connection empties the queue, often before the game
+                // thread has seen the message. Keep it for the close reason.
+                if (payload["type"] == "SERVER_MESSAGE") {
+                    m_serverMessage = payload.value("message", std::string());
+                } else if (payload["type"] == "ALL_CLIENT_STATE") {
+                    m_accepted = true;
+                }
+            }
             Snapshot snapshot = Classify(payload);
             std::lock_guard lock(m_mutex);
+            m_refused = m_refused && !m_accepted;
             if (m_incoming.Push(std::move(payload), text.size(), snapshot)) {
                 continue;
             }
@@ -373,7 +392,8 @@ void Network::CloseConnection(const std::string& reason) {
     std::lock_guard lock(m_mutex);
     m_open = false;
     ++m_generation;
-    m_closeReason = reason;
+    m_refused = !m_accepted && !m_serverMessage.empty() && !m_stopRequested;
+    m_closeReason = m_refused ? m_serverMessage : reason;
     std::swap(outgoing, m_sendQueue);
     std::swap(incoming, m_incoming);
     m_overflow = false;

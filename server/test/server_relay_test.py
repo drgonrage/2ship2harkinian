@@ -12,7 +12,7 @@ import tempfile
 import time
 import unittest
 
-from mmo_proxy_test import WorldClient, recv_frame
+from mmo_proxy_test import WorldClient, new_inflater, recv_frame
 
 
 class ServerRelayTest(unittest.TestCase):
@@ -110,6 +110,109 @@ class ServerRelayTest(unittest.TestCase):
         self.assertEqual(again.client_id, first.client_id)
         self.assertEqual(again.room_info["saveId"], active.room_info["saveId"])
         self.assertIn("cycle", again.load_world())
+
+    def state_of(self, viewer, client, wait=3.0):
+        """The next slow state of this client that the viewer gets."""
+        deadline = time.monotonic() + wait
+        while time.monotonic() < deadline:
+            packet = viewer.expect("UPDATE_CLIENT_STATE", deadline - time.monotonic())
+            if packet and packet["clientId"] == client.client_id:
+                return packet["state"]
+        return None
+
+    def test_silent_client(self):
+        silent = self.join("Alpha")
+        viewer = self.join("Beta")
+        start = time.monotonic()
+        state = None
+        while state is None and time.monotonic() - start < 8:
+            viewer.send(dict(type="HEARTBEAT"))
+            state = self.state_of(viewer, silent, 0.5)
+        self.assertIsNotNone(state)
+        self.assertIs(state["online"], False)
+        self.assertEqual(state["sceneNum"], 10)
+        self.assertGreater(time.monotonic() - start, 3)
+        self.assertLess(time.monotonic() - start, 6)
+
+        # Somebody who joins now must not take the silent client for the room master.
+        late = self.join("Gamma")
+        late.send(dict(type="UPDATE_CLIENT_STATE", state=late.state))
+        roster = {entry["clientId"]: entry["online"] for entry in viewer.expect("ALL_CLIENT_STATE")["state"]}
+        self.assertEqual(roster, {silent.client_id: False, viewer.client_id: True, late.client_id: True})
+
+        # The backlog comes first, then the client is back. It is told that it was away.
+        silent.send(dict(type="ENEMY_UPDATE", sceneNum=10, roomNum=0, index=1))
+        self.assertEqual(viewer.expect("ENEMY_UPDATE")["index"], 1)
+        self.assertIs(self.state_of(viewer, silent)["online"], True)
+        self.assertIs(self.state_of(silent, silent)["online"], False)
+        self.assertIs(self.state_of(silent, silent)["online"], True)
+
+    def test_silent_client_leaves_at_once(self):
+        silent = self.join("Alpha")
+        viewer = self.join("Beta")
+        for _ in range(12):
+            viewer.send(dict(type="HEARTBEAT"))
+            time.sleep(0.4)
+        self.assertIs(self.state_of(viewer, silent)["online"], False)
+        # It sends once more and closes before it would count as back.
+        silent.send(dict(type="HEARTBEAT"))
+        time.sleep(0.1)
+        silent.close()
+        self.assertEqual(len(viewer.expect("ALL_CLIENT_STATE")["state"]), 1)
+        self.assertIsNone(self.state_of(viewer, silent, 1.0))
+
+    def test_session_takes_the_id_back(self):
+        ghost = self.join("Alpha")
+        viewer = self.join("Beta")
+        key = ghost.room_info["session"]
+        self.assertEqual(len(key), 32)
+        self.assertNotEqual(key, viewer.room_info["session"])
+
+        for wrong in ("", viewer.room_info["session"], key[:-1]):
+            thief = self.join("Thief", requested_id=ghost.client_id, session=wrong)
+            self.assertNotEqual(thief.client_id, ghost.client_id)
+            thief.close()
+
+        # The old connection is still open, as after a lost network.
+        again = self.join("Alpha", requested_id=ghost.client_id, session=key)
+        self.assertEqual(again.client_id, ghost.client_id)
+        self.assertEqual(again.room_info["session"], key)
+        self.assertIsNone(ghost.expect("NOTHING", 1))  # reads until the server closes it
+        self.assertEqual(ghost.sock.recv(1), b"")
+        again.send(dict(type="ENEMY_DEATH", sceneNum=10, roomNum=0, id=1))
+        self.assertEqual(viewer.expect("ENEMY_DEATH")["clientId"], ghost.client_id)
+
+    def test_session_stays_private(self):
+        alpha = self.join("Alpha")
+        viewer = self.join("Beta")
+        alpha.send(dict(type="UPDATE_CLIENT_STATE", state=alpha.state))
+        alpha.send(dict(type="PLAYER_UPDATE", sceneNum=10, roomNum=0, targetClientId=viewer.client_id))
+        self.join("Gamma")
+        alpha.send(dict(type="ENEMY_DEATH", sceneNum=10, roomNum=0, id=1))
+        seen = b""
+        while b"ENEMY_DEATH" not in seen:
+            seen += recv_frame(viewer.sock, viewer.inflater)
+        self.assertIn(b"ALL_CLIENT_STATE", seen)
+        self.assertNotIn(alpha.room_info["session"].encode(), seen)
+        self.assertNotIn(b"session", seen)
+        self.assertNotIn(alpha.room_info["session"], self.log.read_text())
+
+    def test_wrong_version(self):
+        with socket.create_connection(("127.0.0.1", self.port), timeout=5) as sock:
+            # The game sends more before it can know the answer. Unread data must not
+            # make the close discard the reason.
+            for packet in (dict(type="HANDSHAKE", room="default", clientId=0, state=dict(name="Old", version="OLD")),
+                           dict(type="TIME_STATE", paused=True), dict(type="WORLD_STATE_REQUEST")):
+                data = json.dumps(packet).encode()
+                sock.sendall(struct.pack("<I", len(data)) + data)
+            time.sleep(0.3)
+            data = json.dumps(dict(type="HEARTBEAT")).encode()
+            sock.sendall(struct.pack("<I", len(data)) + data)
+            answer = json.loads(recv_frame(sock, new_inflater()))
+            self.assertEqual(answer["type"], "SERVER_MESSAGE")
+            self.assertIn("is required", answer["message"])
+            self.assertEqual(sock.recv(1), b"")
+        self.assertIn("refused a client: it has version 'OLD'", self.log.read_text())
 
     def test_buffered_frames_and_shutdown(self):
         client = self.join("Alpha")

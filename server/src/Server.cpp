@@ -5,12 +5,20 @@
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
+#include <random>
 #include <thread>
 #include <vector>
 
 namespace {
 constexpr const char* ALLOWED_VERSION = "MMO000010";
 constexpr int IDLE_TIMEOUT_SECONDS = 20;
+// A client sends TIME_STATE every second, also in menus and cutscenes.
+constexpr uint64_t AWAY_TIMEOUT_MS = 4000;
+// After a network stall the updates of that time arrive first. The client stays away
+// until they are through, so nobody follows its old enemies. It also learns by then
+// that it was away, and says itself that the others go first (FollowAfterSilence).
+constexpr uint64_t BACK_DELAY_MS = 500;
+constexpr uint64_t REFUSED_CLOSE_MS = 1000;
 constexpr int POLL_TIMEOUT_US = 20000;
 constexpr int RECV_CHUNK = 8192;
 constexpr int MAX_READS_PER_POLL = 8;
@@ -121,6 +129,14 @@ bool JsonVector(const nlohmann::json& object, const char* key, double& x, double
     z = (*it)[2].get<double>();
 
     return true;
+}
+
+// 32 hex digits. Nobody can guess one from the others.
+std::string RandomId() {
+    std::random_device device;
+    char text[33];
+    snprintf(text, sizeof(text), "%08x%08x%08x%08x", device(), device(), device(), device());
+    return text;
 }
 
 uint64_t SteadyMs() {
@@ -254,6 +270,7 @@ void Server::AcceptClients() {
         client->socket = socket;
         client->connectedAt = time(nullptr);
         client->lastReceivedAt = client->connectedAt;
+        client->lastReceivedMs = SteadyMs();
 
         // Buffer the client until the handshake assigns an id. The high
         // range cannot collide with the ids handed out after a handshake.
@@ -342,6 +359,10 @@ void Server::ReadClient(Client& client) {
             if (got > 0) {
                 client.recvBuffer.append(chunk, (size_t)got);
                 client.lastReceivedAt = time(nullptr);
+                client.lastReceivedMs = SteadyMs();
+                if (client.away && client.backAtMs == 0) {
+                    client.backAtMs = client.lastReceivedMs + BACK_DELAY_MS;
+                }
                 continue;
             }
             if (got == 0) {
@@ -384,7 +405,7 @@ void Server::ReadClient(Client& client) {
 }
 
 void Server::HandlePacket(Client& client, nlohmann::json& payload) {
-    if (!payload.contains("type")) {
+    if (client.closeAtMs != 0 || !payload.contains("type")) {
         return;
     }
 
@@ -401,8 +422,10 @@ void Server::HandlePacket(Client& client, nlohmann::json& payload) {
         if (version != ALLOWED_VERSION) {
             Send(client, nlohmann::json{ { "type", "SERVER_MESSAGE" },
                                          { "message", "Version " + std::string(ALLOWED_VERSION) + " is required" } });
-            FlushClient(client);
-            Disconnect(client, "version mismatch");
+            client.closeAtMs = SteadyMs() + REFUSED_CLOSE_MS;
+            printf("MMOnlineServer: refused a client: it has version '%.32s', %s is required\n", version.c_str(),
+                   ALLOWED_VERSION);
+            fflush(stdout);
             return;
         }
 
@@ -413,6 +436,7 @@ void Server::HandlePacket(Client& client, nlohmann::json& payload) {
         client.room = payload.value("room", std::string("default"));
         client.state = payload.at("state");
         std::string name = client.state.value("name", std::string("Player"));
+        std::string session = payload.value("session", std::string());
 
         // The high range belongs to pending connections, including this one.
         uint32_t newId = 0;
@@ -420,6 +444,12 @@ void Server::HandlePacket(Client& client, nlohmann::json& payload) {
             auto existing = m_clients.find(requested);
             if (existing == m_clients.end() || !existing->second->Connected()) {
                 newId = requested;
+            } else if (!session.empty() && existing->second->handshaken && existing->second->session == session) {
+                // The same player is back before the server noticed that the old
+                // connection is dead. Without this it would stay as a ghost.
+                Disconnect(*existing->second, "the player connected again");
+                newId = requested;
+                client.session = session;
             }
         }
         if (!newId) {
@@ -453,6 +483,9 @@ void Server::HandlePacket(Client& client, nlohmann::json& payload) {
         m_clients.insert(std::move(node));
         client.id = newId;
         client.handshaken = true;
+        if (client.session.empty()) {
+            client.session = RandomId();
+        }
         const char* role = "";
         if (m_oneRoom) {
             role = roomOwner ? " (the room owner)"
@@ -495,12 +528,7 @@ void Server::HandlePacket(Client& client, nlohmann::json& payload) {
             ForgetEmptyScene(client.room, oldScene);
         }
 
-        nlohmann::json out;
-        out["type"] = "UPDATE_CLIENT_STATE";
-        out["clientId"] = client.id;
-        out["state"] = client.state;
-        // Send it to the sender too, so its own entry is not stale.
-        BroadcastToRoom(client.room, out, 0);
+        BroadcastClientState(client);
         return;
     }
 
@@ -785,7 +813,7 @@ void Server::BroadcastState(const std::string& room) {
             entry["clientId"] = other->id;
             entry["self"] = (other->id == viewer->id);
             entry["room"] = other->room;
-            entry["online"] = true;
+            entry["online"] = !other->away;
             array.push_back(entry);
         }
 
@@ -794,6 +822,24 @@ void Server::BroadcastState(const std::string& room) {
         out["state"] = array;
         Send(*viewer, out);
     }
+}
+
+void Server::BroadcastClientState(const Client& client) {
+    nlohmann::json out;
+    out["type"] = "UPDATE_CLIENT_STATE";
+    out["clientId"] = client.id;
+    out["state"] = client.state;
+    out["state"]["online"] = !client.away;
+    // Send it to the sender too, so its own entry is not stale.
+    BroadcastToRoom(client.room, out, 0);
+}
+
+void Server::SetAway(Client& client, bool away) {
+    client.away = away;
+    client.backAtMs = 0;
+    printf("MMOnlineServer: client %u is %s\n", client.id, away ? "silent" : "back");
+    fflush(stdout);
+    BroadcastClientState(client);
 }
 
 void Server::BroadcastToRoom(const std::string& room, const nlohmann::json& payload, uint32_t exceptId) {
@@ -1321,12 +1367,24 @@ void Server::Disconnect(Client& client, const std::string& reason) {
 
 void Server::ReapClients() {
     time_t now = time(nullptr);
+    uint64_t nowMs = SteadyMs();
 
     for (auto it = m_clients.begin(); it != m_clients.end();) {
         Client& client = *it->second;
 
         if (client.Connected() && client.outputFull) {
             Disconnect(client, "outgoing queue full");
+        }
+
+        if (client.Connected() && client.closeAtMs != 0 && nowMs >= client.closeAtMs) {
+            Disconnect(client, "refused");
+        }
+
+        if (client.Connected() && client.handshaken && !client.away &&
+            nowMs - client.lastReceivedMs > AWAY_TIMEOUT_MS) {
+            SetAway(client, true);
+        } else if (client.Connected() && client.away && client.backAtMs != 0 && nowMs >= client.backAtMs) {
+            SetAway(client, false);
         }
 
         if (client.Connected() && client.handshaken && now - client.lastReceivedAt > IDLE_TIMEOUT_SECONDS) {

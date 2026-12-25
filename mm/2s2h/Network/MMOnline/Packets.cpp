@@ -1605,6 +1605,9 @@ void MMOnline::SendPacket_Handshake() {
     nlohmann::json payload;
     payload["type"] = HANDSHAKE;
     payload["clientId"] = ownClientId;
+    if (!sessionKey.empty()) {
+        payload["session"] = sessionKey;
+    }
     payload["room"] = CVarGetString(MMOnlineCVar::Room, "default");
     // The game of the host, started by MMSteamLink. With --one-room the server puts
     // everybody into the room of this game.
@@ -4123,6 +4126,7 @@ void MMOnline::HandlePacket_AllClientState(nlohmann::json& payload) {
                 ResetEnemySyncState();
             }
             ownClientId = clientId;
+            isAccepted = true;
         }
 
         auto existing = clients.find(clientId);
@@ -4213,6 +4217,9 @@ void MMOnline::HandlePacket_UpdateClientState(nlohmann::json& payload) {
     client.room = state.value("room", client.room);
     client.version = state.value("version", client.version);
     client.online = state.value("online", client.online);
+    if (clientId == ownClientId && !client.online) {
+        FollowAfterSilence();
+    }
     client.isSaveLoaded = state.value("isSaveLoaded", false);
 
     s16 previousScene = client.sceneNum;
@@ -4517,6 +4524,18 @@ uint32_t MMOnline::AuthorityClientId() const {
 // spawns and deaths. All other clients in the room only show what it sends.
 uint32_t MMOnline::RoomAuthorityClientId() const {
     return LowestActiveClientId(true, MMONLINE_FROZEN_ENEMIES);
+}
+
+void MMOnline::FollowAfterSilence() {
+    // The server waits 500 ms before the others send their state to this client again.
+    constexpr int64_t FOLLOW_MS = 2000;
+    int64_t until = NowMs() + FOLLOW_MS;
+    for (int64_t& frozenUntil : sFrozenUntilMs) {
+        frozenUntil = std::max(frozenUntil, until);
+    }
+    // At once: the packets that wait to be handled come from the client that took over.
+    sOwnFrozenActors |= MMONLINE_FROZEN_ENEMIES | MMONLINE_FROZEN_NPCS;
+    MMO_DEBUG_LOG("[MMOnline] This client was silent, it follows the others first");
 }
 
 void MMOnline::UpdateActorAuthority() {

@@ -613,9 +613,16 @@ class MMOnline : public Network {
     uint32_t ownClientId = 0;
     // From ROOM_INFO. Empty without a connection.
     std::string roomSaveId;
+    // From ROOM_INFO. Proves to the server that ownClientId is this client's, so that a
+    // reconnect takes the id back from a connection that the server still holds open.
+    std::string sessionKey;
+    // The server accepted the handshake of this connection.
+    bool isAccepted = false;
     // The connection as the game thread saw it last, for the notifications.
     bool wasConnected = false;
     bool hasLostConnection = false;
+    // The reason of the refusal that the player was told.
+    std::string shownRefusal;
     std::map<uint32_t, MMOnlineClientState> clients;
     // Latest NPC list per client. Only the authority client is applied.
     std::map<uint32_t, std::vector<MMOnlineEnemyState>> remoteNpcs;
@@ -679,7 +686,10 @@ class MMOnline : public Network {
     void KillPuppetForClient(uint32_t clientId);
 
     bool IsSaveLoaded() const;
-    // Tells the player when the connection goes or comes back.
+    // This machine was silent, so another client runs the enemies and NPCs. Follow it
+    // for a moment before taking them back, or they would jump to an old state.
+    void FollowAfterSilence();
+    // Tells the player when the connection goes or comes back, or is refused.
     void NotifyConnection();
     // True when the loaded save is one of the room's save slots. Only then the
     // world, the quests and the story are shared, so a save that is played

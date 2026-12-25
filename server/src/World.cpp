@@ -310,7 +310,8 @@ void Server::SendRoomInfo(Client& client) {
         world.saveId = text;
         m_saveRequested = true;
     }
-    Send(client, nlohmann::json{ { "type", "ROOM_INFO" }, { "room", client.room }, { "saveId", world.saveId } });
+    Send(client, nlohmann::json{ { "type", "ROOM_INFO" }, { "room", client.room }, { "saveId", world.saveId },
+                                 { "session", client.session } });
 }
 
 void Server::SendWorldState(Client& client) {

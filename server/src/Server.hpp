@@ -35,7 +35,20 @@ struct Client {
     nlohmann::json state = nlohmann::json::object();
     time_t connectedAt = 0;
     time_t lastReceivedAt = 0;
+    uint64_t lastReceivedMs = 0;
+    // Nothing came for a while (AWAY_TIMEOUT_MS). The others see it as offline, so
+    // another client runs the enemies and NPCs until it is back.
+    bool away = false;
+    // Packets come again: when the others are told (BACK_DELAY_MS).
+    uint64_t backAtMs = 0;
     bool handshaken = false;
+    // Only this client and the server know it. A client that connects again shows it
+    // to take its id back from its old connection. Never put it in `state`, which
+    // goes to the whole room.
+    std::string session;
+    // The handshake was refused. The connection stays open until then, so that the
+    // reason arrives: closing it with unread data can discard what was sent.
+    uint64_t closeAtMs = 0;
     // From the last TIME_STATE packet. A paused client must not stop the room
     // clock while another client still plays.
     bool paused = true;
@@ -139,6 +152,9 @@ class Server {
     void Send(Client& client, const nlohmann::json& payload);
     void QueueFrame(Client& client, const std::string& text);
     void BroadcastState(const std::string& room);
+    // Sends the slow state of one client to its room, itself included.
+    void BroadcastClientState(const Client& client);
+    void SetAway(Client& client, bool away);
     void BroadcastToRoom(const std::string& room, const nlohmann::json& payload, uint32_t exceptId = 0);
 
     // Smallest handshaken client id in the room. Its clock wins.

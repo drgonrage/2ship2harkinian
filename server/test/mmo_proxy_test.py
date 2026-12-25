@@ -37,6 +37,7 @@ import json
 import os
 import re
 import shutil
+import signal
 import socket
 import struct
 import subprocess
@@ -379,6 +380,8 @@ def prepare_home(repo, template, dest, name, port, entrance=53760, pos=(0.0, 0.0
     )
     cvars["gMMOnline"].update(extra_cvars or {})
     cvars.setdefault("gSettings", {}).setdefault("Audio", {})["MasterVolume"] = 0.0
+    # With this on, the game ignores the warp point below.
+    cvars.setdefault("gEnhancements", {}).setdefault("Cutscenes", {})["SkipToFileSelect"] = 0
     config["WarpPoints"] = {
         "Test": {
             "bootToPoint": True,
@@ -420,6 +423,33 @@ def read_game_log(home):
     return "".join(parts)
 
 
+def start_game(args, home, env, log, index):
+    """Starts one game in a process group of its own. With --headless it gets an
+    invisible screen from cage."""
+    env = dict(env, SHIP_HOME=home)
+    command = [args.game]
+    if args.headless:
+        runtime = os.path.join(os.path.dirname(home), "wl-%d" % index)
+        os.makedirs(runtime, mode=0o700, exist_ok=True)
+        env.pop("DISPLAY", None)
+        env.pop("WAYLAND_DISPLAY", None)
+        env.update(XDG_RUNTIME_DIR=runtime, WLR_BACKENDS="headless", WLR_LIBINPUT_NO_DEVICES="1",
+                   SDL_VIDEODRIVER="wayland")
+        command = ["cage", "--"] + command
+    return subprocess.Popen(command, env=env, stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
+
+
+def signal_game(process, number):
+    """Reaches the game inside cage too."""
+    if os.name == "nt":
+        process.send_signal(number)
+        return
+    try:
+        os.killpg(process.pid, number)
+    except ProcessLookupError:
+        pass
+
+
 def run_case(args, repo, name, make_rewriter, beta_wait, server_port, proxy_port, entrance, pos=(0.0, 0.0, 0.0),
              alpha_cvars=None, beta_cvars=None, beta_pos=None, ready=None, room=0):
     """Runs one case and returns (beta log text, proxy)."""
@@ -447,6 +477,7 @@ def run_case(args, repo, name, make_rewriter, beta_wait, server_port, proxy_port
     proxy = Proxy(proxy_port, server_port)
     proxy.rewrite = make_rewriter(proxy) if make_rewriter is not None else None
     processes = []
+    proxy.processes = processes  # server, Alpha, Beta
     logs = []
 
     try:
@@ -466,19 +497,15 @@ def run_case(args, repo, name, make_rewriter, beta_wait, server_port, proxy_port
         proxy.start()
         time.sleep(2)
 
-        alpha_env = dict(env)
-        alpha_env["SHIP_HOME"] = home_a
         alpha_log = open(os.path.join(home_root, "alpha.log"), "w", encoding="utf-8")
         logs.append(alpha_log)
-        processes.append(subprocess.Popen([args.game], env=alpha_env, stdout=alpha_log, stderr=subprocess.STDOUT))
+        processes.append(start_game(args, home_a, env, alpha_log, 0))
 
         time.sleep(args.start_delay)
 
-        beta_env = dict(env)
-        beta_env["SHIP_HOME"] = home_b
         beta_log = open(os.path.join(home_root, "beta.log"), "w", encoding="utf-8")
         logs.append(beta_log)
-        processes.append(subprocess.Popen([args.game], env=beta_env, stdout=beta_log, stderr=subprocess.STDOUT))
+        processes.append(start_game(args, home_b, env, beta_log, 1))
 
         if ready is None:
             print("  waiting %d s for both clients" % beta_wait, flush=True)
@@ -511,10 +538,17 @@ def run_case(args, repo, name, make_rewriter, beta_wait, server_port, proxy_port
             with open(os.path.join(tempfile.gettempdir(), "mmo_alpha_game.log"), "w", encoding="utf-8") as handle:
                 handle.write(proxy.alpha_text)
     finally:
-        for process in processes:
+        for process in processes[1:]:
             if process.poll() is None:
-                process.terminate()
+                if os.name != "nt":
+                    signal_game(process, signal.SIGCONT)  # a stopped game cannot end
+                signal_game(process, signal.SIGTERM)
+        if processes and processes[0].poll() is None:
+            processes[0].terminate()
         time.sleep(2)
+        if os.name != "nt":
+            for process in processes[1:]:
+                signal_game(process, signal.SIGKILL)
         for process in processes:
             if process.poll() is None:
                 process.kill()
@@ -611,7 +645,7 @@ def run_death(args, repo):
 class WorldClient:
     """A player without a game. It speaks the wire protocol of the server."""
 
-    def __init__(self, port, name, scene, room="default", game_room=0, requested_id=0):
+    def __init__(self, port, name, scene, room="default", game_room=0, requested_id=0, session=""):
         self.name = name
         self.cycle = 0
         self.sock = socket.create_connection(("127.0.0.1", port), timeout=5)
@@ -623,7 +657,8 @@ class WorldClient:
             "sceneNum": scene,
             "roomNum": game_room,
         }
-        self.send({"type": "HANDSHAKE", "room": room, "clientId": requested_id, "state": self.state})
+        self.send({"type": "HANDSHAKE", "room": room, "clientId": requested_id, "session": session,
+                   "state": self.state})
         self.room_info = self.expect("ROOM_INFO") or {}
         roster = self.expect("ALL_CLIENT_STATE") or {}
         self.client_id = next((entry["clientId"] for entry in roster.get("state", []) if entry.get("self")), None)
@@ -1650,6 +1685,87 @@ class DropGrassOwner:
         return packet
 
 
+class Takeover:
+    """Freezes Alpha, the room master, as when its network or its machine stalls.
+
+    Beta has to run the enemies in that time. When Alpha wakes up it follows Beta
+    first: the proxy sets the health in Beta's packets to 1, so Alpha's own packets
+    show if it took that state over before it became the master again.
+    """
+
+    FROZEN_SECONDS = 9
+    HEALTH = 22  # its place in EnemyToJson
+
+    def __init__(self):
+        self.stopped = self.taken = self.woken = self.back = None
+        self.before = {}
+        self.after = {}
+        self.sent = set()
+        self.early = 0
+        self.lock = threading.Lock()
+
+    def attach(self, proxy):
+        self.proxy = proxy
+        return self
+
+    def __call__(self, packet):
+        if packet.get("type") != "ENEMY_UPDATE" or packet.get("carried") or not packet.get("enemies"):
+            return packet
+        with self.lock:
+            # The spawn point names an enemy, see EnemyToJson.
+            health = {(entry[0], entry[1], round(entry[2]), round(entry[4])): entry[self.HEALTH]
+                      for entry in packet["enemies"]}
+            if packet.get("clientId") == 1:
+                if self.stopped is None:
+                    self.before = health
+                elif self.woken is not None and self.sent:
+                    if self.back is None:
+                        self.back = time.monotonic()
+                        self.after = health
+                elif self.woken is not None:
+                    self.early += 1
+            elif self.woken is not None and self.back is None:
+                self.sent |= set(health)
+                for entry in packet["enemies"]:
+                    entry[self.HEALTH] = min(entry[self.HEALTH], 1)
+        return packet
+
+    def step(self, alpha_log, beta_log):
+        now = time.monotonic()
+        alpha = self.proxy.processes[1]
+        if self.stopped is None:
+            if any(health > 1 for health in self.before.values()) and "Enemy sync: master 1 matched" in beta_log:
+                with self.lock:
+                    self.stopped = now
+                signal_game(alpha, signal.SIGSTOP)
+        elif self.woken is None:
+            if self.taken is None and "Enemy master is client 2" in beta_log.rpartition("Enemy master is client 1")[2]:
+                self.taken = now
+            if now - self.stopped >= self.FROZEN_SECONDS:
+                with self.lock:
+                    self.woken = now
+                signal_game(alpha, signal.SIGCONT)
+        return self.back is not None
+
+
+def run_takeover(args):
+    case = Takeover()
+    _, proxy = run_case(
+        args, args.repo, "frozen room master", case.attach, 60, args.server_port + 100, args.proxy_port + 100,
+        args.entrance or ENEMY_ENTRANCE, args.pos or ENEMY_POS, ready=case.step,
+    )
+    yield case.stopped is not None, "both players shared the enemies before the freeze"
+    waited = case.taken - case.stopped if case.taken else 99
+    yield waited < 6.5, "Beta took the enemies over after %.1f s" % waited
+    back = case.back - case.woken if case.back else 99
+    yield 1 < back < 6, "Alpha followed for %.1f s, then took them back" % back
+    yield case.early <= 2, "Alpha sent %d old enemy updates after it woke up" % case.early
+    shared = [key for key in case.after if key in case.sent and case.before.get(key, 0) > 1]
+    kept = sum(case.after[key] <= 1 for key in shared)
+    yield bool(shared) and kept == len(shared), "Alpha went on with Beta's state for %d of %d enemies" % (kept, len(shared))
+    yield "Notice: disconnected" not in proxy.alpha_text, "the freeze did not cost Alpha its connection"
+
+
 def run_grass(args):
     # North Clock Town, 140 units south of the nine bushes.
     # DebugGrassTest bits: 1 cut, 2 observe, 4 start solo, 8 wear the mask,
@@ -1862,11 +1978,14 @@ def main():
         help="warp position x,y,z for the enemy case (default: next to the Deku Babas)",
     )
     parser.add_argument("--keep", action="store_true", help="copy the client logs to the temp folder")
+    parser.add_argument("--headless", action="store_true",
+                        help="draw the games on invisible screens (needs cage)")
     parser.add_argument("--display", default=os.environ.get("DISPLAY", ":0"))
     parser.add_argument("--wayland-display", default=os.environ.get("WAYLAND_DISPLAY", "wayland-0"))
     parser.add_argument(
         "--case",
-        choices=("all", "stable", "clock", "enemy", "death", "world", "songs", "spawn", "kill", "owner", "grass", "environment", "hearts"),
+        choices=("all", "stable", "clock", "enemy", "death", "world", "songs", "spawn", "kill", "owner", "grass", "environment", "hearts",
+                 "takeover"),
         default="all",
     )
     args = parser.parse_args()
@@ -1934,6 +2053,11 @@ def main():
     if args.case in ("all", "owner"):
         text, proxy = run_owner(args, args.repo)
         for ok, message in check_nearest_owner(proxy.alpha_text):
+            print("  %s %s" % ("PASS" if ok else "FAIL", message))
+            passed = passed and ok
+
+    if args.case in ("all", "takeover") and os.name != "nt":
+        for ok, message in run_takeover(args):
             print("  %s %s" % ("PASS" if ok else "FAIL", message))
             passed = passed and ok
 

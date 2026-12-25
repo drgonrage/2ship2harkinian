@@ -61,7 +61,7 @@ Each JSON object has a `type` field:
 | `ENEMY_UPDATE` | both | Enemy positions, angles, velocity, health and the colour filter of the last hit, twenty times a second. Each enemy also carries the spawn point that names it. The server forwards it to the rest of the room. |
 | `ENEMY_DEATH` | both | One enemy died: id, params and the spawn point that names it. Any client sends it for an enemy that it killed, and the other clients kill their copy. The server relays it to the rest of the room. |
 | `ENEMY_SPAWN` | both | One client made an enemy that the other clients may not have: id, params, home position, world position, rotation and health. The server sends it only to the clients that are in the same scene and within 4000 units of the spawn point. |
-| `ROOM_INFO` | server → client | `room` and `saveId`, the id of the room's save slots. Sent after the handshake. |
+| `ROOM_INFO` | server → client | `room`, `saveId`, the id of the room's save slots, and `session`, a secret of this client. Sent after the handshake. |
 | `WORLD_STATE_REQUEST` | client → server | Asks for the shared world. Sent on join and after a new cycle. |
 | `WORLD_STATE` | server → client | The shared world of the room: `cycle`, the scene flags (`scenes`), the flags that only last while a player is in the scene (`temp`), the lit `torches`, the `items` and the `trades`. |
 | `WORLD_FLAG` | both | Scene flags that changed: `changes`, a list of `scene`, `word`, `bit`, `on`, `keep` and `dungeon`. `keep` is set when the Song of Time does not reset the flag. `dungeon` is set when a small key was used. |
@@ -119,6 +119,8 @@ python3 server/test/mmo_proxy_test.py --case clock   # one case
   Both clients start next to the Deku Babas near the south of the field. The
   check looks for a Deku Baba that aims at its shifted position and reaches it.
   Use `--entrance` and `--pos x,y,z` to try another spot.
+- `--headless` draws the games on invisible screens, so no window opens. It
+  needs `cage`.
 - `--keep` copies the client logs to the temp folder for a failed run.
 - The script stops only the processes it starts. Each case uses its own ports,
   from the `--server-port` and `--proxy-port` values: 21071 and 21072 for the
@@ -782,10 +784,31 @@ the local player while a remote Deku player is in the same flower, from the star
 of its dive until it launches. When two players dive at the same moment, the one
 with the lower client id stays and the other jumps out.
 
+## Lost connections
+
+A client sends `TIME_STATE` every second. After 4 seconds without a packet the
+server sends its room an `UPDATE_CLIENT_STATE` with `online` false. The others
+hide its player, and the next client runs the enemies and NPCs. When packets
+come again, the server waits 0.5 seconds for the backlog to pass, then sends
+`online` true. The client that was silent follows the others for 2 seconds
+before it can be the room master again.
+
+`ROOM_INFO` gives each client its own `session`. A client that connects again
+sends it in the `HANDSHAKE`, and takes its id back even when the server still
+holds the old connection open. Without it, a client gets a new id while the old
+one is in use. The other clients never see the `session`.
+
+When the server refuses a handshake, it sends a `SERVER_MESSAGE` with the reason
+and closes the connection one second later. The game shows the reason and tries
+again every 30 seconds, or at once when the player changes the server or room.
+
+`python3 server/test/mmo_proxy_test.py --case takeover` freezes the game of the
+room master for 9 seconds (Linux and macOS) and checks both changes of master.
+
 ## Limits
 
 - Rooms are created on demand by the `room` string in the handshake.
 - The server drops a client after 20 seconds without a packet, and a connection
-  without a handshake after 10 seconds.
+  without a handshake after 10 seconds. See [Lost connections](#lost-connections).
 - There is no encryption and no authentication. Do not expose it to the internet
   as it is.

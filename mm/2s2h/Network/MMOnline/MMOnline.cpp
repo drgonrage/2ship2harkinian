@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cstdlib>
+#include <utility>
 
 #include <libultraship/bridge/consolevariablebridge.h>
 #include <spdlog/spdlog.h>
@@ -39,18 +40,14 @@ void MMOnline_RegisterHooks();
 
 // The room of the connection: the server gets it in the handshake.
 static std::string sConnectedRoom;
+static std::pair<std::string, uint16_t> sConnectedAddress;
 static bool sRoomChosen = false;
 
 bool MMOnline_IsRoomChosen() {
     return sRoomChosen;
 }
 
-void MMOnline::Enable() {
-    if (isEnabled) {
-        return;
-    }
-    sConnectedRoom = CVarGetString(MMOnlineCVar::Room, "default");
-
+static std::pair<std::string, uint16_t> ServerAddress() {
     std::string host = CVarGetString(MMOnlineCVar::Host, "127.0.0.1");
     uint16_t port = (uint16_t)CVarGetInteger(MMOnlineCVar::Port, 21051);
     // MMSteamLink starts the game with the address of its relay on this machine.
@@ -68,8 +65,20 @@ void MMOnline::Enable() {
     if (host.empty()) {
         host = "127.0.0.1";
     }
+    return { host, port };
+}
+
+void MMOnline::Enable() {
+    if (isEnabled) {
+        return;
+    }
+    sConnectedRoom = CVarGetString(MMOnlineCVar::Room, "default");
+    auto [host, port] = ServerAddress();
+    sConnectedAddress = { host, port };
 
     ownClientId = 0;
+    sessionKey.clear();
+    shownRefusal.clear();
 
     SPDLOG_INFO("[MMOnline] Connecting to {}:{}", host, port);
     Network::Enable(host.c_str(), port);
@@ -83,6 +92,7 @@ void MMOnline::Disable() {
     Network::Disable();
     // An automatic reconnect keeps the ID to reclaim the same player.
     ownClientId = 0;
+    sessionKey.clear();
     wasConnected = false;
     hasLostConnection = false;
 }
@@ -96,6 +106,7 @@ void MMOnline::OnConnected() {
 void MMOnline::OnDisconnected() {
     SPDLOG_INFO("[MMOnline] Disconnected: {}", disconnectReason);
     roomSaveId.clear();
+    isAccepted = false;
     EnvironmentSync::Disconnect();
     KeatonGrass::Disconnect();
     MMOnline_ClearShotEvents();
@@ -122,11 +133,24 @@ void MMOnline::OnDisconnected() {
 }
 
 void MMOnline::NotifyConnection() {
-    bool connected = isConnected;
+    if (isRefused && !disconnectReason.empty() && disconnectReason != shownRefusal) {
+        // Once for each reason: the client tries again by itself, and gets the same answer.
+        shownRefusal = disconnectReason;
+        SPDLOG_WARN("[MMOnline] Notice: refused: {} (this game has {})", disconnectReason, ClientVersion);
+        Notification::Emit({ .message = "The server refused the connection: " + disconnectReason +
+                                        ". This game has version " + ClientVersion + ".",
+                             .remainingTime = 12.0f });
+    }
+
+    // An open socket is not enough: the server can still refuse the handshake.
+    bool connected = isConnected && isAccepted;
     if (connected == wasConnected) {
         return;
     }
     wasConnected = connected;
+    if (connected) {
+        shownRefusal.clear();
+    }
     if (!connected) {
         hasLostConnection = true;
         SPDLOG_INFO("[MMOnline] Notice: disconnected");
@@ -248,11 +272,20 @@ void MMOnline::Tick() {
     // connect once for each letter.
     if (isEnabled) {
         static std::string sTypedRoom;
+        static std::pair<std::string, uint16_t> sTypedAddress;
         static auto sTypedAt = std::chrono::steady_clock::now();
         std::string room = CVarGetString(MMOnlineCVar::Room, "default");
-        if (room != sTypedRoom) {
+        auto address = ServerAddress();
+        if (room != sTypedRoom || address != sTypedAddress) {
             sTypedRoom = room;
+            sTypedAddress = address;
             sTypedAt = std::chrono::steady_clock::now();
+        } else if (isRefused && address != sConnectedAddress &&
+                   std::chrono::steady_clock::now() - sTypedAt > std::chrono::seconds(1)) {
+            // Do not wait for the slow retry when the player picks another server.
+            SPDLOG_INFO("[MMOnline] The server changed, connecting again");
+            Disable();
+            Enable();
         } else if (room != sConnectedRoom && std::chrono::steady_clock::now() - sTypedAt > std::chrono::seconds(1)) {
             SPDLOG_INFO("[MMOnline] The room changed to {}, connecting again", room);
             sRoomChosen = true;
@@ -268,6 +301,16 @@ void MMOnline::Tick() {
     }
 
     PollConnection();
+
+    // The game stood still for a while, as when a debugger or the system stops it. This
+    // must come before the packets of that time, which are from another room master.
+    constexpr int64_t STALL_MS = 3000;
+    static int64_t sLastTickMs = 0;
+    const int64_t tickMs = RemoteMotion::Now();
+    if (isConnected && sLastTickMs != 0 && tickMs - sLastTickMs > STALL_MS) {
+        FollowAfterSilence();
+    }
+    sLastTickMs = tickMs;
 
     // Runs without a connection too, so a lost connection during the cutscene
     // does not leave an old state.
@@ -542,6 +585,7 @@ void MMOnline::ProcessIncoming() {
                                    return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f');
                                });
                 roomSaveId = isValid ? id : "";
+                sessionKey = payload.value("session", std::string());
             }
         } catch (const std::exception& e) { SPDLOG_ERROR("[MMOnline] Failed to handle {}: {}", type, e.what()); }
     }
