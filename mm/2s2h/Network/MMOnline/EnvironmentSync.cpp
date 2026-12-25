@@ -11,12 +11,28 @@
 #include "2s2h/ObjectExtension/ActorListIndex.h"
 
 extern "C" {
+#include "overlays/actors/ovl_Bg_Astr_Bombwall/z_bg_astr_bombwall.h"
+#include "overlays/actors/ovl_Bg_Dkjail_Ivy/z_bg_dkjail_ivy.h"
+#include "overlays/actors/ovl_Bg_Haka_Bombwall/z_bg_haka_bombwall.h"
+#include "overlays/actors/ovl_Bg_Hakugin_Bombwall/z_bg_hakugin_bombwall.h"
+#include "overlays/actors/ovl_Bg_Ikana_Bombwall/z_bg_ikana_bombwall.h"
+#include "overlays/actors/ovl_Bg_Ikninside/z_bg_ikninside.h"
+#include "overlays/actors/ovl_Bg_Kin2_Bombwall/z_bg_kin2_bombwall.h"
+#include "overlays/actors/ovl_Bg_Kin2_Fence/z_bg_kin2_fence.h"
+#include "overlays/actors/ovl_Bg_Last_Bwall/z_bg_last_bwall.h"
+#include "overlays/actors/ovl_Bg_Spdweb/z_bg_spdweb.h"
 #include "overlays/actors/ovl_En_Arrow/z_en_arrow.h"
 #include "overlays/actors/ovl_En_Ge2/z_en_ge2.h"
+#include "overlays/actors/ovl_En_Hidden_Nuts/z_en_hidden_nuts.h"
 #include "overlays/actors/ovl_En_Kanban/z_en_kanban.h"
+#include "overlays/actors/ovl_En_Raf/z_en_raf.h"
 #include "overlays/actors/ovl_Obj_Bean/z_obj_bean.h"
+#include "overlays/actors/ovl_Obj_Bigicicle/z_obj_bigicicle.h"
+#include "overlays/actors/ovl_Obj_Hakaisi/z_obj_hakaisi.h"
 #include "overlays/actors/ovl_Obj_Kibako2/z_obj_kibako2.h"
+#include "overlays/actors/ovl_Obj_Lightblock/z_obj_lightblock.h"
 #include "overlays/actors/ovl_Obj_Mine/z_obj_mine.h"
+#include "overlays/actors/ovl_Obj_Spidertent/z_obj_spidertent.h"
 #include "overlays/actors/ovl_Obj_Taru/z_obj_taru.h"
 extern PlayState* gPlayState;
 void func_8088ACE0(EnArrow*, PlayState*);
@@ -47,6 +63,45 @@ void func_80938874(ObjBean*);             // start ride
 void func_809388A8(ObjBean*, PlayState*); // riding
 void func_8093892C(ObjBean*);             // end ride
 void func_80938958(ObjBean*, PlayState*); // waiting for rider to leave
+// For each obstacle that a switch removes: what it does while it is whole, and its effects.
+void BgAstrBombwall_Standing(BgAstrBombwall*, PlayState*);
+void BgAstrBombwall_SpawnFragments(BgAstrBombwall*, PlayState*);
+void BgDkjailIvy_WaitForCut(BgDkjailIvy*, PlayState*);
+void BgDkjailIvy_IvyCutEffects(BgDkjailIvy*, PlayState*);
+void func_80BD6274(BgHakaBombwall*, PlayState*);
+void func_80BD5E6C(BgHakaBombwall*, PlayState*);
+void func_80ABCCE4(BgHakuginBombwall*, PlayState*);
+void func_80ABBFC0(BgHakuginBombwall*, PlayState*); // wall
+void func_80ABC2E0(BgHakuginBombwall*, PlayState*); // floor
+void BgKin2Bombwall_Wait(BgKin2Bombwall*, PlayState*);
+void BgKin2Bombwall_SpawnEffects(BgKin2Bombwall*, PlayState*);
+void func_80BD4F2C(BgIkanaBombwall*, PlayState*);
+void func_80BD4F9C(BgIkanaBombwall*, PlayState*);
+void func_80BD4720(BgIkanaBombwall*, PlayState*); // wall
+void func_80BD4A14(BgIkanaBombwall*, PlayState*); // floor
+void func_80C072D0(BgIkninside*, PlayState*);
+void BgKin2Fence_HandleMaskCode(BgKin2Fence*, PlayState*);
+void BgKin2Fence_SetupWaitBeforeOpen(BgKin2Fence*);
+void func_80C187F8(BgLastBwall*, PlayState*);
+void func_80C184EC(BgLastBwall*, PlayState*);
+void func_809CE4C8(BgSpdweb*, PlayState*); // web on the floor
+void func_809CE234(BgSpdweb*, PlayState*); // burns
+void func_809CEBC0(BgSpdweb*, PlayState*); // web on a wall
+void func_809CE830(BgSpdweb*, PlayState*); // burns
+void func_80BDB2B8(EnHiddenNuts*, PlayState*);
+void EnRaf_Idle(EnRaf*, PlayState*);
+void EnRaf_Explode(EnRaf*, PlayState*);
+void EnRaf_SetupDissolve(EnRaf*);
+void func_80AE8FD4(ObjBigicicle*, PlayState*);
+void func_80AE939C(ObjBigicicle*, PlayState*);
+void func_80B14460(ObjHakaisi*, PlayState*);
+void func_80B14B6C(ObjHakaisi*, PlayState*, Vec3f, s16);
+void ObjLightblock_Wait(ObjLightblock*, PlayState*);
+void ObjLightblock_SpawnEffect(ObjLightblock*, PlayState*);
+void ObjLightblock_SetupFadeAway(ObjLightblock*);
+void func_80B30808(ObjSpidertent*, PlayState*);
+void func_80B30410(ObjSpidertent*, Vec3f*);
+void func_80B30AD4(ObjSpidertent*);
 }
 
 namespace EnvironmentSync {
@@ -77,9 +132,144 @@ int GuardState(const EnGe2* guard) {
     return guard->actionFunc == EnGe2_KnockedOut ? 1 : guard->actionFunc == EnGe2_Stunned ? 2 : 0;
 }
 
+// A wall, web or gate that a switch removes for good. The server shares the switch, but the
+// game looks at it only when the actor spawns, so one that another player broke stayed solid
+// until the scene loaded again. Only the player who broke it sees its cutscene.
+struct Obstacle {
+    s16 id;
+    // The switch while the obstacle is whole, otherwise -1. One that was hit here is already
+    // on its way and must keep its own cutscene, or that would never end.
+    int (*whole)(Actor*);
+    // True when the actor goes on by itself. Otherwise it is removed.
+    bool (*breakUp)(Actor*, PlayState*);
+};
+
+bool Crumble(Actor* a, PlayState* play, u16 sfx) {
+    SoundSource_PlaySfxAtFixedWorldPos(play, &a->world.pos, 60, sfx);
+    return false;
+}
+
+#define WHOLE(Type, idle, flag) [](Actor* a) -> int { return ((Type*)a)->actionFunc == idle ? (int)(flag) : -1; }
+
+const Obstacle OBSTACLES[] = {
+    { ACTOR_BG_ASTR_BOMBWALL, WHOLE(BgAstrBombwall, BgAstrBombwall_Standing, BGASTRBOMBWALL_GET_SWITCH_FLAG(a)),
+      [](Actor* a, PlayState* play) {
+          BgAstrBombwall_SpawnFragments((BgAstrBombwall*)a, play);
+          return Crumble(a, play, NA_SE_EV_WALL_BROKEN);
+      } },
+    { ACTOR_BG_HAKA_BOMBWALL, WHOLE(BgHakaBombwall, func_80BD6274, BGHAKABOMBWALL_GET_SWITCH_FLAG(a)),
+      [](Actor* a, PlayState* play) {
+          func_80BD5E6C((BgHakaBombwall*)a, play);
+          return Crumble(a, play, NA_SE_EV_WALL_BROKEN);
+      } },
+    { ACTOR_BG_HAKUGIN_BOMBWALL, WHOLE(BgHakuginBombwall, func_80ABCCE4, BGHAKUGIN_BOMBWALL_SWITCH_FLAG(a)),
+      [](Actor* a, PlayState* play) {
+          (BGHAKUGIN_BOMBWALL_100(a) ? func_80ABC2E0 : func_80ABBFC0)((BgHakuginBombwall*)a, play);
+          return Crumble(a, play, NA_SE_EV_WALL_BROKEN);
+      } },
+    { ACTOR_BG_IKANA_BOMBWALL,
+      [](Actor* a) -> int {
+          auto action = ((BgIkanaBombwall*)a)->actionFunc;
+          return action == func_80BD4F2C || action == func_80BD4F9C ? BGIKANABOMBWALL_GET_SWITCH_FLAG(a) : -1;
+      },
+      [](Actor* a, PlayState* play) {
+          (BGIKANABOMBWALL_GET_100(a) ? func_80BD4A14 : func_80BD4720)((BgIkanaBombwall*)a, play);
+          return Crumble(a, play, NA_SE_EV_WALL_BROKEN);
+      } },
+    { ACTOR_BG_KIN2_BOMBWALL, WHOLE(BgKin2Bombwall, BgKin2Bombwall_Wait, BG_KIN2_BOMBWALL_GET_SWITCH_FLAG(a)),
+      [](Actor* a, PlayState* play) {
+          BgKin2Bombwall_SpawnEffects((BgKin2Bombwall*)a, play);
+          return Crumble(a, play, NA_SE_EV_WALL_BROKEN);
+      } },
+    { ACTOR_BG_LAST_BWALL, WHOLE(BgLastBwall, func_80C187F8, BGLASTBWALL_GET_SWITCH_FLAG(a)),
+      [](Actor* a, PlayState* play) {
+          func_80C184EC((BgLastBwall*)a, play);
+          return Crumble(a, play, NA_SE_EV_WALL_BROKEN);
+      } },
+    { ACTOR_BG_IKNINSIDE, WHOLE(BgIkninside, func_80C072D0, DMIKNINSIDE_GET_SWITCH_FLAG(a)),
+      [](Actor* a, PlayState* play) {
+          func_800BBFB0(play, &a->world.pos, 60.0f, 8, 60, 100, 1);
+          return Crumble(a, play, NA_SE_EV_WALL_BROKEN);
+      } },
+    { ACTOR_BG_DKJAIL_IVY, WHOLE(BgDkjailIvy, BgDkjailIvy_WaitForCut, BG_DKJAIL_GET_SWITCH_FLAG(a)),
+      [](Actor* a, PlayState* play) {
+          BgDkjailIvy_IvyCutEffects((BgDkjailIvy*)a, play);
+          return Crumble(a, play, NA_SE_EV_GRASS_WALL_BROKEN);
+      } },
+    { ACTOR_OBJ_HAKAISI,
+      [](Actor* a) -> int {
+          // The other kinds are its pieces, or have no switch.
+          auto* grave = (ObjHakaisi*)a;
+          return OBJHAKAISI_GET_FF(a) <= 2 && grave->actionFunc == func_80B14460 ? grave->switchFlag : -1;
+      },
+      [](Actor* a, PlayState* play) {
+          func_80B14B6C((ObjHakaisi*)a, play, a->world.pos, 70);
+          return Crumble(a, play, NA_SE_EV_WALL_BROKEN);
+      } },
+    { ACTOR_EN_HIDDEN_NUTS, WHOLE(EnHiddenNuts, func_80BDB2B8, ((EnHiddenNuts*)a)->switchFlag),
+      [](Actor* a, PlayState* play) {
+          func_800BBFB0(play, &a->world.pos, 30.0f, 4, 60, 40, 1);
+          return Crumble(a, play, NA_SE_EN_NUTS_UP);
+      } },
+    { ACTOR_BG_SPDWEB,
+      [](Actor* a) -> int {
+          auto* web = (BgSpdweb*)a;
+          return web->actionFunc == func_809CE4C8 || web->actionFunc == func_809CEBC0 ? web->switchFlag : -1;
+      },
+      [](Actor* a, PlayState* play) {
+          auto* web = (BgSpdweb*)a;
+          if (web->unk_161) { // it was about to throw this player up
+              GET_PLAYER(play)->stateFlags1 &= ~PLAYER_STATE1_20;
+          }
+          web->unk_162 = 30;
+          web->actionFunc = web->actionFunc == func_809CE4C8 ? func_809CE234 : func_809CE830;
+          return true;
+      } },
+    { ACTOR_OBJ_SPIDERTENT, WHOLE(ObjSpidertent, func_80B30808, OBJSPIDERTENT_GET_SWITCH_FLAG(a)),
+      [](Actor* a, PlayState*) {
+          a->flags |= ACTOR_FLAG_UPDATE_CULLING_DISABLED;
+          func_80B30410((ObjSpidertent*)a, &a->world.pos);
+          func_80B30AD4((ObjSpidertent*)a);
+          return true;
+      } },
+    { ACTOR_OBJ_LIGHTBLOCK, WHOLE(ObjLightblock, ObjLightblock_Wait, LIGHTBLOCK_GET_DESTROYED_SWITCH_FLAG(a)),
+      [](Actor* a, PlayState* play) {
+          ObjLightblock_SpawnEffect((ObjLightblock*)a, play);
+          ObjLightblock_SetupFadeAway((ObjLightblock*)a);
+          return true;
+      } },
+    { ACTOR_BG_KIN2_FENCE, WHOLE(BgKin2Fence, BgKin2Fence_HandleMaskCode, BG_KIN2_FENCE_GET_SWITCH_FLAG(a)),
+      [](Actor* a, PlayState*) {
+          BgKin2Fence_SetupWaitBeforeOpen((BgKin2Fence*)a);
+          return true;
+      } },
+    { ACTOR_OBJ_BIGICICLE, WHOLE(ObjBigicicle, func_80AE8FD4, OBJBIGICLE_GET_SWITCH_FLAG(a)),
+      [](Actor* a, PlayState* play) {
+          func_80AE939C((ObjBigicicle*)a, play);
+          return true;
+      } },
+    { ACTOR_EN_RAF,
+      [](Actor* a) -> int {
+          // One that grows back keeps its switch, so that says nothing about it.
+          auto* lily = (EnRaf*)a;
+          return lily->actionFunc == EnRaf_Idle && lily->reviveTimer < 0 ? lily->switchFlag : -1;
+      },
+      [](Actor* a, PlayState*) {
+          ((EnRaf*)a)->petalScaleType = 0; // dead
+          EnRaf_SetupDissolve((EnRaf*)a);
+          return true;
+      } },
+};
+#undef WHOLE
+
+const Obstacle* FindObstacle(s16 id) {
+    auto it = std::find_if(std::begin(OBSTACLES), std::end(OBSTACLES), [id](const auto& o) { return o.id == id; });
+    return it == std::end(OBSTACLES) ? nullptr : it;
+}
+
 // Only opt in variants whose state transitions can be replayed safely. Categories
 // alone don't distinguish a sign from its pieces or a boat sentry from a patrol.
-enum class Kind { None, Guard, Sign, Piece, Mine, Wood, Soil, Platform };
+enum class Kind { None, Guard, Sign, Piece, Mine, Wood, Soil, Platform, Obstacle };
 Kind Classify(Actor* a) {
     switch (a->category) {
         case ACTORCAT_NPC:
@@ -103,7 +293,7 @@ Kind Classify(Actor* a) {
                 return Kind::Soil;
             break;
     }
-    return Kind::None;
+    return FindObstacle(a->id) ? Kind::Obstacle : Kind::None;
 }
 
 using Key = std::array<int, 6>;
@@ -506,7 +696,8 @@ void TestStep(int mode) {
     auto& online = *MMOnline::Instance;
     if (std::none_of(online.clients.begin(), online.clients.end(), [](const auto& c) { return Here(c.first); }))
         return;
-    ++testFrame;
+    if (++testFrame % 100 == 0)
+        SPDLOG_INFO("[MMOnline] Test frame {}", testFrame);
     for (auto& [a, e] : entries) {
         if (!Active(a))
             continue;
@@ -520,6 +711,9 @@ void TestStep(int mode) {
             TestArrow(a);
         if (testFrame % 20 != 0)
             continue;
+        if (e.kind == Kind::Obstacle)
+            SPDLOG_INFO("[MMOnline] Test obstacle {} {} {} frame {} whole {}", a->id, e.key[3], e.key[5], testFrame,
+                        FindObstacle(a->id)->whole(a) >= 0);
         if (e.kind == Kind::Guard && a->params == 0xea) {
             SPDLOG_INFO("[MMOnline] Test patrol frame {} state {} x {:.1f} z {:.1f} master {}", testFrame,
                         GuardState((EnGe2*)a), a->world.pos.x, a->world.pos.z, online.IsEnemyRoomMaster());
@@ -534,6 +728,70 @@ void TestStep(int mode) {
             SPDLOG_INFO("[MMOnline] Test mine {} frame {} x {:.1f} y {:.1f} z {:.1f}", e.key[3], testFrame,
                         a->world.pos.x, a->world.pos.y, a->world.pos.z);
         }
+    }
+}
+
+// An explosion, fire and light right at the obstacle. The few that wait for a song, a fight
+// or other actors do what they do at the end of that.
+void TestObstacle(Actor* a) {
+    static ColliderElement hit{};
+    static Actor bomb{};
+    hit.atDmgInfo.dmgFlags = 0xFFFFFFFF;
+    bomb.id = ACTOR_EN_BOM;
+    bomb.world.pos = a->world.pos;
+    auto strike = [](Collider& base) {
+        base.ac = &bomb;
+        base.acFlags |= AC_HIT;
+    };
+    auto cylinder = [&](ColliderCylinder& collider) {
+        strike(collider.base);
+        collider.elem.acHitElem = &hit;
+    };
+    auto tris = [&](ColliderTris& collider) {
+        strike(collider.base);
+        collider.elements[0].base.acElemFlags |= ACELEM_HIT;
+        collider.elements[0].base.acHitElem = &hit;
+    };
+    a->flags |= ACTOR_FLAG_UPDATE_CULLING_DISABLED;
+    switch (a->id) {
+        case ACTOR_BG_ASTR_BOMBWALL:
+            return tris(((BgAstrBombwall*)a)->collider);
+        case ACTOR_BG_LAST_BWALL:
+            return tris(((BgLastBwall*)a)->colliderTris);
+        case ACTOR_BG_SPDWEB:
+            return tris(((BgSpdweb*)a)->collider);
+        case ACTOR_OBJ_SPIDERTENT:
+            return tris(((ObjSpidertent*)a)->collider);
+        case ACTOR_BG_HAKA_BOMBWALL:
+            return cylinder(((BgHakaBombwall*)a)->collider);
+        case ACTOR_BG_HAKUGIN_BOMBWALL:
+            return cylinder(((BgHakuginBombwall*)a)->collider);
+        case ACTOR_BG_IKANA_BOMBWALL:
+            return cylinder(((BgIkanaBombwall*)a)->collider);
+        case ACTOR_BG_KIN2_BOMBWALL:
+            return cylinder(((BgKin2Bombwall*)a)->collider);
+        case ACTOR_BG_IKNINSIDE:
+            return cylinder(((BgIkninside*)a)->collider);
+        case ACTOR_BG_DKJAIL_IVY:
+            return cylinder(((BgDkjailIvy*)a)->collider);
+        case ACTOR_OBJ_LIGHTBLOCK:
+            return cylinder(((ObjLightblock*)a)->collider);
+        case ACTOR_BG_KIN2_FENCE:
+            ((BgKin2Fence*)a)->masksHit = 6;
+            return strike(((BgKin2Fence*)a)->collider.base);
+        case ACTOR_OBJ_HAKAISI:
+            ((ObjHakaisi*)a)->unk_198 = 1;
+            a->colChkInfo.health = 0;
+            return;
+        case ACTOR_EN_RAF:
+            return EnRaf_Explode((EnRaf*)a, gPlayState);
+        case ACTOR_OBJ_BIGICICLE:
+            Flags_SetSwitch(gPlayState, OBJBIGICLE_GET_SWITCH_FLAG(a));
+            ((ObjBigicicle*)a)->actionFunc = func_80AE939C;
+            return;
+        case ACTOR_EN_HIDDEN_NUTS:
+            Flags_SetSwitch(gPlayState, ((EnHiddenNuts*)a)->switchFlag);
+            return;
     }
 }
 
@@ -552,6 +810,8 @@ void TestInput(Actor* a, Entry& e) {
         collider.base.acFlags |= AC_HIT;
         collider.elem.acHitElem = &nut;
     }
+    if (e.kind == Kind::Obstacle && testFrame == 40 && FindObstacle(a->id)->whole(a) >= 0)
+        TestObstacle(a);
     if (e.kind == Kind::Wood && testFrame == 40)
         a->home.rot.z = 1;
     if (e.kind == Kind::Mine && e.key[3] == 1560) {
@@ -805,15 +1065,29 @@ void After(Actor* a) {
 }
 
 void Update() {
-    if (!gPlayState || !MMOnline::Instance->IsSaveLoaded() || entries.empty())
+    if (!gPlayState || !MMOnline::Instance->IsSaveLoaded())
         return;
-    CheckRoom();
     int mode = CVarGetInteger(DebugTest, 0);
     if (mode && gSaveContext.fileNum >= 0xFE)
         TestStep(mode);
+    if (entries.empty())
+        return;
+    CheckRoom();
     for (auto& [a, e] : entries) {
         if (!Active(a))
             continue;
+        if (e.kind == Kind::Obstacle) {
+            const Obstacle* obstacle = FindObstacle(a->id);
+            const int flag = obstacle->whole(a);
+            if (flag >= 0 && MMOnline::Instance->isConnected && Flags_GetSwitch(gPlayState, flag)) {
+                MMO_DEBUG_LOG("[MMOnline] Another player removed the obstacle {}", Json(e.key).dump());
+                a->flags |= ACTOR_FLAG_UPDATE_CULLING_DISABLED;
+                if (!obstacle->breakUp(a, gPlayState)) {
+                    Actor_Kill(a);
+                }
+            }
+            continue;
+        }
         if (e.kind == Kind::Soil && Flags_GetSwitch(gPlayState, OBJBEAN_GET_SWITCH_FLAG_2(a, 0))) {
             Sprout((ObjBean*)a, Flags_GetSwitch(gPlayState, OBJBEAN_GET_SWITCH_FLAG_2(a, 1)));
         } else if (e.kind == Kind::Platform && !OBJBEAN_GET_80(a) &&

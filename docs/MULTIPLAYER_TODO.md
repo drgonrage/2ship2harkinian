@@ -38,8 +38,18 @@ python3 server/test/mmo_proxy_test.py --case environment
 
 ## Actor coverage review
 
-- [ ] Review air and path mines, scripted guards, and props with multiple colliders or cutscenes. Check which state already travels through shared switches, items or story events.
-- [ ] For each confirmed gap, reproduce it with two clients and add a regression test when extending the handler.
+- [x] **Obstacles that a switch removes** — Bombable walls, webs, sun blocks and others, 16 kinds in all, stayed solid for the other players until the scene loaded again. Two clients confirmed it. They now go for everybody.
+- [ ] Check the scripted guards and the props with several colliders or cutscenes that the list below leaves out.
+- [ ] For each gap below, reproduce it with two clients and add a regression test when extending the handler.
+
+Found by reading the code, not yet reproduced. None of them stops the progress of a room, because every player can still do it alone.
+
+- Snowballs, icicles and bushes break on one screen only. Their drops stay with that player, unlike those of crates.
+- Mines in the air and on a path explode for one player. Only those in the water are shared.
+- Beehives and the paintings of the Ocean Spider House fall for one player. Their contents need a check.
+- The stone pillar in Stone Tower Temple (`Bg_Ikana_Dharma`) is hit apart on one screen. Its switch does not remove it after a reload either, so it needs its own packet.
+- Rolling boulders, floating ice and lily pads move by themselves and can be at another spot for each player.
+- Mirrors light up only for the player who holds the light. The sun blocks behind them are shared.
 
 Run `python3 mm/2s2h/Network/MMOnline/tools/actor_coverage.py --list` to inspect explicit registrations. A single profile can have several variants. The [interactive actor notes](../server/README.md#interactive-actors) describe the ones covered so far.
 

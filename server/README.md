@@ -828,6 +828,7 @@ both clients. These messages add no fields to the server save.
 | PROP | Water mines (`Obj_Mine`) | Chain movement, impacts and explosions. |
 | BG | Panels and barrels (`Obj_Taru`), large crates (`Obj_Kibako2`) | Broken wood stops blocking movement. Nearby players within 600 units run the native barrel or crate drop logic. |
 | BG and ITEMACTION | Magic beans (`Obj_Bean`) | Linked soil changes category after spawning. Watering starts growth without a reload. Either player can start the ride. |
+| BG, PROP and others | Obstacles that a switch removes: bombable walls and floors, spider webs, sun blocks, ivy, the ceiling blocks of Ikana Castle, gravestones, the fireplace gate, big icicles, lilies and the sleeping scrub | They break as soon as the shared switch is set, with their own effects and no cutscene. |
 | NPC | Purple fortress patrols (`En_Ge2`) | The shooter's native hit starts the knockout or stun. Patrol updates pause until recovery. Arrests and detection stay local. |
 
 The server's existing shared switch flags still handle persistent world changes.
@@ -841,6 +842,12 @@ its collision. It supplies the other interactions at the actor or collider,
 including a simulated rider. It also repeats break packets in the fortress
 waterway. The test uses the debug save and `gMMOnline.DebugEnvironmentTest`
 with 1 for interactions, 2 for observation and 0 for normal play.
+
+The obstacles need no packet of their own. The game looks at their switch only when they
+spawn, so `EnvironmentSync` looks at it all the time and removes one that is still whole.
+One that this player hit keeps its own cutscene. Run
+`python3 server/test/mmo_proxy_test.py --headless --case obstacles` to break them in twelve
+scenes with two games each, three scenes at a time. `--scene ikana` runs only those scenes.
 
 Run `python3 mm/2s2h/Network/MMOnline/tools/actor_coverage.py --category PROP`
 to inspect explicit registrations. Use `--list` for all spawn profiles.

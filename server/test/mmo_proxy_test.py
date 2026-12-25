@@ -47,6 +47,7 @@ import tempfile
 import threading
 import time
 import zlib
+from concurrent.futures import ThreadPoolExecutor
 
 SYNC_RE = re.compile(
     r"^\[(\d+):(\d+):(\d+)\.(\d+)\].*NPC sync: client (\d+) matched (\d+) moved (\d+) "
@@ -2304,6 +2305,65 @@ def run_environment(args):
     yield close(ba, bb, (260, 280, 300, 320), 45) and abs(ba[320][0] - ba[260][0]) > 100, "both clients followed the ride"
 
 
+# Entrance, room, a spot to stand and the actors that a switch removes there: id, x, z.
+OBSTACLES = (
+    ("Astral Observatory", 0x26, 0, (-600., -570., 3090.), {(0x28D, -500, 3090): "bombable wall"}),
+    ("Ocean Spider House hall", 0x25, 0, (0., 560., 260.),
+     {(0x20E, 0, 170): "bombable wall", (0x125, 4, -909): "web", (0x125, -141, -906): "web"}),
+    ("Ocean Spider House fireplace", 0x25, 3, (400., -110., -1263.),
+     {(0x20F, 716, -1263): "fireplace gate", (0x125, 179, -1499): "web", (0x1F4, 193, -1012): "web tent"}),
+    ("Swamp Spider House", 0x24, 4, (512., 20., -950.), {(0x25F, 512, -1094): "sleeping scrub"}),
+    ("Woodfall Temple", 0x18, 1, (0., -1400., 600.),
+     {(0x13A, 0, 270): "lily", (0x13A, -270, 0): "lily", (0x13A, 270, 0): "lily"}),
+    ("Woodfall Temple ivy", 0x18, 11, (-2000., 20., 250.), {(0x1BE, -2000, 90): "ivy"}),
+    ("Snowhead Temple", 0x1E, 7, (-1400., 620., 951.),
+     {(0x1A1, -1563, 951): "bombable wall", (0x1C8, -1185, 825): "icicle"}),
+    ("Stone Tower Temple", 0x13, 2, (-1100., 20., -390.),
+     {(0x255, -1350, -1350): "bombable floor", (0x255, -1260, -390): "bombable wall"}),
+    ("Ikana Castle", 0x1A, 0, (-409., 20., -934.), {(0x285, 516, -1666): "ceiling", (0x1CF, -930, -2145): "sun block"}),
+    ("Beneath the Graveyard", 0x05, 3, (-1160., 20., -700.), {(0x258, -1160, -840): "bombable wall"}),
+    ("Ikana Graveyard", 0x40, 0, (100., 80., 200.), {(0x1E3, 235, 426): "gravestone"}),
+    ("Link's trial on the moon", 0x63, 3, (0., 200., -2600.), {(0x298, 0, -2740): "bombable wall"}),
+)
+
+
+def run_obstacles(args):
+    """One player breaks what a switch removes. It must go for the other one too, without a reload."""
+    def states(log):
+        rows = re.findall(r"Test obstacle (\d+) (-?\d+) (-?\d+) frame (\d+) whole (\w+)", log)
+        return {((int(i), int(x), int(z)), int(frame)): whole == "true" for i, x, z, frame, whole in rows}
+
+    def play(number):
+        name, scene, room, pos, actors = OBSTACLES[number]
+        port = args.server_port + 100 + number * 2
+        done = "Test frame 200"
+        _, proxy = run_case(quick, args.repo, name, None, 75, port, port + 1, scene << 9, pos,
+                            {"DebugEnvironmentTest": 2}, {"DebugEnvironmentTest": 1}, room=room,
+                            ready=lambda a, b: done in a and done in b)
+        if args.keep:
+            for who, log in (("observer", proxy.alpha_text), ("breaker", proxy.beta_text)):
+                with open(os.path.join(tempfile.gettempdir(), "mmo_obstacles_%d_%s.log" % (number, who)), "w") as file:
+                    file.write(log)
+        if done not in proxy.alpha_text or done not in proxy.beta_text:
+            yield False, name + ": the test ran to its end for both players"
+            return
+        observer, breaker = states(proxy.alpha_text), states(proxy.beta_text)
+        for key, what in actors.items():
+            text = "%s: %s at %d, %d" % (name, what, key[1], key[2])
+            if not observer.get((key, 20)) or not breaker.get((key, 20)):
+                yield False, text + " was not there for both players at the start"
+            else:
+                yield not breaker.get((key, 200)), text + " broke for the player who hit it"
+                yield not observer.get((key, 200)), text + " is gone for the other player"
+
+    quick = argparse.Namespace(**{**vars(args), "start_delay": 2, "keep": False})
+    chosen = [i for i, row in enumerate(OBSTACLES) if not args.scene or args.scene.lower() in row[0].lower()]
+    # Three at a time: each one is two games.
+    with ThreadPoolExecutor(3) as pool:
+        for results in pool.map(lambda number: list(play(number)), chosen):
+            yield from results
+
+
 def parse_pos(text):
     parts = text.split(",")
     if len(parts) != 3:
@@ -2337,12 +2397,13 @@ def main():
     parser.add_argument("--keep", action="store_true", help="copy the client logs to the temp folder")
     parser.add_argument("--headless", action="store_true",
                         help="draw the games on invisible screens (needs cage)")
+    parser.add_argument("--scene", help="only the scenes with this text in their name, for the obstacles case")
     parser.add_argument("--display", default=os.environ.get("DISPLAY", ":0"))
     parser.add_argument("--wayland-display", default=os.environ.get("WAYLAND_DISPLAY", "wayland-0"))
     parser.add_argument(
         "--case",
         choices=("all", "stable", "clock", "enemy", "death", "world", "songs", "spawn", "kill", "owner", "grass", "environment", "hearts",
-                 "takeover", "progress", "chat"),
+                 "takeover", "progress", "chat", "obstacles"),
         default="all",
     )
     args = parser.parse_args()
@@ -2435,6 +2496,11 @@ def main():
 
     if args.case in ("all", "environment"):
         for ok, message in run_environment(args):
+            print("  %s %s" % ("PASS" if ok else "FAIL", message))
+            passed = passed and ok
+
+    if args.case in ("all", "obstacles"):
+        for ok, message in run_obstacles(args):
             print("  %s %s" % ("PASS" if ok else "FAIL", message))
             passed = passed and ok
 

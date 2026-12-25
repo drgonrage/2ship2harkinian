@@ -30,6 +30,8 @@ def registrations():
     code = (ONLINE / "EnvironmentSync.cpp").read_text().split("Kind Classify(", 1)[1].split("\n}", 1)[0]
     for actor in re.findall(r"->id == (ACTOR_\w+)", code):
         routes[actor].add("environment")
+    for actor in re.findall(r"^    \{ (ACTOR_\w+),", (ONLINE / "EnvironmentSync.cpp").read_text(), re.M):
+        routes[actor].add("removed by its switch")
     return routes
 
 
