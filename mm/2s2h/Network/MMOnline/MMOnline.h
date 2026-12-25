@@ -46,6 +46,8 @@ inline constexpr const char* FlagSync = "gMMOnline.FlagSync";
 inline constexpr const char* QuestSync = "gMMOnline.QuestSync";
 // Share the story: cleared temples, side quests and what the characters remember.
 inline constexpr const char* StorySync = "gMMOnline.StorySync";
+// Show the text chat and open it with Y or a slash (Chat.h).
+inline constexpr const char* Chat = "gMMOnline.Chat";
 inline constexpr const char* Debug = "gMMOnline.Debug";
 // Test aid. When it is 1, the client kills the enemies near the local player
 // once, when another player is in the scene. The test uses it to make an
@@ -605,6 +607,7 @@ class MMOnline : public Network {
     inline static const std::string KAKASI_CANCEL = "KAKASI_CANCEL";
     inline static const std::string KAKASI_APPLY = "KAKASI_APPLY";
     inline static const std::string KAKASI_DIG = "KAKASI_DIG";
+    inline static const std::string CHAT = "CHAT";
     inline static const std::string SERVER_MESSAGE = "SERVER_MESSAGE";
     // The id of the save slots of the room. Sent after the handshake.
     inline static const std::string ROOM_INFO = "ROOM_INFO";
@@ -614,9 +617,10 @@ class MMOnline : public Network {
     // From ROOM_INFO. Empty without a connection.
     std::string roomSaveId;
     // From the "features" of ROOM_INFO. The server answers each lasting change of the
-    // world, and gives one player update to everybody in the scene.
+    // world, gives one player update to everybody in the scene, and has a chat.
     bool serverConfirmsWorld = false;
     bool serverRelaysPlayers = false;
+    bool serverHasChat = false;
     // From ROOM_INFO. Proves to the server that ownClientId is this client's, so that a
     // reconnect takes the id back from a connection that the server still holds open.
     std::string sessionKey;
@@ -719,6 +723,8 @@ class MMOnline : public Network {
     void SendPacket_EnemySpawn(Actor* actor);
     // Sends the pause state, the clock and the day to the server, once a
     // second.
+    // False when there is no connection.
+    bool SendPacket_Chat(const std::string& text);
     void SendPacket_TimeState();
     // Time votes (Song of Time and Song of Double Time). The client that
     // plays the song asks the room. The other clients get the game prompt and
@@ -875,6 +881,7 @@ class MMOnline : public Network {
     // set of actors.
     void ResetEnemySyncState();
     void HandlePacket_ServerMessage(nlohmann::json& payload);
+    void HandlePacket_Chat(nlohmann::json& payload);
 
     nlohmann::json PrepClientState();
 

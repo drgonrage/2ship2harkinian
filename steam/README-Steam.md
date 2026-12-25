@@ -69,6 +69,14 @@ then connects again and goes to the file select, and the player stays in that
 room. When the host changes the room, the others who are in the host's room go
 along.
 
+## Chat and commands
+
+In the game, Y opens the chat of the room, and Enter sends. The host can also type commands in the
+window of MMSteamLink, for example `/time` or `/settime 2 14:30` for the clock of the
+room. The host can type them in the chat too, and let a friend do it with
+`/admin <name>`. `/help` lists them, see
+[Chat and commands](../server/README.md#chat-and-commands).
+
 ## Steam Deck and Steam shortcuts
 
 On Linux, add `Host over Steam.sh` or `Join over Steam.sh` to Steam as a

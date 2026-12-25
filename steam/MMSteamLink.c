@@ -151,6 +151,10 @@ static bool HasKeyboard(void) {
 #endif
 }
 
+// The longest line that a terminal takes. The rest of a longer one would count as the
+// next line, and a q in front stops the host.
+#define MAX_TYPED 4097
+
 // A line typed on the terminal, without waiting for it. True when Enter was
 // pressed; the line is in `line` then.
 static bool ReadTypedLine(char* line, size_t size) {
@@ -158,7 +162,7 @@ static bool ReadTypedLine(char* line, size_t size) {
         return false;
     }
 #ifdef _WIN32
-    static char typed[128];
+    static char typed[MAX_TYPED];
     static size_t length = 0;
     while (_kbhit()) {
         int key = _getch();
@@ -1535,9 +1539,18 @@ static void RelayStep(void) {
 
 // MARK: - Programs
 
-// Starts a program. `serverAddress` and `playerName` go to the game.
+// The server that this helper started: its input, and its log, which has the replies.
+static FILE* sServerReplies;
+#ifdef _WIN32
+static HANDLE sServerInput = INVALID_HANDLE_VALUE;
+#else
+static int sServerInput = -1;
+#endif
+
+// Starts a program. `serverAddress` and `playerName` go to the game. `hasInput`: this
+// helper writes to it through sServerInput.
 static bool Launch(Program* program, const char* exe, const char* const args[], const char* logName,
-                   const char* serverAddress, const char* playerName) {
+                   const char* serverAddress, const char* playerName, bool hasInput) {
     char logPath[PATH_SIZE] = { 0 };
     if (logName != NULL) {
         snprintf(logPath, sizeof(logPath), "%s" SEP "%s", sDir, logName);
@@ -1558,6 +1571,7 @@ static bool Launch(Program* program, const char* exe, const char* const args[], 
     memset(&startup, 0, sizeof(startup));
     startup.cb = sizeof(startup);
     HANDLE log = INVALID_HANDLE_VALUE;
+    HANDLE input = INVALID_HANDLE_VALUE;
     if (logName != NULL) {
         SECURITY_ATTRIBUTES inherit = { sizeof(inherit), NULL, TRUE };
         log =
@@ -1565,6 +1579,11 @@ static bool Launch(Program* program, const char* exe, const char* const args[], 
         if (log != INVALID_HANDLE_VALUE) {
             startup.dwFlags = STARTF_USESTDHANDLES;
             startup.hStdInput = GetStdHandle(STD_INPUT_HANDLE);
+            if (hasInput && CreatePipe(&input, &sServerInput, &inherit, 0)) {
+                // Only the server gets an end of the pipe, and only the one to read.
+                SetHandleInformation(sServerInput, HANDLE_FLAG_INHERIT, 0);
+                startup.hStdInput = input;
+            }
             startup.hStdOutput = log;
             startup.hStdError = log;
         }
@@ -1576,6 +1595,9 @@ static bool Launch(Program* program, const char* exe, const char* const args[], 
                                   NULL, sDir, &startup, &process);
     if (log != INVALID_HANDLE_VALUE) {
         CloseHandle(log);
+    }
+    if (input != INVALID_HANDLE_VALUE) {
+        CloseHandle(input);
     }
     if (serverAddress != NULL) {
         SetEnvironmentVariableA("MMO_SERVER", NULL);
@@ -1591,13 +1613,25 @@ static bool Launch(Program* program, const char* exe, const char* const args[], 
     program->id = process.dwProcessId;
     return true;
 #else
-    pid_t pid = fork();
-    if (pid < 0) {
-        return false;
+    int input[2] = { -1, -1 };
+    if (hasInput && pipe(input) == 0) {
+        // Not for the game, which starts later.
+        fcntl(input[0], F_SETFD, FD_CLOEXEC);
+        fcntl(input[1], F_SETFD, FD_CLOEXEC);
+        // A server that hangs must not stop the relay too.
+        fcntl(input[1], F_SETFL, O_NONBLOCK);
     }
-    if (pid > 0) {
+    pid_t pid = fork();
+    if (pid != 0) {
+        if (input[0] >= 0) {
+            close(input[0]);
+            sServerInput = input[1];
+        }
         program->id = pid;
-        return true;
+        return pid > 0;
+    }
+    if (input[0] >= 0) {
+        dup2(input[0], STDIN_FILENO);
     }
     if (logName != NULL) {
         int log = open(logPath, O_WRONLY | O_CREAT | O_TRUNC, 0644);
@@ -1811,7 +1845,7 @@ static bool StartGame(int port, bool roomOwner) {
     snprintf(name, sizeof(name), "%s", steam.running ? steam.GetPersonaName(steam.friends) : "");
     const char* const args[] = { NULL };
     SetRoomOwner(roomOwner);
-    bool started = Launch(&sGame, options.gameExe, args, NULL, address, name);
+    bool started = Launch(&sGame, options.gameExe, args, NULL, address, name, false);
     SetRoomOwner(false);
     if (!started) {
         return false;
@@ -1842,7 +1876,7 @@ static bool StartServer(void) {
     char port[16];
     snprintf(port, sizeof(port), "%d", options.serverPort);
     const char* const args[] = { "--port", port, "--state", options.statePath, "--one-room", NULL };
-    if (!Launch(&sServer, options.serverExe, args, "MMOnlineServer.log", NULL, NULL)) {
+    if (!Launch(&sServer, options.serverExe, args, "MMOnlineServer.log", NULL, NULL, true)) {
         return false;
     }
     sStartedServer = true;
@@ -1922,6 +1956,55 @@ static void StopSteam(void) {
     steam.running = false;
 }
 
+// Gives a typed command to the server.
+static void SendToServer(const char* line) {
+    char text[MAX_TYPED + 2];
+    int size = snprintf(text, sizeof(text), "%s\n", line);
+    bool sent = false;
+    if (sStartedServer && sServerReplies == NULL) {
+        char logPath[PATH_SIZE];
+        snprintf(logPath, sizeof(logPath), "%s" SEP "MMOnlineServer.log", sDir);
+        sServerReplies = fopen(logPath, "rb");
+        if (sServerReplies != NULL) {
+            fseek(sServerReplies, 0, SEEK_END);
+        }
+    }
+#ifdef _WIN32
+    DWORD written = 0;
+    sent = sServerInput != INVALID_HANDLE_VALUE && WriteFile(sServerInput, text, (DWORD)size, &written, NULL);
+#else
+    sent = sServerInput >= 0 && write(sServerInput, text, (size_t)size) == size;
+#endif
+    if (!sent) {
+        Say(sStartedServer ? "The server did not take the command."
+                           : "Commands go to a server that this program started. Type this one in its own terminal.");
+    }
+}
+
+// Shows the replies, which the server marks in its log.
+static void ShowServerReplies(void) {
+    static char line[1024];
+    static size_t length = 0;
+    if (sServerReplies == NULL) {
+        return;
+    }
+    clearerr(sServerReplies);
+    int c;
+    while ((c = fgetc(sServerReplies)) != EOF) {
+        if (c != '\n') {
+            if (length + 1 < sizeof(line)) {
+                line[length++] = (char)c;
+            }
+            continue;
+        }
+        line[length] = '\0';
+        length = 0;
+        if (strncmp(line, "> ", 2) == 0) {
+            Say("%s", line + 2);
+        }
+    }
+}
+
 static int RunHost(void) {
     if (!PrepareRoomKey() || !StartServer()) {
         return 1;
@@ -1944,6 +2027,9 @@ static int RunHost(void) {
     Say("Hosting. Friends can join you from their Steam friends list (Join Game), or with this lobby id:");
     Say("    %llu", (unsigned long long)sLobby);
     Say("Type i and Enter to invite a friend, q and Enter to stop.");
+    if (sStartedServer) {
+        Say("Type /help and Enter for the commands of the server.");
+    }
     Say("");
 
     if (!StartGame(options.serverPort, true)) {
@@ -1958,8 +2044,12 @@ static int RunHost(void) {
             Fail("The server stopped. See MMOnlineServer.log.");
             break;
         }
-        char line[64];
+        ShowServerReplies();
+        char line[MAX_TYPED];
         if (ReadTypedLine(line, sizeof(line))) {
+            if (line[0] == '/') {
+                SendToServer(line);
+            }
             if (line[0] == 'q' || line[0] == 'Q') {
                 break;
             }

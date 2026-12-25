@@ -61,7 +61,7 @@ Each JSON object has a `type` field:
 | `ENEMY_UPDATE` | both | Enemy positions, angles, velocity, health and the colour filter of the last hit, twenty times a second. Each enemy also carries the spawn point that names it. The server forwards it to the rest of the room. |
 | `ENEMY_DEATH` | both | One enemy died: id, params and the spawn point that names it. Any client sends it for an enemy that it killed, and the other clients kill their copy. The server relays it to the rest of the room. |
 | `ENEMY_SPAWN` | both | One client made an enemy that the other clients may not have: id, params, home position, world position, rotation and health. The server sends it only to the clients that are in the same scene and within 4000 units of the spawn point. |
-| `ROOM_INFO` | server → client | `room`, `saveId`, the id of the room's save slots, `session`, a secret of this client, and `features`, what this server can do that an older one cannot (`worldAck`, `playerRelay`). Sent after the handshake. |
+| `ROOM_INFO` | server → client | `room`, `saveId`, the id of the room's save slots, `session`, a secret of this client, and `features`, what this server can do that an older one cannot (`worldAck`, `playerRelay`, `chat`). Sent after the handshake. |
 | `WORLD_STATE_REQUEST` | client → server | Asks for the shared world. Sent on join and after a new cycle. |
 | `WORLD_STATE` | server → client | The shared world of the room: `cycle`, the scene flags (`scenes`), the flags that only last while a player is in the scene (`temp`), the lit `torches`, the `items` and the `trades`. |
 | `WORLD_FLAG` | both | Scene flags that changed: `changes`, a list of `scene`, `word`, `bit`, `on`, `keep` and `dungeon`. `keep` is set when the Song of Time does not reset the flag. `dungeon` is set when a small key was used. |
@@ -75,6 +75,7 @@ Each JSON object has a `type` field:
 | `TIME_STATE` | client → server | The pause state, `sceneNum`, `day` and `time` of one client, once a second. The server uses it to start the room clock when the client is in Clock Town, and to stop the clock only when every loaded client is paused. |
 | `WORLD_TIME` | server → client | The clock of the room: `time`, `day` and the client id that reported it. The server owns it and advances it. Sent when a client joins, four times a second, and when the clock starts or stops. |
 | `HEARTBEAT` | client → server | Keeps an idle client connected. |
+| `CHAT` | both | One line of the chat. The client sends `text`. The server sends `text`, `name` and `clientId` to the whole room, the sender included. With `system` set it is a notice without a name, for one player or the room. See [Chat and commands](#chat-and-commands). |
 | `SERVER_MESSAGE` | server → client | Info or error, for example a version mismatch. |
 
 The protocol version is `MMO000010`. The server refuses other versions.
@@ -110,6 +111,11 @@ python3 server/test/mmo_proxy_test.py --case clock   # one case
   its connection around a story flag, an owl statue, a map, a floor, two powers, a
   mask and an egg: while they are on their way, before they are made, and after they
   arrived but before the answer. The room must have each of them once.
+- `--case chat` (needs `--headless`, Linux) presses real keys in two hidden games
+  (`virtual_keyboard.py`). It checks that typing does not move the player, that
+  Escape cancels without opening the menu, that a message reaches both games, and
+  that both follow the clock of the terminal and a Song of Double Time after it.
+  With `--keep` and `grim` it also takes screenshots.
 - `time songs` (`--case songs`) needs no game. Two socket clients vote on the
   Song of Double Time by day and by night, a refusal, Pierre's dance (by
   distance, no prompt), a player far from him, his dig on the third night, the
@@ -208,6 +214,55 @@ Every client sends `TIME_STATE` once a second with its pause state. The clock
 stops only when all loaded clients in the room are paused, for example in the
 pause menu, a message or a cutscene. A clock with no loaded clients is also
 stopped. A client that is not paused keeps the room clock running.
+
+## Chat and commands
+
+Y opens the chat in the game, and Enter sends. A slash opens it for a
+command. Escape cancels. While a player types, the controls of the game do nothing,
+and neither do Escape (the menu), Tab (the textures) and Ctrl+R (a reset). They work
+again when the key that closed the chat is up. **Text Chat** in the menu turns it off.
+
+Only the room sees a message. The server cuts it at 200 characters, takes out control
+characters and those that change the direction of the text, and lets a player send 5
+messages at once and then one each second. The text is not in the logs, because they go
+into bug reports. An older game shows no chat, and with an older server the game says so.
+
+A line with a slash is a command, and only the player who typed it sees the reply. The
+terminal of the server takes the same commands, with or without the slash, and more:
+
+| Command | Who | What it does |
+| --- | --- | --- |
+| `/help` | everybody | Shows the commands that this player can use. |
+| `/players` | everybody | Shows who is in the room, and who is the host or an admin. |
+| `/time` | everybody | Shows the clock of the room. For admins also the clock that each game shows, to see that everybody follows. |
+| `/settime [day] <hour:minute>` | admins | Sets the clock, for example `/settime 14:30` or `/settime 2 14:30`. |
+| `/speed <normal\|slow>` | admins | Sets the speed of the clock. `slow` is that of the Inverted Song of Time. |
+| `/say <text>` | admins | Writes to the room as the server, with the name of the admin. |
+| `/admin <player>` | host | Makes a player an admin. |
+| `/unadmin <player>` | host | Takes that back. |
+| `/rooms` | terminal | Shows the rooms, their players and clocks. |
+| `/room <name>` | terminal | Picks the room for the other commands. Without it they are for the only room with players. |
+
+The terminal can use all of them, the host those of an admin, and an admin those of
+everybody. The host is the player whose game `MMSteamLink` started with the server: it
+proves that with the key of the room (`MMO_ROOM_KEY`). A server without a key has no
+host, so there the terminal makes the admins.
+
+An admin is one only in the room of that moment, or in the next one when the host
+changes the room. The server knows an admin by the `session` of `ROOM_INFO` and not by
+the name, which anybody can copy. So it stays after a lost connection, and is gone when
+the game or the server starts again. When two players have the same name, the chat and
+`/players` show their numbers, and `/admin #3` picks one.
+
+A day goes from 6:00 to 6:00: `/settime 1 2:00` is late in the first night.
+The clock must have started, and it cannot change while the moon falls. A change goes
+to every client at once, also when all of them are paused, and the chat says it. A new
+day ends the game of the Bombers, as at dawn. An open vote stays open, and its song then
+counts from the new time.
+
+With [MMSteamLink](../steam/README-Steam.md) the terminal is that of the helper. It gives
+each line with a slash to the server through a pipe, and shows the lines of the server's
+log that start with `> `, which are the replies.
 
 ## Shared world
 

@@ -8,10 +8,12 @@
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
+#include <vector>
 
 #include <nlohmann/json.hpp>
 
 #include "FrameCodec.h"
+#include "Terminal.hpp"
 #include "sox.hpp"
 
 namespace MMOnline {
@@ -54,6 +56,13 @@ struct Client {
     // From the last TIME_STATE packet. A paused client must not stop the room
     // clock while another client still plays.
     bool paused = true;
+    // The clock that its game shows, from the same packet. Day -1 without a save.
+    int gameDay = -1;
+    int gameTime = 0;
+    // The chat messages that it can send now. See HandleChat.
+    double chatLeft = 0.0;
+    uint64_t chatMs = 0;
+    bool chatWarned = false;
 
     bool Connected() const {
         return socket != INVALID_SOCKET;
@@ -146,6 +155,11 @@ struct TimeVote {
     uint64_t deadlineMs = 0;
 };
 
+// Without control characters, spaces around it and more than maxCharacters.
+std::string CleanText(const std::string& text, size_t maxCharacters);
+// "day 2, 14:30" for a time of the game.
+std::string FormatClock(int day, int time);
+
 class Server {
   public:
     // statePath is the JSON file that keeps the room clocks across a restart.
@@ -164,6 +178,28 @@ class Server {
     void HandlePacket(Client& client, nlohmann::json& payload);
     void Disconnect(Client& client, const std::string& reason);
     void ReapClients();
+
+    // The chat and the commands. See Chat.cpp.
+    static std::string NameOf(const Client& client);
+    void HandleChat(Client& client, const nlohmann::json& payload);
+    // With the number of the client when somebody else in the room has that name.
+    std::string ShownName(const Client& client) const;
+    // The room owner, proven by the key of MMSteamLink.
+    bool IsHost(const Client& client) const;
+    bool IsAdmin(const Client& client) const;
+    // wanted: a name, or # and a number. Returns the reply.
+    std::string ChangeAdmin(const std::string& room, const std::string& wanted, bool isAdmin);
+    void SendRoomNotice(const std::string& room, const std::string& text);
+    // A line in the chat of one player that comes from nobody.
+    void SendNotice(Client& client, const std::string& text);
+    void ReadTerminal();
+    // Runs a line such as "/time" and returns the reply. client is the player who typed
+    // it, or null for the terminal.
+    std::vector<std::string> RunCommand(const std::string& line, const Client* client);
+    // The room that a command of the terminal is for. False with a problem to show.
+    bool FindTerminalRoom(std::string& room, std::string& problem) const;
+    std::string DescribeClock(const std::string& room) const;
+    std::vector<const Client*> PlayersIn(const std::string& room) const;
 
     void Send(Client& client, const nlohmann::json& payload);
     void QueueFrame(Client& client, const std::string& text);
@@ -196,6 +232,9 @@ class Server {
     // Late players and votes that take too long.
     void UpdateTimeVotes();
     bool AllLoadedClientsAgree(const std::string& room, const TimeVote& vote) const;
+    // From a command. The room must have a clock. who: for the notice in the chat.
+    void SetRoomClock(const std::string& room, uint8_t day, uint16_t time, int8_t timeSpeedOffset,
+                      const std::string& who);
     // Song of Time: the clock goes to day 1 morning.
     void ResetRoomClockToDayOne(const std::string& room, uint32_t requesterId);
     // Song of Double Time: daytime goes to night, night goes to dawn of the
@@ -245,6 +284,16 @@ class Server {
 
     // --one-room: the room of the last room owner that joined, empty before one did.
     bool m_oneRoom = false;
+    Terminal m_terminal;
+    // The players that the host made admins, by their session: a name can be copied, and
+    // the session is a secret that comes back with a lost connection.
+    struct Admin {
+        std::string room;
+        std::string name;
+    };
+    std::unordered_map<std::string, Admin> m_admins;
+    // Picked with /room. Empty: see FindTerminalRoom.
+    std::string m_terminalRoom;
     std::string m_ownerKey;
     // True when this handshake may pick the room for everybody.
     bool IsRoomOwner(const Client& client, const nlohmann::json& handshake) const;

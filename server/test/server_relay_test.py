@@ -39,10 +39,11 @@ class ServerCase(unittest.TestCase):
         if self.room_key:
             env["MMO_ROOM_KEY"] = self.room_key
         with self.log.open("wb") as log:
+            # The pipe is the terminal of the server, for ChatTest.
             self.server = subprocess.Popen(
                 [os.getenv("MMO_TEST_SERVER", server), "--port", str(self.port), "--state", self.state,
                  *self.arguments], env=env,
-                stdout=log, stderr=subprocess.STDOUT,
+                stdin=subprocess.PIPE, stdout=log, stderr=subprocess.STDOUT,
                 creationflags=subprocess.CREATE_NEW_PROCESS_GROUP if os.name == "nt" else 0,
             )
         for _ in range(200):
@@ -57,6 +58,7 @@ class ServerCase(unittest.TestCase):
         if self.server.poll() is None:
             self.server.send_signal(signal.CTRL_BREAK_EVENT if os.name == "nt" else signal.SIGTERM)
         self.assertEqual(self.server.wait(timeout=10), self.expected_exit, self.log.read_text())
+        self.server.stdin.close()
 
     def join(self, name, scene=10, **kwargs):
         client = WorldClient(self.port, name, scene, **kwargs)
@@ -515,6 +517,350 @@ class RoomKeyTest(ServerCase):
         host.close()
 
 
+class ChatCase(ServerCase):
+
+    def say(self, client, text):
+        client.send(dict(type="CHAT", text=text))
+
+    def lines(self, client, wait=0.4):
+        """The chat packets that came to this client."""
+        found = []
+        while packet := client.expect("CHAT", wait):
+            found.append(packet)
+        return found
+
+    def texts(self, client, wait=0.4):
+        return [packet["text"] for packet in self.lines(client, wait)]
+
+    def command(self, line, wait=2.0):
+        """Types a line in the terminal and returns the reply."""
+        before = len(self.log.read_text().splitlines())
+        self.server.stdin.write(line if isinstance(line, bytes) else line.encode() + b"\n")
+        self.server.stdin.flush()
+        deadline = time.monotonic() + wait
+        reply = []
+        while time.monotonic() < deadline and not reply:
+            time.sleep(0.03)
+            reply = [text[2:] for text in self.log.read_text().splitlines()[before:] if text.startswith("> ")]
+        return reply
+
+    def start_clock(self, *clients):
+        for client in clients:
+            client.clock(1, scene=0x6F)
+        for client in clients:
+            self.assertIsNotNone(client.expect("WORLD_TIME"))
+
+    def world_time(self, client, check, wait=2.0):
+        """The first clock of the server that fits, or None."""
+        deadline = time.monotonic() + wait
+        while time.monotonic() < deadline:
+            packet = client.expect("WORLD_TIME", deadline - time.monotonic())
+            if packet and check(packet):
+                return packet
+        return None
+
+
+class ChatTest(ChatCase):
+    """The chat of a room, its commands and those of the terminal."""
+
+    def test_room(self):
+        alpha, beta = self.join("Alpha"), self.join("Beta", scene=11)
+        other = self.join("Gamma", room="other")
+        self.assertIn("chat", alpha.room_info["features"])
+        self.say(alpha, "hello  there")
+        for client in (alpha, beta):
+            packet = client.expect("CHAT")
+            self.assertEqual((packet["clientId"], packet["name"], packet["text"]),
+                             (alpha.client_id, "Alpha", "hello  there"))
+            self.assertNotIn("system", packet)
+        self.assertEqual(self.lines(other), [])
+        # The log goes into bug reports.
+        self.assertNotIn("hello", self.log.read_text())
+
+    def test_limits(self):
+        alpha, beta = self.join("Alpha\x1b[31m\n"), self.join("Beta")
+        self.say(alpha, "\x1b[2J a\u202eb\tc\r\n ")
+        packet = beta.expect("CHAT")
+        self.assertEqual((packet["name"], packet["text"]), ("Alpha[31m", "[2J ab c"))
+        self.say(alpha, "\u00e9" * 5000)
+        self.assertEqual(beta.expect("CHAT")["text"], "\u00e9" * 200)
+        for text in ("", "   ", "\x00\x07", 5, None, ["a"], {"a": 1}):
+            self.say(alpha, text)
+        alpha.send(dict(type="CHAT"))
+        self.assertEqual(self.lines(beta), [])
+        self.assertIn("cycle", alpha.load_world())  # still connected
+
+    def test_flood(self):
+        alpha, beta = self.join("Alpha"), self.join("Beta")
+        for index in range(40):
+            self.say(alpha, "line %d" % index)
+        got = self.texts(beta)
+        self.assertEqual(got, ["line %d" % index for index in range(len(got))])
+        self.assertTrue(5 <= len(got) <= 6, got)
+        self.assertEqual(sum("too fast" in text for text in self.texts(alpha)), 1)
+        time.sleep(1.1)
+        self.say(alpha, "again")
+        self.assertEqual(self.texts(beta), ["again"])
+
+    def test_chat_commands(self):
+        alpha, beta = self.join("Alpha"), self.join("Beta")
+        self.start_clock(alpha)
+        self.say(alpha, "/help")
+        lines = self.lines(alpha)
+        self.assertTrue(all(packet["system"] for packet in lines))
+        text = "\n".join(packet["text"] for packet in lines)
+        for name in ("/help", "/players", "/time"):
+            self.assertIn(name + " -", text)
+        for name in ("/settime", "/say", "/rooms", "/speed"):
+            self.assertNotIn(name, text)
+        self.say(alpha, "/PLAYERS")
+        self.assertEqual(self.texts(alpha), ["Alpha", "Beta"])
+        self.say(alpha, "/time")
+        self.assertIn("day 1, 6:0", self.texts(alpha)[0])
+        time.sleep(2)
+        for line in ("/settime 3 5:59", "/speed slow", "/say x", "/rooms", "/room other"):
+            self.say(alpha, line)
+            refusal = "only works in the terminal" if "room" in line else "only for admins"
+            self.assertIn(refusal, alpha.expect("CHAT")["text"])
+            time.sleep(0.5)
+        self.say(alpha, "/nothing")
+        self.assertIn("no command /nothing", alpha.expect("CHAT")["text"])
+        # Nobody else sees any of it, and the clock is as it was.
+        self.assertEqual(self.lines(beta), [])
+        alpha.clock(1)
+        packet = self.world_time(alpha, lambda clock: True)
+        self.assertEqual((packet["day"], packet["timeSpeedOffset"]), (1, 0))
+        self.assertLess(packet["time"], 0x4400)
+
+    def test_terminal_clock(self):
+        alpha, beta = self.join("Alpha"), self.join("Beta", scene=11)
+        other = self.join("Gamma", room="other")
+        self.command("/room other")
+        self.assertIn("has not started", self.command("/settime 14:30")[0])
+        self.command("/room default")
+        self.start_clock(alpha, beta, other)
+        self.assertIn("day 2, 14:30", self.command("/settime 2 14:30")[0])
+        for client in (alpha, beta):
+            packet = self.world_time(client, lambda clock: clock["day"] == 2)
+            self.assertIsNotNone(packet)
+            self.assertTrue(0 <= packet["time"] - 0x9AAA < 0x60, packet)
+            self.assertIn("changed the clock: day 2, 14:30", client.expect("CHAT")["text"])
+        self.assertIsNone(self.world_time(other, lambda clock: clock["day"] != 1, 0.6))
+        # The same day, back to an earlier one, and the hours after midnight.
+        for line, day, wanted in (("settime 06:00", 2, 0x4000), ("/settime 1 23:59", 1, 0xFFD3),
+                                  ("/settime 3 0:00", 3, 0)):
+            self.command(line)
+            for client in (alpha, beta):
+                self.assertIsNotNone(self.world_time(
+                    client, lambda clock: clock["day"] == day and 0 <= clock["time"] - wanted < 0x30), line)
+        self.command("/speed slow")
+        self.assertIsNotNone(self.world_time(beta, lambda clock: clock["timeSpeedOffset"] == -2))
+        self.assertIn("slow", self.command("/time")[0])
+        self.command("/speed normal")
+        self.assertIsNotNone(self.world_time(beta, lambda clock: clock["timeSpeedOffset"] == 0))
+        for line in ("/settime", "/settime 24:00", "/settime 12:60", "/settime 4 12:00", "/settime 0 12:00",
+                     "/settime 1 2 12:00", "/settime 12", "/settime -1:00", "/settime 1:2:3", "/settime 12:0x"):
+            self.assertIn("Write /settime", self.command(line)[0], line)
+        self.assertIn("Write /speed", self.command("/speed 5")[0])
+        self.assertIsNotNone(self.world_time(beta, lambda clock: clock["day"] == 3))
+
+    def test_terminal_clock_while_paused(self):
+        alpha = self.join("Alpha")
+        self.start_clock(alpha)
+        alpha.send(dict(type="TIME_STATE", isSaveLoaded=True, paused=True, day=1, time=0x4000, sceneNum=10))
+        self.lines(alpha, 0.8)
+        self.command("/settime 12:00")
+        self.assertIsNotNone(self.world_time(alpha, lambda clock: clock["time"] == 0x8000))
+        self.assertIn("stopped", self.command("/time")[0])
+
+    def test_terminal_clock_survives_a_restart(self):
+        alpha = self.join("Alpha")
+        self.start_clock(alpha)
+        self.command("/settime 3 18:00")
+        alpha.close()
+        self.stop_server()
+        self.start_server()
+        alpha = self.join("Alpha")
+        packet = alpha.expect("WORLD_TIME")
+        self.assertEqual(packet["day"], 3)
+        self.assertTrue(0xC000 <= packet["time"] < 0xC100, packet)
+
+    def test_votes_after_a_clock_change(self):
+        alpha, beta = self.join("Alpha"), self.join("Beta")
+        self.start_clock(alpha, beta)
+        self.command("/settime 2 20:00")
+        alpha.send(dict(type="SDT_REQUEST"))
+        alpha.send(dict(type="SDT_VOTE", agree=True))
+        self.assertIsNotNone(beta.expect("SDT_PROMPT"))
+        # Also with a change while the vote is open.
+        self.command("/settime 2 21:00")
+        beta.send(dict(type="SDT_VOTE", agree=True))
+        for client in (alpha, beta):
+            self.assertEqual(client.expect("SDT_APPLY")["time"], 0x4000)
+            self.assertIsNotNone(self.world_time(client, lambda clock: clock["day"] == 3))
+        beta.send(dict(type="SOT_REQUEST"))
+        beta.send(dict(type="SOT_VOTE", agree=True))
+        self.assertIsNotNone(alpha.expect("SOT_PROMPT"))
+        alpha.send(dict(type="SOT_VOTE", agree=True))
+        for client in (alpha, beta):
+            self.assertIsNotNone(client.expect("SOT_RESET"))
+            packet = self.world_time(client, lambda clock: clock["day"] == 1)
+            self.assertTrue(0x4000 <= packet["time"] < 0x4100, packet)
+
+    def test_terminal_rooms(self):
+        # The room of a new server.
+        self.assertIn("day 1, 6:00", self.command("/time")[0])
+        alpha = self.join("Alpha", room="one")
+        self.assertEqual(self.command("players"), ["Alpha"])
+        beta = self.join("Beta", room="two words")
+        self.assertIn("more than one room", self.command("/say hi")[0])
+        self.assertEqual([line.split(" players")[0] for line in self.command("/rooms")],
+                         ["'default': 0", "'one': 1", "'two words': 1"])
+        self.assertIn("no room 'three'", self.command("/room three")[0])
+        self.command("/room two words")
+        self.command("/say hello \u00e9")
+        packet = beta.expect("CHAT")
+        self.assertEqual((packet["system"], packet["text"], packet["clientId"]), (True, "Server: hello \u00e9", 0))
+        self.assertEqual(self.lines(alpha), [])
+        # The clock of each game, for the host to see that everybody follows.
+        beta.clock(1, 0x8000)
+        time.sleep(0.2)
+        self.assertEqual(self.command("/time")[1], "  Beta: day 1, 12:00")
+
+    def test_terminal_input(self):
+        alpha = self.join("Alpha")
+        for line in (b"\n\r\n  \n", b"x" * 100000 + b"\n", b"/say \xff\xfe\xc3(\xed\xa0\x80 ok\n"):
+            self.server.stdin.write(line)
+        self.server.stdin.flush()
+        self.assertEqual(alpha.expect("CHAT")["text"], "Server: ( ok")
+        # Two commands at once, one without its end until later.
+        self.server.stdin.write(b"/say one\n/say t")
+        self.server.stdin.flush()
+        self.assertEqual(self.texts(alpha), ["Server: one"])
+        self.server.stdin.write(b"wo\r\n")
+        self.server.stdin.flush()
+        self.assertEqual(self.texts(alpha), ["Server: two"])
+        # The end of the input is not the end of the server.
+        self.server.stdin.close()
+        self.say(alpha, "still here")
+        self.assertEqual(self.texts(alpha), ["still here"])
+
+
+class AdminTest(ChatCase):
+    """The players who can use the commands of the terminal in the game."""
+
+    def test_an_admin(self):
+        alpha, beta = self.join("Alpha"), self.join("Beta")
+        self.start_clock(alpha, beta)
+        self.assertEqual(self.command("/admin alpha"), ["Alpha is an admin now."])
+        self.assertIn("You are an admin now", alpha.expect("CHAT")["text"])
+        self.assertEqual(self.command("/admin Alpha"), ["Alpha is an admin already."])
+        self.assertEqual(self.command("/players"), ["Alpha (admin)", "Beta"])
+        self.say(alpha, "/help")
+        text = "\n".join(self.texts(alpha))
+        for name in ("/settime", "/speed", "/say"):
+            self.assertIn(name + " ", text)
+        for name in ("/admin", "/rooms", "/room "):
+            self.assertNotIn(name, text)
+        self.say(alpha, "/settime 2 14:30")
+        for client in (alpha, beta):
+            self.assertIsNotNone(self.world_time(client, lambda clock: clock["day"] == 2))
+            self.assertEqual(self.texts(client), ["Alpha changed the clock: day 2, 14:30."])
+        self.say(alpha, "/say hi")
+        self.assertEqual(self.texts(beta), ["Server (Alpha): hi"])
+        self.say(alpha, "/time")
+        self.assertIn("  Beta: day 1", "\n".join(self.texts(alpha)))
+        # Only the host makes admins, and nobody makes themselves one.
+        for client, line, refusal in ((alpha, "/admin Beta", "only for the host"),
+                                      (alpha, "/unadmin Alpha", "only for the host"),
+                                      (alpha, "/rooms", "only works in the terminal"),
+                                      (beta, "/admin Beta", "only for the host"),
+                                      (beta, "/settime 3 6:00", "only for admins")):
+            self.say(client, line)
+            self.assertIn(refusal, client.expect("CHAT")["text"], line)
+        self.assertEqual(self.command("/unadmin Alpha"), ["Alpha is not an admin any more."])
+        self.assertIn("not an admin any more", alpha.expect("CHAT")["text"])
+        time.sleep(1.1)  # the limit of messages
+        self.say(alpha, "/speed slow")
+        self.assertIn("only for admins", alpha.expect("CHAT")["text"])
+        self.assertIn("no player 'Nobody'", self.command("/admin Nobody")[0])
+        self.assertIn("Write the name", self.command("/admin")[0])
+
+    def test_only_in_its_room(self):
+        alpha = self.join("Alpha", room="one")
+        self.command("/room one")
+        self.command("/admin Alpha")
+        moved = self.join("Alpha", room="two", session=alpha.room_info["session"])
+        self.say(moved, "/say hi")
+        self.assertIn("only for admins", moved.expect("CHAT")["text"])
+
+    def test_a_copied_name(self):
+        alpha, copy = self.join("Alpha"), self.join("alpha")
+        self.assertIn("#%d #%d" % (alpha.client_id, copy.client_id), self.command("/admin Alpha")[0])
+        self.say(alpha, "me")
+        self.assertEqual(copy.expect("CHAT")["name"], "Alpha #%d" % alpha.client_id)
+        self.command("/admin #%d" % alpha.client_id)
+        self.assertEqual(self.command("/players"),
+                         ["Alpha #%d (admin)" % alpha.client_id, "alpha #%d" % copy.client_id])
+        # The name and the number are not enough once the admin is gone.
+        alpha.close()
+        self.assertEqual(len(copy.expect("ALL_CLIENT_STATE")["state"]), 1)
+        thief = self.join("Alpha", requested_id=alpha.client_id, session="0" * 32)
+        self.assertEqual(thief.client_id, alpha.client_id)
+        self.say(thief, "/say hi")
+        self.assertIn("only for admins", thief.expect("CHAT")["text"])
+        for client in (thief, copy):
+            self.assertNotIn(alpha.room_info["session"], json.dumps(client.room_info))
+        self.assertNotIn(alpha.room_info["session"], self.log.read_text())
+
+    def test_a_lost_connection(self):
+        alpha, beta = self.join("Alpha"), self.join("Beta")
+        self.command("/admin Alpha")
+        for is_noticed in (False, True):
+            session = alpha.room_info["session"]
+            if is_noticed:
+                alpha.close()
+                self.assertIsNotNone(beta.expect("ALL_CLIENT_STATE"))
+            old, alpha = alpha, self.join("Alpha", requested_id=alpha.client_id, session=session)
+            self.assertIsNotNone(beta.expect("ALL_CLIENT_STATE"))
+            self.say(alpha, "/say back")
+            self.assertEqual(self.texts(beta), ["Server (Alpha): back"])
+            old.close()
+        # Not after the host took it back in the meantime.
+        alpha.close()
+        self.assertIsNotNone(beta.expect("ALL_CLIENT_STATE"))
+        self.assertEqual(self.command("/unadmin Alpha"), ["Alpha is not an admin any more."])
+        alpha = self.join("Alpha", requested_id=alpha.client_id, session=session)
+        self.say(alpha, "/say back")
+        self.assertIn("only for admins", alpha.expect("CHAT")["text"])
+
+
+class HostTest(ChatCase):
+    arguments = ("--one-room",)
+    room_key = "0123456789abcdef"
+
+    def host(self, room, **fields):
+        return self.join("Host", room=room, handshake=dict(roomOwner=True, roomKey=self.room_key), **fields)
+
+    def test_the_host_makes_admins(self):
+        host, guest = self.host("home"), self.join("Guest")
+        thief = self.join("Thief", handshake=dict(roomOwner=True, roomKey="wrong"))
+        self.assertEqual(self.command("/players"), ["Host (host)", "Guest", "Thief"])
+        self.say(thief, "/admin Thief")
+        self.assertIn("only for the host", thief.expect("CHAT")["text"])
+        self.say(host, "/admin Guest")
+        self.assertEqual(self.texts(host), ["Guest is an admin now."])
+        self.assertIn("You are an admin now", guest.expect("CHAT")["text"])
+        self.say(host, "/unadmin Host")
+        self.assertIn("is the host", host.expect("CHAT")["text"])
+        # The host changes the room, and the others go along.
+        self.host("second")
+        guest = self.join("Guest", requested_id=guest.client_id, session=guest.room_info["session"])
+        self.assertEqual(guest.room_info["room"], "second")
+        self.say(guest, "/say hi")
+        self.assertEqual(guest.expect("CHAT")["text"], "Server (Guest): hi")
+
+
 class NoRoomKeyTest(ServerCase):
     arguments = ("--one-room",)
 
@@ -523,6 +869,9 @@ class NoRoomKeyTest(ServerCase):
         thief = self.join("Thief", room="trap", handshake=dict(roomOwner=True))
         self.assertEqual(thief.room_info["room"], "home")
         # The host itself may come back while its old connection is still open.
+        self.assertFalse(host.expect("CHAT", 0.1))
+        host.send(dict(type="CHAT", text="/admin Thief"))
+        self.assertIn("only for the host", host.expect("CHAT")["text"], "a claim without a key proves nothing")
         again = self.join("Host", room="new", requested_id=host.client_id, session=host.room_info["session"],
                           handshake=dict(roomOwner=True))
         self.assertEqual(again.room_info["room"], "new")

@@ -103,6 +103,15 @@ void BenMenu::AddNetwork() {
                               "Owl statues and the map go with Share World. This is off in a randomizer save.")
                      .DefaultValue(true));
 
+    AddWidget(path, "Text Chat", WIDGET_CVAR_CHECKBOX)
+        .CVar(MMOnlineCVar::Chat)
+        .Options(UIWidgets::CheckboxOptions()
+                     .Tooltip("Press Y to write to the players in your room, Enter to send and Esc to "
+                              "cancel. The game goes on, but its controls do nothing while you type.\n"
+                              "Write /help for the commands.\n"
+                              "Turn this off if you have Y on a button of the game.")
+                     .DefaultValue(true));
+
     AddWidget(path, "Debug Logs", WIDGET_CVAR_CHECKBOX)
         .CVar(MMOnlineCVar::Debug)
         .Options(UIWidgets::CheckboxOptions()

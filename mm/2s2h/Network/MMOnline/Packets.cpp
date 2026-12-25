@@ -1,5 +1,6 @@
 #include "MMOnline.h"
 #include "BossSync.h"
+#include "Chat.h"
 #include "EnvironmentSync.h"
 #include "KeatonGrass.h"
 #include "EnemyStateTable.h"
@@ -3251,6 +3252,16 @@ void MMOnline::SendPacket_TimeState() {
     payload["sceneNum"] = gPlayState != nullptr ? (int)gPlayState->sceneId : -1;
 
     SendJsonToRemote(payload);
+}
+
+bool MMOnline::SendPacket_Chat(const std::string& text) {
+    if (!isConnected || !isAccepted) {
+        return false;
+    }
+    SendJsonToRemote(nlohmann::json{ { "type", CHAT }, { "text", text } });
+    // The log is for bug reports, so what the players write stays out of it.
+    MMO_DEBUG_LOG("[MMOnline] Chat: sent {} bytes", text.size());
+    return true;
 }
 
 void MMOnline::SendPacket_SongRequest(const std::string& type) {
@@ -7526,6 +7537,18 @@ void MMOnline::ApplyServerTime() {
     gSaveContext.save.time = serverTime;
     MMO_DEBUG_LOG("[MMOnline] Server clock applied: 0x{:04X} day {}", gSaveContext.save.time,
                   (int)gSaveContext.save.day);
+}
+
+void MMOnline::HandlePacket_Chat(nlohmann::json& payload) {
+    uint32_t sender = payload.value("clientId", 0u);
+    std::string text = payload.value("text", std::string());
+    // The server cleans the texts. This only stops a server that does not.
+    if (text.empty() || text.size() > 4096) {
+        return;
+    }
+    bool isSystem = payload.value("system", false);
+    Chat::Add(isSystem ? "" : payload.value("name", std::string("Player")), text, sender != 0 && sender == ownClientId);
+    MMO_DEBUG_LOG("[MMOnline] Chat: got {} bytes from client {}{}", text.size(), sender, isSystem ? ", a notice" : "");
 }
 
 void MMOnline::HandlePacket_ServerMessage(nlohmann::json& payload) {

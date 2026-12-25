@@ -26,6 +26,7 @@ starts (Wine cannot stop a Linux program the Windows way).
 import argparse
 import json
 import os
+import pty
 from pathlib import Path
 import random
 import re
@@ -114,7 +115,7 @@ class Side:
         self.process = None
         self.out_path = os.path.join(self.dir, "helper.out")
 
-    def start(self, arguments, busy=0):
+    def start(self, arguments, busy=0, stdin=subprocess.DEVNULL):
         env = dict(self.env)
         if busy:
             env["MOCK_STEAM_BUSY"] = str(busy)
@@ -122,7 +123,7 @@ class Side:
         self.process = subprocess.Popen(
             self.command + arguments + ["--quiet-errors"],
             env=env,
-            stdin=subprocess.DEVNULL,
+            stdin=stdin,
             stdout=self.out,
             stderr=subprocess.STDOUT,
             start_new_session=True,
@@ -195,6 +196,7 @@ def run_relay(args):
     friend = Side(root, "Friendo", FRIEND_ID, args, args.wine in ("friend", "both"))
     clients = []
     server = None
+    keyboard = None
     try:
         if host.wine:
             log = open(os.path.join(host.dir, "MMOnlineServer.log"), "w", encoding="utf-8")
@@ -205,7 +207,9 @@ def run_relay(args):
             time.sleep(1.0)
             host.start(["host", "--no-game", "--no-server", "--port", str(server_port)])
         else:
-            host.start(["host", "--no-game", "--port", str(server_port), "--server-exe", args.server])
+            keyboard, terminal = pty.openpty()
+            host.start(["host", "--no-game", "--port", str(server_port), "--server-exe", args.server], stdin=terminal)
+            os.close(terminal)
         lobby_match = host.wait_for(r"\n    (\d+)\n", 60 if host.wine else 10)
         check(lobby_match, "the host made a lobby")
         if not lobby_match:
@@ -239,6 +243,29 @@ def run_relay(args):
             check(thief.room_info.get("room") == "trap" and host.wait_for_server("Thief is not the room owner"),
                   "a friend cannot say that they are the host")
             thief.close()
+
+        if not host.wine:
+            check(host.wait_for("Type /help"), "the host is told about the commands")
+            os.write(keyboard, b"/help\n")
+            check(host.wait_for(r"\n/settime "), "the commands of the server show in the terminal of the host")
+            for client in (alpha, beta):
+                client.clock(1)
+            os.write(keyboard, b"/settime 2 14:30\n")
+            check(host.wait_for(r"now day 2, 14:30"), "the host sees the answer of the server")
+            days = [None, None]
+            for index, client in enumerate((alpha, beta)):
+                deadline = time.time() + 5
+                while days[index] != 2 and time.time() < deadline:
+                    days[index] = (client.expect("WORLD_TIME") or {}).get("day")
+            check(days == [2, 2], "the clock of the host's command reached both players: %s" % days)
+            beta.send({"type": "CHAT", "text": "quiet?"})
+            line = alpha.expect("CHAT")
+            while line and line.get("system"):
+                line = alpha.expect("CHAT")
+            check(line and (line["name"], line["text"]) == ("Beta", "quiet?"), "a chat line of the friend reached the host")
+            # Too long for the server and with a q later on, which must not stop the host.
+            os.write(keyboard, b"/say " + b"q " * 1500 + b"\n")
+            check(alpha.expect("CHAT") and host.process.poll() is None, "a long line does not stop the host")
 
         world = beta.load_world()
         check("codes" in world, "the friend got the whole world through Steam")

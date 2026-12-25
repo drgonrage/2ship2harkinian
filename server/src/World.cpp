@@ -372,7 +372,7 @@ void Server::SendRoomInfo(Client& client) {
                                  { "saveId", world.saveId },
                                  { "session", client.session },
                                  // What an older server cannot do.
-                                 { "features", { "worldAck", "playerRelay" } } });
+                                 { "features", { "worldAck", "playerRelay", "chat" } } });
 }
 
 void Server::SendWorldState(Client& client) {

@@ -1,6 +1,6 @@
 # MM Online remaining work
 
-The [roadmap](MULTIPLAYER_ROADMAP.md) records implementation and local test results. Start with the playtests below. Phases 4 through 6 are proposals.
+The [roadmap](MULTIPLAYER_ROADMAP.md) records implementation and local test results. Start with the playtests below. Phases 5 and 6 are proposals.
 
 ## Known issues
 
@@ -45,9 +45,13 @@ Run `python3 mm/2s2h/Network/MMOnline/tools/actor_coverage.py --list` to inspect
 
 ## Phase 4 — Chat and server commands
 
-- [ ] Add in-game text chat with room isolation, input limits and a way to cancel typing without triggering gameplay controls.
-- [ ] Support `/help` and slash commands in chat and the server terminal. Keep administrative actions restricted to the terminal until permissions are available.
-- [ ] Let the host inspect and adjust a room's clock from the terminal. Verify that every client receives the change and that time-song votes still work.
+- [x] Add in-game text chat with room isolation, input limits and a way to cancel typing without triggering gameplay controls.
+- [x] Support `/help` and slash commands in chat and the server terminal. Keep administrative actions restricted to the terminal until permissions are available.
+- [x] Let the host make players admins, who can change the clock from the chat. Never trust a name for it.
+- [x] Let the host inspect and adjust a room's clock from the terminal. Verify that every client receives the change and that time-song votes still work.
+- [ ] On Windows, open the chat in fullscreen and in a window, with a controller connected and with a keyboard that is not English. In the `MMSteamLink` window type `/help` and `/settime 2 14:30`. Then make the guest an admin from the host's chat, and change the clock as the guest.
+
+The [chat and command notes](../server/README.md#chat-and-commands) list the keys, limits and commands. To repeat the local test, run `python3 server/test/mmo_proxy_test.py --headless --case chat`.
 
 ## Phase 5 — Secure connections and player identity
 

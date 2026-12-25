@@ -34,6 +34,7 @@ Usage:
 
 import argparse
 import json
+import math
 import os
 import re
 import shutil
@@ -1990,6 +1991,225 @@ def run_progress(args):
     return [result for scenario in scenarios for result in results[scenario]]
 
 
+class ChatWatcher:
+    """A player without a game in the scene of the games. It keeps what comes."""
+
+    def __init__(self, port, scene):
+        self.client = WorldClient(port, "Watcher", scene)
+        self.chat = []
+        self.positions = []
+        self.ids = {}
+
+    def watch(self, seconds):
+        deadline = time.monotonic() + seconds
+        while (left := deadline - time.monotonic()) > 0:
+            self.client.send({"type": "HEARTBEAT"})
+            step = time.monotonic() + min(left, 0.5)
+            while time.monotonic() < step:
+                self.client.sock.settimeout(max(0.01, step - time.monotonic()))
+                try:
+                    packet = json.loads(recv_frame(self.client.sock, self.client.inflater))
+                except (socket.timeout, OSError):
+                    break
+                if packet["type"] == "CHAT":
+                    self.chat.append(packet)
+                elif packet["type"] == "ALL_CLIENT_STATE":
+                    self.ids = {entry.get("name"): entry["clientId"] for entry in packet["state"]}
+                elif packet["type"] == "PLAYER_UPDATE":
+                    self.positions.append((packet["clientId"], packet["pos"]))
+
+    def moved(self, client_id, seconds):
+        """How far this player gets in that time."""
+        self.positions.clear()
+        self.watch(seconds)
+        own = [pos for sender, pos in self.positions if sender == client_id]
+        return max((math.dist(own[0], pos) for pos in own), default=-1.0)
+
+
+def bind_enter_to_start(home):
+    """Puts Start on Enter too, as some players have it."""
+    path = os.path.join(home, "2ship2harkinian.json")
+    with open(path, encoding="utf-8") as handle:
+        config = json.load(handle)
+    controllers = config["CVars"]["gSettings"].setdefault("Controllers", {})
+    controllers.setdefault("ButtonMappings", {})["P0-B4096-KB28"] = {
+        "Bitmask": 4096, "ButtonMappingClass": "KeyboardKeyToButtonMapping", "KeyboardScancode": 28}
+    buttons = controllers.setdefault("Port1", {}).setdefault("Buttons", {})
+    buttons["4096ButtonMappingIds"] = buttons.get("4096ButtonMappingIds", "") + "P0-B4096-KB28,"
+    with open(path, "w", encoding="utf-8") as handle:
+        json.dump(config, handle, indent=4)
+
+
+def run_chat(args):
+    """Two hidden games. Real key presses open the chat, write, cancel and send, while the
+    same keys move the player otherwise. Then the terminal changes the clock of both."""
+    if not args.headless:
+        yield None, "the chat case types into hidden games, so it needs --headless"
+        return
+    from virtual_keyboard import CTRL, VirtualKeyboard
+
+    root = tempfile.mkdtemp(prefix="mmo_test_")
+    port = args.server_port + 120
+    names = ("Alpha", "Beta")
+    homes = [os.path.join(root, name.lower()) for name in names]
+    server_log = os.path.join(root, "server.log")
+    games, keyboard, shots = [], None, 0
+
+    def log(index=0):
+        return read_game_log(homes[index])
+
+    def command(line):
+        with open(server_log, encoding="utf-8") as handle:
+            before = len(handle.read().splitlines())
+        server.stdin.write(line.encode() + b"\n")
+        server.stdin.flush()
+        time.sleep(0.3)
+        with open(server_log, encoding="utf-8") as handle:
+            return [text[2:] for text in handle.read().splitlines()[before:] if text.startswith("> ")]
+
+    def shot(name):
+        if args.keep and shutil.which("grim"):
+            for index in range(len(games)):
+                runtime = os.path.join(root, "wl-%d" % index)
+                subprocess.run(["grim", os.path.join(root, "%s-%d.png" % (name, index))], check=False,
+                               env=dict(os.environ, XDG_RUNTIME_DIR=runtime, WAYLAND_DISPLAY="wayland-0"))
+
+    with open(server_log, "wb") as out:
+        server = subprocess.Popen([args.server, "--port", str(port), "--state", os.path.join(root, "state.json")],
+                                  stdin=subprocess.PIPE, stdout=out)
+    try:
+        time.sleep(1)
+        watcher = ChatWatcher(port, SOUTH_CLOCK_TOWN)
+        for index, name in enumerate(names):
+            # Song test 2: yes to every vote.
+            prepare_home(args.repo, args.template, homes[index], name, port, SOUTH_CLOCK_TOWN_ENTRANCE,
+                         extra_cvars={"DebugSongTest": 2})
+            bind_enter_to_start(homes[index])
+            with open(os.path.join(root, name + ".out"), "w", encoding="utf-8") as out:
+                games.append(start_game(args, homes[index], os.environ, out, index))
+        deadline = time.monotonic() + 60
+        while time.monotonic() < deadline and len(set(sender for sender, _ in watcher.positions)) < len(names):
+            watcher.watch(0.5)
+        watcher.watch(6)
+        alpha = watcher.ids["Alpha"]
+        keyboard = VirtualKeyboard(os.path.join(root, "wl-0"))
+        time.sleep(0.5)
+
+        keyboard.key("w", True)
+        walked = watcher.moved(alpha, 1.0)
+        keyboard.key("w", False)
+        yield walked > 30, "without the chat, W walks (%.0f units)" % walked
+
+        # Letters, space (Start), Tab and Ctrl+R (a reset) all do something in the game.
+        watcher.watch(1)
+        keyboard.tap("y")
+        watcher.watch(0.3)
+        keyboard.type("Wax sword ")
+        keyboard.tap("tab")
+        keyboard.tap("r", CTRL)
+        shot("typing")
+        keyboard.key("w", True)
+        still = watcher.moved(alpha, 1.0)
+        keyboard.key("w", False)
+        yield 0 <= still < 5, "while typing, the same keys do not move the player (%.1f units)" % still
+        keyboard.tap("esc")
+        watcher.watch(0.5)
+        yield not watcher.chat and "Chat: cancelled" in log(), "Escape cancels, and nothing is sent"
+
+        # The menu would keep the chat closed.
+        keyboard.tap("y")
+        watcher.watch(0.3)
+        keyboard.type("Hello: again")
+        # Enter is also Start here, and stays down for a while after it sent the message.
+        keyboard.key("enter", True)
+        watcher.watch(1)
+        keyboard.key("enter", False)
+        watcher.watch(1)
+        sent = [(packet.get("name"), packet["text"]) for packet in watcher.chat]
+        yield sent == [("Alpha", "Hello: again")], "after Escape the chat opens again and sends (%s)" % sent
+        yield all("Chat: got 12 bytes from client %d" % alpha in log(index) for index in range(2)), \
+            "both games show the message"
+        shot("message")
+        keyboard.key("w", True)
+        walked = watcher.moved(alpha, 1.0)
+        keyboard.key("w", False)
+        yield walked > 30, "after the message, W walks again, so Enter did not open the pause menu (%.0f units)" % walked
+        watcher.watch(0.5)
+        keyboard.tap("enter")
+        watcher.watch(1.5)
+        keyboard.key("w", True)
+        still = watcher.moved(alpha, 1.0)
+        keyboard.key("w", False)
+        yield still < 5, "without the chat, Enter opens the pause menu (%.1f units)" % still
+        shot("pause")
+        keyboard.tap("enter")
+        watcher.watch(2)
+
+        watcher.chat.clear()
+        keyboard.tap("/")
+        watcher.watch(0.3)
+        keyboard.type("time")
+        keyboard.tap("enter")
+        watcher.watch(1)
+        yield "Chat: sent 5 bytes" in log() and ", a notice" in log() and not watcher.chat, \
+            "the slash opens the chat for a command, and only this player sees the reply"
+        shot("command")
+
+        # Each game reports the clock that it shows itself.
+        for line, day, clock in (("/settime 2 14:30", 2, 14.5), ("/settime 2 20:00", 2, 20.0),
+                                 ("/settime 3 10:00", 3, 10.0), ("/settime 1 9:00", 1, 9.0)):
+            command(line)
+            wanted, shown = [], []
+            for _ in range(16):
+                watcher.watch(1)
+                shown = command("/time")[1:]
+                found = [re.search(r"(\w+): day (\d), (\d+):(\d+)", text) for text in shown]
+                wanted = [match.group(1) for match in found if match and int(match.group(2)) == day and
+                          0 <= int(match.group(3)) + int(match.group(4)) / 60 - clock < 1]
+                if set(names) <= set(wanted):
+                    break
+            yield set(names) <= set(wanted), "%s reaches both games (%s)" % (line, "; ".join(
+                text.strip() for text in shown))
+        shot("clock")
+
+        command("/admin Alpha")
+        for line in ("help", "settime 1 11:00"):
+            keyboard.tap("/")
+            watcher.watch(0.3)
+            keyboard.type(line)
+            keyboard.tap("enter")
+            watcher.watch(1.5)
+            shot(line.split()[0])
+        shown = command("/time")[1:]
+        yield all(any(name + ": day 1, 11:" in text for text in shown) for name in names), \
+            "an admin changes the clock of both games from the chat (%s)" % "; ".join(text.strip() for text in shown)
+        watcher.client.send({"type": "SDT_REQUEST"})
+        watcher.client.send({"type": "SDT_VOTE", "agree": True})
+        shown = []
+        for _ in range(25):
+            watcher.watch(1)
+            shown = command("/time")[1:]
+            if all(any(re.search(name + ": day 1, 18:", text) for text in shown) for name in names):
+                break
+        else:
+            yield False, "a Song of Double Time still works after that (%s)" % "; ".join(shown)
+            return
+        yield True, "a Song of Double Time still works after that (%s)" % "; ".join(text.strip() for text in shown)
+    finally:
+        if keyboard is not None:
+            keyboard.close()
+        for game in games:
+            signal_game(game, signal.SIGTERM)
+        time.sleep(2)
+        for game in games:
+            signal_game(game, signal.SIGKILL)
+        server.terminate()
+        if args.keep:
+            print("  logs: %s" % root)
+        else:
+            shutil.rmtree(root, ignore_errors=True)
+
+
 def run_hearts(args):
     for scenario, alpha, beta in (("host", 1, 2), ("guest", 2, 1), ("simultaneous", 1, 1), ("reconnect", 1, 2)):
         _, proxy = run_case(
@@ -2122,7 +2342,7 @@ def main():
     parser.add_argument(
         "--case",
         choices=("all", "stable", "clock", "enemy", "death", "world", "songs", "spawn", "kill", "owner", "grass", "environment", "hearts",
-                 "takeover", "progress"),
+                 "takeover", "progress", "chat"),
         default="all",
     )
     args = parser.parse_args()
@@ -2202,6 +2422,11 @@ def main():
         for ok, message in run_progress(args):
             print("  %s %s" % ("PASS" if ok else "FAIL", message))
             passed = passed and ok
+
+    if args.case in ("all", "chat") and os.name != "nt":
+        for ok, message in run_chat(args):
+            print("  %s %s" % ("SKIP" if ok is None else "PASS" if ok else "FAIL", message))
+            passed = passed and ok is not False
 
     if args.case in ("all", "hearts"):
         for ok, message in run_hearts(args):

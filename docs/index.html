@@ -1730,6 +1730,7 @@
     <div class="packet"><span class="name">WORLD_BOMBER_CATCH</span> <span class="dir c2s">client → server</span><p>A player reached a hidden Bomber: <code>number</code>, <code>bit</code>, <code>keep</code>. The server sets the caught flag (byte 11) if nobody has it yet and sends it to the others as <code>WORLD_FLAG</code>.</p></div>
     <div class="packet"><span class="name">WORLD_BOMBER_ANSWER</span> <span class="dir s2c">server → client</span><p>The answer to <code>WORLD_BOMBER_CATCH</code>: <code>number</code> and <code>ok</code>. With <code>ok: false</code> another player caught that Bomber first, and it sits down.</p></div>
     <div class="packet"><span class="name">HEARTBEAT</span> <span class="dir c2s">client → server</span><p>Keeps an idle client connected.</p></div>
+    <div class="packet"><span class="name">CHAT</span> <span class="dir both">both</span><p>One line of the chat: <code>text</code>, and from the server also <code>name</code> and <code>clientId</code>. <code>system</code> marks a notice, such as the reply to a command.</p></div>
     <div class="packet"><span class="name">SERVER_MESSAGE</span> <span class="dir s2c">server → client</span><p>Info or error (e.g. version mismatch).</p></div>
   </div>
 

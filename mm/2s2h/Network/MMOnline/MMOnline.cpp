@@ -108,6 +108,7 @@ void MMOnline::OnDisconnected() {
     roomSaveId.clear();
     serverConfirmsWorld = false;
     serverRelaysPlayers = false;
+    serverHasChat = false;
     isAccepted = false;
     EnvironmentSync::Disconnect();
     KeatonGrass::Disconnect();
@@ -588,6 +589,8 @@ void MMOnline::ProcessIncoming() {
                 HandleKakasiApply(payload);
             } else if (type == KAKASI_DIG) {
                 HandleKakasiDig(payload);
+            } else if (type == CHAT) {
+                HandlePacket_Chat(payload);
             } else if (type == SERVER_MESSAGE) {
                 HandlePacket_ServerMessage(payload);
             } else if (type == ROOM_INFO) {
@@ -603,6 +606,7 @@ void MMOnline::ProcessIncoming() {
                 };
                 serverConfirmsWorld = has("worldAck");
                 serverRelaysPlayers = has("playerRelay");
+                serverHasChat = has("chat");
             }
         } catch (const std::exception& e) { SPDLOG_ERROR("[MMOnline] Failed to handle {}: {}", type, e.what()); }
     }

@@ -223,11 +223,13 @@ int Server::Run() {
     m_lastSaveMs = SteadyMs();
 
     m_running = true;
+    m_terminal.Start();
 
     while (m_running && !StopRequested()) {
         AcceptClients();
         PollClients();
         ReapClients();
+        ReadTerminal();
         UpdateTimeVotes();
         TickClocks();
 
@@ -435,6 +437,8 @@ void Server::HandlePacket(Client& client, nlohmann::json& payload) {
         uint32_t requested = payload.value("clientId", 0u);
         bool roomChosen = payload.value("roomChosen", false);
         client.room = payload.value("room", std::string("default"));
+        // The terminal shows it. A name without such characters stays as it is.
+        client.room = CleanText(client.room, client.room.size());
         client.state = payload.at("state");
         std::string name = client.state.value("name", std::string("Player"));
         std::string session = payload.value("session", std::string());
@@ -453,6 +457,10 @@ void Server::HandlePacket(Client& client, nlohmann::json& payload) {
                 newId = requested;
                 client.session = session;
             }
+        }
+        if (client.session.empty() && m_admins.contains(session)) {
+            // An admin whose old connection is gone already.
+            client.session = session;
         }
         if (!newId) {
             do {
@@ -477,6 +485,12 @@ void Server::HandlePacket(Client& client, nlohmann::json& payload) {
         if (m_oneRoom) {
             if (roomOwner) {
                 movedEveryone = !m_ownerRoom.empty() && m_ownerRoom != client.room;
+                for (auto& [key, admin] : m_admins) {
+                    // They go along with the host.
+                    if (movedEveryone && admin.room == m_ownerRoom) {
+                        admin.room = client.room;
+                    }
+                }
                 m_ownerRoom = client.room;
             } else if (!roomChosen) {
                 client.followsOwner = true;
@@ -621,6 +635,11 @@ void Server::HandlePacket(Client& client, nlohmann::json& payload) {
         return;
     }
 
+    if (type == "CHAT") {
+        HandleChat(client, payload);
+        return;
+    }
+
     if (type == "TIME_STATE") {
         // Pause state and the day of the room clock. The clock itself is
         // advanced on the server.
@@ -635,6 +654,8 @@ void Server::HandlePacket(Client& client, nlohmann::json& payload) {
         int sceneNum = JsonInt(payload, "sceneNum", -1);
         int time = JsonInt(payload, "time", -1);
         int day = JsonInt(payload, "day", -1);
+        client.gameDay = loaded ? day : -1;
+        client.gameTime = time & 0xFFFF;
 
         // The clock starts only when a client first reaches South Clock
         // Town. Until then every client keeps its own clock, so the intro
@@ -1346,6 +1367,35 @@ void Server::ApplySongOfDoubleTime(const std::string& room, uint32_t requesterId
     BroadcastToRoom(
         room, nlohmann::json{ { "type", applyType }, { "clientId", requesterId }, { "time", (int)clock.time } }, 0);
     BroadcastWorldTime(room);
+    m_saveRequested = true;
+}
+
+void Server::SetRoomClock(const std::string& room, uint8_t day, uint16_t time, int8_t timeSpeedOffset,
+                          const std::string& who) {
+    RoomClock& clock = m_roomClocks[room];
+    const bool isNewSpeed = clock.timeSpeedOffset != timeSpeedOffset;
+    if (clock.day != day) {
+        // Back to an earlier day too: the game of the Bombers belongs to one day.
+        StartNewWorldDay(room);
+    }
+    clock.day = day;
+    clock.time = time;
+    clock.timeSpeedOffset = timeSpeedOffset;
+    clock.sourceId = 0;
+    clock.lastTickMs = SteadyMs();
+    clock.lastSendMs = clock.lastTickMs;
+    clock.unitRemainder = 0;
+
+    printf("MMOnlineServer: room '%s' clock set to 0x%04X day %u, speed offset %d, by %s\n", room.c_str(), clock.time,
+           (unsigned)clock.day, (int)clock.timeSpeedOffset, who.c_str());
+    fflush(stdout);
+
+    // Also while everybody is paused, when TickClocks sends nothing.
+    BroadcastWorldTime(room);
+    SendRoomNotice(room, who + " changed the clock: " + FormatClock(day, time) +
+                             (timeSpeedOffset != 0 ? ", slow."
+                              : isNewSpeed         ? ", normal speed."
+                                                   : "."));
     m_saveRequested = true;
 }
 

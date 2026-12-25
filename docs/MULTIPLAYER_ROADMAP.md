@@ -1,6 +1,6 @@
 # MM Online roadmap
 
-Phases 1 and 2 are implemented. Phase 3 has passed local tests. See the [remaining work checklist](MULTIPLAYER_TODO.md) for Steam playtests, actor coverage and proposed features.
+Phases 1 and 2 are implemented. Phases 3 and 4 have passed local tests. See the [remaining work checklist](MULTIPLAYER_TODO.md) for Steam playtests, actor coverage and proposed features.
 
 ## Phase 1 — Steam relay, movement and server stability
 
@@ -52,8 +52,13 @@ Phase 2 was committed in `8d0884de0`. The [Windows and Steam playtest](MULTIPLAY
 
 See the [Phase 3 playtests](MULTIPLAYER_TODO.md#phase-3-playtests) and [actor coverage review](MULTIPLAYER_TODO.md#actor-coverage-review) for outstanding checks.
 
+## Phase 4 — Chat and server commands
+
+- [x] Chat in the game for each room, with limits for length and speed. The keys do nothing in the game while a player types.
+- [x] [Commands](../server/README.md#chat-and-commands) in the chat and in the terminal of the server. Those that change the game work in the terminal, which with Steam is that of the host's helper, and for the host and the admins that the host picks.
+- [x] Show and set the clock and its speed from the terminal. Two hidden games followed each change of the day and the hour, back and forth, and a Song of Double Time after them.
+
 ## Proposed next phases
 
-- [Phase 4](MULTIPLAYER_TODO.md#phase-4--chat-and-server-commands) adds room chat, slash commands and terminal control of the clock.
 - [Phase 5](MULTIPLAYER_TODO.md#phase-5--secure-connections-and-player-identity) covers secure direct connections, Steam identity and private login.
 - [Phase 6](MULTIPLAYER_TODO.md#phase-6--optional-server-side-player-saves) explores optional player profiles and migration of existing saves.
