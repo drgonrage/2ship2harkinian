@@ -466,6 +466,24 @@ void EnGe2_KnockedOut(EnGe2* this, PlayState* play) {
     }
 }
 
+void EnGe2_ApplyHit(EnGe2* this, s32 nut) {
+    if (nut) {
+        Actor_SetColorFilter(&this->picto.actor, COLORFILTER_COLORFLAG_BLUE, 120, COLORFILTER_BUFFLAG_OPA, 400);
+        this->picto.actor.speed = 0.0f;
+        this->actionFunc = EnGe2_Stunned;
+        this->stateFlags |= GERUDO_PURPLE_STATE_STUNNED;
+    } else {
+        Animation_Change(&this->skelAnime, &gGerudoPurpleFallingToGroundAnim, 1.0f, 0.0f,
+                         Animation_GetLastFrame(&gGerudoPurpleFallingToGroundAnim), ANIMMODE_ONCE, -8.0f);
+        this->timer = 200;
+        this->picto.actor.speed = 0.0f;
+        this->actionFunc = EnGe2_KnockedOut;
+        Actor_PlaySfx(&this->picto.actor, NA_SE_EN_PIRATE_DEAD);
+        this->picto.actor.flags &= ~ACTOR_FLAG_ATTENTION_ENABLED;
+        this->stateFlags |= GERUDO_PURPLE_STATE_KO;
+    }
+}
+
 /**
  * Carries out various patrol functions:
  * - Turning to Player if being arrested
@@ -500,22 +518,8 @@ void EnGe2_PatrolDuties(EnGe2* this, PlayState* play) {
                              Animation_GetLastFrame(&gGerudoPurpleLookingAboutAnim), ANIMMODE_LOOP, -8.0f);
         }
     } else if (this->collider.base.acFlags & AC_HIT) {
-        if ((this->collider.elem.acHitElem != NULL) &&
-            (this->collider.elem.acHitElem->atDmgInfo.dmgFlags & DMG_DEKU_NUT)) {
-            Actor_SetColorFilter(&this->picto.actor, COLORFILTER_COLORFLAG_BLUE, 120, COLORFILTER_BUFFLAG_OPA, 400);
-            this->picto.actor.speed = 0.0f;
-            this->actionFunc = EnGe2_Stunned;
-            this->stateFlags |= GERUDO_PURPLE_STATE_STUNNED;
-        } else {
-            Animation_Change(&this->skelAnime, &gGerudoPurpleFallingToGroundAnim, 1.0f, 0.0f,
-                             Animation_GetLastFrame(&gGerudoPurpleFallingToGroundAnim), ANIMMODE_ONCE, -8.0f);
-            this->timer = 200;
-            this->picto.actor.speed = 0.0f;
-            this->actionFunc = EnGe2_KnockedOut;
-            Actor_PlaySfx(&this->picto.actor, NA_SE_EN_PIRATE_DEAD);
-            this->picto.actor.flags &= ~ACTOR_FLAG_ATTENTION_ENABLED;
-            this->stateFlags |= GERUDO_PURPLE_STATE_KO;
-        }
+        EnGe2_ApplyHit(this, (this->collider.elem.acHitElem != NULL) &&
+                                (this->collider.elem.acHitElem->atDmgInfo.dmgFlags & DMG_DEKU_NUT));
     } else if (this->picto.actor.home.rot.x == 0) {
         CollisionCheck_SetAC(play, &play->colChkCtx, &this->collider.base);
     }

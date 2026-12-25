@@ -715,6 +715,62 @@ sequence with the instrument of that form. It replaces their scene music until i
 ends, so a client ignores it when the player is far away, in a cutscene, or while
 its own game plays a fanfare. A local fanfare always takes over.
 
+## Interactive actors
+
+Clients send confirmed interactions as ordered `ENEMY_HIT` events. The room
+master includes movement and periodic state in `ENEMY_UPDATE`. The existing
+relay forwards both. Clients match a loaded actor by scene, room, actor ID,
+parameters, placement index and home position. Use the same game build on
+both clients. These messages add no fields to the server save.
+
+| Spawn category | Supported actors | What other players see |
+| --- | --- | --- |
+| PROP | Square signs (`En_Kanban`) | Cuts, moving pieces and repairs. The sign resets when everyone moves away. |
+| PROP | Water mines (`Obj_Mine`) | Chain movement, impacts and explosions. |
+| BG | Panels and barrels (`Obj_Taru`), large crates (`Obj_Kibako2`) | Broken wood stops blocking movement. Nearby players within 600 units run the native barrel or crate drop logic. |
+| BG and ITEMACTION | Magic beans (`Obj_Bean`) | Linked soil changes category after spawning. Watering starts growth without a reload. Either player can start the ride. |
+| NPC | Purple fortress patrols (`En_Ge2`) | The shooter's native hit starts the knockout or stun. Patrol updates pause until recovery. Arrests and detection stay local. |
+
+The server's existing shared switch flags still handle persistent world changes.
+The live room snapshot can remove an already broken object without replaying
+the explosion or awarding another drop. Temporary movement and damage last
+only while a client retains the room state.
+
+Run `python3 server/test/mmo_proxy_test.py --case environment` to launch two
+temporary games. The test launches an arrow in flight and lets the game check
+its collision. It supplies the other interactions at the actor or collider,
+including a simulated rider. It also repeats break packets in the fortress
+waterway. The test uses the debug save and `gMMOnline.DebugEnvironmentTest`
+with 1 for interactions, 2 for observation and 0 for normal play.
+
+Run `python3 mm/2s2h/Network/MMOnline/tools/actor_coverage.py --category PROP`
+to inspect explicit registrations. Use `--list` for all spawn profiles.
+The report excludes indirect effects from switches, story events and items.
+An entry can cover just one variant of an actor.
+
+## Keaton grass
+
+The room master confirms the first cut and keeps control of the patch while
+it stays in the room. A hit on a running bush goes to the same player.
+`ENEMY_HIT` carries a request or a confirmation with the patch's starting
+position, parameters and bush index. That index stays the same as the bush
+runs. If the owner leaves, the new room master continues from the latest
+movement and timers.
+
+Each confirmed cut drops a collectible for the player who hit the bush and
+for every player within 600 game units of it. Each player picks up their own
+drop. Spin attacks count across the patch, so the ninth spin cut drops a red
+rupee. Keaton's mask and collectible requirements still apply to each player.
+
+`PLAYER_UPDATE` carries the running bushes, missing slots and elapsed time.
+Someone joining or returning to the room sees the current patch without
+getting earlier drops. This state lasts while players are in the scene and
+doesn't change the server save format.
+
+Run `python3 server/test/mmo_proxy_test.py --case grass` with the game and
+server built. The test uses two temporary game profiles in North Clock Town
+and feeds sword and spin hits into the grass collision handler.
+
 ## Deku flowers
 
 One player fits in a Deku flower. `MMOnline_IsDekuFlowerTaken` stops the dive of

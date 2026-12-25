@@ -1,5 +1,7 @@
 #include "MMOnline.h"
 #include "BossSync.h"
+#include "EnvironmentSync.h"
+#include "KeatonGrass.h"
 #include "EnemyStateTable.h"
 #include "WorldSync.h"
 
@@ -3139,6 +3141,7 @@ void MMOnline::SendPacket_PlayerUpdate() {
     AddPlayerEffects(payload, player);
     AddOwnCutscene(payload);
     AddOwnCutsceneExit(payload);
+    KeatonGrass::AddToPayload(payload);
     BossSync::AddToPayload(payload);
     RemoteAudio::AddToPayload(payload);
 
@@ -3921,6 +3924,7 @@ void MMOnline::SendPacket_EnemyUpdate() {
     payload["roomNum"] = (int)gPlayState->roomCtx.curRoom.num;
     payload["table"] = ActorSync::TableId();
     payload["enemies"] = enemies;
+    EnvironmentSync::AddToPayload(payload);
     BossSync::AddEffects(payload);
 
     SendJsonToRemote(payload);
@@ -4367,6 +4371,9 @@ void MMOnline::HandlePacket_PlayerUpdate(nlohmann::json& payload) {
 
     ReadPlayerEffects(payload, client);
     ReadBlockSnapshot(payload, clientId);
+    if (payload.contains("grass") && SameRoom(payload)) {
+        KeatonGrass::ReadSnapshot(payload.at("grass"), clientId);
+    }
     ReadRuinSnapshot(payload, clientId == RoomAuthorityClientId());
     ReadRemotePush(payload, clientId);
     ReadCutscene(payload, client);
@@ -4677,6 +4684,11 @@ void MMOnline::ApplyRemoteNpcs() {
             continue;
         }
 
+        if (EnvironmentSync::GuardLocked(best)) {
+            npc.motion = {};
+            continue;
+        }
+
         // A guard of the room master that deals with its player is only drawn. An
         // idle one is followed, unless the one here deals with this player.
         if (IsGuard(best) && (npc.carry == MMONLINE_CARRY_HELD || GuardBusyWithLocal(best))) {
@@ -4754,6 +4766,9 @@ void MMOnline::HandlePacket_EnemyUpdate(nlohmann::json& payload) {
     ParseSyncList(payload["enemies"], payload.value("table", 0u) == ActorSync::TableId(), lists[clientId], now,
                   !carried && clientId == sEnemySync.lastMaster);
     if (!carried) {
+        if (payload.contains("environment")) {
+            EnvironmentSync::ReadSnapshot(payload.at("environment"), clientId);
+        }
         BossSync::ReadEffects(payload);
     }
 }
@@ -5471,6 +5486,15 @@ bool MMOnline::BeforeActorUpdate(Actor* actor) {
     sReportedHit = nullptr;
     sReportedPartActor = nullptr;
 
+    if (isConnected) {
+        EnvironmentSync::Before(actor);
+        if (EnvironmentSync::GuardLocked(actor)) {
+            sFollowedNpcs.erase(actor);
+            sGuardLooks.erase(actor);
+            return true;
+        }
+    }
+
     if (isConnected && BossSync::HoldsIntro(actor)) {
         return false;
     }
@@ -5737,6 +5761,14 @@ bool MMOnline::BeforeActorUpdate(Actor* actor) {
 }
 
 void MMOnline::AfterActorUpdate(Actor* actor) {
+    if (isConnected) {
+        EnvironmentSync::After(actor);
+        if (EnvironmentSync::GuardLocked(actor)) {
+            sFollowedNpcs.erase(actor);
+            sGuardLooks.erase(actor);
+            return;
+        }
+    }
     // The actor may have killed itself in its update.
     if (actor->update == nullptr) {
         return;
@@ -6037,6 +6069,20 @@ void MMOnline::HandlePacket_EnemyHit(nlohmann::json& payload) {
         return;
     }
 
+    if (payload.contains("environment")) {
+        if (SameRoom(payload)) {
+            EnvironmentSync::ReadEvent(payload.at("environment"), payload.value("clientId", 0u));
+        }
+        return;
+    }
+
+    if (payload.contains("grass")) {
+        if (SameRoom(payload)) {
+            KeatonGrass::ReadHit(payload, payload.value("clientId", 0u));
+        }
+        return;
+    }
+
     if (payload.value("prop", false)) {
         HandlePacket_PropHit(payload);
         return;
@@ -6317,7 +6363,7 @@ void MMOnline::BeforeActorDraw(Actor* actor) {
         return;
     }
     sGuardDrawnAt[actor] = { actor->world.pos, false };
-    if (GuardBusyWithLocal(actor)) {
+    if (EnvironmentSync::GuardLocked(actor) || GuardBusyWithLocal(actor)) {
         return;
     }
     auto it = sGuardLooks.find(actor);

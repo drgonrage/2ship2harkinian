@@ -383,15 +383,23 @@ void func_80A5BF84(EnKusa2* this, PlayState* play) {
     CollisionCheck_SetOC(play, &play->colChkCtx, &this->collider.base);
 }
 
+// MM Online also uses this path for a confirmed cut. Only eligible players
+// get a collectible, but the whole ring counts spin attacks.
+void EnKusa2_Cut(EnKusa2* this, PlayState* play, s32 spin, s32 drop) {
+    func_80A5CF44(this);
+    if (drop) {
+        func_80A5BD14(this, play, spin);
+    } else if (this->unk_1C0 != NULL) {
+        this->unk_1C0->unk_1BC += spin;
+    }
+    SoundSource_PlaySfxAtFixedWorldPos(play, &this->actor.world.pos, 20, NA_SE_EV_PLANT_BROKEN);
+    func_80A5BD94(this);
+    Actor_Kill(&this->actor);
+}
+
 s32 func_80A5BFD8(EnKusa2* this, PlayState* play) {
     if (this->collider.base.acFlags & AC_HIT) {
-        s32 pad;
-
-        func_80A5CF44(this);
-        func_80A5BD14(this, play, (this->collider.elem.acHitElem->atDmgInfo.dmgFlags & 0x1000000) ? 1 : 0);
-        SoundSource_PlaySfxAtFixedWorldPos(play, &this->actor.world.pos, 20, NA_SE_EV_PLANT_BROKEN);
-        func_80A5BD94(this);
-        Actor_Kill(&this->actor);
+        EnKusa2_Cut(this, play, (this->collider.elem.acHitElem->atDmgInfo.dmgFlags & DMG_SPIN_ATTACK) != 0, true);
         return true;
     }
     return false;

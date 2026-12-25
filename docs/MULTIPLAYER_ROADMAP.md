@@ -1,7 +1,6 @@
 # MM Online roadmap
 
-Phases 1 and 2 are committed. Phase 2 passed local tests.
-The next gameplay issue is Keaton grass. The order of work after Phase 2 is proposed.
+Phases 1 and 2 are implemented. Phase 3 has passed local tests. See the [remaining work checklist](MULTIPLAYER_TODO.md) for Steam playtests, actor coverage and proposed features.
 
 ## Phase 1 — Steam relay, movement and server stability
 
@@ -29,33 +28,32 @@ The next gameplay issue is Keaton grass. The order of work after Phase 2 is prop
 | Two headless game clients with repeated 130 ms delays | Player, NPC and dog updates arrived in South Clock Town. Eight enemy deaths reached the other client in Termina Field. |
 | [Mock Steam sessions](../steam/test/steam_link_test.py) | Both games connected and recorded packet timing and queue statistics with debug logging off |
 
-### Open checks for Phases 1 and 2
+Phase 2 was committed in `8d0884de0`. The [Windows and Steam playtest](MULTIPLAYER_TODO.md#windows-and-steam-playtest) remains open.
 
-- [x] Review and commit the Phase 2 changes.
-- [ ] On Windows with real Steam, host a game, join through the friends list, disconnect, rejoin and close the host game. Check for the socket lock warnings and invalid pipe errors reported during shutdown.
-- [ ] Watch remote players, NPCs, dogs and enemies on a high-latency connection. The local tests confirmed packet delivery. Visual smoothness still needs a playtest.
-- [ ] Compare both players' `game.log` and `relay.log` with the host's `server.log` in the matching `logs/MMOnline-*/` folders. Record the time and scene of any freeze so it can be matched to packet gaps, blocked writes or long game ticks.
+## Phase 3 — Synchronization correctness
 
-## Phase 3 — Keaton grass and actor synchronization
+### Keaton grass
 
-- [ ] Reproduce the running grass desync with each player taking the first swing. Trace [Keaton grass (`En_Kusa2`)](../mm/src/overlays/actors/ovl_En_Kusa2/z_en_kusa2.c), including its child actors and category changes.
-- [ ] Make both clients agree on which bushes run, where they move, which have been cut and when Keaton appears. Check for duplicate drops.
-- [ ] Test simultaneous hits, late joins, room re-entry and the controlling player leaving. Repeat the player, dog, NPC and enemy movement checks.
+- [x] Reproduce the desync with either player hitting first. The [grass controller](../mm/src/overlays/actors/ovl_En_Kusa2/z_en_kusa2.c) clears its list of nine bushes when the patch activates.
+- [x] Track each bush by patch and slot. Let one player confirm cuts and share movement, missing bushes and the timer for Keaton's appearance. Keep each player's mask and collectible checks.
+- [x] Give the hitter and each player within 600 units their own collectible. Verify the [drop rules](../server/README.md#keaton-grass) for simultaneous hits, spin attacks and late joins.
+- [x] Check distant players, scene re-entry, ownership transfer and reconnects. All 15 checks passed in the seven North Clock Town scenarios in [the two-client test](../server/test/mmo_proxy_test.py).
+- [x] Repeat the player, dog, NPC and enemy movement checks under simulated delay. Both scenes passed with repeated 130 ms pauses.
 
-## Phase 4 — Chat and server commands
+### Interactive actors
 
-- [ ] Add in-game text chat with room isolation, input limits and a way to cancel typing without triggering gameplay controls.
-- [ ] Support `/help` and slash commands in chat and the server terminal. Keep administrative actions restricted to the terminal until permissions are available.
-- [ ] Let the host inspect and adjust a room's clock from the terminal. Verify that every client receives the change and that time-song votes still work.
+- [x] Inventory all 576 spawn profiles with [actor_coverage.py](../mm/2s2h/Network/MMOnline/tools/actor_coverage.py). Check category changes and variants before extending a handler. The inventory lists explicit registrations only.
+- [x] Add [room events and recovery snapshots](../server/README.md#interactive-actors) for supported props, scenery and patrols. Keep normal NPC and enemy movement sync.
+- [x] Reproduce a guest arrow hitting a purple Gerudo patrol and the next NPC packet cancelling the knockout. Check both shooters, Deku nut stun, stationary recovery and wake-up.
+- [x] Follow sign cuts, detached pieces and repairs. Remove wooden panels, barrels and large crates, including collision.
+- [x] Sync water mine knockback, chain motion and explosions. Keep a struck mine moving offscreen. Test duplicate break packets and a second mine with identical parameters.
+- [x] Share live bean planting and watering, trigger growth on screens already in the area and follow the platform path.
+- [x] Run the two-client [environment checks](../server/test/mmo_proxy_test.py) with normal observer culling. All 13 checks passed in the fortress courtyard, waterway and Termina Field.
 
-## Phase 5 — Secure connections and player identity
+See the [Phase 3 playtests](MULTIPLAYER_TODO.md#phase-3-playtests) and [actor coverage review](MULTIPLAYER_TODO.md#actor-coverage-review) for outstanding checks.
 
-- [ ] Protect direct connections before accepting credentials. The [current server](../server/README.md#limits) has no authentication or encryption.
-- [ ] Keep Steam's name override and verify Steam identity before linking a profile. A display name alone cannot establish ownership.
-- [ ] For direct connections, reuse the existing **Name** field. Add `/login` with private credential entry and keep secrets out of chat, command history and logs.
+## Proposed next phases
 
-## Phase 6 — Optional server-side player saves
-
-- [ ] Decide which progress belongs to the room and which belongs to a verified player. Preserve existing [room saves and local slots](../server/README.md#the-save-slots-of-a-room).
-- [ ] Decide when to load a linked profile automatically and when to show file select. Cover first joins, returning players and unavailable profiles.
-- [ ] Test migration with copies of existing saves, including reconnects, simultaneous logins, interrupted writes and recovery from backup.
+- [Phase 4](MULTIPLAYER_TODO.md#phase-4--chat-and-server-commands) adds room chat, slash commands and terminal control of the clock.
+- [Phase 5](MULTIPLAYER_TODO.md#phase-5--secure-connections-and-player-identity) covers secure direct connections, Steam identity and private login.
+- [Phase 6](MULTIPLAYER_TODO.md#phase-6--optional-server-side-player-saves) explores optional player profiles and migration of existing saves.

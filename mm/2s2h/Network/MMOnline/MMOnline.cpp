@@ -1,5 +1,7 @@
 #include "MMOnline.h"
 #include "BossSync.h"
+#include "EnvironmentSync.h"
+#include "KeatonGrass.h"
 #include "WorldSync.h"
 
 #include <algorithm>
@@ -94,6 +96,8 @@ void MMOnline::OnConnected() {
 void MMOnline::OnDisconnected() {
     SPDLOG_INFO("[MMOnline] Disconnected: {}", disconnectReason);
     roomSaveId.clear();
+    EnvironmentSync::Disconnect();
+    KeatonGrass::Disconnect();
     MMOnline_ClearShotEvents();
     RemovePuppets();
     clients.clear();
@@ -388,6 +392,8 @@ void MMOnline::Tick() {
     ApplyRemoteBoat();
     ApplyRemoteNpcs();
     BossSync::Update();
+    EnvironmentSync::Update();
+    KeatonGrass::Update();
     ApplyRemoteEnemies();
     ApplyRemoteCarried();
     WakeActorsNearRemotePlayers();
@@ -571,6 +577,8 @@ void MMOnline_RegisterHooks() {
     });
 
     ActorSync::RegisterHooks();
+    EnvironmentSync::RegisterHooks();
+    KeatonGrass::RegisterHooks();
     WorldSync::RegisterHooks();
 
     COND_HOOK(ShouldActorUpdate, true, [](Actor* actor, bool* should) {

@@ -5,6 +5,7 @@
  */
 
 #include "z_en_kanban.h"
+#include "2s2h/Network/MMOnline/EnvironmentSync.h"
 #include "objects/object_kanban/object_kanban.h"
 #include "objects/gameplay_keep/gameplay_keep.h"
 
@@ -207,6 +208,7 @@ void EnKanban_Update(Actor* thisx, PlayState* play) {
     Vec3f offset;
     EnKanban* piece;
     EnKanban* signpost;
+    s32 remoteCut;
 
     this->frameCount++;
 
@@ -232,9 +234,10 @@ void EnKanban_Update(Actor* thisx, PlayState* play) {
                 func_80954BE8(this, play);
             }
 
-            if ((this->invincibilityTimer == 0) && (this->collider.base.acFlags & AC_HIT)) {
+            remoteCut = MMOnline_TakeSignCut(thisx);
+            if ((remoteCut >= 0) || ((this->invincibilityTimer == 0) && (this->collider.base.acFlags & AC_HIT))) {
                 this->collider.base.acFlags &= ~AC_HIT;
-                if (this->unk_19C != this->collider.base.ac) {
+                if ((remoteCut >= 0) || (this->unk_19C != this->collider.base.ac)) {
                     this->unk_19C = this->collider.base.ac;
                     this->unk_1A0 = 3;
                     this->invincibilityTimer = 6;
@@ -244,13 +247,15 @@ void EnKanban_Update(Actor* thisx, PlayState* play) {
                         this->actor.world.pos.y, this->actor.world.pos.z, this->actor.shape.rot.x,
                         this->actor.shape.rot.y, this->actor.shape.rot.z, ENKANBAN_PIECE);
                     if (piece != NULL) {
-                        ColliderElement* acHitElem = this->collider.elem.acHitElem;
+                        u32 damage = (remoteCut >= 0) ? 0 : this->collider.elem.acHitElem->atDmgInfo.dmgFlags;
                         s16 yawDiff = this->actor.yawTowardsPlayer - this->actor.shape.rot.y;
                         u8 i;
 
-                        if (acHitElem->atDmgInfo.dmgFlags & 0x200) {
+                        if (remoteCut >= 0) {
+                            this->cutType = remoteCut;
+                        } else if (damage & 0x200) {
                             this->cutType = sCutTypes[player->meleeWeaponAnimation];
-                        } else if (acHitElem->atDmgInfo.dmgFlags & 0x10) {
+                        } else if (damage & 0x10) {
                             this->invincibilityTimer = 0;
                             this->cutType = this->unk_19A + 3;
                             this->unk_19A = 1 - this->unk_19A;
@@ -262,7 +267,7 @@ void EnKanban_Update(Actor* thisx, PlayState* play) {
                             this->cutType = 0;
                         }
 
-                        if ((ABS_ALT(yawDiff) > 0x4000) && !(acHitElem->atDmgInfo.dmgFlags & 0x10)) {
+                        if ((remoteCut < 0) && (ABS_ALT(yawDiff) > 0x4000) && !(damage & 0x10)) {
                             if (this->cutType == 4) {
                                 this->cutType = 3;
                             } else if (this->cutType == 1) {
@@ -359,8 +364,8 @@ void EnKanban_Update(Actor* thisx, PlayState* play) {
                         piece->actor.world.rot.y =
                             BINANG_ROT180((s32)Rand_CenteredFloat(0x4000) + this->actor.yawTowardsPlayer);
 
-                        if ((acHitElem->atDmgInfo.dmgFlags & 0x10) || (acHitElem->atDmgInfo.dmgFlags & 8) ||
-                            (acHitElem->atDmgInfo.dmgFlags & 0x80000000)) {
+                        if ((damage & 0x10) || (damage & 8) ||
+                            (damage & 0x80000000)) {
                             piece->actor.velocity.y = Rand_ZeroFloat(3.0f) + 6.0f;
                             piece->actor.speed = Rand_ZeroFloat(4.0f) + 6.0f;
                         } else {
@@ -399,7 +404,7 @@ void EnKanban_Update(Actor* thisx, PlayState* play) {
             CollisionCheck_SetAC(play, &play->colChkCtx, &this->collider.base);
             CollisionCheck_SetOC(play, &play->colChkCtx, &this->collider.base);
 
-            if (this->actor.xzDistToPlayer > 500.0f) {
+            if ((this->actor.xzDistToPlayer > 500.0f) && !MMOnline_SignPlayerNear(thisx)) {
                 this->actor.flags |= ACTOR_FLAG_ATTENTION_ENABLED;
                 this->partFlags = 0xFFFF;
             }

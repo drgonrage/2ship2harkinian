@@ -186,7 +186,7 @@ class Proxy:
                 continue
             self.socket = sock
             break
-        threading.Thread(target=self._accept, daemon=True).start()
+        threading.Thread(target=self._accept, args=(sock,), daemon=True).start()
 
     def stop(self):
         if self.socket is not None:
@@ -201,10 +201,10 @@ class Proxy:
                 pass
             self.socket = None
 
-    def _accept(self):
+    def _accept(self, listener):
         while True:
             try:
-                client, _ = self.socket.accept()
+                client, _ = listener.accept()
             except OSError:
                 return
             threading.Thread(target=self._handle, args=(client,), daemon=True).start()
@@ -229,6 +229,8 @@ class Proxy:
                 if rewrite and self.rewrite is not None:
                     try:
                         result = self.rewrite(json.loads(body))
+                        if result is None:  # simulate a lost connection
+                            break
                         if isinstance(result, list):
                             # The rewriter added packets of its own.
                             for item in result:
@@ -356,7 +358,7 @@ class ServerClockRewriter:
         return pkt
 
 
-def prepare_home(repo, template, dest, name, port, entrance=53760, pos=(0.0, 0.0, 0.0), extra_cvars=None):
+def prepare_home(repo, template, dest, name, port, entrance=53760, pos=(0.0, 0.0, 0.0), extra_cvars=None, room=0):
     """Creates one SHIP_HOME for a test client."""
     os.makedirs(dest, exist_ok=True)
 
@@ -382,7 +384,7 @@ def prepare_home(repo, template, dest, name, port, entrance=53760, pos=(0.0, 0.0
             "bootToPoint": True,
             "entranceId": entrance,
             "pos": {"x": pos[0], "y": pos[1], "z": pos[2]},
-            "roomNum": 0,
+            "roomNum": room,
             "rotY": 0,
         }
     }
@@ -419,13 +421,13 @@ def read_game_log(home):
 
 
 def run_case(args, repo, name, make_rewriter, beta_wait, server_port, proxy_port, entrance, pos=(0.0, 0.0, 0.0),
-             alpha_cvars=None, beta_cvars=None, beta_pos=None):
+             alpha_cvars=None, beta_cvars=None, beta_pos=None, ready=None, room=0):
     """Runs one case and returns (beta log text, proxy)."""
     print("\n== %s ==" % name, flush=True)
     home_root = tempfile.mkdtemp(prefix="mmo_test_")
     home_a = os.path.join(home_root, "alpha")
     home_b = os.path.join(home_root, "beta")
-    prepare_home(repo, args.template, home_a, "Alpha", proxy_port, entrance, pos, alpha_cvars)
+    prepare_home(repo, args.template, home_a, "Alpha", proxy_port, entrance, pos, alpha_cvars, room)
     prepare_home(
         repo,
         args.template,
@@ -435,6 +437,7 @@ def run_case(args, repo, name, make_rewriter, beta_wait, server_port, proxy_port
         entrance,
         beta_pos if beta_pos is not None else pos,
         beta_cvars,
+        room,
     )
 
     env = dict(os.environ)
@@ -477,8 +480,16 @@ def run_case(args, repo, name, make_rewriter, beta_wait, server_port, proxy_port
         logs.append(beta_log)
         processes.append(subprocess.Popen([args.game], env=beta_env, stdout=beta_log, stderr=subprocess.STDOUT))
 
-        print("  waiting %d s for both clients" % beta_wait, flush=True)
-        time.sleep(beta_wait)
+        if ready is None:
+            print("  waiting %d s for both clients" % beta_wait, flush=True)
+            time.sleep(beta_wait)
+        else:
+            deadline = time.monotonic() + beta_wait
+            while not ready(read_game_log(home_a), read_game_log(home_b)):
+                if time.monotonic() >= deadline or any(proc.poll() is not None for proc in processes):
+                    print("  stopped waiting before both clients finished", flush=True)
+                    break
+                time.sleep(0.5)
 
         for process in processes:
             if process.poll() not in (None, 0):
@@ -1625,6 +1636,153 @@ def check_nearest_owner(alpha_text):
     ]
 
 
+class DropGrassOwner:
+    """Break the owner's connection once while the grass is running."""
+
+    def __init__(self, proxy):
+        self.dropped = False
+
+    def __call__(self, packet):
+        if not self.dropped and packet.get("grass") and packet["type"] == "PLAYER_UPDATE":
+            if packet["grass"][0]["age"] >= 20:
+                self.dropped = True
+                return None
+        return packet
+
+
+def run_grass(args):
+    # North Clock Town, 140 units south of the nine bushes.
+    # DebugGrassTest bits: 1 cut, 2 observe, 4 start solo, 8 wear the mask,
+    # 16 cut a moving bush, 32 spin through all nine, 64 reload the scene.
+    def play(label, alpha, beta, rewrite=None, beta_pos=None):
+        _, proxy = run_case(
+            args, args.repo, "Keaton grass " + label, rewrite, 30,
+            args.server_port + 80, args.proxy_port + 80, 0x6B << 9, (54.0, 240.0, -2324.0),
+            {"DebugGrassTest": alpha}, {"DebugGrassTest": beta}, beta_pos,
+            ready=lambda a, b: finished(a) and finished(b) and (not beta & 64 or b.count("Grass test frame 10 ") >= 2),
+        )
+        return proxy.alpha_text, proxy.beta_text
+
+    def drops(text):
+        return [int(n) for n in re.findall(r"Grass test collectible (\d+)", text)]
+
+    def finished(text):
+        return "active 1 live 0 " in text
+
+    def running(text):
+        return [tuple(map(int, point)) for point in re.findall(
+            r"active 1 live 510 bush1 \((-?\d+),(-?\d+),(-?\d+)\)", text)]
+
+    a, b = play("follower cuts first", 2 | 8, 1 | 8)
+    for name, log in (("Alpha", a), ("Beta", b)):
+        yield "Grass cut slot 0 by 2" in log and drops(log) == [0], name + " got one green rupee"
+        yield log.count("Grass Keaton delay") == 1, name + " started Keaton's appearance once"
+        yield finished(log), name + " saw the remaining grass disappear"
+    left, right = running(a), running(b)
+    # Samples are taken every ten frames. Allow a sample of timing skew.
+    close = sum(any(sum((x - y) ** 2 for x, y in zip(p, q)) < 20 ** 2 for q in left) for p in right)
+    yield len(set(right)) >= 5 and close >= len(right) * 0.75, "both clients followed the same moving bush"
+
+    a, b = play("simultaneous hits and a moving target", 1, 1 | 16)
+    yield drops(a) == drops(b) == [0, 0], "one drop per player per distinct bush"
+    yield all("Grass cut slot 1 by 2" in log and "active 1 live 508 " in log for log in (a, b)), "moving hit agreed"
+
+    a, b = play("spin attacks", 2, 32)
+    yield drops(a) == drops(b) == [0] * 8 + [2], "each player got eight green rupees and one red"
+
+    a, b = play("late join", 1 | 4, 2)
+    yield drops(a) == [0] and not drops(b) and finished(b), "a late join caught up without replaying the reward"
+
+    a, b = play("distance", 1, 2, beta_pos=(54.0, 240.0, -1644.0))
+    yield drops(a) == [0] and not drops(b) and "Grass cut slot 0 by 1 drop 0" in b and finished(b), (
+        "a distant player saw the cut without a reward"
+    )
+
+    a, b = play("scene re-entry", 1, 2 | 64)
+    after = b.partition("Grass test reloading scene")[2]
+    yield drops(b) == [0] and "Grass test frame 10 " in after and finished(after), "re-entry restored the patch once"
+
+    a, b = play("owner disconnect", 1, 2, DropGrassOwner)
+    yield "Grass owner 2" in b and drops(b) == [0] and finished(b), "the other player took over the running grass"
+    after = a.partition("Notice: reconnected")[2]
+    yield finished(after) and "Grass owner 1" not in after, "the returning player followed the new owner"
+
+
+class RepeatBreaks:
+    """Deliver two copies of each break. A duplicate must not award another drop."""
+
+    def __init__(self, proxy):
+        self.proxy = proxy
+
+    def __call__(self, packet):
+        row = packet.get("environment")
+        if packet.get("type") == "ENEMY_HIT" and row and row[1] == "break":
+            self.proxy.notes.append("repeated break")
+            return [packet, packet]
+        return packet
+
+
+def run_environment(args):
+    def play(name, scene, pos, done, room=0, host=False, rewrite=None):
+        _, proxy = run_case(
+            args, args.repo, name, rewrite, 36, args.server_port + 90, args.proxy_port + 90,
+            scene << 9, pos, {"DebugEnvironmentTest": 1 if host else 2},
+            {"DebugEnvironmentTest": 2 if host else 1}, room=room,
+            ready=lambda a, b: done in a and done in b,
+        )
+        return proxy.alpha_text, proxy.beta_text, proxy.notes
+
+    def patrol(log):
+        rows = re.findall(r"Test patrol frame (\d+) state (\d) x ([-.\d]+) z ([-.\d]+)", log)
+        samples = {int(t): (int(state), float(x), float(z)) for t, state, x, z in rows}
+        if not all(t in samples for t in range(60, 281, 20)):
+            return False
+        _, x, z = samples[60]
+        return all(state == int(t <= 240) and abs(px - x) + abs(pz - z) < 3
+                   for t, (state, px, pz) in samples.items() if 60 <= t <= 280)
+
+    for host in (False, True):
+        label = "host" if host else "guest"
+        a, b, _ = play("Fortress " + label + " arrow", 0x11, (2630., 280., -1440.),
+                       "Test patrol frame 280 ", host=host)
+        shooter, observer = (a, b) if host else (b, a)
+        yield ("Test guard AC_HIT 234 attacker 15" in shooter and "Test guard AC_HIT 234" not in observer
+               and ',"down",1,200,' in observer), label + " arrow hit locally and reached the other client"
+        yield patrol(a) and patrol(b), "both guards stayed in place through knockout and recovery"
+        yield all("Test stun frame 100 state 2" in log and "Test stun frame 240 state 0" in log
+                  for log in (a, b)), "Deku nut stun and recovery reached both clients"
+        yield all(log.count("Test removed [557,32575,") == 1 and log.count("Test removed [229,") == 3
+                  for log in (a, b)), "barrel and three large crates disappeared once"
+
+    a, b, notes = play("Fortress waterway", 0x20, (540., -1010., 1130.), "Test mine 1480 frame 100 ",
+                       room=12, rewrite=RepeatBreaks)
+    yield notes.count("repeated break") == 4 and all(
+        log.count("Test removed [557,") == 3 and log.count("Test removed [389,") == 1
+        and "Test mine 1480 frame 100" in log and "Test mine 1560 frame 100" not in log
+        for log in (a, b)), "three panels and only the touched mine broke once despite repeated events"
+    def positions(log, prefix):
+        return {int(t): (float(x), float(y), float(z)) for t, x, y, z in re.findall(
+            prefix + r" frame (\d+)(?: phase 3)? x ([-.\d]+) y ([-.\d]+) z ([-.\d]+)", log)}
+
+    def close(first, second, frames, tolerance):
+        return all(t in first and t in second and sum((x-y)**2 for x, y in zip(first[t], second[t])) < tolerance**2
+                   for t in frames)
+
+    ma, mb = (positions(log, "Test mine 1560") for log in (a, b))
+    yield ('"push"' in a and close(ma, mb, (40, 60), 16) and abs(ma[60][0] - 1560) > 5), "mine reacted to guest knockback"
+
+    a, b, _ = play("Termina Field sign and bean", 0x2A, (-3210., -222., 4130.), "Test bean frame 320 ")
+    def sign(log):
+        match = re.search(r"Test sign frame 80 parts (\d+)", log)
+        return match and match[1]
+    yield (sign(a) is not None and sign(a) == sign(b) != "65535" and
+           all("Test sign frame 200 parts 65535" in log for log in (a, b))), "sign cut and repair agreed"
+    yield all("Test bean frame 180 phase 1" in log and "Test bean frame 220 phase 2" in log
+              for log in (a, b)), "watering grew the platform without reloading"
+    ba, bb = (positions(log, "Test bean") for log in (a, b))
+    yield close(ba, bb, (260, 280, 300, 320), 45) and abs(ba[320][0] - ba[260][0]) > 100, "both clients followed the ride"
+
+
 def parse_pos(text):
     parts = text.split(",")
     if len(parts) != 3:
@@ -1660,7 +1818,7 @@ def main():
     parser.add_argument("--wayland-display", default=os.environ.get("WAYLAND_DISPLAY", "wayland-0"))
     parser.add_argument(
         "--case",
-        choices=("all", "stable", "clock", "enemy", "death", "world", "songs", "spawn", "kill", "owner"),
+        choices=("all", "stable", "clock", "enemy", "death", "world", "songs", "spawn", "kill", "owner", "grass", "environment"),
         default="all",
     )
     args = parser.parse_args()
@@ -1728,6 +1886,16 @@ def main():
     if args.case in ("all", "owner"):
         text, proxy = run_owner(args, args.repo)
         for ok, message in check_nearest_owner(proxy.alpha_text):
+            print("  %s %s" % ("PASS" if ok else "FAIL", message))
+            passed = passed and ok
+
+    if args.case in ("all", "environment"):
+        for ok, message in run_environment(args):
+            print("  %s %s" % ("PASS" if ok else "FAIL", message))
+            passed = passed and ok
+
+    if args.case in ("all", "grass"):
+        for ok, message in run_grass(args):
             print("  %s %s" % ("PASS" if ok else "FAIL", message))
             passed = passed and ok
 
