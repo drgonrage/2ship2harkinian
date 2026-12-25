@@ -59,6 +59,7 @@ namespace WorldSync {
 void RegisterHooks();
 void Update();
 void OnDisconnect();
+void UpdateOffline();
 // A save was loaded: it asks the room for its state again.
 void OnSaveLoad();
 // Consumes a world packet, or returns false and leaves other packets untouched.

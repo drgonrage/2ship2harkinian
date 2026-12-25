@@ -56,17 +56,18 @@ Each JSON object has a `type` field:
 | `HANDSHAKE` | client → server | First packet. Carries `room`, `clientId` (0 for a new one) and the full client state. The server answers with `ALL_CLIENT_STATE` and fixes the client id. |
 | `ALL_CLIENT_STATE` | server → client | Full list of clients in the room. Each entry has `self` set for the receiving client. Sent on join, leave and disconnect. |
 | `UPDATE_CLIENT_STATE` | both | One client's slow state changed (scene, room, entrance, form, name). The server stores it and relays it to the room. |
-| `PLAYER_UPDATE` | both | Realtime player position, rotation, pose, form, Tatl, weapon effects, sounds, the note of the instrument, the tip of the hookshot while it is out and the textbox of the NPC that the player talks to. Sent per frame, only when another client is in the same scene. The server forwards it to `targetClientId` only. |
+| `PLAYER_UPDATE` | both | Realtime player position, rotation, pose, form, Tatl, weapon effects, sounds, the note of the instrument, the tip of the hookshot while it is out and the textbox of the NPC that the player talks to. Sent once per frame, only when another client is in the same scene. The server gives it to every client with a loaded save in that scene. An older game sends one for each client, with `targetClientId`, and the server forwards it to that one only. |
 | `NPC_UPDATE` | both | NPC positions, angles, poses and AI state, twenty times a second. The server forwards it to the rest of the room. |
 | `ENEMY_UPDATE` | both | Enemy positions, angles, velocity, health and the colour filter of the last hit, twenty times a second. Each enemy also carries the spawn point that names it. The server forwards it to the rest of the room. |
 | `ENEMY_DEATH` | both | One enemy died: id, params and the spawn point that names it. Any client sends it for an enemy that it killed, and the other clients kill their copy. The server relays it to the rest of the room. |
 | `ENEMY_SPAWN` | both | One client made an enemy that the other clients may not have: id, params, home position, world position, rotation and health. The server sends it only to the clients that are in the same scene and within 4000 units of the spawn point. |
-| `ROOM_INFO` | server → client | `room`, `saveId`, the id of the room's save slots, and `session`, a secret of this client. Sent after the handshake. |
+| `ROOM_INFO` | server → client | `room`, `saveId`, the id of the room's save slots, `session`, a secret of this client, and `features`, what this server can do that an older one cannot (`worldAck`, `playerRelay`). Sent after the handshake. |
 | `WORLD_STATE_REQUEST` | client → server | Asks for the shared world. Sent on join and after a new cycle. |
 | `WORLD_STATE` | server → client | The shared world of the room: `cycle`, the scene flags (`scenes`), the flags that only last while a player is in the scene (`temp`), the lit `torches`, the `items` and the `trades`. |
 | `WORLD_FLAG` | both | Scene flags that changed: `changes`, a list of `scene`, `word`, `bit`, `on`, `keep` and `dungeon`. `keep` is set when the Song of Time does not reset the flag. `dungeon` is set when a small key was used. |
 | `WORLD_ITEM` | both | One player got an item that everyone gets. `key` names the chest or the giver, so it counts only once. |
 | `WORLD_TRADE` | both | One of the three trade slots changed: `slot` and `item`, 255 when the item was handed over. |
+| `WORLD_ACK` | server → client | The server has the change with the number `seq`. See [Changes that the room must get](#changes-that-the-room-must-get). |
 | `WORLD_ITEM_SHOWN` | both | The player who opened the chest holds the item up now. |
 | `WORLD_TORCH` | both | One torch was lit, and for how many milliseconds (`ms`, -1 for good). |
 | `WORLD_SCENE_ENTER` | client → server | The client entered a scene. When nobody else is in it, the scene starts over. |
@@ -105,6 +106,10 @@ python3 server/test/mmo_proxy_test.py --case clock   # one case
 - `shared world` (`--case world`) needs no game. Two socket clients check the
   flags, items, torches, the start of the Bombers' game, a hidden Bomber that two players reach, a late join, the resets of the Song of Time and of a
   moon crash, and a server restart.
+- `lost connection` (`--case progress`, Linux and macOS) runs three games. Each loses
+  its connection around a story flag, an owl statue, a map, a floor, two powers, a
+  mask and an egg: while they are on their way, before they are made, and after they
+  arrived but before the answer. The room must have each of them once.
 - `time songs` (`--case songs`) needs no game. Two socket clients vote on the
   Song of Double Time by day and by night, a refusal, Pierre's dance (by
   distance, no prompt), a player far from him, his dig on the third night, the
@@ -369,7 +374,26 @@ connection, takes the room as it is (`ClearWhatRoomLacks` in `WorldSync.cpp`):
 - what a player buys, their rupees and their ammunition stay their own.
 
 Only the room's own saves get here, so this changes nothing that was played
-offline. Changes made in the room while the connection is down are lost.
+offline.
+
+### Changes that the room must get
+
+Flags, items, trades and eggs are kept by the room, so none may get lost. The game
+gives each of these packets a number (`seq`) and its random key (`sender`), and
+keeps it until the server answers with `WORLD_ACK`. The temporary switches, torches
+and activities are only for the players who are there, and have no number.
+
+- After a lost connection the game sends the unanswered changes again, and only
+  then asks for `WORLD_STATE`. So the state has them, and the save keeps them.
+- What the player does without a connection is recorded and sent in the same way.
+  This ends when the save leaves the room's cycle: the Song of Time or a moon crash
+  without a connection, or loading a save. What was done before that still counts.
+- The server keeps the last number of each game with the world of the room, also
+  over a restart. A change that comes twice counts once, so an egg is not counted
+  twice, and an old change does not undo what another player did since.
+- When the others played the Song of Time in the meantime, the changes that stay
+  after the song (`keep`) still count. After a moon crash none of them do.
+- The list is in memory. Closing the game before it is connected again loses it.
 
 ### One room for a host
 

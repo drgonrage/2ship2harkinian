@@ -2,11 +2,18 @@
 
 The [roadmap](MULTIPLAYER_ROADMAP.md) records implementation and local test results. Start with the playtests below. Phases 4 through 6 are proposals.
 
+## Known issues
+
+- [x] **Lost progress** — A flag, item, trade or egg was lost when the connection dropped before the server had it, or while it was down. The server now confirms each change and the game sends the rest again. See [the notes](../server/README.md#changes-that-the-room-must-get).
+- [x] **Duplicate uploads** — Each game uploaded its player update once for every other player in the scene. It now sends one, and the server gives it to the others.
+
 ## Windows and Steam playtest
 
 Use the same game build on both PCs. Leave the automated test settings off.
 
 - [ ] On Windows with real Steam, host a game, join through the friends list, disconnect, rejoin and close the host game. Check for the socket lock warnings and invalid pipe errors reported during shutdown.
+- [ ] Cut one player's network, open a chest and collect an item, then restore it. Check that both players have the item once and that the chest stays open.
+- [ ] Play with three or more people in one scene. Everybody should see everybody else move.
 - [ ] Watch remote players, NPCs, dogs and enemies on a high-latency connection. The local tests confirmed packet delivery. Visual smoothness still needs a playtest.
 - [ ] Compare both players' `game.log` and `relay.log` with the host's `server.log` in the matching `logs/MMOnline-*/` folders. Record the time and scene of any freeze so it can be matched to packet gaps, blocked writes or long game ticks.
 

@@ -63,6 +63,16 @@ bool IsTempWord(int word) {
     return word == TEMP_WORDS[0] || word == TEMP_WORDS[1];
 }
 
+// The game of the Bombers lasts for one day, as Sram_IncrementDay clears it in the
+// game: with Jim for Deku Link (73_10) and for Link (85_02). Who was caught stays,
+// and the next start clears it.
+constexpr int DAILY_EVENTS[][2] = { { 73, 4 }, { 85, 1 } };
+
+bool IsDailyEvent(int byte, int bit) {
+    return std::any_of(std::begin(DAILY_EVENTS), std::end(DAILY_EVENTS),
+                       [&](const auto& event) { return event[0] == byte && event[1] == bit; });
+}
+
 // Removes what a new cycle resets.
 void DropCycleEntries(nlohmann::json& entries) {
     for (auto it = entries.begin(); it != entries.end();) {
@@ -104,6 +114,29 @@ nlohmann::json DrawCodes() {
 
 namespace MMOnline {
 
+bool Server::ConfirmWorldChange(Client& client, const nlohmann::json& payload) {
+    constexpr size_t MAX_SENDERS = 64;
+    std::string sender = KeyField(payload, "sender");
+    auto seqField = payload.find("seq");
+    if (sender.empty() || seqField == payload.end() || !seqField->is_number_unsigned()) {
+        return false; // an older game
+    }
+    uint64_t seq = seqField->get<uint64_t>();
+
+    auto& received = m_worlds[client.room].received;
+    auto it = std::find_if(received.begin(), received.end(), [&](const auto& entry) { return entry.first == sender; });
+    uint64_t last = 0;
+    if (it != received.end()) {
+        last = it->second;
+        received.erase(it);
+    } else if (received.size() >= MAX_SENDERS) {
+        received.erase(received.begin());
+    }
+    received.emplace_back(sender, std::max(last, seq));
+    Send(client, nlohmann::json{ { "type", "WORLD_ACK" }, { "seq", seq } });
+    return seq <= last;
+}
+
 bool Server::HandleWorldPacket(Client& client, const std::string& type, const nlohmann::json& payload) {
     if (type == "WORLD_STATE_REQUEST") {
         SendWorldState(client);
@@ -113,7 +146,15 @@ bool Server::HandleWorldPacket(Client& client, const std::string& type, const nl
     if (!type.starts_with("WORLD_")) {
         return false;
     }
-    if (IntField(payload, "cycle", -1) != m_worlds[client.room].cycle) {
+    if (ConfirmWorldChange(client, payload)) {
+        return true;
+    }
+    int cycle = IntField(payload, "cycle", -1);
+    RoomWorld& room = m_worlds[client.room];
+    // The others played the Song of Time while this player had no connection. What
+    // stays after the song counts as if it had come in time.
+    const bool isLate = cycle >= room.keepFrom && cycle < room.cycle && (type == "WORLD_FLAG" || type == "WORLD_ITEM");
+    if (cycle != room.cycle && !isLate) {
         return true;
     }
 
@@ -181,6 +222,14 @@ bool Server::HandleWorldPacket(Client& client, const std::string& type, const nl
                 bit < 0 || bit >= 32) {
                 continue;
             }
+            if (isLate && (!BoolField(change, "keep") || IsTempWord(word))) {
+                continue;
+            }
+            // The game of the Bombers from a day that is over (StartNewWorldDay).
+            if (word == WORD_EVENT && BoolField(change, "on") && IsDailyEvent(scene, bit) &&
+                IntField(change, "day", m_roomClocks[client.room].day) < m_roomClocks[client.room].day) {
+                continue;
+            }
             nlohmann::json entry{ { "on", BoolField(change, "on") },
                                   { "keep", BoolField(change, "keep") },
                                   { "dungeon", IntField(change, "dungeon", -1) } };
@@ -191,6 +240,9 @@ bool Server::HandleWorldPacket(Client& client, const std::string& type, const nl
                 continue;
             }
             stored = entry;
+            if (isLate) {
+                world.saved["scenes"][std::to_string(scene)][std::to_string(word) + ":" + std::to_string(bit)] = entry;
+            }
             entry["scene"] = scene;
             entry["word"] = word;
             entry["bit"] = bit;
@@ -207,15 +259,20 @@ bool Server::HandleWorldPacket(Client& client, const std::string& type, const nl
     if (type == "WORLD_ITEM") {
         std::string key = KeyField(payload, "key");
         RoomWorld& world = m_worlds[client.room];
-        if (key.empty() || world.items.size() >= MAX_ITEMS) {
+        if (key.empty() || world.items.size() >= MAX_ITEMS || (isLate && !BoolField(payload, "keep"))) {
             return true;
         }
         nlohmann::json item = payload;
+        item.erase("sender"); // only for the server
+        item.erase("seq");
         item["clientId"] = client.id;
         if (world.items.contains(key)) {
             return true; // somebody else opened the same chest
         }
         world.items[key] = item;
+        if (isLate) {
+            world.saved["items"][key] = item;
+        }
         BroadcastToRoom(client.room, item, client.id);
         m_saveRequested = true;
         return true;
@@ -310,8 +367,12 @@ void Server::SendRoomInfo(Client& client) {
         world.saveId = text;
         m_saveRequested = true;
     }
-    Send(client, nlohmann::json{ { "type", "ROOM_INFO" }, { "room", client.room }, { "saveId", world.saveId },
-                                 { "session", client.session } });
+    Send(client, nlohmann::json{ { "type", "ROOM_INFO" },
+                                 { "room", client.room },
+                                 { "saveId", world.saveId },
+                                 { "session", client.session },
+                                 // What an older server cannot do.
+                                 { "features", { "worldAck", "playerRelay" } } });
 }
 
 void Server::SendWorldState(Client& client) {
@@ -364,10 +425,6 @@ void Server::ForgetEmptyScene(const std::string& room, int sceneNum, uint32_t ex
 }
 
 void Server::StartNewWorldDay(const std::string& room) {
-    // The game of the Bombers lasts for one day, as Sram_IncrementDay clears it in the
-    // game: with Jim for Deku Link (73_10) and for Link (85_02). Who was caught stays,
-    // and the next start clears it.
-    static const int DAILY_EVENTS[][2] = { { 73, 4 }, { 85, 1 } };
     auto it = m_worlds.find(room);
     if (it == m_worlds.end()) {
         return;
@@ -408,6 +465,7 @@ void Server::StartNewWorldCycle(const std::string& room, bool moonCrash) {
     world.labEggs = -1;
 
     if (moonCrash) {
+        world.keepFrom = world.cycle;
         // The clients load their save of the last new cycle.
         world.scenes = world.saved.value("scenes", nlohmann::json::object());
         world.items = world.saved.value("items", nlohmann::json::object());

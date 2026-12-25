@@ -103,6 +103,13 @@ struct RoomWorld {
     // Goes up with every new cycle. The clients send it back, so a late packet of
     // the old cycle cannot change the new one.
     int cycle = 1;
+    // The oldest cycle whose late changes still count when they stay after the Song of
+    // Time. A moon crash takes back what was done before it, so it moves this up.
+    int keepFrom = 1;
+    // The number of the last change of each game, by its random key. A game sends a
+    // change again when the connection was lost before the answer. The last one that
+    // sent something is at the end.
+    std::vector<std::pair<std::string, uint64_t>> received;
     // The eggs in the tank of the Marine Research Lab: the eggs of every player go
     // into it. -1 while nobody has put one in this cycle.
     int labEggs = -1;
@@ -202,6 +209,8 @@ class Server {
     void ApplyInvertedSongOfTime(const std::string& room, uint32_t requesterId);
 
     // Handles the WORLD_ packets. False for another type.
+    // Returns true for a change that the room already has. Tells the game that it is here.
+    bool ConfirmWorldChange(Client& client, const nlohmann::json& payload);
     bool HandleWorldPacket(Client& client, const std::string& type, const nlohmann::json& payload);
     // Tells a client that joined the id of its room's save slots.
     void SendRoomInfo(Client& client);

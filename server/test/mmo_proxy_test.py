@@ -133,7 +133,8 @@ class Proxy:
         self.listen_port = listen_port
         self.server_port = server_port
         self.rewrite = None
-        self.observe = self._observe
+        self.observe = self._observe  # returns False to drop a packet of the server
+        self.accepting = True
         self.world_times = []
         self.deaths = []
         self.death_senders = []
@@ -208,6 +209,9 @@ class Proxy:
                 client, _ = listener.accept()
             except OSError:
                 return
+            if not self.accepting:
+                client.close()
+                continue
             threading.Thread(target=self._handle, args=(client,), daemon=True).start()
 
     def _handle(self, client):
@@ -243,7 +247,8 @@ class Proxy:
                         print("  proxy: rewrite failed: %s" % exc, flush=True)
                 elif not rewrite and self.observe is not None:
                     try:
-                        self.observe(json.loads(body))
+                        if self.observe(json.loads(body)) is False:
+                            continue
                     except Exception as exc:  # a broken test must not kill the proxy
                         print("  proxy: observe failed: %s" % exc, flush=True)
                 dst.sendall(struct.pack("<I", len(body)) + body)
@@ -732,6 +737,7 @@ class WorldClient:
 
 PROTOCOL_VERSION = "MMO000010"
 WORLD_SCENE = 27  # Woodfall Temple
+ITEM_MASK_BUNNY = 0x39
 SOUTH_CLOCK_TOWN = 0x6F
 EAST_CLOCK_TOWN = 0x6C
 # The intro: the Lost Woods, the tunnel before Clock Town, the clock tower.
@@ -1854,6 +1860,136 @@ class HeartRewriter:
         return packet
 
 
+class LostConnection:
+    """Ends the connection of the game at a bad moment, and keeps it away for a while.
+
+    in flight: the changes leave the game and never arrive.
+    offline: the player makes the changes without a connection.
+    answer lost: the server gets them, the game does not hear of it."""
+
+    AWAY_SECONDS = {"in flight": 4, "offline": 8, "answer lost": 4}
+    LASTING = ("WORLD_FLAG", "WORLD_ITEM", "WORLD_TRADE", "WORLD_EGG")
+
+    def __init__(self, proxy, scenario):
+        self.proxy = proxy
+        self.scenario = scenario
+        self.joined_at = self.cut_at = None
+        self.is_done = self.is_back = False
+        self.lost = []
+        proxy.observe = self.from_server
+
+    def is_armed(self):
+        # The debug test makes its changes 5 seconds after the save is loaded.
+        return not self.is_done and self.joined_at and time.monotonic() - self.joined_at > 2.5
+
+    def from_server(self, packet):
+        if packet["type"] == "WORLD_ACK" and self.scenario == "answer lost" and self.is_armed():
+            self.lost.append("WORLD_ACK")
+            return False
+        return None
+
+    def __call__(self, packet):
+        now = time.monotonic()
+        if packet["type"] == "WORLD_STATE_REQUEST" and self.joined_at is None:
+            self.joined_at = now
+        elif packet["type"] == "WORLD_STATE_REQUEST" and self.is_done:
+            self.is_back = True
+        if self.is_armed():
+            if self.scenario == "offline":
+                self.cut_at = self.cut_at or now
+            elif packet["type"] in self.LASTING:
+                self.cut_at = self.cut_at or now + 0.5
+                if self.scenario == "in flight":
+                    self.lost.append(packet["type"])
+                    return []
+        if self.cut_at and not self.is_done and now >= self.cut_at:
+            self.is_done = True
+            self.proxy.accepting = False
+            threading.Timer(self.AWAY_SECONDS[self.scenario], self.let_in).start()
+            return None
+        return packet
+
+    def let_in(self):
+        self.proxy.accepting = True
+
+
+def run_lost_connection(args, scenario, index):
+    """One game loses its connection around a story flag, an owl statue, a map, a floor,
+    two powers, a mask and an egg. Afterwards the room must have each of them once."""
+    root = tempfile.mkdtemp(prefix="mmo_test_")
+    server_port, proxy_port = args.server_port + 110 + 2 * index, args.proxy_port + 110 + 2 * index
+    home = os.path.join(root, "game")
+    prepare_home(args.repo, args.template, home, "Alpha", proxy_port, ENEMY_ENTRANCE, ENEMY_POS,
+                 {"DebugStoryTest": 1 | 2 | 1024})
+    proxy = Proxy(proxy_port, server_port)
+    proxy.rewrite = link = LostConnection(proxy, scenario)
+    env = dict(os.environ)
+    env.setdefault("DISPLAY", args.display)
+    env.setdefault("WAYLAND_DISPLAY", args.wayland_display)
+    game = None
+    server = subprocess.Popen([args.server, "--port", str(server_port), "--state", os.path.join(root, "state.json")],
+                              stdout=subprocess.DEVNULL)
+    try:
+        time.sleep(1)
+        proxy.start()
+        watcher = WorldClient(server_port, "Watcher", WORLD_SCENE)
+        with open(os.path.join(root, "game.out"), "w", encoding="utf-8") as out:
+            game = start_game(args, home, env, out, index)
+        deadline = time.monotonic() + 60
+        while time.monotonic() < deadline and not link.is_back:
+            watcher.send({"type": "HEARTBEAT"})
+            time.sleep(0.5)
+        time.sleep(5)  # the state of the room, and two lines of the test
+        log = read_game_log(home)
+        world = WorldClient(server_port, "Late", WORLD_SCENE).load_world()
+    finally:
+        if game is not None:
+            signal_game(game, signal.SIGTERM)
+            time.sleep(2)
+            signal_game(game, signal.SIGKILL)
+        server.terminate()
+        proxy.stop()
+        shutil.rmtree(root, ignore_errors=True)
+
+    before = log.split("[MMOnline] Disconnected")[0]
+    was_offline = "set the first flags alone" not in before
+    yield (link.is_done and "set the first flags alone" in log and link.is_back and
+           was_offline == (scenario == "offline")), "%s: the connection was lost at that moment (%s)" % (
+               scenario, ", ".join(link.lost) or "nothing sent")
+    wanted = {"story flag": ("20", "6:1"), "owl statue": ("0", "9:5"), "map": ("1", "10:3"), "floor": ("27", "11:2")}
+    missing = [name for name, (scene, flag) in wanted.items()
+               if not world.get("scenes", {}).get(scene, {}).get(flag, {}).get("on")]
+    items = world.get("items", {})
+    missing += [name for name, found in (("magic", "p:0" in items), ("double magic", "p:1" in items),
+                                         ("mask", any(item.get("item") == ITEM_MASK_BUNNY for item in items.values())))
+                if not found]
+    yield not missing, "%s: the room has every change (missing: %s)" % (scenario, ", ".join(missing) or "none")
+    yield world.get("eggs") == 1, "%s: the room counted the egg once (%s)" % (scenario, world.get("eggs"))
+    state = [line for line in log.splitlines() if "story test: state " in line][-1:]
+    progress = [line for line in log.splitlines() if "story test: progress " in line][-1:]
+    yield (state and progress and "woodfall true" in state[0] and "magic true double true" in state[0] and
+           "connected true bunny true eggs 1" in progress[0]), "%s: the player still has them too" % scenario
+
+
+def run_progress(args):
+    print("\n== lost connection ==", flush=True)
+    scenarios = list(LostConnection.AWAY_SECONDS)
+    results = {}
+
+    def run(index, scenario):
+        try:
+            results[scenario] = list(run_lost_connection(args, scenario, index))
+        except Exception as exc:  # the other scenarios still count
+            results[scenario] = [(False, "%s: %r" % (scenario, exc))]
+
+    threads = [threading.Thread(target=run, args=entry) for entry in enumerate(scenarios)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    return [result for scenario in scenarios for result in results[scenario]]
+
+
 def run_hearts(args):
     for scenario, alpha, beta in (("host", 1, 2), ("guest", 2, 1), ("simultaneous", 1, 1), ("reconnect", 1, 2)):
         _, proxy = run_case(
@@ -1986,7 +2122,7 @@ def main():
     parser.add_argument(
         "--case",
         choices=("all", "stable", "clock", "enemy", "death", "world", "songs", "spawn", "kill", "owner", "grass", "environment", "hearts",
-                 "takeover"),
+                 "takeover", "progress"),
         default="all",
     )
     args = parser.parse_args()
@@ -2059,6 +2195,11 @@ def main():
 
     if args.case in ("all", "takeover") and os.name != "nt":
         for ok, message in run_takeover(args):
+            print("  %s %s" % ("PASS" if ok else "FAIL", message))
+            passed = passed and ok
+
+    if args.case in ("all", "progress") and os.name != "nt":
+        for ok, message in run_progress(args):
             print("  %s %s" % ("PASS" if ok else "FAIL", message))
             passed = passed and ok
 

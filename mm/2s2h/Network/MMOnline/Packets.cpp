@@ -3178,6 +3178,11 @@ void MMOnline::SendPacket_PlayerUpdate() {
     }
     payload["joints"] = joints;
 
+    if (serverRelaysPlayers) {
+        SendJsonToRemote(payload);
+        return;
+    }
+    // An older server only passes it on to the player that it names.
     for (uint32_t targetId : targets) {
         payload["targetClientId"] = targetId;
         SendJsonToRemote(payload);
@@ -7097,6 +7102,12 @@ void MMOnline::DebugStoryStep() {
 
     if ((bits & 1) && sStep == 0 && now - sLoadedMs > ALONE_AFTER_MS) {
         sStep = 1;
+        if (bits & 1024) {
+            // An item from a character, and an egg for the tank of the lab.
+            Item_Give(gPlayState, ITEM_MASK_BUNNY);
+            info.permanentSceneFlags[SCENE_LABO].unk_14 |= 1;
+            MMOnline_OnZoraEggAdded(1);
+        }
         // Shared: a cleared temple, an owl statue, a Tingle map, a floor of a temple.
         SET_WEEKEVENTREG(WEEKEVENTREG_CLEARED_WOODFALL_TEMPLE);
         info.playerData.owlActivationFlags |= 1 << 5;
@@ -7244,6 +7255,9 @@ void MMOnline::DebugStoryStep() {
         for (auto& [id, client] : clients) {
             puppets += client.puppet != nullptr && MMOnline_IsPuppetActor(client.puppet) ? 1 : 0;
         }
+        MMO_DEBUG_LOG("[MMOnline] Debug story test: progress connected {} bunny {} eggs {}", isConnected.load(),
+                      info.inventory.items[SLOT_MASK_BUNNY] == ITEM_MASK_BUNNY,
+                      info.permanentSceneFlags[SCENE_LABO].unk_14 & 7);
         MMO_DEBUG_LOG("[MMOnline] Debug story test: ride {} entrance {:#x} players shown {}",
                       CHECK_WEEKEVENTREG(WEEKEVENTREG_31_80) != 0, (int)gSaveContext.save.entrance, puppets);
         MMO_DEBUG_LOG("[MMOnline] Debug story test: bombers started {} caught {:#04x} order {}{}{}{}{} num {}",

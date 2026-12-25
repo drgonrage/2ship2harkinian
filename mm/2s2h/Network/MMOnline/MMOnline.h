@@ -613,6 +613,10 @@ class MMOnline : public Network {
     uint32_t ownClientId = 0;
     // From ROOM_INFO. Empty without a connection.
     std::string roomSaveId;
+    // From the "features" of ROOM_INFO. The server answers each lasting change of the
+    // world, and gives one player update to everybody in the scene.
+    bool serverConfirmsWorld = false;
+    bool serverRelaysPlayers = false;
     // From ROOM_INFO. Proves to the server that ownClientId is this client's, so that a
     // reconnect takes the id back from a connection that the server still holds open.
     std::string sessionKey;

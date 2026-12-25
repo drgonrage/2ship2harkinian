@@ -27,6 +27,11 @@ class ServerCase(unittest.TestCase):
         with socket.socket() as probe:
             probe.bind(("127.0.0.1", 0))
             self.port = probe.getsockname()[1]
+        self.expected_exit = 0
+        self.start_server()
+        self.addCleanup(self.stop_server)
+
+    def start_server(self):
         server = Path(__file__).resolve().parents[1] / "build" / "MMOnlineServer"
         if os.name == "nt":
             server = server.with_suffix(".exe")
@@ -40,10 +45,8 @@ class ServerCase(unittest.TestCase):
                 stdout=log, stderr=subprocess.STDOUT,
                 creationflags=subprocess.CREATE_NEW_PROCESS_GROUP if os.name == "nt" else 0,
             )
-        self.expected_exit = 0
-        self.addCleanup(self.stop_server)
         for _ in range(200):
-            if self.state.exists():
+            if self.state.exists() and b"istening" in self.log.read_bytes():
                 return
             if self.server.poll() is not None:
                 break
@@ -351,6 +354,142 @@ class TimeVoteTest(ServerCase):
         self.assertTrue(beta.expect("SOT_PROMPT", 1))
         beta.send(dict(type="SOT_VOTE", agree=False))
         self.assertNotIn("reason", alpha.expect("SOT_CANCEL", 1))
+
+
+class WorldChangeTest(ServerCase):
+    """Lasting changes with a number, as the game sends them."""
+
+    def change(self, client, seq, packet, sender="game-a", **fields):
+        client.send_world(dict(packet, sender=sender, seq=seq, **fields))
+        self.assertEqual(client.expect("WORLD_ACK", 1), dict(type="WORLD_ACK", seq=seq))
+
+    def flags(self, *bits, word=0, scene=27, on=True, **fields):
+        return dict(type="WORLD_FLAG", changes=[
+            dict(scene=scene, word=word, bit=bit, on=on, **dict(dict(keep=False, dungeon=-1), **fields)) for bit in bits])
+
+    def join_world(self, name, **kwargs):
+        client = self.join(name, **kwargs)
+        client.world = client.load_world()
+        return client
+
+    def sing(self, *clients):
+        for client in clients:
+            client.send(dict(type="SOT_REQUEST" if client is clients[0] else "HEARTBEAT"))
+        for client in clients:
+            client.send(dict(type="SOT_VOTE", agree=True))
+        self.assertTrue(clients[0].expect("SOT_RESET", 2))
+
+    def restart(self, edit=None):
+        self.stop_server()
+        state = json.loads(self.state.read_text())
+        if edit:
+            edit(state["rooms"]["default"])
+            self.state.write_text(json.dumps(state))
+        self.start_server()
+
+    def test_a_repeated_change_counts_once(self):
+        alpha, beta = self.join_world("Alpha"), self.join_world("Beta")
+        self.assertIn("worldAck", alpha.room_info["features"])
+        egg = dict(type="WORLD_EGG", count=1, add=True)
+        self.change(alpha, 1, egg)
+        self.change(alpha, 2, self.flags(3))
+        self.change(alpha, 1, egg)
+        self.assertEqual(beta.load_world()["eggs"], 1)
+        # Beta turns the switch off. The old change of Alpha must not turn it on again.
+        self.change(beta, 1, self.flags(3, on=False), sender="game-b")
+        self.change(alpha, 2, self.flags(3))
+        self.assertIs(beta.load_world()["scenes"]["27"]["0:3"]["on"], False)
+        # Each game has its own numbers.
+        self.change(beta, 2, egg, sender="game-b")
+        self.assertEqual(alpha.load_world()["eggs"], 2)
+
+    def test_still_known_after_a_restart(self):
+        alpha = self.join_world("Alpha")
+        egg = dict(type="WORLD_EGG", count=1, add=True)
+        self.change(alpha, 7, egg)
+        self.restart()
+        alpha = self.join_world("Alpha")
+        self.assertEqual(alpha.world["eggs"], 1)
+        self.change(alpha, 7, egg)
+        self.assertEqual(alpha.load_world()["eggs"], 1)
+        self.change(alpha, 8, egg)
+        self.assertEqual(alpha.load_world()["eggs"], 2)
+
+    def test_the_key_of_a_game_stays_secret(self):
+        alpha, beta = self.join_world("Alpha"), self.join_world("Beta")
+        self.change(alpha, 1, dict(type="WORLD_ITEM", key="g:1:2", item=2, keep=True))
+        self.change(alpha, 2, self.flags(1))
+        for packet in (beta.expect("WORLD_ITEM"), beta.expect("WORLD_FLAG"), beta.load_world()):
+            self.assertNotIn("game-a", json.dumps(packet))
+
+    def test_after_the_song_of_time(self):
+        alpha, beta = self.join_world("Alpha"), self.join_world("Beta")
+        alpha.close()
+        self.assertEqual(len(beta.expect("ALL_CLIENT_STATE")["state"]), 1)
+        self.sing(beta)
+        # Alpha comes back with changes of the last cycle: what stays after the song counts.
+        old = self.join("Alpha")
+        old.cycle = alpha.cycle
+        self.change(old, 1, self.flags(1, keep=True))
+        self.change(old, 2, self.flags(2))
+        self.change(old, 3, dict(type="WORLD_ITEM", key="mask", item=60, keep=True))
+        self.change(old, 4, dict(type="WORLD_ITEM", key="key", item=61, keep=False))
+        self.change(old, 5, dict(type="WORLD_EGG", count=1, add=True))
+        world = old.load_world()
+        self.assertEqual(world["cycle"], alpha.cycle + 1)
+        self.assertEqual(list(world["scenes"].get("27", {})), ["0:1"])
+        self.assertEqual(list(world["items"]), ["mask"])
+        self.assertNotIn("eggs", world)
+        for client in (old, beta):
+            client.close()
+
+        # They were done before the song, so a moon crash keeps them. Changes of the
+        # cycle that the moon ended do not count.
+        def crash(room):
+            room.update(visited=True, day=4, time=0x4000)
+        self.restart(crash)
+        late = self.join("Alpha")
+        late.cycle = world["cycle"]
+        self.change(late, 6, dict(type="WORLD_ITEM", key="late", item=62, keep=True))
+        world = late.load_world()
+        self.assertEqual(world["cycle"], alpha.cycle + 2)
+        self.assertEqual(list(world["items"]), ["mask"])
+        self.assertEqual(list(world["scenes"].get("27", {})), ["0:1"])
+
+    def test_the_game_of_the_bombers_ends_with_the_day(self):
+        self.join_world("Alpha").close()
+        self.restart(lambda room: room.update(visited=True, day=2, time=0x6000))
+        alpha = self.join_world("Alpha")
+        # 85_02 is the game of the Bombers, 85_01 is not.
+        self.change(alpha, 1, self.flags(1, 0, word=6, scene=85, day=1))
+        self.assertEqual(list(alpha.load_world()["scenes"]["85"]), ["6:0"])
+        self.change(alpha, 2, self.flags(1, word=6, scene=85, day=2))
+        self.assertIn("6:1", alpha.load_world()["scenes"]["85"])
+
+    def test_an_older_game(self):
+        alpha = self.join_world("Alpha")
+        alpha.egg(1)
+        alpha.egg(2)
+        self.assertEqual(alpha.load_world()["eggs"], 2)
+        alpha.egg(3)
+        self.assertIsNone(alpha.expect("WORLD_ACK", 0.3))
+
+
+class PlayerRelayTest(ServerCase):
+    def test_one_update_for_everybody_in_the_scene(self):
+        sender = self.join("Alpha")
+        near = [self.join("Beta"), self.join("Gamma", game_room=1)]
+        far = [self.join("Delta", scene=11), self.join("Epsilon", room="other"), self.join("Zeta")]
+        far[2].state["isSaveLoaded"] = False
+        far[2].send(dict(type="UPDATE_CLIENT_STATE", state=far[2].state))
+        self.assertIn("cycle", far[2].load_world())
+        self.assertIn("playerRelay", sender.room_info["features"])
+        sender.send(dict(type="PLAYER_UPDATE", clientId=99, sceneNum=10, roomNum=0, index=1))
+        for viewer in near:
+            packet = viewer.expect("PLAYER_UPDATE", 1)
+            self.assertEqual((packet["clientId"], packet["index"]), (sender.client_id, 1))
+        for viewer in (*far, sender):
+            self.assertIsNone(viewer.expect("PLAYER_UPDATE", 0.2), viewer.name)
 
 
 class RoomKeyTest(ServerCase):

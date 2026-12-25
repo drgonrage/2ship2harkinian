@@ -556,6 +556,26 @@ void Server::HandlePacket(Client& client, nlohmann::json& payload) {
             client.state["pos"] = payload["pos"];
         }
 
+        // One update for everybody who can see the player.
+        if (!payload.contains("targetClientId")) {
+            payload["clientId"] = client.id;
+            const int scene = JsonInt(payload, "sceneNum", -1);
+            std::string text;
+            for (auto& [id, viewer] : m_clients) {
+                if (id == client.id || !viewer->Connected() || !viewer->handshaken || viewer->away ||
+                    viewer->room != client.room || JsonInt(viewer->state, "sceneNum", -1) != scene ||
+                    !viewer->state.contains("isSaveLoaded") || !JsonFlag(viewer->state["isSaveLoaded"], false)) {
+                    continue;
+                }
+                if (text.empty()) {
+                    text = payload.dump();
+                }
+                QueueFrame(*viewer, text);
+            }
+            return;
+        }
+
+        // An older game sends one for each player.
         uint32_t targetId = payload.value("targetClientId", 0u);
         auto it = m_clients.find(targetId);
         if (it == m_clients.end() || !it->second->Connected() || !it->second->handshaken ||
@@ -1035,6 +1055,14 @@ void Server::LoadState() {
             }
             world.saveId = entry["world"].value("saveId", std::string());
             world.labEggs = JsonInt(entry["world"], "labEggs", -1);
+            world.keepFrom = JsonInt(entry["world"], "keepFrom", world.cycle);
+            if (entry["world"].contains("received") && entry["world"]["received"].is_array()) {
+                for (const auto& last : entry["world"]["received"]) {
+                    if (last.is_array() && last.size() == 2 && last[0].is_string() && last[1].is_number_unsigned()) {
+                        world.received.emplace_back(last[0].get<std::string>(), last[1].get<uint64_t>());
+                    }
+                }
+            }
         }
 
         RoomClock& clock = m_roomClocks[room];
@@ -1089,9 +1117,17 @@ nlohmann::json Server::StateSnapshot() const {
     for (auto& [room, world] : m_worlds) {
         if (!world.scenes.empty() || !world.items.empty() || !world.saved.empty() || !world.trades.empty() ||
             !world.codes.empty() || !world.saveId.empty() || world.cycle > 1 || world.labEggs >= 0) {
-            rooms[room]["world"] = { { "scenes", world.scenes }, { "items", world.items }, { "saved", world.saved },
-                                     { "trades", world.trades }, { "codes", world.codes }, { "cycle", world.cycle },
-                                     { "saveId", world.saveId }, { "labEggs", world.labEggs } };
+            rooms[room]["world"] = { { "scenes", world.scenes },    { "items", world.items },
+                                     { "saved", world.saved },      { "trades", world.trades },
+                                     { "codes", world.codes },      { "cycle", world.cycle },
+                                     { "saveId", world.saveId },    { "labEggs", world.labEggs },
+                                     { "keepFrom", world.keepFrom } };
+            // Next to the world that it belongs to: after a restart both are as old.
+            nlohmann::json received = nlohmann::json::array();
+            for (const auto& [sender, seq] : world.received) {
+                received.push_back(nlohmann::json::array({ sender, seq }));
+            }
+            rooms[room]["world"]["received"] = std::move(received);
         }
     }
 

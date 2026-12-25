@@ -6,12 +6,14 @@
 #include <cmath>
 #include <deque>
 #include <map>
+#include <random>
 #include <set>
 
 #include "2s2h/BenGui/Notification.h"
 #include "2s2h/GameInteractor/GameInteractor.h"
 #include "2s2h/Rando/Rando.h"
 #include "2s2h/Rando/StaticData/StaticData.h"
+#include "2s2h/SaveManager/SaveManager.h"
 
 extern "C" {
 #include "z64horse.h"
@@ -114,6 +116,16 @@ int sCycle = 0;
 std::deque<nlohmann::json> sOutPackets;
 nlohmann::json sOutFlags = nlohmann::json::array();
 std::deque<std::pair<std::string, nlohmann::json>> sWaiting;
+// The changes that the server has not confirmed. They go out again after a lost
+// connection, before this game asks for the state of the room.
+std::deque<nlohmann::json> sUnconfirmed;
+size_t sSentCount = 0; // how many of them went out on this connection
+uint64_t sLastSeq = 0;
+bool sNeedsState = false;
+// The room of the loaded save and its cycle. They stay when the connection is lost, so
+// the changes made without one count too. 0 when the save does not follow the room.
+std::string sRoom;
+int sSaveCycle = 0;
 std::map<FlagId, bool> sTempFlags;
 // scene -> torch -> the time when it goes out, -1 for never.
 std::map<int, std::map<std::string, int64_t>> sTorches;
@@ -151,9 +163,10 @@ bool IsStoryOn();
 
 bool IsReady() {
     MMOnline* online = MMOnline::Instance;
-    // After the Song of Time or a moon crash the game first resets its own save.
-    return online != nullptr && online->isConnected && online->ownClientId != 0 && online->IsSaveLoaded() &&
-           (IsWorldOn() || IsQuestOn() || IsStoryOn()) && online->IsRoomSave() &&
+    // After the Song of Time or a moon crash the game first resets its own save. The room
+    // comes with ROOM_INFO, and the client id is still there from the last connection.
+    return online != nullptr && online->isConnected && online->ownClientId != 0 && !online->roomSaveId.empty() &&
+           online->IsSaveLoaded() && (IsWorldOn() || IsQuestOn() || IsStoryOn()) && online->IsRoomSave() &&
            online->timeSong != MMOnline::TimeSong::Reset && online->moonCrash == MMOnline::MoonCrash::None;
 }
 
@@ -176,6 +189,23 @@ bool SharesStory() {
 void Send(nlohmann::json payload) {
     payload["clientId"] = MMOnline::Instance->ownClientId;
     sOutPackets.push_back(std::move(payload));
+}
+
+// The connection is lost, but the save still goes on from the room.
+bool IsRecording() {
+    MMOnline* online = MMOnline::Instance;
+    return online != nullptr && sSaveCycle != 0 && online->IsSaveLoaded() &&
+           (IsWorldOn() || IsQuestOn() || IsStoryOn()) &&
+           (gSaveContext.fileNum >= 0xFE || SaveManager_GetRoomSaves() == sRoom) &&
+           online->timeSong != MMOnline::TimeSong::Reset && online->moonCrash == MMOnline::MoonCrash::None;
+}
+
+bool CanRecord() {
+    return IsReady() || IsRecording();
+}
+
+bool RecordsWorld() {
+    return CanRecord() && IsWorldOn();
 }
 
 int Int(const nlohmann::json& object, const char* key, int fallback) {
@@ -293,10 +323,29 @@ bool IsFlickering(const FlagId& flag) {
     return activity.changes > MAX_CHANGES;
 }
 
+void AddChange(const FlagId& flag, bool on, bool keep, int dungeon = -1) {
+    if (!IsReady()) {
+        // A long time without a connection: the last value of each flag is enough.
+        std::erase_if(sOutFlags.get_ref<nlohmann::json::array_t&>(), [&flag](const nlohmann::json& change) {
+            return change["scene"] == flag.scene && change["word"] == flag.word && change["bit"] == flag.bit;
+        });
+    }
+    sOutFlags.push_back({ { "scene", flag.scene },
+                          { "word", flag.word },
+                          { "bit", flag.bit },
+                          { "on", on },
+                          { "keep", keep },
+                          { "dungeon", dungeon } });
+    if (flag.word == WORD_EVENT) {
+        // Some events only last for a day.
+        sOutFlags.back()["day"] = (int)gSaveContext.save.day;
+    }
+}
+
 void OnOwnFlag(s16 scene, FlagType type, u32 flag, bool on) {
     int dungeon = sKeyDungeon;
     sKeyDungeon = -1;
-    if (!SharesWorld() || !IsSharedScene(scene)) {
+    if (!RecordsWorld() || !IsSharedScene(scene)) {
         return;
     }
 
@@ -321,14 +370,12 @@ void OnOwnFlag(s16 scene, FlagType type, u32 flag, bool on) {
         return;
     }
     if (IsTemp(id)) {
+        if (!IsReady()) {
+            return; // only for the players in the scene now
+        }
         sTempFlags[id] = on;
     }
-    sOutFlags.push_back({ { "scene", id.scene },
-                          { "word", id.word },
-                          { "bit", id.bit },
-                          { "on", on },
-                          { "keep", StaysInNewCycle(id) },
-                          { "dungeon", dungeon } });
+    AddChange(id, on, StaysInNewCycle(id), dungeon);
 }
 
 // MARK: - Quests
@@ -576,7 +623,7 @@ void OnOwnEvent(int event, bool on) {
         }
         return;
     }
-    if (!IsReady() || !IsSharedEvent(event)) {
+    if (!CanRecord() || !IsSharedEvent(event)) {
         return;
     }
     int bit = EventBit(event);
@@ -585,12 +632,7 @@ void OnOwnEvent(int event, bool on) {
         return;
     }
     bool keep = ((sPersistentCycleWeekEventRegs[id.scene] >> (2 * bit)) & 3) != 0;
-    sOutFlags.push_back({ { "scene", id.scene },
-                          { "word", id.word },
-                          { "bit", id.bit },
-                          { "on", on },
-                          { "keep", keep },
-                          { "dungeon", -1 } });
+    AddChange(id, on, keep);
 }
 
 // MARK: - The Bombers
@@ -1143,12 +1185,7 @@ void SendProgressBits(int scene, int word, u32 bits, bool keep) {
         if ((bits & (1u << bit)) == 0) {
             continue;
         }
-        sOutFlags.push_back({ { "scene", scene },
-                              { "word", word },
-                              { "bit", bit },
-                              { "on", true },
-                              { "keep", keep },
-                              { "dungeon", -1 } });
+        AddChange({ scene, word, bit }, true, keep);
     }
 }
 
@@ -1582,7 +1619,7 @@ void WatchTrades() {
 
 void OnOwnItem(u8 item) {
     constexpr int64_t EXPECTED_MS = 30000;
-    if (sGivingRemote || !SharesWorld()) {
+    if (sGivingRemote || !RecordsWorld()) {
         return;
     }
     auto expected = sExpectedGives.find(item);
@@ -2140,6 +2177,160 @@ void ApplyLabEggs(int count) {
     SPDLOG_INFO("[MMOnline] The lab's tank has {} eggs of the room", count);
 }
 
+// MARK: - Changes that the room must get
+
+// The rest is only for the players who are there at that moment.
+bool IsLasting(const nlohmann::json& packet) {
+    const std::string& type = packet["type"].get_ref<const std::string&>();
+    if (type == "WORLD_FLAG") {
+        int word = Int(packet["changes"][0], "word", -1);
+        return word != WORD_SWITCH2 && word != WORD_SWITCH3;
+    }
+    return type == "WORLD_ITEM" || type == "WORLD_TRADE" || type == "WORLD_EGG";
+}
+
+// Names this game for the server, which counts the changes of each game.
+const std::string& SenderKey() {
+    static const std::string sKey = [] {
+        std::random_device device;
+        std::string key;
+        for (int i = 0; i < 4; i++) {
+            key += fmt::format("{:08x}", (uint32_t)device());
+        }
+        return key;
+    }();
+    return sKey;
+}
+
+void SendUnconfirmed() {
+    // A long list must not fill the queue of the connection.
+    constexpr size_t MAX_IN_FLIGHT = 64;
+    MMOnline* online = MMOnline::Instance;
+    if (!online->isConnected || !online->serverConfirmsWorld || online->roomSaveId != sRoom) {
+        return;
+    }
+    while (sSentCount < sUnconfirmed.size() && sSentCount < MAX_IN_FLIGHT) {
+        online->SendJsonToRemote(sUnconfirmed[sSentCount++]);
+    }
+}
+
+// Turns what this player did into packets.
+void QueueChanges(int cycle) {
+    constexpr size_t MAX_CHANGES = 256; // the server takes 512 in a packet
+    MMOnline* online = MMOnline::Instance;
+
+    // The items go first. Their flags tell the others if they have them already.
+    nlohmann::json lasting = nlohmann::json::array();
+    nlohmann::json temp = nlohmann::json::array();
+    for (nlohmann::json& change : sOutFlags) {
+        int word = Int(change, "word", -1);
+        nlohmann::json& changes = word == WORD_SWITCH2 || word == WORD_SWITCH3 ? temp : lasting;
+        changes.push_back(std::move(change));
+        if (changes.size() >= MAX_CHANGES) {
+            Send({ { "type", "WORLD_FLAG" }, { "changes", std::exchange(changes, nlohmann::json::array()) } });
+        }
+    }
+    sOutFlags = nlohmann::json::array();
+    for (nlohmann::json& changes : { std::ref(lasting), std::ref(temp) }) {
+        if (!changes.empty()) {
+            Send({ { "type", "WORLD_FLAG" }, { "changes", std::move(changes) } });
+        }
+    }
+
+    for (nlohmann::json& packet : sOutPackets) {
+        packet["cycle"] = cycle;
+        // Before ROOM_INFO nobody knows what the server can do, so the change waits.
+        if (!IsLasting(packet) || (!online->roomSaveId.empty() && !online->serverConfirmsWorld)) {
+            // In order: an item goes out before the news that the player holds it up.
+            SendUnconfirmed();
+            online->SendJsonToRemote(packet);
+            continue;
+        }
+        packet["sender"] = SenderKey();
+        packet["seq"] = ++sLastSeq;
+        sUnconfirmed.push_back(std::move(packet));
+    }
+    sOutPackets.clear();
+}
+
+void OnConfirmed(const nlohmann::json& payload) {
+    uint64_t seq = payload.value("seq", (uint64_t)0);
+    while (!sUnconfirmed.empty() && sUnconfirmed.front()["seq"].get<uint64_t>() <= seq) {
+        sUnconfirmed.pop_front();
+        sSentCount -= sSentCount > 0 ? 1 : 0;
+    }
+}
+
+// The answers of the server count even when the rest is out of date.
+void ClearWaiting() {
+    for (const auto& [type, payload] : sWaiting) {
+        if (type == "WORLD_ACK") {
+            OnConfirmed(payload);
+        }
+    }
+    sWaiting.clear();
+}
+
+// The server made this state before it got the last changes of this player. Without
+// them the save would lose what the room gets a moment later.
+void AddUnconfirmed(nlohmann::json& state) {
+    for (const nlohmann::json& packet : sUnconfirmed) {
+        if (packet["cycle"] != state["cycle"]) {
+            continue;
+        }
+        const std::string& type = packet["type"].get_ref<const std::string&>();
+        if (type == "WORLD_FLAG") {
+            for (const nlohmann::json& change : packet["changes"]) {
+                std::string name = fmt::format("{}:{}", Int(change, "word", 0), Int(change, "bit", 0));
+                state["scenes"][std::to_string(Int(change, "scene", 0))][name] = change;
+            }
+        } else if (type == "WORLD_ITEM") {
+            nlohmann::json& item = state["items"][packet["key"].get<std::string>()];
+            if (item.is_null()) {
+                item = packet;
+            }
+        } else if (type == "WORLD_TRADE") {
+            state["trades"][std::to_string(Int(packet, "slot", 0))] = packet["item"];
+        } else if (type == "WORLD_EGG") {
+            int count = Int(packet, "count", 0);
+            int eggs = Int(state, "eggs", -1);
+            bool adds = packet.value("add", false) && eggs >= 0;
+            state["eggs"] = adds ? std::min(LAB_EGG_MAX, std::max(eggs + 1, count)) : std::max(eggs, count);
+        }
+    }
+}
+
+// What the game does not report, found by looking at the save.
+void CollectOwnChanges() {
+    if (IsWorldOn()) {
+        WatchProgress();
+    }
+    SendOwnTrades();
+    SendOwnPowers();
+}
+
+// The save goes its own way now: a new cycle, or another save. What was done in the
+// room until here still counts.
+void StopRecording() {
+    if (sSaveCycle != 0) {
+        QueueChanges(sSaveCycle);
+        sSaveCycle = 0;
+    }
+    sOutFlags = nlohmann::json::array();
+    sOutPackets.clear();
+}
+
+// The flag of such an item is already set, so the state of the room would not bring
+// it again. Started shows finish in the player.
+void GivePendingShows() {
+    for (const PendingShow& show : sShows) {
+        if (!Owns(show.item.item, show.item.dungeon)) {
+            GiveSilently(show.item);
+        }
+    }
+    sShows.clear();
+}
+
 void Handle(const std::string& type, const nlohmann::json& payload) {
     if (type == "WORLD_STATE") {
         sCycle = Int(payload, "cycle", 0);
@@ -2172,6 +2363,9 @@ void Handle(const std::string& type, const nlohmann::json& payload) {
                 ReceiveTorch(std::stoi(scene), key, lastsMs.get<int>());
             }
         }
+        sSaveCycle = sCycle;
+    } else if (type == "WORLD_ACK") {
+        OnConfirmed(payload);
     } else if (type == "WORLD_FLAG") {
         uint32_t clientId = (uint32_t)Int(payload, "clientId", 0);
         for (const auto& change : payload.at("changes")) {
@@ -2302,18 +2496,17 @@ namespace WorldSync {
 
 static void Reset() {
     sWasReady = false;
+    sNeedsState = false;
     sCycle = 0;
-    sOutFlags = nlohmann::json::array();
-    sOutPackets.clear();
-    sWaiting.clear();
+    ClearWaiting();
     sTempFlags.clear();
     sTorches.clear();
     sKnownTorches.clear();
     sRemoteSwitches.clear();
     sActivity.clear();
-    sExpectedGives.clear();
     sOwnShowKey.clear();
     sShows.clear();
+    sOwnActivities.clear();
     ResetBomberClaims();
     sBombersStart = {};
     sBombersNewDay = false;
@@ -2321,16 +2514,40 @@ static void Reset() {
 }
 
 void OnDisconnect() {
-    // The collectible flag was recorded before the shared animation. Only
-    // queued shows still need an award. Started shows finish in the player.
     if (MMOnline::Instance->IsSaveLoaded()) {
-        for (const auto& show : sShows) {
-            if (IsBossHeart(show.item) && IsSet(show.item.flag)) {
-                GiveSilently(show.item);
-            }
-        }
+        GivePendingShows();
     }
     Reset();
+    // All of them go out again on the next connection.
+    sSentCount = 0;
+    if (sSaveCycle == 0) {
+        sOutFlags = nlohmann::json::array();
+        sOutPackets.clear();
+        return;
+    }
+    // The rest was for the players who were there.
+    std::erase_if(sOutPackets, [](const nlohmann::json& packet) { return !IsLasting(packet); });
+    std::erase_if(sOutFlags.get_ref<nlohmann::json::array_t&>(), [](const nlohmann::json& change) {
+        return change["word"] == WORD_SWITCH2 || change["word"] == WORD_SWITCH3;
+    });
+}
+
+// Runs while there is no connection. The save goes on from the room, and the room gets
+// what the player did when the connection is back.
+void UpdateOffline() {
+    MMOnline* online = MMOnline::Instance;
+    if (sSaveCycle == 0) {
+        return;
+    }
+    if (gSaveContext.gameMode != GAMEMODE_NORMAL || online->timeSong == MMOnline::TimeSong::Reset ||
+        online->moonCrash != MMOnline::MoonCrash::None) {
+        StopRecording();
+        return;
+    }
+    if (IsRecording()) {
+        WatchTrades();
+        CollectOwnChanges();
+    }
 }
 
 // A reset (Ctrl+R) can go to the file select without leaving the normal game mode,
@@ -2340,7 +2557,9 @@ void OnSaveLoad() {
     if (sWasReady) {
         SPDLOG_INFO("[MMOnline] A save was loaded: it asks the room for its state again");
     }
+    StopRecording();
     Reset();
+    sExpectedGives.clear();
 }
 
 bool HandlePacket(const std::string& type, nlohmann::json& payload, size_t bytes) {
@@ -2349,6 +2568,9 @@ bool HandlePacket(const std::string& type, nlohmann::json& payload, size_t bytes
     }
     // Until the first state request, Update will discard these anyway.
     if (!sWasReady) {
+        if (type == "WORLD_ACK") {
+            OnConfirmed(payload);
+        }
         return true;
     }
 
@@ -2358,14 +2580,14 @@ bool HandlePacket(const std::string& type, nlohmann::json& payload, size_t bytes
     if (sWaiting.empty()) {
         waitingBytes = 0;
     }
-    if (sWaiting.size() >= 512 || waitingBytes + bytes > 2 * FrameCodec::MAX_FRAME) {
-        SPDLOG_WARN("[MMOnline] World queue full, requesting fresh state");
-        sWaiting.clear();
-        sWasReady = false;
-        return true;
-    }
     waitingBytes += bytes;
+    // In order with the rest: a state from before an answer does not have the change.
     sWaiting.emplace_back(type, std::move(payload));
+    if (sWaiting.size() > 512 || waitingBytes > 2 * FrameCodec::MAX_FRAME) {
+        SPDLOG_WARN("[MMOnline] World queue full, requesting fresh state");
+        ClearWaiting();
+        sWasReady = false;
+    }
     return true;
 }
 
@@ -2374,11 +2596,15 @@ void Update() {
     bool isInGame = gSaveContext.gameMode == GAMEMODE_NORMAL && online->timeSong != MMOnline::TimeSong::Reset &&
                     online->moonCrash == MMOnline::MoonCrash::None;
     if (!isInGame) {
+        if (online->IsSaveLoaded() && online->timeSong == MMOnline::TimeSong::Reset) {
+            GivePendingShows();
+        }
         // The state that comes later replaces all of this.
-        sWaiting.clear();
-        sOutFlags = nlohmann::json::array();
-        sOutPackets.clear();
+        StopRecording();
+        SendUnconfirmed();
+        ClearWaiting();
         sCycle = 0;
+        sNeedsState = false;
         sTempFlags.clear();
         sTorches.clear();
         sShows.clear();
@@ -2388,20 +2614,59 @@ void Update() {
     }
     if (!IsReady()) {
         if (!IsWorldOn() && !IsQuestOn() && !IsStoryOn()) {
-            sWaiting.clear();
+            StopRecording();
+            ClearWaiting();
             sWasReady = false;
         }
         return;
     }
     // A part that comes on later needs the state too.
     bool isPartNew = (IsWorldOn() && !sHadWorld) || (IsQuestOn() && !sHadQuests) || (IsStoryOn() && !sHadStory);
+    if (!sWasReady || isPartNew) {
+        if (sRoom != online->roomSaveId) {
+            if (!sUnconfirmed.empty()) {
+                SPDLOG_WARN("[MMOnline] Another room: {} changes for the last one are dropped", sUnconfirmed.size());
+            }
+            sUnconfirmed.clear();
+            sSentCount = 0;
+            if (sSaveCycle != 0) {
+                StopRecording();
+                sUnconfirmed.clear();
+            }
+            sRoom = online->roomSaveId;
+        }
+        if (!online->serverConfirmsWorld) {
+            // It would count an egg twice when it got the first one.
+            sUnconfirmed.clear();
+            sSentCount = 0;
+        }
+        if (sSaveCycle != 0) {
+            // What the player did with a part turned off stays with the player.
+            if (!sHadWorld) {
+                ReadOwnProgress();
+                ReadOwnPowers();
+            }
+            if (!sHadQuests) {
+                ReadOwnTrades();
+            }
+            CollectOwnChanges();
+            QueueChanges(sSaveCycle);
+        }
+        if (!sUnconfirmed.empty() && sSentCount == 0) {
+            SPDLOG_INFO("[MMOnline] Sending {} changes that the room may not have", sUnconfirmed.size());
+        }
+        sWasReady = true;
+        ClearWaiting();
+        sCycle = 0;
+        sNeedsState = true;
+    }
     sHadWorld = IsWorldOn();
     sHadQuests = IsQuestOn();
     sHadStory = IsStoryOn();
-    if (!sWasReady || isPartNew) {
-        sWasReady = true;
-        sWaiting.clear();
-        sCycle = 0;
+
+    SendUnconfirmed();
+    if (sNeedsState && sSentCount == sUnconfirmed.size()) {
+        sNeedsState = false;
         // After a moon crash the server starts the new cycle when it sees day 1. It
         // has to know that before it answers, or the old world comes back.
         online->SendPacket_TimeState();
@@ -2411,8 +2676,15 @@ void Update() {
     while (!sWaiting.empty()) {
         auto [type, payload] = std::move(sWaiting.front());
         sWaiting.pop_front();
+        if (type == "WORLD_STATE") {
+            if (sSaveCycle != 0) {
+                CollectOwnChanges();
+            }
+            QueueChanges(sSaveCycle != 0 ? sSaveCycle : Int(payload, "cycle", 0));
+            AddUnconfirmed(payload);
+        }
         // Packets from before the state are part of it.
-        if (sCycle != 0 || type == "WORLD_STATE") {
+        if (sCycle != 0 || type == "WORLD_STATE" || type == "WORLD_ACK") {
             TryHandle(type, payload);
         }
     }
@@ -2433,11 +2705,7 @@ void Update() {
     }
 
     WatchTrades();
-    if (IsWorldOn()) {
-        WatchProgress();
-    }
-    SendOwnTrades();
-    SendOwnPowers();
+    CollectOwnChanges();
     if (IsStoryOn()) {
         UpdateBombers();
         SendOwnActivities();
@@ -2446,16 +2714,8 @@ void Update() {
     UpdateTorches();
     UpdateShows();
 
-    // The items go first. Their flags tell the others if they have them already.
-    if (!sOutFlags.empty()) {
-        Send({ { "type", "WORLD_FLAG" }, { "changes", sOutFlags } });
-        sOutFlags = nlohmann::json::array();
-    }
-    for (nlohmann::json& payload : sOutPackets) {
-        payload["cycle"] = sCycle;
-        online->SendJsonToRemote(payload);
-    }
-    sOutPackets.clear();
+    QueueChanges(sCycle);
+    SendUnconfirmed();
 }
 
 void RegisterHooks() {
@@ -2485,6 +2745,12 @@ void RegisterHooks() {
         }
     });
     COND_HOOK(OnItemGive, true, [](u8 item) { OnOwnItem(item); });
+    // The Song of Time without a connection. The room did not play it.
+    COND_HOOK(BeforeEndOfCycleSave, true, []() {
+        if (MMOnline::Instance != nullptr && !MMOnline::Instance->isConnected) {
+            StopRecording();
+        }
+    });
     COND_HOOK(OnSceneInit, true, [](s8 sceneId, s8 spawnNum) { OnSceneInit(sceneId); });
 }
 
@@ -2499,7 +2765,7 @@ extern "C" s32 MMOnline_SharesWorld(void) {
 extern "C" void MMOnline_OnChestOpened(Actor* chest, s32 getItemId, s32 chestFlag, s32 collectibleFlag, s32 slow) {
     // The fairy of a chest flies out and is taken later. An ice trap is only
     // for the one who opened it.
-    if (!SharesWorld() || getItemId <= GI_NONE || getItemId >= GI_MAX || getItemId == GI_STRAY_FAIRY ||
+    if (!RecordsWorld() || getItemId <= GI_NONE || getItemId >= GI_MAX || getItemId == GI_STRAY_FAIRY ||
         getItemId == GI_ICE_TRAP || getItemId == GI_SKULL_TOKEN) {
         return;
     }
@@ -2514,7 +2780,7 @@ extern "C" void MMOnline_OnChestOpened(Actor* chest, s32 getItemId, s32 chestFla
 }
 
 extern "C" void MMOnline_OnPickup(Actor* actor, s32 getItemId, s32 collectibleFlag) {
-    if (!SharesWorld() || getItemId <= GI_NONE || getItemId >= GI_MAX ||
+    if (!RecordsWorld() || getItemId <= GI_NONE || getItemId >= GI_MAX ||
         !IsQuestItem(sGetItemTable[getItemId - 1].itemId)) {
         return;
     }
@@ -2522,14 +2788,14 @@ extern "C" void MMOnline_OnPickup(Actor* actor, s32 getItemId, s32 collectibleFl
 }
 
 extern "C" void MMOnline_OnSkullToken(s32 chestFlag) {
-    FlagId flag = SharesWorld() ? ItemFlag(WORD_CHEST, chestFlag) : FlagId{ 0, WORD_NONE, 0 };
+    FlagId flag = RecordsWorld() ? ItemFlag(WORD_CHEST, chestFlag) : FlagId{ 0, WORD_NONE, 0 };
     if (flag.word != WORD_NONE && !IsSet(flag)) {
         SendItem(NewItem(ITEM_SKULL_TOKEN, GI_SKULL_TOKEN, flag), StaysInNewCycle(flag));
     }
 }
 
 extern "C" void MMOnline_OnStrayFairy(s32 flagKind, s32 flag) {
-    if (!SharesWorld() || flag < 0 || flag >= 64 || !Map_IsInDungeonOrBossScene(gPlayState)) {
+    if (!RecordsWorld() || flag < 0 || flag >= 64 || !Map_IsInDungeonOrBossScene(gPlayState)) {
         return;
     }
     FlagId id = ItemFlag(flagKind == FAIRY_FLAG_CHEST         ? WORD_CHEST
@@ -2545,7 +2811,7 @@ extern "C" void MMOnline_OnStrayFairy(s32 flagKind, s32 flag) {
 }
 
 extern "C" void MMOnline_OnZoraEggAdded(s32 count) {
-    if (!IsReady() || !IsQuestOn()) {
+    if (!CanRecord() || !IsQuestOn()) {
         return;
     }
     Send({ { "type", "WORLD_EGG" }, { "count", (int)count }, { "add", true } });

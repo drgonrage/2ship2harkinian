@@ -13,7 +13,7 @@ Phases 1 and 2 are implemented. Phase 3 has passed local tests. See the [remaini
 
 - [x] Keep receiving while a write is blocked. Resume the partially sent frame without breaking compression.
 - [x] Limit each network queue to 512 packets and 8 MiB of uncompressed payload. Keep up to four recent movement samples per matching sender, destination and game context.
-- [x] Preserve the order of events such as shots, sounds, door interactions and deaths. If events alone fill a queue, disconnect and retry. Events still in transit can be lost on disconnect.
+- [x] Preserve the order of events such as shots, sounds, door interactions and deaths. If events alone fill a queue, disconnect and retry. Events still in transit can be lost on disconnect. Lasting changes of the world are sent again.
 - [x] Limit packet handling to 64 packets per game tick, checking a 4 ms budget between handlers. Request fresh world state if the scene transition queue overflows.
 - [x] Run connection callbacks and actor cleanup on the game thread. Discard packets from previous connections and interrupt retry waits on shutdown.
 - [x] Log queue sizes, skipped movement samples and blocked writes. Keep the existing `MMO000010` protocol and room save format.

@@ -106,6 +106,8 @@ void MMOnline::OnConnected() {
 void MMOnline::OnDisconnected() {
     SPDLOG_INFO("[MMOnline] Disconnected: {}", disconnectReason);
     roomSaveId.clear();
+    serverConfirmsWorld = false;
+    serverRelaysPlayers = false;
     isAccepted = false;
     EnvironmentSync::Disconnect();
     KeatonGrass::Disconnect();
@@ -318,6 +320,14 @@ void MMOnline::Tick() {
     UpdateTimeSong();
     UpdateRemoteCutscene();
     UpdateRemoteCutsceneExit();
+
+    if (!isConnected) {
+        WorldSync::UpdateOffline();
+        // Test aid: progress without a connection.
+        if (CVarGetInteger(MMOnlineCVar::DebugStoryTest, 0) & 1024) {
+            DebugStoryStep();
+        }
+    }
 
     if (!isEnabled) {
         UpdateSaveFolder();
@@ -587,6 +597,12 @@ void MMOnline::ProcessIncoming() {
                                });
                 roomSaveId = isValid ? id : "";
                 sessionKey = payload.value("session", std::string());
+                const auto features = payload.value("features", nlohmann::json::array());
+                auto has = [&](const char* name) {
+                    return std::find(features.begin(), features.end(), name) != features.end();
+                };
+                serverConfirmsWorld = has("worldAck");
+                serverRelaysPlayers = has("playerRelay");
             }
         } catch (const std::exception& e) { SPDLOG_ERROR("[MMOnline] Failed to handle {}: {}", type, e.what()); }
     }
