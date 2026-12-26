@@ -66,10 +66,10 @@ See the [MM Online roadmap](docs/MULTIPLAYER_ROADMAP.md) for recent fixes, open 
 
 # Mouse Controls
 
-Open **Settings → Controls** in the menu (F1):
+Open **Enhancements → Camera** in the menu (F1):
 
 * **Enable Mouse Controls:** aim in first person (bow, hookshot, pictograph box and so on) with the mouse, and spin the mouse for a quickspin attack.
-* **Mouse Look:** turn the camera with the mouse. It also needs **Free Look** on in the camera enhancements.
+* **Mouse Look:** turn the camera with the mouse. It also needs **Free Look**, on the same page.
 * **Auto Capture Mouse Input:** hides the cursor and captures the mouse when the menu closes.
 
 Press F2 to capture or free the mouse by hand. Mouse controls are off by default.
