@@ -68,11 +68,9 @@ See the [MM Online roadmap](docs/MULTIPLAYER_ROADMAP.md) for recent fixes, open 
 
 Open **Enhancements → Camera** in the menu (F1):
 
-* **Enable Mouse Controls:** aim in first person (bow, hookshot, pictograph box and so on) with the mouse, and spin the mouse for a quickspin attack.
-* **Mouse Look:** turn the camera with the mouse. It also needs **Free Look**, on the same page.
-* **Auto Capture Mouse Input:** hides the cursor and captures the mouse when the menu closes.
+* **Mouse Look:** aim in first person (bow, hookshot, pictograph box and so on) with the mouse, and spin the mouse for a quickspin attack. With **Free Look** on, the mouse also turns the camera.
 
-Press F2 to capture or free the mouse by hand. Mouse controls are off by default.
+Press F2 to turn Mouse Look on or off while you play. While it is on, the game hides the cursor and keeps the mouse until the menu opens. It is off by default.
 
 # Configuration
 
@@ -88,7 +86,7 @@ Press F2 to capture or free the mouse by hand. Mouse controls are off by default
 | F11 | Fullscreen |
 | Tab | Toggle Alternate assets |
 | P | Show the players in the room and their pings (MM Online, the key can be changed) |
-| F2 | Capture or free the mouse |
+| F2 | Turn Mouse Look on or off |
 | Ctrl+R | Reset |
 
 ### Graphics Backends

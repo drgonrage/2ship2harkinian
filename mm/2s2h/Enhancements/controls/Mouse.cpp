@@ -1,4 +1,5 @@
 #include "Mouse.h"
+#include "MouseCapture.h"
 #include "2s2h/GameInteractor/GameInteractor.h"
 #include "z64player.h"
 #include "global.h"
@@ -9,16 +10,49 @@
 static Ship::Coords mouseCoord = {};
 static Ship::Coords mouseCoordRel = {};
 
-#define CVAR_ENABLE_MOUSE_NAME "gSettings.EnableMouse"
 #define CVAR_MOUSE_LOOK_NAME "gSettings.MouseLook"
-#define CVAR_ENABLE_MOUSE_DEFAULT 0
-#define CVAR_ENABLE_MOUSE_VALUE CVarGetInteger(CVAR_ENABLE_MOUSE_NAME, CVAR_ENABLE_MOUSE_DEFAULT)
 #define CVAR_MOUSE_LOOK_VALUE CVarGetInteger(CVAR_MOUSE_LOOK_NAME, 0)
-#define MOUSE_ENABLED (CVAR_ENABLE_MOUSE_VALUE && GetWindow()->IsMouseCaptured())
-#define MOUSE_LOOK_ENABLED (MOUSE_ENABLED && CVAR_MOUSE_LOOK_VALUE)
+#define MOUSE_LOOK_ENABLED (CVAR_MOUSE_LOOK_VALUE && GetWindow()->IsMouseCaptured())
 
 std::shared_ptr<Ship::Window> GetWindow() {
     return Ship::Context::GetRawInstance()->GetWindow();
+}
+
+void MouseLookStateManager::ToggleMouseCaptureOverride() {
+    CVarSetInteger(CVAR_MOUSE_LOOK_NAME, !CVAR_MOUSE_LOOK_VALUE);
+    CVarSave();
+    ShipInit::Init(CVAR_MOUSE_LOOK_NAME);
+    MouseCapture::Update();
+}
+
+void MouseCapture::MigrateSettings() {
+    constexpr const char* ENABLE_MOUSE = "gSettings.EnableMouse";
+    constexpr const char* AUTO_CAPTURE = "gSettings.AutoCaptureMouse";
+    const int wasEnabled = CVarGetInteger(ENABLE_MOUSE, -1);
+    if (wasEnabled == -1 && CVarGetInteger(AUTO_CAPTURE, -1) == -1) {
+        return;
+    }
+    // Mouse Look did nothing without the mouse controls.
+    if (wasEnabled != 1) {
+        CVarSetInteger(CVAR_MOUSE_LOOK_NAME, 0);
+    }
+    CVarClear(ENABLE_MOUSE);
+    CVarClear(AUTO_CAPTURE);
+    CVarSave();
+}
+
+void MouseCapture::Update() {
+    auto window = GetWindow();
+    const bool isOn = CVAR_MOUSE_LOOK_VALUE != 0;
+    // libultraship captures the mouse itself when Escape closes the menu.
+    window->SetAutoCaptureMouse(isOn);
+    // Only on a change: some desktops refuse it, and it would fail again in every frame.
+    static bool wasWanted = false;
+    const bool isWanted = isOn && !window->GetGui()->GetMenuOrMenubarVisible();
+    if (isWanted != wasWanted) {
+        wasWanted = isWanted;
+        window->GetMouseStateManager()->UpdateMouseCapture();
+    }
 }
 
 extern "C" {
