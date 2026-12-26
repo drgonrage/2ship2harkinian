@@ -49,6 +49,8 @@ inline constexpr const char* QuestSync = "gMMOnline.QuestSync";
 inline constexpr const char* StorySync = "gMMOnline.StorySync";
 // Show the text chat and open it with Y or a slash (Chat.h).
 inline constexpr const char* Chat = "gMMOnline.Chat";
+// The name of the key that shows the pings of the room (PingMenu.h).
+inline constexpr const char* PingKey = "gMMOnline.PingKey";
 inline constexpr const char* Debug = "gMMOnline.Debug";
 // Test aid. When it is 1, the client kills the enemies near the local player
 // once, when another player is in the scene. The test uses it to make an
@@ -629,6 +631,10 @@ class MMOnline : public Network {
     bool serverHasChat = false;
     int roundTripMs = 0;
     int64_t heartbeatSentMs = 0;
+    // For the ping menu, -1 while unknown. Unlike roundTripMs without the wait for the
+    // next game tick. roomPings is what the other players of the room measured.
+    int pingMs = -1;
+    std::map<uint32_t, int> roomPings;
     bool serverProfiles = false;
     bool profileLinked = false;
     // From ROOM_INFO. Proves to the server that ownClientId is this client's, so that a

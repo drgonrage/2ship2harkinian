@@ -358,6 +358,12 @@ void Network::ReadAvailable() {
                     m_accepted = true;
                 }
             }
+            if (payload["type"] == "HEARTBEAT") {
+                // The game thread only sees it at its next tick, up to 50 ms later.
+                payload["receivedMs"] = std::chrono::duration_cast<std::chrono::milliseconds>(
+                                            std::chrono::steady_clock::now().time_since_epoch())
+                                            .count();
+            }
             Snapshot snapshot = Classify(payload);
             std::lock_guard lock(m_mutex);
             m_refused = m_refused && !m_accepted;

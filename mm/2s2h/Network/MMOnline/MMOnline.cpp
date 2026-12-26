@@ -4,6 +4,7 @@
 #include "../PlayerSave.h"
 #include "EnvironmentSync.h"
 #include "KeatonGrass.h"
+#include "PingMenu.h"
 #include "WorldSync.h"
 
 #include <algorithm>
@@ -314,6 +315,8 @@ void MMOnline::OnDisconnected() {
     serverRelaysPlayers = false;
     serverHasChat = false;
     heartbeatSentMs = roundTripMs = 0;
+    pingMs = -1;
+    roomPings.clear();
     // Only a previously signed-in connection can resume without a fresh login.
     profile = {};
     profile.requested = profileLinked;
@@ -662,11 +665,18 @@ void MMOnline::Tick() {
     ApplyRemoteCarried();
     WakeActorsNearRemotePlayers();
 
-    if (now - m_lastHeartbeat >= 5) {
+    static bool wasPingMenuOpen = false;
+    const bool isPingMenuOpen = PingMenu::IsOpen();
+    if (now - m_lastHeartbeat >= (isPingMenuOpen ? 1 : 5) || (isPingMenuOpen && !wasPingMenuOpen)) {
         m_lastHeartbeat = now;
         heartbeatSentMs = RemoteMotion::Now();
-        SendJsonToRemote({ { "type", HEARTBEAT }, { "clientId", ownClientId }, { "sentMs", heartbeatSentMs } });
+        // With pingMs the server answers with the pings of the room.
+        SendJsonToRemote({ { "type", HEARTBEAT },
+                           { "clientId", ownClientId },
+                           { "sentMs", heartbeatSentMs },
+                           { "pingMs", pingMs } });
     }
+    wasPingMenuOpen = isPingMenuOpen;
 }
 
 void MMOnline::ProcessIncoming() {
@@ -752,6 +762,21 @@ void MMOnline::ProcessIncoming() {
                     if (elapsed >= 0 && elapsed < 1000)
                         roundTripMs = (int)elapsed;
                     heartbeatSentMs = 0;
+                }
+                const int64_t sentMs = payload.value("sentMs", int64_t{ 0 });
+                const int64_t receivedMs = payload.value("receivedMs", int64_t{ 0 });
+                if (sentMs > 0 && receivedMs >= sentMs) {
+                    pingMs = (int)std::min<int64_t>(receivedMs - sentMs, 60000);
+                }
+                if (payload.contains("pings")) {
+                    std::map<uint32_t, int> pings;
+                    for (const auto& [id, ping] : payload["pings"].items()) {
+                        pings[(uint32_t)std::stoul(id)] = ping.get<int>();
+                    }
+                    roomPings = std::move(pings);
+                    if (PingMenu::IsOpen()) {
+                        MMO_DEBUG_LOG("[MMOnline] Ping menu: own {} ms, room {}", pingMs, payload["pings"].dump());
+                    }
                 }
             } else if (type == ALL_CLIENT_STATE) {
                 HandlePacket_AllClientState(payload);

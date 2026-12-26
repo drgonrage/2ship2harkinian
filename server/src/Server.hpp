@@ -68,6 +68,8 @@ struct Client {
     // The clock that its game shows, from the same packet. Day -1 without a save.
     int gameDay = -1;
     int gameTime = 0;
+    // What its game measured, from the last HEARTBEAT. -1 while unknown.
+    int pingMs = -1;
     // The chat messages that it can send now. See HandleChat.
     double chatLeft = 0.0;
     uint64_t chatMs = 0;

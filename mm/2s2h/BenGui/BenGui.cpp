@@ -11,6 +11,7 @@
 #include "CosmeticEditor.h"
 #include "Notification.h"
 #include "2s2h/Network/MMOnline/Chat.h"
+#include "2s2h/Network/MMOnline/PingMenu.h"
 #include "2s2h/Rando/CheckTracker/CheckTracker.h"
 
 #ifdef __APPLE__
@@ -62,6 +63,7 @@ std::shared_ptr<ModMenuWindow> mModMenuWindow;
 std::shared_ptr<BenMenu> mBenMenu;
 std::shared_ptr<Notification::Window> mNotificationWindow;
 std::shared_ptr<Chat::Window> mChatWindow;
+std::shared_ptr<PingMenu::Window> mPingWindow;
 std::shared_ptr<Rando::CheckTracker::CheckTrackerWindow> mRandoCheckTrackerWindow;
 std::shared_ptr<Rando::CheckTracker::SettingsWindow> mRandoCheckTrackerSettingsWindow;
 std::shared_ptr<ItemTrackerWindow> mItemTrackerWindow;
@@ -175,6 +177,10 @@ void SetupGuiElements() {
     gui->AddGuiWindow(mChatWindow);
     mChatWindow->Show();
 
+    mPingWindow = std::make_shared<PingMenu::Window>("gWindows.MMOnlinePings", "MM Online Pings");
+    gui->AddGuiWindow(mPingWindow);
+    mPingWindow->Show();
+
     mRandoCheckTrackerWindow = std::make_shared<Rando::CheckTracker::CheckTrackerWindow>(
         "gWindows.CheckTracker", "Check Tracker", ImVec2(375, 460));
     gui->AddGuiWindow(mRandoCheckTrackerWindow);
@@ -205,6 +211,7 @@ void Destroy() {
     mEventLogWindow = nullptr;
     mNotificationWindow = nullptr;
     mChatWindow = nullptr;
+    mPingWindow = nullptr;
     mRandoCheckTrackerWindow = nullptr;
     mRandoCheckTrackerSettingsWindow = nullptr;
 

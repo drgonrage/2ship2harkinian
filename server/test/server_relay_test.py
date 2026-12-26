@@ -77,6 +77,24 @@ class ServerRelayTest(ServerCase):
         sender.send(dict(type="HEARTBEAT"))
         self.assertIsNone(sender.expect("HEARTBEAT", 0.2))
 
+    def test_pings(self):
+        def pings(client, value):
+            client.send(dict(type="HEARTBEAT", sentMs=1, pingMs=value))
+            return client.expect("HEARTBEAT")["pings"]
+
+        first, second = self.join("Alpha"), self.join("Beta")
+        older, other = self.join("Gamma"), self.join("Delta", room="other")
+        older.send(dict(type="HEARTBEAT", sentMs=1))
+        self.assertEqual(pings(first, -1), {})
+        self.assertEqual(pings(other, 90), {str(other.client_id): 90})
+        self.assertEqual(pings(second, 40), {str(second.client_id): 40})
+        self.assertEqual(pings(first, 25), {str(first.client_id): 25, str(second.client_id): 40})
+        second.close()
+        time.sleep(0.3)
+        self.assertEqual(pings(first, 10**12), {str(first.client_id): 60000})
+        first.send(dict(type="HEARTBEAT", sentMs=1, pingMs="fast"))
+        self.assertEqual(first.expect("HEARTBEAT"), dict(type="HEARTBEAT", sentMs=1))
+
     def test_destinations(self):
         sender = self.join("Alpha")
         nearby = self.join("Beta")

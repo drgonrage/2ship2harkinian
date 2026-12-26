@@ -87,6 +87,7 @@ Press F2 to capture or free the mouse by hand. Mouse controls are off by default
 | F1 | Toggle menubar |
 | F11 | Fullscreen |
 | Tab | Toggle Alternate assets |
+| P | Show the players in the room and their pings (MM Online, the key can be changed) |
 | F2 | Capture or free the mouse |
 | Ctrl+R | Reset |
 

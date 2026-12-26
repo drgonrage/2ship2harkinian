@@ -1,5 +1,6 @@
 #include "2s2h/BenGui/BenMenu.h"
 #include "2s2h/Network/MMOnline/MMOnline.h"
+#include "2s2h/Network/MMOnline/PingMenu.h"
 
 #include <libultraship/bridge/consolevariablebridge.h>
 
@@ -112,6 +113,10 @@ void BenMenu::AddNetwork() {
                               "Write /help for the commands.\n"
                               "Turn this off if you have Y on a button of the game.")
                      .DefaultValue(true));
+
+    AddWidget(path, "Show Players and Pings", WIDGET_CUSTOM).CustomFunction([](WidgetInfo& info) {
+        PingMenu::DrawKeyPicker();
+    });
 
     AddWidget(path, "Debug Logs", WIDGET_CVAR_CHECKBOX)
         .CVar(MMOnlineCVar::Debug)

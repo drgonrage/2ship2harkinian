@@ -878,8 +878,19 @@ void Server::HandlePacket(Client& client, nlohmann::json& payload) {
     }
 
     if (type == "HEARTBEAT") {
-        if (payload.contains("sentMs") && payload["sentMs"].is_number_integer())
-            Send(client, { { "type", "HEARTBEAT" }, { "sentMs", payload["sentMs"] } });
+        if (!payload.contains("sentMs") || !payload["sentMs"].is_number_integer())
+            return;
+        nlohmann::json reply = { { "type", "HEARTBEAT" }, { "sentMs", payload["sentMs"] } };
+        // An older game does not send it, and gets no pings.
+        if (payload.contains("pingMs") && payload["pingMs"].is_number_integer()) {
+            client.pingMs = (int)std::clamp<int64_t>(payload["pingMs"].get<int64_t>(), -1, 60000);
+            reply["pings"] = nlohmann::json::object();
+            for (const Client* player : PlayersIn(client.room)) {
+                if (player->pingMs >= 0)
+                    reply["pings"][std::to_string(player->id)] = player->pingMs;
+            }
+        }
+        Send(client, reply);
         return;
     }
 

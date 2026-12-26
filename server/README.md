@@ -151,7 +151,7 @@ Each JSON object has a `type` field:
 | `WORLD_SCENE_CLEAR` | server → client | The temporary flags and torches of a scene are gone. |
 | `TIME_STATE` | client → server | The pause state, `sceneNum`, `day` and `time` of one client, once a second. The server uses it to start the room clock when the client is in Clock Town, and to stop the clock only when every loaded client is paused. |
 | `WORLD_TIME` | server → client | The clock of the room: `time`, `day` and the client id that reported it. The server owns it and advances it. Sent when a client joins, four times a second, and when the clock starts or stops. |
-| `HEARTBEAT` | both | Keeps an idle client connected. The server echoes an optional `sentMs` to the sender so the game can estimate transit time for rolling boulders. |
+| `HEARTBEAT` | both | Keeps an idle client connected. The server echoes an optional `sentMs` to the sender so the game can estimate transit time for rolling boulders. With `pingMs`, the last ping that this game measured (-1 for none), the answer also has `pings`: the client id and ping of each player in the room. |
 | `CHAT` | both | One line of the chat. The client sends `text`. The server sends `text`, `name` and `clientId` to the whole room, the sender included. With `system` set it is a notice without a name, for one player or the room. See [Chat and commands](#chat-and-commands). |
 | `SERVER_MESSAGE` | server → client | Info or error, for example a version mismatch. |
 
@@ -344,6 +344,17 @@ what is typed stays. Into a file or a pipe the server writes only the log.
 With [MMSteamLink](../steam/README-Steam.md) the terminal is that of the helper. It gives
 each line with a slash to the server through a pipe, and shows the lines of the server's
 log that start with `> `, which are the replies.
+
+## Pings
+
+P shows the players of the room and their pings, and closes the list again. It does
+nothing while a player types or the menu is open. **Show Players and Pings** in the menu
+picks another key.
+
+Each game measures its own ping, the time to the server and back, and tells the server
+with its heartbeat. That is every 5 seconds, and every second while its list is open, so
+the ping of another player can be a few seconds old. An older game shows as `...`, and
+with an older server a player only sees their own.
 
 ## Shared world
 

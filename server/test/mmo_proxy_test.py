@@ -2059,7 +2059,7 @@ def run_chat(args):
         for index, name in enumerate(names):
             # Song test 2: yes to every vote.
             prepare_home(args.repo, args.template, homes[index], name, port, SOUTH_CLOCK_TOWN_ENTRANCE,
-                         extra_cvars={"DebugSongTest": 2})
+                         extra_cvars={"DebugSongTest": 2, **({"PingKey": "O"} if name == "Beta" else {})})
             bind_enter_to_start(homes[index])
             with open(os.path.join(root, name + ".out"), "w", encoding="utf-8") as out:
                 games.append(start_game(args, homes[index], os.environ, out, index))
@@ -2076,11 +2076,40 @@ def run_chat(args):
         keyboard.key("w", False)
         yield walked > 30, "without the chat, W walks (%.0f units)" % walked
 
+        watcher.client.send({"type": "HEARTBEAT", "sentMs": 1, "pingMs": 180})
+        keyboard.tap("tab")
+        watcher.watch(0.5)
+        yield "Ping menu" not in log(), "Tab is only for the textures"
+        keyboard.tap("p")
+        watcher.watch(3)
+        shot("pings")
+        shown = re.findall(r"Ping menu: own (\d+) ms, room (\{.*\})", log())
+        rooms = [json.loads(room) for _, room in shown]
+        yield shown and int(shown[-1][0]) < 40 and rooms[-1].get(str(watcher.ids["Watcher"])) == 180 and \
+            len(rooms[-1]) == 3, "P shows the pings of the three players (%s)" % (shown[-1:] or "nothing")
+        keyboard.key("w", True)
+        walked = watcher.moved(alpha, 1.0)
+        keyboard.key("w", False)
+        yield walked > 30, "with the ping menu open, W still walks (%.0f units)" % walked
+        keyboard.tap("p")
+        watcher.watch(0.5)
+        yield "Ping menu: closed" in log(), "P closes the ping menu again"
+        other = VirtualKeyboard(os.path.join(root, "wl-1"))
+        time.sleep(0.5)
+        other.tap("p")
+        watcher.watch(0.5)
+        opened = "Ping menu: open" in log(1)
+        other.tap("o")
+        watcher.watch(0.5)
+        yield not opened and "Ping menu: open" in log(1), "a player with another key uses that one and not P"
+        other.tap("o")
+        other.close()
+
         # Letters, space (Start), Tab and Ctrl+R (a reset) all do something in the game.
         watcher.watch(1)
         keyboard.tap("y")
         watcher.watch(0.3)
-        keyboard.type("Wax sword ")
+        keyboard.type("Wax sword up ")
         keyboard.tap("tab")
         keyboard.tap("r", CTRL)
         shot("typing")
@@ -2091,6 +2120,7 @@ def run_chat(args):
         keyboard.tap("esc")
         watcher.watch(0.5)
         yield not watcher.chat and "Chat: cancelled" in log(), "Escape cancels, and nothing is sent"
+        yield log().count("Ping menu: open") == 1, "P does not open the ping menu while typing"
 
         # The menu would keep the chat closed.
         keyboard.tap("y")
