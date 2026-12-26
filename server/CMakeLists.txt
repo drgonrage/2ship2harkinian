@@ -80,3 +80,11 @@ set_target_properties(MMOnlineServer PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${CMAKE_BINARY_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_RELEASE "${CMAKE_BINARY_DIR}"
 )
+
+find_package(OpenSSL 1.1.1 QUIET)
+if(OpenSSL_FOUND OR OPENSSL_FOUND)
+    target_compile_definitions(MMOnlineServer PRIVATE MMO_OPENSSL)
+    target_link_libraries(MMOnlineServer PRIVATE OpenSSL::SSL OpenSSL::Crypto)
+else()
+    message(STATUS "OpenSSL unavailable. TLS and direct logins disabled.")
+endif()

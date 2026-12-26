@@ -50,6 +50,17 @@ Closing the game stops it too. The server saves the room when it stops, and
 also each time the world changes. On Windows, stop with `q` or Ctrl+C rather
 than by closing the window: closing it gives the server only a few seconds.
 
+### Optional player profiles
+
+Open a terminal in the game folder. The host can enable profiles for this session on Linux with `MMO_PROFILES=1 ./MMSteamLink host`. On Windows, use PowerShell.
+
+```powershell
+$env:MMO_PROFILES = "1"
+.\MMSteamLink.exe host
+```
+
+Friends join normally. Steam signs everyone in automatically. Keep the room state file and its adjacent `.players` folder together when moving the server. Use the same room on the next visit. No TLS address or password is needed for Steam.
+
 ## Join
 
 Run `Join over Steam.sh` (Windows: `Join over Steam.bat`). It lists the friends who host. Type the number, or

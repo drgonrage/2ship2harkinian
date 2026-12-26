@@ -339,6 +339,8 @@ bool IsSynced(const Actor* actor) {
 }
 
 bool IsNeverSpawned(s16 id, s16 params) {
+    if (id == ACTOR_EN_TUBO_TRAP)
+        return true;
     if (id == ACTOR_BOSS_01) {
         // The bugs of Odolwa need him.
         return !IsHelper(id, params) || Find() == nullptr;
@@ -362,7 +364,7 @@ bool IsNeverSpawned(s16 id, s16 params) {
     }
     // The patrolling Gibdos come from the scene on every machine. A copy spawned
     // alone would start a whole new group of them on its path.
-    if (id == ACTOR_EN_RAILGIBUD) {
+    if (id == ACTOR_EN_RAILGIBUD || id == ACTOR_EN_TALK_GIBUD) {
         return true;
     }
     return FindMiniboss(id) != nullptr || id == ACTOR_EN_MINIDEATH || id == ACTOR_EN_BIGPAMET ||
@@ -370,6 +372,13 @@ bool IsNeverSpawned(s16 id, s16 params) {
 }
 
 bool IsLocalOnly(const Actor* actor) {
+    // Only the player handing over an item may run the trade and its freeze timer.
+    // A completed trade reaches everyone through the door switch.
+    if (actor->id == ACTOR_EN_TALK_GIBUD)
+        return true;
+    // EnvironmentSync owns the same flying pot before and after its category changes.
+    if (actor->id == ACTOR_EN_TUBO_TRAP)
+        return true;
     // The ring of fire around a Garo. Every machine has its own one. The Cuccos that
     // a hurt Cucco calls are the machine's of the player they go after (carried).
     if (actor->id == ACTOR_EN_ENCOUNT3 || actor->id == ACTOR_EN_ATTACK_NIW) {

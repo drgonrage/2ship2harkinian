@@ -6,6 +6,7 @@
 
 #include "global.h"
 #include "2s2h/Network/MMOnline/WorldSync.h"
+#include "2s2h/Network/MMOnline/PlayerEffects.h"
 #include "z64horse.h"
 #include "z64malloc.h"
 #include "z64quake.h"
@@ -7362,6 +7363,15 @@ s32 func_808373F8(PlayState* play, Player* this, u16 sfxId) {
     return true;
 }
 
+// Record native visual cues. Puppets never run the local movement or collision code.
+static MMOnlinePlayerEffects sMovementEffects;
+
+MMOnlinePlayerEffects MMOnline_TakePlayerEffects(void) {
+    MMOnlinePlayerEffects effects = sMovementEffects;
+    sMovementEffects = (MMOnlinePlayerEffects){ 0 };
+    return effects;
+}
+
 s32 func_80837730(PlayState* play, Player* this, f32 arg2, s32 scale) {
     f32 sp3C = fabsf(arg2);
 
@@ -7375,6 +7385,8 @@ s32 func_80837730(PlayState* play, Player* this, f32 arg2, s32 scale) {
         if (BgCheck_GetWaterSurfaceNoBgIdAlt(play, &play->colCtx, pos.x, pos.z, &pos.y, &waterBox)) {
             sp34 = pos.y - this->bodyPartsPos[PLAYER_BODYPART_LEFT_FOOT].y;
             if ((sp34 > -2.0f) && (sp34 < 100.0f)) {
+                sMovementEffects.splash = scale;
+                sMovementEffects.splashType = (sp3C > 10.0f);
                 EffectSsGSplash_Spawn(play, &pos, NULL, NULL,
                                       (sp3C <= 10.0f) ? EFFSSGSPLASH_TYPE_0 : EFFSSGSPLASH_TYPE_1, scale);
                 return true;
@@ -9260,6 +9272,7 @@ void func_8083BF54(PlayState* play, Player* this) {
                 sp84.y = this->actor.world.pos.y + this->actor.depthInWater;
                 sp84.z = (Rand_ZeroOne() * 10.0f) + this->actor.world.pos.z;
 
+                sMovementEffects.ripple = true;
                 EffectSsGRipple_Spawn(play, &sp84, 100, 500, 0);
 
                 if ((this->speedXZ > 4.0f) && !func_801242B4(this) &&
@@ -9307,6 +9320,7 @@ void func_8083BF54(PlayState* play, Player* this) {
                 }
             }
 
+            sMovementEffects.bubbles = numBubbles;
             for (i = 0; i < numBubbles; i++) {
                 EffectSsBubble_Spawn(play, &this->actor.world.pos, 20.0f, 10.0f, 20.0f, 0.13f);
             }
@@ -10220,6 +10234,7 @@ void func_8083EA44(Player* this, f32 arg1) {
             this->stateFlags2 |= PLAYER_STATE2_8;
         }
         this->actor.shape.unk_17 = sp24 ? 1 : 2;
+        sMovementEffects.foot = this->actor.shape.unk_17;
     }
 
     this->unk_B38 += arg1;
@@ -10574,6 +10589,9 @@ s32 func_8083FBC4(PlayState* play, Player* this) {
         Vec3f* feetPos = this->actor.shape.feetPos;
         s32 i;
 
+        if (this == GET_PLAYER(play)) {
+            sMovementEffects.dust = 1;
+        }
         for (i = 0; i < ARRAY_COUNT(this->actor.shape.feetPos); i++) {
             func_800B1210(play, feetPos, &gZeroVec3f, &gZeroVec3f, 50, 30);
             feetPos++;
@@ -10586,6 +10604,9 @@ s32 func_8083FBC4(PlayState* play, Player* this) {
         Vec3f* feetPos = this->actor.shape.feetPos;
         s32 i;
 
+        if (this == GET_PLAYER(play)) {
+            sMovementEffects.dust = 2;
+        }
         for (i = 0; i < ARRAY_COUNT(this->actor.shape.feetPos); i++) {
             EffectSsDust_Spawn(play, 0, feetPos, &gZeroVec3f, &D_8085D270, &D_8085D26C, &D_8085D26C, 100, 40, 17, 0);
             feetPos++;

@@ -15,7 +15,8 @@ void BenMenu::AddNetwork() {
     AddWidget(path,
               "MM Online lets you play with other people. It is a work in progress.\n"
               "It needs an MM Online server. See server/README.md in the project.\n"
-              "Other players show up as puppets when they are in the same scene.",
+              "For TLS, enter tls:// followed by the server name in Host.\n"
+              "If player saves are enabled, type /login or /register in chat. Steam signs in automatically.",
               WIDGET_TEXT);
 
     AddWidget(path, "Connection", WIDGET_SEPARATOR_TEXT);

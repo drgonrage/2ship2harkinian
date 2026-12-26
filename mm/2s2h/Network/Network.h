@@ -7,6 +7,7 @@
 #include <condition_variable>
 #include <cstdint>
 #include <deque>
+#include <memory>
 #include <mutex>
 #include <string>
 #include <thread>
@@ -15,6 +16,8 @@
 
 #include "FrameCodec.h"
 #include "sox.hpp"
+
+class TlsStream;
 
 // The worker owns the socket and both compression streams. The game thread
 // observes session changes before consuming any messages from that session.
@@ -32,6 +35,7 @@ class Network {
 
     void Enable(const char* host, uint16_t port);
     void Disable();
+    bool IsSecure() const { return isConnected && !m_tlsHost.empty(); }
     void SendJsonToRemote(const nlohmann::json& payload);
 
   protected:
@@ -94,6 +98,8 @@ class Network {
     uint64_t m_blockedWrites = 0;
 
     uint32_t m_session = 0; // game thread's last observed generation
+    std::string m_tlsHost;
+    std::shared_ptr<TlsStream> m_tls;
     struct addrinfo* m_address = nullptr;
     uint16_t m_port = 0;
     std::thread m_thread;

@@ -5,6 +5,7 @@
  */
 
 #include "z_en_hs.h"
+#include "2s2h/Network/MMOnline/EnvironmentSync.h"
 
 #define FLAGS (ACTOR_FLAG_ATTENTION_ENABLED | ACTOR_FLAG_FRIENDLY | ACTOR_FLAG_UPDATE_CULLING_DISABLED)
 
@@ -133,7 +134,7 @@ void func_80952F00(EnHs* this, PlayState* play) {
         offset = 10.0f;
     }
 
-    EnHs_UpdateChickPos(&this->nwcPos[0], player->actor.world.pos, offset);
+    EnHs_UpdateChickPos(&this->nwcPos[0], MMOnline_MarchLeader(player)->actor.world.pos, offset);
 
     for (i = 1; i < ARRAY_COUNT(this->nwcPos); i++) {
         EnHs_UpdateChickPos(&this->nwcPos[i], this->nwcPos[i - 1], offset);
@@ -258,7 +259,9 @@ void func_8095345C(EnHs* this, PlayState* play) {
             func_80952DFC(play);
             this->stateFlags &= ~8;
         }
-    } else if (this->actor.home.rot.x >= 20) { // chicks turned adult >= 10
+    } else if (this->actor.home.rot.x >= 20 && !CHECK_WEEKEVENTREG(WEEKEVENTREG_25_08) &&
+               MMOnline_MarchLeader(GET_PLAYER(play)) == GET_PLAYER(play)) {
+        // Only the leader enters the reward conversation.
         this->actionFunc = func_80953354;
         this->stateTimer = 40;
     } else if (CHECK_FLAG_ALL(this->actor.flags, ACTOR_FLAG_TALK_OFFER_AUTO_ACCEPTED)) {

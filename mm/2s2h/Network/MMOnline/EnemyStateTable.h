@@ -32,13 +32,21 @@ typedef struct {
 } EnemyStateLayout;
 
 // Where a prop keeps the collider that takes hits.
+typedef enum {
+    PROP_CYLINDER,
+    PROP_JNTSPH,
+    PROP_TRIS,
+} PropShape;
+
 typedef struct {
     s16 actorId;
     u32 collider;
-    // ColliderJntSph. All others are ColliderCylinder.
-    bool isJntSph;
+    PropShape shape;
     // Lifted, thrown and broken by its own code. The player can carry it.
     bool canCarry;
+    // Shows its break in a cutscene that holds the player. Only the player who
+    // broke it gets that one.
+    bool hasCutscene;
 } PropLayout;
 
 // Returns NULL for a prop that is not synced.

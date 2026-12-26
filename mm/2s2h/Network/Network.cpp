@@ -1,4 +1,8 @@
 #include "Network.h"
+#include "TlsStream.h"
+#ifndef _WIN32
+#include <signal.h>
+#endif
 
 #include <algorithm>
 #include <chrono>
@@ -47,6 +51,19 @@ void Network::Enable(const char* host, uint16_t port) {
 
     disconnectReason.clear();
 
+    m_tlsHost.clear();
+    if (std::string(host).rfind("tls://", 0) == 0) {
+        host += 6;
+        if (!*host) {
+            disconnectReason = "TLS needs a server name";
+            return;
+        }
+        m_tlsHost = host;
+#ifndef MMO_OPENSSL
+        disconnectReason = "TLS is unavailable in this build";
+        return;
+#endif
+    }
     if (!soxResolveHost(host, &m_address) || m_address == nullptr) {
         disconnectReason = std::string("Cannot resolve host ") + host;
         return;
@@ -112,8 +129,8 @@ Network::Snapshot Network::Classify(const nlohmann::json& payload) {
         key.kind = Snapshot::Enemy;
     } else if (type == "PLAYER_UPDATE") {
         // These player packets also carry actions that the next pose cannot reproduce.
-        for (const char* field : { "shotEvents", "sfx", "note", "song", "door", "cutscene", "cutsceneExit",
-                                   "text", "push", "boss", "minibosses", "goneHeads", "ruins" }) {
+        for (const char* field : { "shotEvents", "sfx", "note", "song", "door", "cutscene", "cutsceneExit", "text",
+                                   "push", "boss", "minibosses", "goneHeads", "ruins" }) {
             if (payload.contains(field)) {
                 return {};
             }
@@ -147,9 +164,8 @@ template <class T> bool Network::Queue<T>::Push(T data, size_t size, Snapshot sn
     }
 
     while (entries.size() >= MAX_MESSAGES || bytes + size > MAX_QUEUE_BYTES) {
-        auto stale = std::find_if(entries.begin(), entries.end(), [](const Entry& e) {
-            return e.snapshot.kind != Snapshot::Event;
-        });
+        auto stale = std::find_if(entries.begin(), entries.end(),
+                                  [](const Entry& e) { return e.snapshot.kind != Snapshot::Event; });
         if (stale == entries.end()) {
             if (snapshot.kind == Snapshot::Event) {
                 return false; // reconnect instead of silently losing ordered events
@@ -177,13 +193,15 @@ template <class T> T Network::Queue<T>::Pop() {
 Network::QueueStats Network::GetQueueStats() {
     std::lock_guard lock(m_mutex);
     return { m_incoming.entries.size(), m_sendQueue.entries.size(), m_incoming.bytes, m_sendQueue.bytes,
-             m_incoming.skipped, m_sendQueue.skipped, m_blockedWrites };
+             m_incoming.skipped,        m_sendQueue.skipped,        m_blockedWrites };
 }
 
 void Network::SendJsonToRemote(const nlohmann::json& payload) {
     if (!isConnected) {
         return;
     }
+    if (payload.at("type") == "PROFILE_AUTH" && !IsSecure())
+        return;
     Snapshot snapshot = Classify(payload);
     std::string text = payload.dump();
     size_t size = text.size();
@@ -192,7 +210,9 @@ void Network::SendJsonToRemote(const nlohmann::json& payload) {
         return;
     }
     m_overflow = size > FrameCodec::MAX_FRAME ||
-                 !m_sendQueue.Push({ std::move(text), payload.at("type") != "HANDSHAKE" }, size, snapshot);
+                 !m_sendQueue.Push(
+                     { std::move(text), payload.at("type") != "HANDSHAKE" && payload.at("type") != "PROFILE_AUTH" },
+                     size, snapshot);
 }
 
 bool Network::TakeIncoming(nlohmann::json& payload, size_t& bytes) {
@@ -206,6 +226,13 @@ bool Network::TakeIncoming(nlohmann::json& payload, size_t& bytes) {
 }
 
 void Network::ThreadMain() {
+#ifndef _WIN32
+    // OpenSSL writes to the socket without MSG_NOSIGNAL.
+    sigset_t blocked;
+    sigemptyset(&blocked);
+    sigaddset(&blocked, SIGPIPE);
+    pthread_sigmask(SIG_BLOCK, &blocked, nullptr);
+#endif
     while (!m_stopRequested) {
         if (m_socket == INVALID_SOCKET && TryConnect()) {
             m_codec.Reset();
@@ -266,6 +293,24 @@ bool Network::TryConnect() {
         }
     }
     m_socket = socket;
+    if (!m_tlsHost.empty()) {
+        m_tls = std::make_shared<TlsStream>();
+        m_accepted = false;
+        m_serverMessage.clear();
+        if (m_tls->Connect(socket, m_tlsHost)) {
+            for (int i = 0; !m_stopRequested && i < 500; ++i) {
+                int result = m_tls->Handshake();
+                if (result > 0)
+                    return true;
+                if (!result)
+                    break;
+                std::this_thread::sleep_for(10ms);
+            }
+        }
+        m_serverMessage = "TLS failed. Check the server name, certificate and CA.";
+        CloseConnection(m_serverMessage);
+        return false;
+    }
     return true;
 }
 
@@ -279,7 +324,7 @@ void Network::ReadAvailable() {
                 return;
             }
             char chunk[RECV_CHUNK];
-            int got = soxTcpRead(m_socket, chunk, sizeof(chunk));
+            int got = m_tls ? m_tls->Read(chunk, sizeof(chunk)) : soxTcpRead(m_socket, chunk, sizeof(chunk));
             if (got > 0) {
                 m_recvBuffer.append(chunk, (size_t)got);
                 continue;
@@ -319,9 +364,7 @@ void Network::ReadAvailable() {
             if (m_incoming.Push(std::move(payload), text.size(), snapshot)) {
                 continue;
             }
-        } catch (const nlohmann::json::exception&) {
-            continue;
-        }
+        } catch (const nlohmann::json::exception&) { continue; }
         CloseConnection("Incoming event queue full");
         return;
     }
@@ -352,7 +395,8 @@ void Network::FlushSendQueue() {
         }
 
         size_t size = std::min(budget, m_frame.size() - m_sent);
-        int wrote = soxTcpWrite(m_socket, m_frame.data() + m_sent, size);
+        int wrote =
+            m_tls ? m_tls->Write(m_frame.data() + m_sent, size) : soxTcpWrite(m_socket, m_frame.data() + m_sent, size);
         if (wrote <= 0) {
             int error = soxLastError();
             if (wrote == 0 || !RetrySocketOperation(error)) {
@@ -380,6 +424,7 @@ void Network::CloseConnection(const std::string& reason) {
     if (m_socket == INVALID_SOCKET) {
         return;
     }
+    m_tls.reset();
     soxCloseSocket(m_socket);
     m_socket = INVALID_SOCKET;
     m_recvBuffer.clear();

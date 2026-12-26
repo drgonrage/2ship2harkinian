@@ -5,6 +5,14 @@
 #include "objects/object_niw/object_niw.h"
 #include "overlays/actors/ovl_En_Hs/z_en_hs.h" // grog
 
+typedef enum EnNwcState {
+    /* -1 */ NWC_STATE_NIW_LOADED = -1, // set after loading object_niw
+    /*  0 */ NWC_STATE_CHECK_BREMAN,    // checking for breman mask
+    /*  1 */ NWC_STATE_TURNING,         // turning to face a new direction to explore
+    /*  2 */ NWC_STATE_HOPPING_FORWARD, // hopping to go explore
+    /*  3 */ NWC_STATE_FOLLOWING,       // following the player
+    /*  4 */ NWC_STATE_RUNNING          // running from the player after failed breman march
+} EnNwcState;
 
 struct EnNwc;
 

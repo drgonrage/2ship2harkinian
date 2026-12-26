@@ -665,6 +665,13 @@ endif()
 # already needs it, so every platform has it.
 find_package(ZLIB REQUIRED)
 target_link_libraries(${PROJECT_NAME} PRIVATE ZLIB::ZLIB)
+find_package(OpenSSL 1.1.1 QUIET)
+if(OpenSSL_FOUND OR OPENSSL_FOUND)
+    set_property(SOURCE 2s2h/Network/Network.cpp APPEND PROPERTY COMPILE_DEFINITIONS MMO_OPENSSL)
+    target_link_libraries(${PROJECT_NAME} PRIVATE OpenSSL::SSL OpenSSL::Crypto)
+else()
+    message(STATUS "OpenSSL unavailable. TLS and direct logins disabled.")
+endif()
 
 if(CMAKE_SYSTEM_NAME MATCHES "NintendoSwitch")
 

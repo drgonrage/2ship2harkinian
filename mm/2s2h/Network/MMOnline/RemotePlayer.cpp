@@ -23,6 +23,7 @@ extern ActorOverlay gActorOverlayTable[ACTOR_ID_MAX];
 extern PlayerAgeProperties sPlayerAgeProperties[PLAYER_FORM_MAX];
 extern s16 gPlayerFormObjectIds[PLAYER_FORM_MAX];
 void KaleidoScopeCall_LoadPlayer(void);
+s32 func_8083FBC4(PlayState* play, Player* player);
 void ResourceMgr_UnregisterSkeleton(SkelAnime* skelAnime);
 #include "overlays/actors/ovl_En_Elf/z_en_elf.h"
 #include "overlays/actors/ovl_En_M_Thunder/z_en_m_thunder.h"
@@ -124,6 +125,7 @@ const char* const sDrawAnims[] = {
     gPlayerAnim_pn_gakkistart, gPlayerAnim_pn_gakkiplay, gPlayerAnim_dl_kokeru, gPlayerAnim_pn_gurd,
     gPlayerAnim_pn_batabata, gPlayerAnim_pn_kakku, gPlayerAnim_pn_kakkufinish, gPlayerAnim_pn_rakkafinish,
     gPlayerAnim_pn_drinkend,
+    gPlayerAnim_clink_normal_okarina_walk,
 };
 
 // Not a slot of the effect system, so Effect_GetByIndex returns null.
@@ -356,6 +358,10 @@ void Puppet_Destroy(Actor* thisx, PlayState* play) {
         }
         sPuppetExtras.erase(extras);
     }
+    for (auto& mark : play->footprintInfo) {
+        if (mark.actor == thisx)
+            mark.flags |= FOOTMARK_FLAG_1;
+    }
     FreeTrails(player, play);
 
     ResourceMgr_UnregisterSkeleton(&player->skelAnime);
@@ -446,7 +452,7 @@ Actor* SpawnPuppet(uint32_t clientId, MMOnlineClientState& client) {
 s8 DrawnItem(s8 item) {
     bool weapon = item >= PLAYER_IA_SWORD_MIN && item <= PLAYER_IA_ZORA_BOOMERANG;
     bool bottle = item >= PLAYER_IA_BOTTLE_MIN && item <= PLAYER_IA_BOTTLE_FAIRY;
-    return weapon || bottle ? item : (s8)PLAYER_IA_NONE;
+    return weapon || bottle || item == PLAYER_IA_OCARINA ? item : (s8)PLAYER_IA_NONE;
 }
 
 void UpdateAnimation(Player* player, const MMOnlinePoseState& pose) {
@@ -820,6 +826,49 @@ void ShowShotEvents(PlayState* play, std::vector<MMOnlineShotEvent>& events) {
     events.clear();
 }
 
+// Reproduce the sender's steps and water effects at the interpolated position.
+// ActorShadow_DrawFeet checks each foot against the actual imprintable surface.
+void ShowMovementEffects(Player* player, PlayState* play, MMOnlineClientState& client) {
+    auto& actor = player->actor;
+    auto& pose = client.pose;
+    auto fx = pose.effects;
+    pose.effects = {};
+    if (client.roomNum != play->roomCtx.curRoom.num || pose.sceneLayer != (s16)gSaveContext.sceneLayer)
+        return;
+
+    Vec3f probe = actor.world.pos;
+    probe.y += 30.0f;
+    s32 bgId = BGCHECK_SCENE;
+    actor.floorHeight = BgCheck_EntityRaycastFloor5(&play->colCtx, &actor.floorPoly, &bgId, &actor, &probe);
+    actor.floorBgId = bgId;
+    actor.depthInWater = pose.waterDepth;
+    if (fx.foot)
+        actor.shape.unk_17 = fx.foot;
+    if (CVarGetInteger("gMMOnline.DebugEnvironmentTest", 0) == 14 && gSaveContext.fileNum >= 0xFE &&
+        (fx.foot || fx.dust || fx.ripple || fx.bubbles || fx.splash))
+        SPDLOG_INFO("[MMOnline] Test movement foot {} dust {} ripple {} bubbles {} splash {} ears {}",
+                    fx.foot, fx.dust, fx.ripple, fx.bubbles, fx.splash, pose.bunnyEars.x);
+    if (fx.dust && actor.isDrawn) {
+        player->floorSfxOffset = (fx.dust == 2 ? NA_SE_PL_WALK_SNOW : NA_SE_PL_WALK_GROUND) - SFX_FLAG;
+        func_8083FBC4(play, player);
+    }
+    Vec3f pos = actor.world.pos;
+    if (pose.waterDepth > 0) {
+        for (int i = 0; i < fx.bubbles; i++)
+            EffectSsBubble_Spawn(play, &pos, 20.0f, 10.0f, 20.0f, 0.13f);
+    }
+    if (fx.ripple || fx.splash) {
+        WaterBox* water = nullptr;
+        pos.y += 20.0f;
+        if (BgCheck_GetWaterSurfaceNoBgIdAlt(play, &play->colCtx, pos.x, pos.z, &pos.y, &water)) {
+            if (fx.ripple)
+                EffectSsGRipple_Spawn(play, &pos, 100, 500, 0);
+            if (fx.splash)
+                EffectSsGSplash_Spawn(play, &pos, nullptr, nullptr, fx.splashType, fx.splash);
+        }
+    }
+}
+
 void Puppet_Update(Actor* actor, PlayState* play) {
     if (actor == nullptr || play == nullptr || MMOnline::Instance == nullptr) {
         return;
@@ -933,9 +982,10 @@ void Puppet_Update(Actor* actor, PlayState* play) {
     }
 
     player->skelAnime.prevTransl = client.prevTransl;
+    player->skelAnime.movementFlags = pose.movementFlags;
+    ShowMovementEffects(player, play, client);
 
-    // Only use model groups this machine can draw. Masks need their own
-    // object, so the puppet always shows no mask.
+    // Only use model groups this machine can draw.
     if (client.modelGroup < PLAYER_MODELGROUP_MAX) {
         player->modelGroup = client.modelGroup;
         // Rebuild the display lists for the new model group, so the puppet
@@ -1499,7 +1549,12 @@ void Puppet_Draw(Actor* actor, PlayState* play) {
     {
         // The guard restores the local sword when it leaves this block.
         SaveSwordSwap swap(sword);
+        // The renderer has one shared pair of ears. Leave the local spring simulation intact.
+        Vec3s* ears = MMOnline_BunnyEarRotation();
+        Vec3s localRotation = *ears;
+        *ears = it->second.pose.bunnyEars;
         PlayerCall_Draw(actor, play);
+        *ears = localRotation;
     }
 
     DrawPuppetHorse((Player*)actor, play);

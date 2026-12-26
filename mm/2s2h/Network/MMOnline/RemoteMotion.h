@@ -70,7 +70,7 @@ class RemoteMotion {
         delay += (Tick + jitter - delay) * 0.15f;
     }
 
-    Vec3f Position(const Vec3f& from, const Vec3f& latest, int64_t now) const {
+    Vec3f Position(const Vec3f& from, const Vec3f& latest, int64_t now, int travelMs = 0) const {
         if (DistanceSquared(from, latest) > 300 * 300 || count == 1) {
             return latest;
         }
@@ -78,7 +78,9 @@ class RemoteMotion {
             // Carried and frozen actors keep their original correction.
             return Blend(from, latest, 0.6f);
         }
-        int64_t time = now - (int64_t)delay;
+        // Fast rolling hazards can cover more than a player's width while
+        // buffered. Project them from the latest sample for their transit time.
+        int64_t time = travelMs ? now + travelMs : now - (int64_t)delay;
         Vec3f target = samples[0].pos;
         if (time > samples[0].time) {
             int i = 1;
@@ -93,15 +95,16 @@ class RemoteMotion {
             } else {
                 // Estimate velocity from actual displacement (actor.speed often
                 // omits vertical or scripted movement). Stop on a long outage.
-                float ahead = (float)std::min<int64_t>(time - b.time, 75);
+                float ahead = (float)std::min<int64_t>(time - b.time, 75 + travelMs);
                 float fade = std::clamp((700 - (now - received)) / 400.0f, 0.0f, 1.0f);
                 target = Blend(a.pos, b.pos, 1.0f + ahead * fade / dt);
             }
         }
         // Bound the error near fast actors. Ease back after a prediction misses.
         float distanceSq = DistanceSquared(target, latest);
-        if (distanceSq > 24 * 24) {
-            target = Blend(latest, target, 24.0f / std::sqrt(distanceSq));
+        float limit = 24.0f + 0.5f * travelMs;
+        if (distanceSq > limit * limit) {
+            target = Blend(latest, target, limit / std::sqrt(distanceSq));
         }
         return Blend(from, target, 0.8f);
     }

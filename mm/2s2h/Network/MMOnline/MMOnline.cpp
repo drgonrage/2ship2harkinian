@@ -1,5 +1,7 @@
 #include "MMOnline.h"
 #include "BossSync.h"
+#include "Chat.h"
+#include "../PlayerSave.h"
 #include "EnvironmentSync.h"
 #include "KeatonGrass.h"
 #include "WorldSync.h"
@@ -24,6 +26,8 @@ extern PlayState* gPlayState;
 extern FileSelectState* gFileSelectState;
 }
 
+std::filesystem::path SaveManager_FolderOf(const std::filesystem::path& fileName);
+
 MMOnline* MMOnline::Instance = nullptr;
 
 bool MMOnline::DebugLogsEnabled() {
@@ -36,12 +40,197 @@ bool MMOnline::DebugLogsEnabled() {
 
 void MMOnline_RegisterHooks();
 
+namespace {
+using Json = nlohmann::json;
+struct Profile {
+    Json saved;
+    bool creating = false;
+    bool inventoryRestored = false;
+    bool requested = false;
+    bool autoSelect = false;
+    bool restore = false;
+    bool warned = false;
+    int64_t nextWrite = 0;
+} profile;
+
+Json FileName(const void* bytes) {
+    auto* data = static_cast<const unsigned char*>(bytes);
+    return Json(std::vector<int>(data, data + 8));
+}
+
+Json CaptureInventory() {
+    const auto& info = gSaveContext.save.saveInfo;
+    const auto& inv = info.inventory;
+    const auto& equip = info.equips;
+    Json counts = Json::array();
+    for (auto count : inv.ammo)
+        counts.push_back(std::clamp<int>(count, 0, 99));
+    // B may temporarily hold a minigame weapon. Only C assignments are permanent.
+    return { { "items", inv.items },
+             { "counts", counts },
+             { "upgrades", inv.upgrades },
+             { "equipment", equip.equipment },
+             { "slots", std::vector<int>(equip.cButtonSlots[0] + 1, equip.cButtonSlots[0] + 4) },
+             { "buttons", std::vector<int>(equip.buttonItems[0] + 1, equip.buttonItems[0] + 4) } };
+}
+
+bool CreateProfileSlot(FileSelectState* menu, int slot, const Json& saved) {
+    if (!saved.contains("inventory") || !gSaveContext.flashSaveAvailable || menu->sramCtx.status != 0)
+        return false;
+    // A damaged slot may look empty in the menu. Preserve the original and its backup.
+    for (bool backup : { false, true }) {
+        auto file = SaveManager_GetFileName(slot + 1, backup);
+        std::error_code error;
+        if (std::filesystem::exists(SaveManager_FolderOf(file) / file, error) || error)
+            return false;
+    }
+    for (int i = 0; i < 8; ++i)
+        menu->fileNames[slot][i] = saved["name"][i].get<int>();
+    menu->buttonIndex = gSaveContext.fileNum = slot;
+    auto time = gSaveContext.save.time;
+    Sram_InitSave(menu, &menu->sramCtx);
+    gSaveContext.save.time = time;
+    int page = slot * FLASH_SAVE_MAIN_MULTIPLIER;
+    Sram_SetFlashPagesDefault(&menu->sramCtx, gFlashSaveStartPages[page], gFlashSpecialSaveNumPages[page]);
+    Sram_StartWriteToFlashDefault(&menu->sramCtx);
+    profile.creating = true;
+    menu->nameBoxAlpha[slot] = menu->nameAlpha[slot] = 200;
+    menu->connectorAlpha[slot] = 255;
+    return true;
+}
+
+void UpdateProfile(MMOnline& online) {
+    if (!online.profileLinked || online.roomSaveId.empty() || SaveManager_GetRoomSaves() != online.roomSaveId ||
+        online.WantedSaveFolder().empty())
+        return;
+    auto& saved = profile.saved;
+    auto* menu = gFileSelectState;
+    if (menu) {
+        if (!profile.autoSelect || menu->menuMode != FS_MENU_MODE_CONFIG || menu->configMode != CM_MAIN_MENU)
+            return;
+        const int slot = saved.at("slot");
+        if (profile.creating) {
+            Sram_UpdateWriteToFlashDefault(&menu->sramCtx);
+            if (menu->sramCtx.status != 0)
+                return;
+            profile.creating = false;
+        } else if (!SLOT_OCCUPIED(menu, slot) && CreateProfileSlot(menu, slot, saved)) {
+            return;
+        }
+        profile.autoSelect = false;
+        if (!SLOT_OCCUPIED(menu, slot) || FileName(menu->fileNames[slot]) != saved["name"]) {
+            Chat::Add("", "Linked slot missing or renamed. Choose a room file manually.");
+            return;
+        }
+        // Use the game's load path, including owl saves and all save-load hooks.
+        menu->buttonIndex = menu->selectedFileIndex = slot;
+        menu->menuMode = FS_MENU_MODE_SELECT;
+        menu->selectMode = SM_LOAD_GAME;
+        return;
+    }
+    int cycle = WorldSync::CurrentCycle();
+    if (!online.IsSaveLoaded() || gSaveContext.fileNum >= FILE_NUM_MAX || cycle <= 0 ||
+        online.timeSong != MMOnline::TimeSong::None || online.moonCrash != MMOnline::MoonCrash::None)
+        return;
+    profile.autoSelect = false;
+    auto& data = gSaveContext.save.saveInfo.playerData;
+    if (data.health <= 0 || data.healthCapacity <= 0)
+        return;
+    const auto now =
+        std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch())
+            .count();
+    if (!profile.restore && now < profile.nextWrite)
+        return;
+    profile.nextWrite = now + 2000;
+    const Json name = FileName(data.playerName);
+    if (!saved.is_null() && (saved["slot"] != gSaveContext.fileNum || saved["name"] != name)) {
+        if (!profile.warned)
+            Chat::Add("", "This slot is not linked. Your server save will stay unchanged.");
+        profile.warned = true;
+        profile.restore = false;
+        return;
+    }
+    constexpr int items[] = { ITEM_BOW, ITEM_BOMB, ITEM_BOMBCHU, ITEM_DEKU_STICK, ITEM_DEKU_NUT };
+    const int limits[] = { (int)CUR_CAPACITY(UPG_QUIVER), (int)CUR_CAPACITY(UPG_BOMB_BAG),
+                           (int)CUR_CAPACITY(UPG_BOMB_BAG), (int)CUR_CAPACITY(UPG_DEKU_STICKS),
+                           (int)CUR_CAPACITY(UPG_DEKU_NUTS) };
+    if (profile.restore && saved.contains("inventory") && saved["cycle"] == cycle && !profile.inventoryRestored)
+        return;
+    if (profile.restore) {
+        profile.restore = false;
+        if (!saved.is_null() && saved["cycle"] == cycle) {
+            data.health = std::min<int>(saved["health"].get<int>(), data.healthCapacity);
+            data.rupees = std::min<int>(saved["rupees"].get<int>(), CUR_CAPACITY(UPG_WALLET));
+            if (data.isMagicAcquired) {
+                data.magic = std::min<int>(saved["magic"].get<int>(),
+                                           data.isDoubleMagicAcquired ? MAGIC_DOUBLE_METER : MAGIC_NORMAL_METER);
+                gSaveContext.magicFillTarget = data.magic;
+            }
+            for (size_t i = 0; i < std::size(items); ++i)
+                AMMO(items[i]) = std::min<int>(saved["ammo"][i].get<int>(), limits[i]);
+            Chat::Add("", "Restored your personal resources.");
+        }
+    }
+    Json ammo = Json::array();
+    for (auto item : items)
+        ammo.push_back(std::max<int>(0, AMMO(item)));
+    Json current = {
+        { "slot", gSaveContext.fileNum }, { "name", name },        { "cycle", cycle }, { "health", data.health },
+        { "rupees", data.rupees },        { "magic", data.magic }, { "ammo", ammo }
+    };
+    current["inventory"] = CaptureInventory();
+    if (current != saved && PlayerSave::Valid(current))
+        online.SendJsonToRemote({ { "type", "PROFILE_SAVE" }, { "save", current } });
+}
+} // namespace
+
+// Restore before the room applies its flags, shared items and trades. Replaying a
+// personal snapshot after that point could undo another player's progress.
+void MMOnline::RestoreProfileInventory(int cycle) {
+    const auto& saved = profile.saved;
+    auto& info = gSaveContext.save.saveInfo;
+    if (!profileLinked || !profile.restore || profile.inventoryRestored || !saved.contains("inventory") ||
+        saved["cycle"] != cycle || saved["slot"] != gSaveContext.fileNum ||
+        saved["name"] != FileName(info.playerData.playerName))
+        return;
+    profile.inventoryRestored = true;
+    const auto& data = saved["inventory"];
+    auto& inv = info.inventory;
+    auto& equip = info.equips;
+    for (int i = 0; i < 48; ++i) {
+        int item = data["items"][i];
+        bool bottle = i >= SLOT_BOTTLE_1 && i <= SLOT_BOTTLE_6;
+        if (item != ITEM_NONE && !(bottle ? item >= ITEM_BOTTLE && item <= ITEM_OBABA_DRINK : SLOT(item) == i))
+            return;
+    }
+    for (int i = 0; i < 48; ++i)
+        inv.items[i] = data["items"][i].get<int>();
+    for (int i = 0; i < 24; ++i)
+        inv.ammo[i] = data["counts"][i].get<int>();
+    inv.upgrades = data["upgrades"].get<int>();
+    equip.equipment = data["equipment"].get<int>();
+    int sword = equip.equipment & 15;
+    equip.buttonItems[0][0] = sword ? ITEM_SWORD_KOKIRI + sword - 1 : ITEM_NONE;
+    for (int i = 0; i < 3; ++i) {
+        int slot = data["slots"][i];
+        int item = data["buttons"][i];
+        bool arrow = item >= ITEM_BOW_FIRE && item <= ITEM_BOW_LIGHT && slot == SLOT_BOW &&
+                     inv.items[slot] == ITEM_BOW && inv.items[SLOT_ARROW_FIRE + item - ITEM_BOW_FIRE] != ITEM_NONE;
+        if (slot == SLOT_NONE || (!arrow && inv.items[slot] != item))
+            item = ITEM_NONE;
+        equip.cButtonSlots[0][i + 1] = item == ITEM_NONE ? SLOT_NONE : slot;
+        equip.buttonItems[0][i + 1] = item;
+    }
+    SPDLOG_INFO("[MMOnline] Restored linked inventory for cycle {}", cycle);
+}
+
 // MARK: - Lifecycle
 
 // The room of the connection: the server gets it in the handshake.
 static std::string sConnectedRoom;
 static std::pair<std::string, uint16_t> sConnectedAddress;
 static bool sRoomChosen = false;
+static std::string sHandshakeName;
 
 bool MMOnline_IsRoomChosen() {
     return sRoomChosen;
@@ -68,6 +257,19 @@ static std::pair<std::string, uint16_t> ServerAddress() {
     return { host, port };
 }
 
+void MMOnline::SignIn(bool create, const char* password) {
+    if (!IsSecure() || !serverProfiles || profileLinked)
+        return;
+    // Don't send credentials to the old connection while the settings are changing.
+    if (ServerAddress() != sConnectedAddress || sConnectedRoom != CVarGetString(MMOnlineCVar::Room, "default") ||
+        sHandshakeName != CVarGetString(MMOnlineCVar::Name, "Link")) {
+        Chat::Add("", "Connection settings changed. Reconnect before signing in.");
+        return;
+    }
+    profile.requested = true;
+    SendJsonToRemote({ { "type", "PROFILE_AUTH" }, { "register", create }, { "password", password } });
+}
+
 void MMOnline::Enable() {
     if (isEnabled) {
         return;
@@ -79,6 +281,7 @@ void MMOnline::Enable() {
     ownClientId = 0;
     sessionKey.clear();
     shownRefusal.clear();
+    profile = {};
 
     SPDLOG_INFO("[MMOnline] Connecting to {}:{}", host, port);
     Network::Enable(host.c_str(), port);
@@ -99,6 +302,7 @@ void MMOnline::Disable() {
 
 void MMOnline::OnConnected() {
     SPDLOG_INFO("[MMOnline] Connected");
+    sHandshakeName = CVarGetString(MMOnlineCVar::Name, "Link");
     ResetEnemySyncState();
     SendPacket_Handshake();
 }
@@ -109,6 +313,11 @@ void MMOnline::OnDisconnected() {
     serverConfirmsWorld = false;
     serverRelaysPlayers = false;
     serverHasChat = false;
+    heartbeatSentMs = roundTripMs = 0;
+    // Only a previously signed-in connection can resume without a fresh login.
+    profile = {};
+    profile.requested = profileLinked;
+    serverProfiles = profileLinked = false;
     isAccepted = false;
     EnvironmentSync::Disconnect();
     KeatonGrass::Disconnect();
@@ -382,6 +591,7 @@ void MMOnline::Tick() {
     }
 
     WorldSync::Update();
+    UpdateProfile(*this);
 
     // Before the player update, which carries the result.
     UpdateOwnShots();
@@ -454,7 +664,8 @@ void MMOnline::Tick() {
 
     if (now - m_lastHeartbeat >= 5) {
         m_lastHeartbeat = now;
-        SendJsonToRemote(nlohmann::json{ { "type", HEARTBEAT }, { "clientId", ownClientId } });
+        heartbeatSentMs = RemoteMotion::Now();
+        SendJsonToRemote({ { "type", HEARTBEAT }, { "clientId", ownClientId }, { "sentMs", heartbeatSentMs } });
     }
 }
 
@@ -535,7 +746,14 @@ void MMOnline::ProcessIncoming() {
             if (WorldSync::HandlePacket(type, payload, bytes)) {
                 continue;
             }
-            if (type == ALL_CLIENT_STATE) {
+            if (type == HEARTBEAT) {
+                if (heartbeatSentMs && payload.value("sentMs", int64_t{ 0 }) == heartbeatSentMs) {
+                    int64_t elapsed = RemoteMotion::Now() - heartbeatSentMs;
+                    if (elapsed >= 0 && elapsed < 1000)
+                        roundTripMs = (int)elapsed;
+                    heartbeatSentMs = 0;
+                }
+            } else if (type == ALL_CLIENT_STATE) {
                 HandlePacket_AllClientState(payload);
             } else if (type == UPDATE_CLIENT_STATE) {
                 HandlePacket_UpdateClientState(payload);
@@ -593,6 +811,21 @@ void MMOnline::ProcessIncoming() {
                 HandlePacket_Chat(payload);
             } else if (type == SERVER_MESSAGE) {
                 HandlePacket_ServerMessage(payload);
+            } else if (type == "PROFILE" && serverProfiles && !profileLinked && (!IsSecure() || profile.requested) &&
+                       payload.contains("save")) {
+                auto& save = payload["save"];
+                if (save.is_null() || PlayerSave::Valid(save)) {
+                    profileLinked = true;
+                    profile.saved = save;
+                    profile.autoSelect = !save.is_null() && !IsSaveLoaded();
+                    profile.restore = !payload.value("resumed", false) || !IsSaveLoaded();
+                    if (profile.restore && save.contains("inventory") && IsSaveLoaded() &&
+                        WorldSync::CurrentCycle() > 0)
+                        SendJsonToRemote({ { "type", "WORLD_STATE_REQUEST" } });
+                }
+            } else if (type == "PROFILE_SAVED" && profileLinked && payload.contains("save") &&
+                       PlayerSave::Valid(payload["save"])) {
+                profile.saved = payload["save"];
             } else if (type == ROOM_INFO) {
                 std::string id = payload.value("saveId", std::string());
                 bool isValid = id.size() == 32 && std::all_of(id.begin(), id.end(), [](char c) {
@@ -607,6 +840,9 @@ void MMOnline::ProcessIncoming() {
                 serverConfirmsWorld = has("worldAck");
                 serverRelaysPlayers = has("playerRelay");
                 serverHasChat = has("chat");
+                const bool steamRelay =
+                    std::getenv("MMO_SERVER") && std::getenv("MMO_NAME") && sConnectedAddress.first == "127.0.0.1";
+                serverProfiles = payload.value("profiles", false) && (IsSecure() || steamRelay);
             }
         } catch (const std::exception& e) { SPDLOG_ERROR("[MMOnline] Failed to handle {}: {}", type, e.what()); }
     }
@@ -632,6 +868,10 @@ void MMOnline_RegisterHooks() {
     COND_HOOK(OnSaveLoad, true, [](s16 fileNum) {
         if (MMOnline::Instance != nullptr) {
             WorldSync::OnSaveLoad();
+            profile.inventoryRestored = false;
+            profile.restore = true;
+            profile.warned = false;
+            profile.autoSelect = false;
         }
     });
 

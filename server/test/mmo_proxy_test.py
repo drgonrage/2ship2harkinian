@@ -6,8 +6,8 @@ clients. The proxy changes the NPC packets of client 1, so the follower
 (client 2) can be checked.
 
 Case 1, stable match: the first NPC entry is sent twice with the same id and
-params, one with variant 0 at x+100 and one with variant 1 at x-300. The
-follower must move only variant 0 and count variant 1 as skipped.
+params, first with a bogus home and then with its real home at x+100. The
+follower must skip the bogus entry and move to the real target.
 
 Case 2, server clock: the server owns the clock and ticks it. In three phases
 the proxy reports clock 0x2AAA, pauses only client 1, then pauses both clients.
@@ -21,7 +21,7 @@ who joins late and keep it over a restart.
 
 Case 6, enemy spawn: the proxy adds one ENEMY_SPAWN packet from client 1. The
 server must pass it to client 2, because client 2 is near client 1. Client 2
-must make the enemy and report it back, so both clients have it.
+must make the enemy without sending a duplicate spawn.
 
 The script uses its own ports and stops only the processes it started. It
 returns exit code 0 when every case passes.
@@ -51,17 +51,16 @@ from concurrent.futures import ThreadPoolExecutor
 
 SYNC_RE = re.compile(
     r"^\[(\d+):(\d+):(\d+)\.(\d+)\].*NPC sync: client (\d+) matched (\d+) moved (\d+) "
-    r"skippedFar (\d+) skippedVar (\d+) clock 0x([0-9A-Fa-f]+) day (\d+)"
-    r"(?: furthest id (-?\d+) v(-?\d+) at \((-?[\d.]+),(-?[\d.]+),(-?[\d.]+)\) "
-    r"target \((-?[\d.]+),(-?[\d.]+),(-?[\d.]+)\))?"
+    r"skippedFar (\d+) skippedHome (\d+) clock 0x([0-9A-Fa-f]+) day (\d+)"
+    r"(?: first id (-?\d+) x (-?[\d.]+) target (-?[\d.]+))?"
 )
 
 ENEMY_RE = re.compile(
-    r"^\[(\d+):(\d+):(\d+)\.(\d+)\].*Enemy sync: client (\d+) matched (\d+) moved (\d+) "
+    r"^\[(\d+):(\d+):(\d+)\.(\d+)\].*Enemy sync: master (\d+) matched (\d+) moved (\d+) "
     r"skippedFar (\d+) skippedHome (\d+)"
     r"(?: furthest id (-?\d+) home (-?[\d.]+) at \((-?[\d.]+),(-?[\d.]+),(-?[\d.]+)\) "
     r"target \((-?[\d.]+),(-?[\d.]+),(-?[\d.]+)\))?"
-    r"(?: first id (-?\d+) home (-?[\d.]+) hp (-?\d+) at \((-?[\d.]+),(-?[\d.]+),(-?[\d.]+)\) "
+    r"(?: first id (-?\d+) home (-?[\d.]+) hp (-?\d+) poses \d+/\d+ ai \d+ at \((-?[\d.]+),(-?[\d.]+),(-?[\d.]+)\) "
     r"target \((-?[\d.]+),(-?[\d.]+),(-?[\d.]+)\))?"
 )
 
@@ -269,32 +268,29 @@ class Proxy:
 
 
 class StableMatchRewriter:
-    """Sends the first NPC entry twice: variant 0 at x+100, variant 1 at x-300."""
+    """Present an invalid home first, followed by the real home with a shifted target."""
 
     def __init__(self, proxy):
         self.proxy = proxy
-        self.shifted_id = None
-        self.v1_x = None
+        self.key = None
 
     def __call__(self, pkt):
         if pkt.get("type") != "NPC_UPDATE" or pkt.get("clientId") != 1:
             return pkt
-
-        npcs = pkt.get("npcs") or []
-        if npcs and len(npcs[0]) >= 12:
-            base = list(npcs[0])
-            v0 = list(base)
-            v0[11] = 0
-            v0[2] = base[2] + 100.0
-            v1 = list(base)
-            v1[11] = 1
-            v1[2] = base[2] - 300.0
-            pkt["npcs"] = [v0, v1]
-
-            if self.shifted_id is None:
-                self.shifted_id = int(base[0])
-                self.v1_x = float(v1[2])
-                self.proxy.note("shift id=%d v0_x=%.1f v1_x=%.1f" % (self.shifted_id, v0[2], v1[2]))
+        for row in pkt.get("npcs") or []:
+            if len(row) < 8:
+                continue
+            if self.key is None:
+                self.key = row[:5]
+                self.proxy.note("shift id=%d" % row[0])
+            if row[:5] != self.key:
+                continue
+            bad, good = list(row), list(row)
+            bad[2] += 5000
+            bad[5] -= 300
+            good[5] += 100
+            pkt["npcs"] = [bad, good]
+            break
         return pkt
 
 
@@ -314,18 +310,20 @@ class EnemyRewriter:
         if not enemies:
             return pkt
 
+        # The client logs the first matched enemy. Keep the target in that sample.
+        enemies.sort(key=lambda row: row[0] != DEKUBABA_ID)
         if not self.saw_baba:
             for entry in enemies:
                 if len(entry) >= 12 and int(entry[0]) == DEKUBABA_ID:
                     print(
-                        "  proxy: authority baba v%d at x=%.0f z=%.0f" % (int(entry[11]), entry[2], entry[4]),
+                        "  proxy: authority baba v%d at x=%.0f z=%.0f" % (int(entry[1]), entry[5], entry[7]),
                         flush=True,
                     )
                     self.saw_baba = True
 
         for entry in enemies:
             if len(entry) >= 12:
-                entry[2] = float(entry[2]) + 150.0
+                entry[5] = float(entry[5]) + 150.0
                 self.shifted += 1
 
         if self.shifted == len(enemies):
@@ -607,9 +605,11 @@ class DeathRewriter:
             return pkt
 
         changed = 0
-        for entry in pkt.get("enemies") or []:
-            if len(entry) >= 15:
-                entry[12] = 1
+        enemies = pkt.get("enemies") or []
+        enemies.sort(key=lambda row: row[0] != DEKUBABA_ID)
+        for entry in enemies:
+            if len(entry) > 22:
+                entry[22] = 1
                 changed += 1
 
         if changed and not self.noted:
@@ -1264,7 +1264,7 @@ class SpawnRewriter:
 
     The spawn point is beside the player of client 1, so the server must pass
     the packet to client 2. Client 2 then makes the enemy, which shows up in
-    the log of its own game, and reports the new enemy back.
+    the log of its own game, without echoing the spawn.
     """
 
     def __init__(self, proxy):
@@ -1381,8 +1381,8 @@ def check_enemy_spawn(rewriter, lines, relays, notes):
     )
     results.append(
         (
-            rewriter.beta_spawns >= 1,
-            "the follower reported the new enemy back (%d packets)" % rewriter.beta_spawns,
+            rewriter.beta_spawns == 0,
+            "the follower did not echo spawns (%d packets)" % rewriter.beta_spawns,
         )
     )
     return results
@@ -1402,7 +1402,7 @@ def parse_sync_lines(text):
             "matched": int(match.group(6)),
             "moved": int(match.group(7)),
             "skipped_far": int(match.group(8)),
-            "skipped_variant": int(match.group(9)),
+            "skipped_home": int(match.group(9)),
             "clock": int(match.group(10), 16),
             "day": int(match.group(11)),
         }
@@ -1410,9 +1410,8 @@ def parse_sync_lines(text):
             entry.update(
                 {
                     "id": int(match.group(12)),
-                    "variant": int(match.group(13)),
-                    "at_x": float(match.group(14)),
-                    "target_x": float(match.group(17)),
+                    "at_x": float(match.group(13)),
+                    "target_x": float(match.group(14)),
                 }
             )
         lines.append(entry)
@@ -1427,26 +1426,12 @@ def check_stable_match(lines, notes):
 
     values = dict(item.split("=") for item in shift.split()[1:])
     shifted_id = int(values["id"])
-    v1_x = float(values["v1_x"])
-
-    results.append((bool(lines), "follower logged %d NPC sync lines" % len(lines)))
-    results.append(
-        (
-            any(entry["skipped_home"] >= 1 for entry in lines),
-            "an enemy without a spawn point was skipped (%d lines)"
-            % sum(1 for entry in lines if entry["skipped_home"] >= 1),
-        )
-    )
-
     own = [entry for entry in lines if entry.get("id") == shifted_id]
-    results.append((bool(own), "the shifted NPC id %d was matched" % shifted_id))
-    results.append((any(entry["moved"] >= 1 for entry in own), "the shifted NPC moved to the variant 0 target"))
-    results.append(
-        (
-            not any(abs(entry["at_x"] - v1_x) <= 50.0 for entry in own),
-            "no line has the NPC at the variant 1 target x=%.0f" % v1_x,
-        )
-    )
+    results.append((bool(own), "matched the shifted NPC"))
+    results.append((any(entry["skipped_home"] == 1 and entry["matched"] == 1 for entry in own),
+                    "rejected the incorrect home and matched the real one"))
+    results.append((any(entry["moved"] and abs(entry["at_x"] - entry["target_x"]) < 50 for entry in own),
+                    "the NPC reached the shifted target"))
     return results
 
 
@@ -1624,8 +1609,7 @@ def check_server_clock(lines, notes, world_times):
 
 
 def run_kill(args, repo):
-    # A follower kills its enemies through the debug CVar. The master must get
-    # the death through the server and kill its own copy.
+    # The follower reports a lethal hit and the master confirms the death.
     return run_case(
         args,
         repo,
@@ -1641,17 +1625,14 @@ def run_kill(args, repo):
 
 
 def check_follower_kill(senders, alpha_text):
-    results = []
-    results.append((2 in senders, "the server relayed deaths from client 2 (%s)" % senders[:6]))
-    lines = [line for line in alpha_text.splitlines() if "Enemy death:" in line]
-    results.append((bool(lines), "the master applied %d deaths from the follower" % len(lines)))
-    results.append((any("client 2 killed" in line for line in lines), "the master log names client 2 as the killer"))
-    return results
+    return [
+        (bool(senders) and set(senders) == {1}, "only the master confirmed deaths (%s)" % senders[:6]),
+        ("Enemy hit: client 2 killed id" in alpha_text, "the master applied a lethal hit from the follower"),
+    ]
 
 
 def run_owner(args, repo):
-    # Beta stands 1200 units east of Alpha, so Beta owns the enemies near it.
-    # Alpha must then take the enemy state from Beta, not from itself.
+    # Moving closer to the enemies must not transfer room authority.
     pos = args.pos or ENEMY_POS
     return run_case(
         args,
@@ -1667,16 +1648,10 @@ def run_owner(args, repo):
     )
 
 
-def check_nearest_owner(alpha_text):
-    lines = [line for line in alpha_text.splitlines() if "Enemy sync: client 2" in line]
-    matched = 0
-    for line in lines:
-        match = re.search(r"Enemy sync: client 2 matched (\d+) moved (\d+)", line)
-        if match is not None:
-            matched = max(matched, int(match.group(1)))
+def check_room_owner(alpha_text, beta_text):
     return [
-        (bool(lines), "the master took %d enemy sync lines from the follower" % len(lines)),
-        (matched >= 1, "the master matched %d enemies from the follower" % matched),
+        (any(line["matched"] for line in parse_enemy_lines(beta_text)), "guest follows the master's enemies"),
+        ("Enemy sync: master 2" not in alpha_text, "master keeps authority over distant enemies"),
     ]
 
 
@@ -2307,6 +2282,7 @@ def run_environment(args):
 
 # Entrance, room, a spot to stand and the actors that a switch removes there: id, x, z.
 OBSTACLES = (
+    ("Milk Road", 0x1F, 0, (-5800., 80., 1550.), {(0x16D, -5837, 1398): "ranch boulder"}),
     ("Astral Observatory", 0x26, 0, (-600., -570., 3090.), {(0x28D, -500, 3090): "bombable wall"}),
     ("Ocean Spider House hall", 0x25, 0, (0., 560., 260.),
      {(0x20E, 0, 170): "bombable wall", (0x125, 4, -909): "web", (0x125, -141, -906): "web"}),
@@ -2364,6 +2340,251 @@ def run_obstacles(args):
             yield from results
 
 
+# Name, entrance, room, place of the players, mode of the first player and of the second one,
+# and how many actors of each id must change. In mode 3 a player hits everything, in mode 5
+# everything but the boulders and the mines in the air, and in mode 4 the player only watches.
+# The first player is the room master.
+FAIRY, BUBBLE, SPIDER, TOKEN, ICICLE, HIVE, PAINTING = 0x1B0, 0x1B1, 0x50, 0xE3, 0x11F, 0xE4, 0x210
+PILLAR, MIRROR, MINE, SNOWBALL, BOULDER, ICE, LILY, GRASS = 0x273, 0x219, 0x185, 0x1DC, 0x99, 0x179, 0x1B9, 0x10B
+CHANDELIER, SIRLOIN = 0x240, 0xB9
+TRAP, BOAT = 0x8D, 0x22C
+THINGS = (
+    ("Gibdo beans guest", 0x48, 0, (185., 0., 180.), 4, 5, {0x1DA: 1}),
+    ("Gibdo beans host", 0x48, 0, (185., 0., 180.), 5, 4, {0x1DA: 1}),
+    ("Ranch balloon", 0x32, 0, (-580., 265., -1280.), 4, 5, {0x1A6: 1}),
+    ("Ranch chicks", 0x3F, 0, (-4782., 132., -1287.), 4, 5, {0x9D: 1}),
+    ("Ranch aliens", 0x32, 0, (-580., 265., -1280.), 10, 11, {0x200: 1}),
+    ("Temple switch waterfall", 0x46, 0, (0., 100., 300.), 4, 5, {0x21C: 1}),
+    ("Temple switch wooden flower", 0x18, 1, (0., -1400., 600.), 4, 5, {0x13D: 1}),
+    ("Temple switch pillar sections", 0x1E, 4, (900., 0., 0.), 4, 5, {0x18F: 1}),
+    ("Flying pots", 0x1e, 3, (-960., 120., -180.), 4, 5, {TRAP: 1}),
+    ("Pirate boats", 0x38, 0, (354., 400., -2168.), 4, 5, {BOAT: 0}),
+    ("Laundry Pool", 0x6D, 0, (-1900., -100., 446.), 4, 5, {FAIRY: 1}),
+    ("Skulltula grotto", 0x0A, 1, (560., 20., -250.), 4, 5, {0x24: 1, SPIDER: 1}),
+    ("Ocean Spider House paintings", 0x25, 2, (-780., 230., -900.), 4, 5, {PAINTING: 4, SPIDER: 7, TOKEN: 6}),
+    ("Ocean Spider House", 0x25, 1, (0., -90., -1500.), 4, 5, {SPIDER: 8, TOKEN: 8}),
+    ("Ocean Spider House, room master", 0x25, 1, (0., -90., -1500.), 5, 4, {SPIDER: 8, TOKEN: 8}),
+    ("Ocean Spider House, both", 0x25, 1, (0., -90., -1500.), 5, 5, {SPIDER: 8, TOKEN: 8}),
+    ("Swamp Spider House", 0x24, 2, (-30., 260., -1400.), 4, 5, {HIVE: 4, SPIDER: 4, TOKEN: 3}),
+    ("Snowhead Temple icicles", 0x1E, 0, (0., 20., 1400.), 4, 5, {ICICLE: 9}),
+    ("Snowhead Temple bubbles", 0x1E, 2, (1000., -380., 400.), 4, 5, {BUBBLE: 2, FAIRY: 1}),
+    ("Stone Tower Temple", 0x13, 7, (1290., 20., -2250.), 4, 5, {PILLAR: 1, MIRROR: 3}),
+    ("Inverted Stone Tower Temple", 0x15, 1, (0., 20., -1250.), 4, 3, {MINE: 3}),
+    ("Mountain Village", 0x4D, 0, (300., 30., -300.), 4, 5, {SNOWBALL: 5}),
+    ("Path to Goron Village", 0x5A, 0, (-395., 20., 500.), 4, 5, {SNOWBALL: 13}),
+    ("Path to Snowhead", 0x58, 0, (-1400., 980., -1300.), 4, 5, {SNOWBALL: 4}),
+    ("Path to Snowhead, broken boulders", 0x58, 0, (-1400., 980., -1300.), 4, 3, {BOULDER: 7}),
+    ("Southern Swamp", 0x42, 0, (250., 20., -192.), 4, 5, {LILY: 1, HIVE: 1}),
+    ("Goron Shrine", 0x2F, 0, (0., 20., 300.), 4, 5, {CHANDELIER: 3, SIRLOIN: 1}),
+    ("Grass grotto", 0x0A, 10, (2398., 20., 987.), 4, 5, {GRASS: 1, HIVE: 1}),
+    ("Grass grotto, room master", 0x0A, 10, (2398., 20., 987.), 5, 4, {GRASS: 1, HIVE: 1}),
+)
+
+
+def run_ranch(args):
+    """Exercise the actual practice entrance, the return and the arena's B button."""
+    quick = argparse.Namespace(**{**vars(args), "start_delay": 2, "keep": False})
+    def pair(name, mode, scene, pos, ready, rewrite=None, beta_pos=None, alpha_form=None):
+        port = args.server_port + 400 + mode * 2
+        alpha = {"DebugEnvironmentTest": mode}
+        if alpha_form is not None:
+            # The guard test setting loads the debug save in the requested form.
+            alpha["DebugGuardTest"] = alpha_form + 1
+        _, proxy = run_case(quick, args.repo, name, rewrite, 90, port, port + 1, scene << 9, pos,
+                            alpha, {"DebugEnvironmentTest": mode + (mode in (8, 12))},
+                            beta_pos=beta_pos, ready=ready)
+        logs = proxy.alpha_text, proxy.beta_text
+        if args.keep:
+            for who, log in zip(("first", "second"), logs):
+                with open(os.path.join(tempfile.gettempdir(), "mmo_ranch_%d_%s.log" % (mode, who)), "w") as file:
+                    file.write(log)
+        return logs
+    if not args.scene or "effects" in args.scene.lower():
+        logs = pair("Great Bay movement", 14, 0x34, (-200., 83., 4100.),
+                    lambda a, b: all("Test frame 200" in log for log in (a, b)))
+        yield all(re.search(r"Test prints own \d+ remote [1-9]", log) for log in logs), "remote footprints on sand"
+        yield all(re.search(r"Test movement .* ears -?[1-9]", log) for log in logs), "animated Bunny Hood"
+        yield all(re.search(r"Test movement .* bubbles [1-8]", log) for log in logs), "remote underwater bubbles"
+        yield all(re.search(r"Test movement .* splash [1-9]", log) for log in logs), "remote water entry splash"
+    if not args.scene or "zora" in args.scene.lower():
+        logs = pair("Zora water entry", 14, 0x34, (-200., 83., 4100.),
+                    lambda a, b: all("Test frame 200" in log for log in (a, b)), alpha_form=2)
+        yield ("Test water entry form 2" in logs[0] and
+               bool(re.search(r"Test movement .* bubbles [1-8]", logs[1]))), "remote Zora bubbles"
+    if not args.scene or "form" in args.scene.lower():
+        logs = pair("Practice form check", 8, 0x32, (-580., 265., -1280.),
+                    lambda a, b: "Test frame 100" in b, alpha_form=3)
+        yield ("Practice blocked, human false" in logs[1] and
+               not any("Test practice layer 1" in log for log in logs)), "a nearby Deku prevents practice"
+    if not args.scene or "distance" in args.scene.lower():
+        logs = pair("Distant Zora", 8, 0x32, (0., 500., 0.),
+                    lambda a, b: re.search(r"Test practice layer 1 .*frame 60", b) or "Practice blocked" in b,
+                    alpha_form=2, beta_pos=(-580., 265., -1280.))
+        yield ("Test practice layer 1" in logs[1] and
+               "Test practice layer 1" not in logs[0]), "a distant Zora stays behind without blocking practice"
+    if not args.scene or "timeout" in args.scene.lower():
+        def no_reply(packet):
+            packet.pop("practiceReady", None)
+            return packet
+        logs = pair("Unconfirmed rider", 8, 0x32, (-580., 265., -1280.),
+                    lambda a, b: "Practice blocked" in b or "Test practice layer 1" in b, lambda proxy: no_reply)
+        yield ("Practice blocked, human true waiting true" in logs[1] and
+               not any("Test practice layer 1" in log for log in logs)), "missing confirmation cancels practice"
+    if not args.scene or "practice" in args.scene.lower():
+        def returned(log):
+            return re.search(r"Test practice layer 0 spawn 1 .*frame 100", log)
+        logs = pair("Practice", 8, 0x32, (-580., 265., -1280.), lambda a, b: returned(a) and returned(b))
+        yield all(re.search(r"Test practice layer [1-9].*score 10 ", log) for log in logs), "both riders scored ten"
+        yield all(returned(log) for log in logs), "both riders returned to Romani"
+        yield "Showing the conversation of client 2" in logs[0], "the observer sees Romani's conversation"
+        yield (not re.search(r"spawn 1 .*talk true", logs[0]) and
+               bool(re.search(r"spawn 1 .*talk true", logs[1]))), "only the initiator takes the retry prompt"
+    if not args.scene or "sword" in args.scene.lower():
+        logs = pair("Twinmold sword", 12, 0x33, (0., 60., 0.),
+                    lambda a, b: all("Test sword swing" in log for log in (a, b)))
+        yield "Test sword empty B" in logs[1] and all("Test sword swing" in log for log in logs), (
+            "both clients swing a sword in Twinmold's Lair, including the guest with a cleared B slot")
+
+
+def run_things(args):
+    """One player breaks, kills, cuts and takes things. The other one must see the same."""
+    done, frames = "Test frame 300", range(20, 301, 20)
+    # A few frames pass before a hit arrives, so the two may differ for one or two samples.
+    # A fairy flies around the player who caught it for 80 frames, and is gone for the other.
+    max_differences = {FAIRY: 5}
+    moving = (BOULDER, ICE, CHANDELIER, BOAT, 0x9D)
+
+    def states(log):
+        rows = {}
+        for row in re.findall(r"Test thing (\d+) (-?\d+) (-?\d+) (-?\d+) (-?\d+) frame (\d+) state (\d+) "
+                              r"at (-?\d+) (-?\d+) (-?\d+)", log):
+            row = tuple(map(int, row))
+            # Where a Skulltula or a token ends up differs by a few units, its number does not.
+            key = row[:2] if row[0] in (SPIDER, TOKEN, SIRLOIN) else row[:5]
+            rows.setdefault(key, {}).setdefault(row[5], []).append((row[6], row[7:]))
+        return rows
+
+    def play(number):
+        name, scene, room, pos, first_mode, second_mode, changes = THINGS[number]
+        port = args.server_port + 200 + number * 2
+        _, proxy = run_case(quick, args.repo, name, None, 75, port, port + 1, scene << 9, pos,
+                            {"DebugEnvironmentTest": first_mode}, {"DebugEnvironmentTest": second_mode}, room=room,
+                            ready=lambda a, b: done in a and done in b)
+        logs = proxy.alpha_text, proxy.beta_text
+        if args.keep:
+            for who, log in zip(("first", "second"), logs):
+                with open(os.path.join(tempfile.gettempdir(), "mmo_things_%d_%s.log" % (number, who)), "w") as file:
+                    file.write(log)
+        if any(done not in log for log in logs):
+            yield False, name + ": the test ran to its end for both players"
+            return
+        first, second = map(states, logs)
+        changed, wrong, far = {}, [], []
+        for key in sorted(set(first) | set(second)):
+            sides = first.get(key, {}), second.get(key, {})
+            samples = [[sorted(state for state, _ in side.get(frame, [])) for frame in frames] for side in sides]
+            if any(sample != samples[0][0] for sample in samples[0]) and samples[0][-1] == samples[1][-1]:
+                changed[key[0]] = changed.get(key[0], 0) + 1
+            if key[0] in changes or key[0] in moving:
+                if sum(a != b for a, b in zip(*samples)) > max_differences.get(key[0], 2) or samples[0][-1] != samples[1][-1]:
+                    wrong.append((key, samples))
+            if key[0] in moving:
+                # It goes 5 to 15 units in a frame, and what comes from the room master is
+                # some frames old. The start and a hit take a moment more.
+                gaps = [math.dist(sides[0][frame][0][1], sides[1][frame][0][1])
+                        for frame in frames if all(side.get(frame, [(0,)])[0][0] for side in sides)]
+                if len(gaps) > 4 and sorted(gaps)[-4] > 90:
+                    far.append((key, [int(gap) for gap in gaps]))
+        for key, samples in wrong:
+            print("  different for the two: %s %s" % (key, samples))
+        yield not wrong, name + ": everything looks the same for both players"
+        for actor, count in changes.items():
+            if actor == BOAT:
+                continue  # The path and number of boats are checked below.
+            if actor == 0x9D:
+                # Wanderers can walk into earshot as well as the chick we stood next to.
+                yield changed.get(actor, 0) >= 1, name + ": a guest's march recruits chicks on both screens"
+                continue
+            yield changed.get(actor, 0) == count, "%s: %d of %d actors 0x%X changed for both" % (
+                name, changed.get(actor, 0), count, actor)
+        if 0x1DA in changes:
+            yield all("Test Gibdo switch true frozen false" in log for log in logs), (
+                name + ": door open and both players released without leaving the room")
+        if 0x18F in changes:
+            heights = [re.findall(r"Test pillar height ([-.0-9]+)", log) for log in logs]
+            yield all(len(h) >= 7 and float(h[0]) == -2400 and float(h[-1]) == -600 for h in heights), (
+                name + ": the pillar rises on both games " + str(heights))
+        if BOAT in changes:
+            for player, side in (("host", first), ("guest", second)):
+                courses = [row for key, row in side.items() if key[0] == BOAT]
+                travelled = [20 in row and 300 in row and math.dist(row[20][0][1], row[300][0][1]) > 100
+                             for row in courses]
+                yield len(courses) == 4 and all(travelled), name + ": all four boats travel the course for the " + player
+        if any(key[0] in moving for key in first):
+            for key, gaps in far:
+                print("  far from each other: %s %s" % (key, gaps))
+            yield not far, name + ": what moves is at the same place for both players"
+        if TOKEN in changes:
+            counts = [int(re.findall(r"Test tokens frame 300 count (\d+)", log)[0]) for log in logs]
+            begin = [int(re.findall(r"Test tokens frame 20 count (\d+)", log)[0]) for log in logs]
+            before, after = ([sum(len(side.get(frame, [])) for key, side in rows.items() if key[0] == TOKEN)
+                              for rows in (first, second)] for frame in (160, 300))
+            taken = before[0] - after[0]
+            yield before[0] == before[1] == changes[TOKEN], name + ": each player sees the tokens %s" % before
+            yield (counts[0] - begin[0] == counts[1] - begin[1] == taken > 0,
+                   "%s: %d tokens taken, and they count once for each player: %s" % (name, taken, counts))
+
+    quick = argparse.Namespace(**{**vars(args), "start_delay": 2, "keep": False})
+    chosen = [i for i, row in enumerate(THINGS) if not args.scene or args.scene.lower() in row[0].lower()]
+    # Five at a time: each one is two games.
+    with ThreadPoolExecutor(5) as pool:
+        for results in pool.map(lambda number: list(play(number)), chosen):
+            yield from results
+
+
+DAWNS = (
+    ("South Clock Town", 0x6C, (-100., 0., -100.), {0xE2: "dog"}),
+    ("Ikana Canyon", 0x10, (-100., 520., 1700.), {0xF1: "Guay", 0x8: "Octorok"}),
+    ("Woodfall", 0x43, (1000., 170., 500.), {}),
+    ("Termina Field", 0x2A, (0., 0., 2500.), {}),
+)
+
+
+def run_dawns(args):
+    """Dawn places the actors of a scene again, but later for the second player. No enemy may be there twice."""
+    done = "Test frame 300"
+
+    def counts(log, frame):
+        rows = re.findall(r"Test enemy (\d+) (\d+) frame %d count (\d+)" % frame, log)
+        return {(int(actor), int(index)): int(count) for actor, index, count in rows}
+
+    def play(number):
+        name, scene, pos, named = DAWNS[number]
+        port = args.server_port + 300 + number * 2
+        _, proxy = run_case(quick, args.repo, name, None, 75, port, port + 1, scene << 9, pos,
+                            {"DebugEnvironmentTest": 7}, {"DebugEnvironmentTest": 6},
+                            ready=lambda a, b: done in a and done in b)
+        logs = proxy.alpha_text, proxy.beta_text
+        if any(done not in log for log in logs):
+            yield False, name + ": the test ran to its end for both players"
+            return
+        master, guest = (counts(log, 300) for log in logs)
+        copies = counts(logs[1], 180)
+        yield bool(copies), "%s: the second player had %d enemies from the room master before its dawn" % (
+            name, len(copies))
+        for actor, what in named.items():
+            found = [count for key, count in guest.items() if key[0] == actor]
+            yield found and set(found) == {1}, "%s: each %s is there once: %s" % (name, what, found)
+        double = {key: count for key, count in guest.items() if count > max(1, master.get(key, 0))}
+        yield not double, "%s: no enemy is there twice %s" % (name, double or "")
+
+    quick = argparse.Namespace(**{**vars(args), "start_delay": 2, "keep": False})
+    chosen = [i for i, row in enumerate(DAWNS) if not args.scene or args.scene.lower() in row[0].lower()]
+    with ThreadPoolExecutor(4) as pool:
+        for results in pool.map(lambda number: list(play(number)), chosen):
+            yield from results
+
+
 def parse_pos(text):
     parts = text.split(",")
     if len(parts) != 3:
@@ -2397,13 +2618,13 @@ def main():
     parser.add_argument("--keep", action="store_true", help="copy the client logs to the temp folder")
     parser.add_argument("--headless", action="store_true",
                         help="draw the games on invisible screens (needs cage)")
-    parser.add_argument("--scene", help="only the scenes with this text in their name, for the obstacles case")
+    parser.add_argument("--scene", help="only the scenes with this text in their name, for obstacles, things, dawns and ranch (effects, zora, form, distance, timeout, practice or sword)")
     parser.add_argument("--display", default=os.environ.get("DISPLAY", ":0"))
     parser.add_argument("--wayland-display", default=os.environ.get("WAYLAND_DISPLAY", "wayland-0"))
     parser.add_argument(
         "--case",
         choices=("all", "stable", "clock", "enemy", "death", "world", "songs", "spawn", "kill", "owner", "grass", "environment", "hearts",
-                 "takeover", "progress", "chat", "obstacles"),
+                 "takeover", "progress", "chat", "ranch", "obstacles", "things", "dawns"),
         default="all",
     )
     args = parser.parse_args()
@@ -2470,7 +2691,7 @@ def main():
 
     if args.case in ("all", "owner"):
         text, proxy = run_owner(args, args.repo)
-        for ok, message in check_nearest_owner(proxy.alpha_text):
+        for ok, message in check_room_owner(proxy.alpha_text, proxy.beta_text):
             print("  %s %s" % ("PASS" if ok else "FAIL", message))
             passed = passed and ok
 
@@ -2501,6 +2722,21 @@ def main():
 
     if args.case in ("all", "obstacles"):
         for ok, message in run_obstacles(args):
+            print("  %s %s" % ("PASS" if ok else "FAIL", message))
+            passed = passed and ok
+
+    if args.case in ("all", "dawns"):
+        for ok, message in run_dawns(args):
+            print("  %s %s" % ("PASS" if ok else "FAIL", message))
+            passed = passed and ok
+
+    if args.case in ("all", "ranch"):
+        for ok, message in run_ranch(args):
+            print("  %s %s" % ("PASS" if ok else "FAIL", message))
+            passed = passed and ok
+
+    if args.case in ("all", "things"):
+        for ok, message in run_things(args):
             print("  %s %s" % ("PASS" if ok else "FAIL", message))
             passed = passed and ok
 

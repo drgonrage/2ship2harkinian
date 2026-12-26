@@ -1,6 +1,6 @@
 # MM Online roadmap
 
-Phases 1 and 2 are implemented. Phases 3 and 4 have passed local tests. See the [remaining work checklist](MULTIPLAYER_TODO.md) for Steam playtests, actor coverage and proposed features.
+Phases 1 through 6 have local implementations. The [remaining work checklist](MULTIPLAYER_TODO.md) tracks manual playtests and platform checks.
 
 ## Phase 1 — Steam relay, movement and server stability
 
@@ -49,6 +49,7 @@ Phase 2 was committed in `8d0884de0`. The [Windows and Steam playtest](MULTIPLAY
 - [x] Sync water mine knockback, chain motion and explosions. Keep a struck mine moving offscreen. Test duplicate break packets and a second mine with identical parameters.
 - [x] Share live bean planting and watering, trigger growth on screens already in the area and follow the platform path.
 - [x] Run the two-client [environment checks](../server/test/mmo_proxy_test.py) with normal observer culling. All 13 checks passed in the fortress courtyard, waterway and Termina Field.
+- [x] Share flying pots, patrol boats, lily pad movement and live temple switch effects on the Woodfall flower, Great Bay waterfall and Snowhead pillar sections. The two-client `--case things` suite passed all 24 scenarios.
 
 See the [Phase 3 playtests](MULTIPLAYER_TODO.md#phase-3-playtests) and [actor coverage review](MULTIPLAYER_TODO.md#actor-coverage-review) for outstanding checks.
 
@@ -58,7 +59,14 @@ See the [Phase 3 playtests](MULTIPLAYER_TODO.md#phase-3-playtests) and [actor co
 - [x] [Commands](../server/README.md#chat-and-commands) in the chat and in the terminal of the server. Those that change the game work in the terminal, which with Steam is that of the host's helper, and for the host and the admins that the host picks.
 - [x] Show and set the clock and its speed from the terminal. Two hidden games followed each change of the day and the hour, back and forth, and a Song of Double Time after them.
 
-## Proposed next phases
+## Phase 5 — Secure connections and player identity
 
-- [Phase 5](MULTIPLAYER_TODO.md#phase-5--secure-connections-and-player-identity) covers secure direct connections, Steam identity and private login.
-- [Phase 6](MULTIPLAYER_TODO.md#phase-6--optional-server-side-player-saves) explores optional player profiles and migration of existing saves.
+- [x] Add optional certificate-verified TLS for direct connections. The existing Name field identifies the account within a room. Chat opens a private password prompt for `/register` and `/login`.
+- [x] Bind Steam profiles to the host helper's verified lobby peer. Exercise the real helper and server with the mock Steam library, including name changes and rejected identity claims.
+
+## Phase 6 — Optional server-side player saves
+
+- [x] Keep the existing room state and local game slots. Store verified personal resources in a separate versioned profile with a backup. See [setup and ownership](../server/README.md#tls-and-player-saves).
+- [x] Link the first ordinary room slot, load matching slots automatically and preserve manual selection for unavailable saves.
+- [x] Test a copied room slot in a hidden game, reconnects, duplicate logins, stale cycles, interrupted writes and recovery from backup.
+- [x] Restore the personal inventory on a fresh machine and retain the last Song of Time checkpoint across a moon crash.

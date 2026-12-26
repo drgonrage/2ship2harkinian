@@ -73,13 +73,17 @@
 #include "overlays/actors/ovl_En_Wallmas/z_en_wallmas.h"
 #include "overlays/actors/ovl_En_Wdhand/z_en_wdhand.h"
 #include "overlays/actors/ovl_En_Bigokuta/z_en_bigokuta.h"
+#include "overlays/actors/ovl_Bg_Icicle/z_bg_icicle.h"
 #include "overlays/actors/ovl_Bg_Ikana_Block/z_bg_ikana_block.h"
+#include "overlays/actors/ovl_Bg_Kin2_Picture/z_bg_kin2_picture.h"
 #include "overlays/actors/ovl_Bg_Kin2_Shelf/z_bg_kin2_shelf.h"
 #include "overlays/actors/ovl_Obj_Armos/z_obj_armos.h"
+#include "overlays/actors/ovl_Obj_Comb/z_obj_comb.h"
 #include "overlays/actors/ovl_Obj_Ghaka/z_obj_ghaka.h"
 #include "overlays/actors/ovl_Obj_Oshihiki/z_obj_oshihiki.h"
 #include "overlays/actors/ovl_Obj_Pzlblock/z_obj_pzlblock.h"
 #include "overlays/actors/ovl_Obj_Skateblock/z_obj_skateblock.h"
+#include "overlays/actors/ovl_Obj_Snowball/z_obj_snowball.h"
 #include "overlays/actors/ovl_En_Ishi/z_en_ishi.h"
 #include "overlays/actors/ovl_En_Kusa/z_en_kusa.h"
 #include "overlays/actors/ovl_En_Niw/z_en_niw.h"
@@ -405,20 +409,24 @@ const EnemyStateLayout* EnemyStateTable_Find(s16 actorId) {
 // Every client has its own copy of a prop. A hit or a throw is repeated on the
 // copies, and each copy then breaks by its own code.
 static const PropLayout sProps[] = {
-    { ACTOR_EN_ISHI, offsetof(EnIshi, collider), false, true },
-    { ACTOR_EN_KUSA, offsetof(EnKusa, collider), false, true },
-    { ACTOR_OBJ_FLOWERPOT, offsetof(ObjFlowerpot, collider), true, true },
-    { ACTOR_OBJ_KIBAKO, offsetof(ObjKibako, collider), false, true },
-    { ACTOR_OBJ_SNOWBALL2, offsetof(ObjSnowball2, collider), true, true },
-    { ACTOR_OBJ_TSUBO, offsetof(ObjTsubo, cylinderCollider), false, true },
-    { ACTOR_OBJ_HAMISHI, offsetof(ObjHamishi, collider), false, false },
-    { ACTOR_EN_NIW, offsetof(EnNiw, collider), false, true },
+    { ACTOR_EN_ISHI, offsetof(EnIshi, collider), PROP_CYLINDER, true },
+    { ACTOR_EN_KUSA, offsetof(EnKusa, collider), PROP_CYLINDER, true },
+    { ACTOR_OBJ_FLOWERPOT, offsetof(ObjFlowerpot, collider), PROP_JNTSPH, true },
+    { ACTOR_OBJ_KIBAKO, offsetof(ObjKibako, collider), PROP_CYLINDER, true },
+    { ACTOR_OBJ_SNOWBALL2, offsetof(ObjSnowball2, collider), PROP_JNTSPH, true },
+    { ACTOR_OBJ_TSUBO, offsetof(ObjTsubo, cylinderCollider), PROP_CYLINDER, true },
+    { ACTOR_OBJ_HAMISHI, offsetof(ObjHamishi, collider), PROP_CYLINDER, false },
+    { ACTOR_EN_NIW, offsetof(EnNiw, collider), PROP_CYLINDER, true },
     // The balloon of the Bombers in North Clock Town, and the rocks that a bomb or
     // a Powder Keg breaks, such as the boulder on Milk Road. Each sets a switch flag,
     // which a player who comes later finds set.
-    { ACTOR_EN_BOMBAL, offsetof(EnBombal, collider), false, false },
-    { ACTOR_OBJ_BOMBIWA, offsetof(ObjBombiwa, collider), false, false },
-    { ACTOR_OBJ_HUGEBOMBIWA, offsetof(ObjHugebombiwa, collider), false, false },
+    { ACTOR_EN_BOMBAL, offsetof(EnBombal, collider), PROP_CYLINDER, false },
+    { ACTOR_OBJ_BOMBIWA, offsetof(ObjBombiwa, collider), PROP_CYLINDER, false },
+    { ACTOR_OBJ_HUGEBOMBIWA, offsetof(ObjHugebombiwa, collider), PROP_CYLINDER, false },
+    { ACTOR_BG_ICICLE, offsetof(BgIcicle, collider), PROP_CYLINDER, false },
+    { ACTOR_OBJ_SNOWBALL, offsetof(ObjSnowball, collider), PROP_JNTSPH, false, true },
+    { ACTOR_OBJ_COMB, offsetof(ObjComb, collider), PROP_JNTSPH, false, true },
+    { ACTOR_BG_KIN2_PICTURE, offsetof(BgKin2Picture, colliderTris), PROP_TRIS, false, true },
 };
 
 const PropLayout* PropTable_Find(s16 actorId) {

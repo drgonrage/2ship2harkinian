@@ -349,7 +349,7 @@ int soxUdpPeek(SoxHandle socketId, char* out, size_t outLen)
     return (int)recvfrom(socketId, out, (int)outLen, MSG_PEEK, (struct sockaddr*)&addr, &addrSize);
 }
 
-bool soxTcpListen(SoxHandle socketId, int port)
+bool soxTcpListen(SoxHandle socketId, int port, bool localOnly)
 {
     int no = 0;
     setsockopt(socketId, IPPROTO_IPV6, IPV6_V6ONLY, (const char*)&no, sizeof(no));
@@ -360,12 +360,12 @@ bool soxTcpListen(SoxHandle socketId, int port)
     addr6.sin6_addr = in6addr_any;
     addr6.sin6_port = htons((unsigned short)port);
 
-    if (bind(socketId, (struct sockaddr*)&addr6, sizeof(addr6)) == -1)
+    if (localOnly || bind(socketId, (struct sockaddr*)&addr6, sizeof(addr6)) == -1)
     {
         struct sockaddr_in addr4;
         memset(&addr4, 0, sizeof(addr4));
         addr4.sin_family = AF_INET;
-        addr4.sin_addr.s_addr = htonl(INADDR_ANY);
+        addr4.sin_addr.s_addr = htonl(localOnly ? INADDR_LOOPBACK : INADDR_ANY);
         addr4.sin_port = htons((unsigned short)port);
 
         if (bind(socketId, (struct sockaddr*)&addr4, sizeof(addr4)) == -1)

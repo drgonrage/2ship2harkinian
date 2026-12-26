@@ -134,6 +134,25 @@ void BgNumaHana_UpdateSettleRotation(s16* settleRotZ, s16* settleAngle, f32* set
     *settleRotZ += TRUNCF_BINANG(Math_SinS(*settleAngle) * *settleScale);
 }
 
+// The opened state is also used when the room flag arrives after initialization.
+void BgNumaHana_Open(BgNumaHana* this, PlayState* play) {
+    DynaPoly_DisableCollision(play, &play->colCtx.dyna, this->dyna.bgId);
+
+    this->petalRotZ = 0x2000;
+    this->innerPetalRotZ = 0x2000;
+    this->innerPetalAngularVelocityZ = 0;
+    this->settleRotZ = 0;
+    this->settleAngle = 0;
+    this->settleScale = 0.0f;
+    this->outerPetalRotZ = -0x4000;
+    this->outerPetalAngularVelocityZ = 0;
+    this->flowerAngularVelocity = 0x147;
+
+    this->dyna.actor.world.pos.y = this->dyna.actor.home.pos.y + 210.0f;
+    FireObj_SetState2(&this->fire, 0.05f, FIRE_STATE_FULLY_LIT);
+    BgNumaHana_SetupOpenedIdle(this);
+}
+
 void BgNumaHana_Init(Actor* thisx, PlayState* play) {
     s32 pad;
     DynaPolyActor* child;
@@ -160,22 +179,8 @@ void BgNumaHana_Init(Actor* thisx, PlayState* play) {
         }
 
         if (CHECK_WEEKEVENTREG(WEEKEVENTREG_12_01)) {
-            DynaPoly_DisableCollision(play, &play->colCtx.dyna, this->dyna.bgId);
-
-            this->petalRotZ = 0x2000;
-            this->innerPetalRotZ = 0x2000;
-            this->innerPetalAngularVelocityZ = 0;
-            this->settleRotZ = 0;
-            this->settleAngle = 0;
-            this->settleScale = 0.0f;
-            this->outerPetalRotZ = -0x4000;
-            this->outerPetalAngularVelocityZ = 0;
-            this->flowerAngularVelocity = 0x147;
-
-            this->dyna.actor.world.pos.y = this->dyna.actor.home.pos.y + 210.0f;
-            FireObj_SetState2(&this->fire, 0.05f, FIRE_STATE_FULLY_LIT);
+            BgNumaHana_Open(this, play);
             Flags_SetSwitch(play, BG_NUMA_HANA_SWITCH_FLAG(&this->dyna.actor));
-            BgNumaHana_SetupOpenedIdle(this);
         } else {
             child = (DynaPolyActor*)this->dyna.actor.child;
             DynaPoly_DisableCollision(play, &play->colCtx.dyna, child->bgId);

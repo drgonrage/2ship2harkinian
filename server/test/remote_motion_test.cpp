@@ -57,6 +57,16 @@ int main() {
     assert(motion.Position(end, end, 250).y == projected.y);
     assert(motion.Position(end, end, 900).y == end.y);
 
+    // A fast descent at 20 Hz. With 150 ms of transit, the boulder has
+    // travelled three more ticks when its latest position arrives.
+    RemoteMotion slope;
+    Vec3f latest{ 10, 80, 0 };
+    slope.Push({ 0, 100, 0 }, 0);
+    slope.Push(latest, 50);
+    Vec3f rolling = slope.Position(latest, latest, 50, 150);
+    assert(rolling.x > 30 && rolling.x <= 40 && rolling.y < 40 && rolling.y >= 20);
+    assert(slope.Position(latest, latest, 900, 150).y == latest.y);
+
     // A large move and a long interruption both start fresh.
     Vec3f warp{ 900, 0, 0 };
     motion.Push(warp, 100);

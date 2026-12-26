@@ -1,5 +1,6 @@
 #include "MMOnline.h"
 #include "EnvironmentSync.h"
+#include "WorldSync.h"
 
 #include <algorithm>
 #include <array>
@@ -11,30 +12,93 @@
 #include "2s2h/ObjectExtension/ActorListIndex.h"
 
 extern "C" {
+#include "overlays/actors/ovl_En_Talk_Gibud/z_en_talk_gibud.h"
+void EnTalkGibud_SetupDisappear(EnTalkGibud* gibdo);
 #include "overlays/actors/ovl_Bg_Astr_Bombwall/z_bg_astr_bombwall.h"
+#include "overlays/actors/ovl_Bg_Dblue_Waterfall/z_bg_dblue_waterfall.h"
 #include "overlays/actors/ovl_Bg_Dkjail_Ivy/z_bg_dkjail_ivy.h"
 #include "overlays/actors/ovl_Bg_Haka_Bombwall/z_bg_haka_bombwall.h"
 #include "overlays/actors/ovl_Bg_Hakugin_Bombwall/z_bg_hakugin_bombwall.h"
+#include "overlays/actors/ovl_Bg_Hakugin_Post/z_bg_hakugin_post.h"
+#include "overlays/actors/ovl_Bg_Icicle/z_bg_icicle.h"
 #include "overlays/actors/ovl_Bg_Ikana_Bombwall/z_bg_ikana_bombwall.h"
+#include "overlays/actors/ovl_Bg_Ikana_Dharma/z_bg_ikana_dharma.h"
+#include "overlays/actors/ovl_Bg_Ikana_Mirror/z_bg_ikana_mirror.h"
 #include "overlays/actors/ovl_Bg_Ikninside/z_bg_ikninside.h"
 #include "overlays/actors/ovl_Bg_Kin2_Bombwall/z_bg_kin2_bombwall.h"
 #include "overlays/actors/ovl_Bg_Kin2_Fence/z_bg_kin2_fence.h"
+#include "overlays/actors/ovl_Bg_Kin2_Picture/z_bg_kin2_picture.h"
 #include "overlays/actors/ovl_Bg_Last_Bwall/z_bg_last_bwall.h"
+#include "overlays/actors/ovl_Bg_Lotus/z_bg_lotus.h"
+#include "overlays/actors/ovl_Bg_Numa_Hana/z_bg_numa_hana.h"
 #include "overlays/actors/ovl_Bg_Spdweb/z_bg_spdweb.h"
 #include "overlays/actors/ovl_En_Arrow/z_en_arrow.h"
+#include "overlays/actors/ovl_En_Elfbub/z_en_elfbub.h"
+#include "overlays/actors/ovl_En_Elforg/z_en_elforg.h"
 #include "overlays/actors/ovl_En_Ge2/z_en_ge2.h"
+#include "overlays/actors/ovl_En_Goroiwa/z_en_goroiwa.h"
 #include "overlays/actors/ovl_En_Hidden_Nuts/z_en_hidden_nuts.h"
 #include "overlays/actors/ovl_En_Kanban/z_en_kanban.h"
 #include "overlays/actors/ovl_En_Raf/z_en_raf.h"
+#include "overlays/actors/ovl_En_Si/z_en_si.h"
+#include "overlays/actors/ovl_En_St/z_en_st.h"
+#include "overlays/actors/ovl_En_Sw/z_en_sw.h"
+#include "overlays/actors/ovl_En_Tubo_Trap/z_en_tubo_trap.h"
 #include "overlays/actors/ovl_Obj_Bean/z_obj_bean.h"
 #include "overlays/actors/ovl_Obj_Bigicicle/z_obj_bigicicle.h"
+#include "overlays/actors/ovl_Obj_Boat/z_obj_boat.h"
+#include "overlays/actors/ovl_Obj_Chan/z_obj_chan.h"
+#include "overlays/actors/ovl_Obj_Comb/z_obj_comb.h"
+#include "overlays/actors/ovl_Obj_Driftice/z_obj_driftice.h"
+#include "overlays/actors/ovl_Obj_Grass/z_obj_grass.h"
 #include "overlays/actors/ovl_Obj_Hakaisi/z_obj_hakaisi.h"
 #include "overlays/actors/ovl_Obj_Kibako2/z_obj_kibako2.h"
 #include "overlays/actors/ovl_Obj_Lightblock/z_obj_lightblock.h"
 #include "overlays/actors/ovl_Obj_Mine/z_obj_mine.h"
+#include "overlays/actors/ovl_Obj_Snowball/z_obj_snowball.h"
 #include "overlays/actors/ovl_Obj_Spidertent/z_obj_spidertent.h"
 #include "overlays/actors/ovl_Obj_Taru/z_obj_taru.h"
+
+#include "overlays/actors/ovl_Obj_Hugebombiwa/z_obj_hugebombiwa.h"
+#include "overlays/actors/ovl_En_Po_Fusen/z_en_po_fusen.h"
+#include "overlays/actors/ovl_En_Invadepoh/z_en_invadepoh.h"
+#include "overlays/actors/ovl_En_Nwc/z_en_nwc.h"
+#include "overlays/actors/ovl_En_Ma4/z_en_ma4.h"
+void EnMa4_SetupBeginHorsebackGame(EnMa4*);
+void EnMa4_HorsebackGameWait(EnMa4*, PlayState*);
+void func_80A54C04(ObjHugebombiwa*, PlayState*);
+void func_80A53BE0(PlayState*, Vec3f*);
+void func_80A541F4(ObjHugebombiwa*, PlayState*);
+void EnPoFusen_IncrementRomaniPop(EnPoFusen*);
+void EnPoFusen_Pop(EnPoFusen*, PlayState*);
+void EnInvadepoh_Alien_FloatForward(EnInvadepoh*, PlayState*);
+void EnInvadepoh_Alien_WarpIn(EnInvadepoh*, PlayState*);
+void EnInvadepoh_Alien_SetupDamaged(EnInvadepoh*);
+void EnInvadepoh_Alien_Damaged(EnInvadepoh*, PlayState*);
+void EnInvadepoh_Alien_Dead(EnInvadepoh*, PlayState*);
+void EnInvadepoh_Alien_WaitToRespawn(EnInvadepoh*, PlayState*);
+void EnInvadepoh_Alien_SetupWaitToRespawn(EnInvadepoh*);
+void EnNwc_LoadNiwSkeleton(EnNwc*, PlayState*);
+void EnNwc_ApplyFlock(EnNwc*, PlayState*, int, int, int, int);
+
+void BgNumaHana_Open(BgNumaHana*, PlayState*);
+void BgNumaHana_ClosedIdle(BgNumaHana*, PlayState*);
+void BgNumaHana_OpenedIdle(BgNumaHana*, PlayState*);
+void BgNumaHana_UpdatePetalPosRots(BgNumaHana*);
+void func_80B84928(BgDblueWaterfall*, PlayState*); // waiting for an arrow
+void func_80B84B9C(BgDblueWaterfall*, PlayState*); // freeze
+void func_80B84EF0(BgDblueWaterfall*, PlayState*); // thaw
+extern BgHakuginPostUnkStruct D_80A9E028;
+void func_80A9D260(BgHakuginPost*, PlayState*); // waiting for the pillar camera
+void func_80A9CD00(BgHakuginPost*);             // start rising
+void func_80A9D0A0(BgHakuginPost*);             // start falling
+void EnTuboTrap_Idle(EnTuboTrap*, PlayState*);
+void EnTuboTrap_Levitate(EnTuboTrap*, PlayState*);
+void EnTuboTrap_FlyAtPlayer(EnTuboTrap*, PlayState*);
+void EnTuboTrap_DropCollectible(EnTuboTrap*, PlayState*);
+void EnTuboTrap_SpawnEffectsOnLand(EnTuboTrap*, PlayState*);
 extern PlayState* gPlayState;
+Actor* Actor_SpawnEntry(ActorContext*, ActorEntry*, PlayState*);
 void func_8088ACE0(EnArrow*, PlayState*);
 void EnGe2_Walk(EnGe2*, PlayState*);
 void EnGe2_LookAround(EnGe2*, PlayState*);
@@ -102,11 +166,48 @@ void ObjLightblock_SetupFadeAway(ObjLightblock*);
 void func_80B30808(ObjSpidertent*, PlayState*);
 void func_80B30410(ObjSpidertent*, Vec3f*);
 void func_80B30AD4(ObjSpidertent*);
+void BgIkanaDharma_WaitForHit(BgIkanaDharma*, PlayState*);
+void BgKin2Picture_Wait(BgKin2Picture*, PlayState*);
+void func_80AD6B68(BgLotus*, PlayState*); // underwater
+void BgLotus_Draw(Actor*, PlayState*);
+void func_80AD68DC(BgLotus*, PlayState*); // lily pad on the water
+void EnElfbub_Pop(EnElfbub*, PlayState*);
+void BgIkanaDharma_StartCutscene(BgIkanaDharma*, PlayState*);
+void BgIkanaMirror_Wait(BgIkanaMirror*, PlayState*);
+void BgIcicle_Wait(BgIcicle*, PlayState*);
+void BgIcicle_Shiver(BgIcicle*, PlayState*);
+void func_80AD6A88(BgLotus*, PlayState*); // lily pad that sinks
+void ObjGrass_DropCollectible(ObjGrassElement*, PlayState*);
+void ObjGrass_SpawnFragments(Vec3f*, PlayState*);
+void ObjChan_PotAction(ObjChan*, PlayState*);
+void func_80A671CC(ObjDriftice*); // floats
+void func_80A671E0(ObjDriftice*, PlayState*);
+void func_80A6743C(ObjDriftice*); // back to the start of its path
+void func_80A67450(ObjDriftice*, PlayState*);
+void func_80A674A8(ObjDriftice*); // turns around
+void func_80A674C4(ObjDriftice*, PlayState*);
+void func_80941A10(EnGoroiwa*, PlayState*); // boulder that rolls
+void func_809419D0(EnGoroiwa*);             // set rolling
+void func_80941E28(EnGoroiwa*, PlayState*); // thrown back
+void func_80941EB4(EnGoroiwa*);             // set waiting
+void func_80941F10(EnGoroiwa*, PlayState*); // waits
+void func_8094220C(EnGoroiwa*, PlayState*); // two halves
+void func_80942604(EnGoroiwa*, PlayState*); // gone
+void func_809425CC(EnGoroiwa*);             // set gone
+void func_8093E8A0(EnGoroiwa*);             // first size
+void func_8093E91C(EnGoroiwa*);             // radius
+void func_8093EDD8(EnGoroiwa*, PlayState*); // start of the path
+void func_8093EE64(EnGoroiwa*, s32);        // to a point of the path
+void func_8093EEBC(EnGoroiwa*);
+void func_80940090(EnGoroiwa*, PlayState*); // splinters
+void func_80941274(EnGoroiwa*, PlayState*); // sound of that
 }
 
 namespace EnvironmentSync {
 namespace {
 using Json = nlohmann::json;
+// How long the light of another player stays on a mirror. It is sent three times in that time.
+constexpr int64_t LIGHT_MS = 300;
 constexpr const char* DebugTest = "gMMOnline.DebugEnvironmentTest";
 
 bool Here(unsigned id) {
@@ -152,6 +253,15 @@ bool Crumble(Actor* a, PlayState* play, u16 sfx) {
 #define WHOLE(Type, idle, flag) [](Actor* a) -> int { return ((Type*)a)->actionFunc == idle ? (int)(flag) : -1; }
 
 const Obstacle OBSTACLES[] = {
+    { ACTOR_OBJ_HUGEBOMBIWA, WHOLE(ObjHugebombiwa, func_80A54C04, ENHUGEBOMBIWA_GET_SWITCH_FLAG(a)),
+      [](Actor* a, PlayState* play) {
+          if (ENHUGEBOMBIWA_GET_100(a)) {
+              func_80A541F4((ObjHugebombiwa*)a, play);
+              return Crumble(a, play, NA_SE_EV_SNOWBALL_BROKEN);
+          }
+          func_80A53BE0(play, &a->world.pos);
+          return Crumble(a, play, NA_SE_EV_WALL_BROKEN);
+      } },
     { ACTOR_BG_ASTR_BOMBWALL, WHOLE(BgAstrBombwall, BgAstrBombwall_Standing, BGASTRBOMBWALL_GET_SWITCH_FLAG(a)),
       [](Actor* a, PlayState* play) {
           BgAstrBombwall_SpawnFragments((BgAstrBombwall*)a, play);
@@ -269,8 +379,76 @@ const Obstacle* FindObstacle(s16 id) {
 
 // Only opt in variants whose state transitions can be replayed safely. Categories
 // alone don't distinguish a sign from its pieces or a boat sentry from a patrol.
-enum class Kind { None, Guard, Sign, Piece, Mine, Wood, Soil, Platform, Obstacle };
+enum class Kind {
+    None,
+    Guard,
+    Sign,
+    Piece,
+    Mine,
+    Wood,
+    Soil,
+    Platform,
+    Obstacle,
+    Pillar,
+    Bubble,
+    Icicle,
+    Lily,
+    Mirror,
+    Field,
+    Boulder,
+    Ice,
+    Spider,
+    Chandelier,
+    Trap,
+    Boat,
+    Waterfall,
+    Flower,
+    SnowPost,
+    Balloon,
+    Alien,
+    Chick,
+};
 Kind Classify(Actor* a) {
+    switch (a->id) {
+        case ACTOR_EN_PO_FUSEN:
+            return POE_BALLOON_IS_FUSE_TYPE(a) ? Kind::None : Kind::Balloon;
+        case ACTOR_EN_INVADEPOH:
+            return EN_INVADEPOH_GET_TYPE(a) == EN_INVADEPOH_TYPE_ALIEN ? Kind::Alien : Kind::None;
+        case ACTOR_EN_NWC:
+            return Kind::Chick;
+        case ACTOR_BG_DBLUE_WATERFALL:
+            return Kind::Waterfall;
+        case ACTOR_BG_NUMA_HANA:
+            return BG_NUMA_HANA_GET_TYPE(a) == BG_NUMA_HANA_TYPE_NORMAL ? Kind::Flower : Kind::None;
+        case ACTOR_BG_HAKUGIN_POST:
+            return BGHAKUGINPOST_GET_7(a) == 7 ? Kind::SnowPost : Kind::None;
+        case ACTOR_EN_TUBO_TRAP:
+            return Kind::Trap;
+        case ACTOR_OBJ_BOAT:
+            return a->params >= 0 && ((ObjBoat*)a)->pathPoints ? Kind::Boat : Kind::None;
+        case ACTOR_BG_IKANA_DHARMA:
+            return Kind::Pillar;
+        case ACTOR_EN_ELFBUB:
+            return Kind::Bubble;
+        case ACTOR_BG_ICICLE:
+            return Kind::Icicle;
+        case ACTOR_BG_LOTUS:
+            return Kind::Lily;
+        case ACTOR_BG_IKANA_MIRROR:
+            return Kind::Mirror;
+        case ACTOR_OBJ_GRASS:
+            return Kind::Field;
+        case ACTOR_EN_GOROIWA:
+            return Kind::Boulder;
+        case ACTOR_OBJ_DRIFTICE:
+            // Most of the ice does not move at all.
+            return ((ObjDriftice*)a)->pathPoints != nullptr ? Kind::Ice : Kind::None;
+        case ACTOR_OBJ_CHAN:
+            // Its pots are actors too, but they go through the chandelier.
+            return OBJCHAN_SUBTYPE(a) == OBJCHAN_SUBTYPE_CHANDELIER ? Kind::Chandelier : Kind::None;
+        case ACTOR_EN_SW:
+            return ENSW_GET_3(a) != 0 ? Kind::Spider : Kind::None;
+    }
     switch (a->category) {
         case ACTORCAT_NPC:
             if (a->id == ACTOR_EN_GE2 && GERUDO_PURPLE_GET_TYPE(a) == GERUDO_PURPLE_TYPE_FORTRESS)
@@ -279,7 +457,8 @@ Kind Classify(Actor* a) {
         case ACTORCAT_PROP:
             if (a->id == ACTOR_EN_KANBAN)
                 return a->params == ENKANBAN_PIECE ? Kind::Piece : Kind::Sign;
-            if (a->id == ACTOR_OBJ_MINE && OBJMINE_GET_TYPE(a) == OBJMINE_TYPE_WATER)
+            // The third type, on a path, is in no scene.
+            if (a->id == ACTOR_OBJ_MINE && OBJMINE_GET_TYPE(a) != OBJMINE_TYPE_PATH)
                 return Kind::Mine;
             break;
         case ACTORCAT_BG:
@@ -296,6 +475,8 @@ Kind Classify(Actor* a) {
     return FindObstacle(a->id) ? Kind::Obstacle : Kind::None;
 }
 
+constexpr int ALL_POTS = 0x1F;
+
 using Key = std::array<int, 6>;
 struct Entry {
     Kind kind;
@@ -308,12 +489,19 @@ struct Entry {
     int64_t received = 0;
     int64_t awakeUntil = 0;
     unsigned owner = 0;
+    unsigned target = 0;
     RemoteMotion motion;
     Vec3f latest{};
+    int travelMs = 0;
     std::vector<int> cuts;
     std::deque<int> pending;
     bool replay = false;
     bool repairing = false;
+    // The cut blades of a field of grass, and the next one of them for the snapshot.
+    std::set<int> mown;
+    int nextMown = 0;
+    // One bit for each pot that still hangs on the chandelier.
+    int pots = ALL_POTS;
 };
 std::map<Actor*, Entry> entries;
 std::set<Key> removed;
@@ -337,8 +525,13 @@ void Track(Actor* a) {
     if (kind == Kind::None || !a->update)
         return;
     const auto& p = a->home.pos;
-    entries.insert_or_assign(a,
-                             Entry{ kind, { a->id, a->params, GetActorListIndex(a), (int)p.x, (int)p.y, (int)p.z } });
+    Key key{ a->id, a->params, GetActorListIndex(a), (int)p.x, (int)p.y, (int)p.z };
+    // Practice and the daytime ranch use the same room. Never carry pops between layers.
+    if (kind == Kind::Balloon)
+        key[4] = Cutscene_GetSceneLayer(gPlayState);
+    if (kind == Kind::Alien)
+        key = { a->id, a->params, EN_INVADEPOH_GET_INDEX(a), 0, 0, 0 };
+    entries.insert_or_assign(a, Entry{ kind, key });
 }
 
 // A row is [actor key, operation, ...]. No incoming actor IDs, addresses,
@@ -384,6 +577,9 @@ Json GuardRow(Actor* a, const Entry& e) {
 void ReceiveGuard(Actor* a, Entry& e, const Json& row, bool snapshot) {
     auto* g = (EnGe2*)a;
     Vec3f p;
+    if (Cutscene_IsCueInChannel(gPlayState, CS_CMD_ACTOR_CUE_476) ||
+        GET_PLAYER(gPlayState)->csAction == PLAYER_CSACTION_26)
+        return;
     if (row.size() != 6 || row[1] != "down" || !Integer(row[2], 1, 2) || !Integer(row[3], 1, 200) ||
         !ReadPosition(row[4], p) || !Integer(row[5], -32768, 32767))
         return;
@@ -425,12 +621,64 @@ void MarkBroken(Entry& e) {
     MMO_DEBUG_LOG("[MMOnline] Environment broken {}", Json(e.key).dump());
 }
 
+int BoulderRolls(const EnGoroiwa* b) {
+    return b->actionFunc == func_80941A10;
+}
+bool BoulderGone(const EnGoroiwa* b) {
+    return b->actionFunc == func_8094220C || b->actionFunc == func_80942604;
+}
+void Splinter(EnGoroiwa* b) {
+    b->actor.flags |= ACTOR_FLAG_INSIDE_CULLING_VOLUME;
+    func_80940090(b, gPlayState);
+    func_80941274(b, gPlayState);
+}
+
+// It takes the hit like one of this player, so it dies and leaves its token by its own code.
+void StrikeSpider(EnSw* spider) {
+    if (spider->actor.colChkInfo.health == 0)
+        return;
+    spider->actor.colChkInfo.damage = spider->actor.colChkInfo.health;
+    spider->actor.colChkInfo.damageEffect = 0;
+    spider->drawDmgEffType = 0;
+    spider->collider.base.acFlags |= AC_HIT;
+}
+
 // Only live breaks award nearby players their own contents. A snapshot
 // removes collision and graphics without replaying drops or cutscenes.
 void Break(Actor* a, Entry& e, bool live) {
     if (e.broken)
         return;
     MarkBroken(e);
+    if (e.kind == Kind::Trap) {
+        if (live) {
+            EnTuboTrap_SpawnEffectsOnLand((EnTuboTrap*)a, gPlayState);
+            if (a->xyzDistToPlayerSq <= SQ(600.0f))
+                EnTuboTrap_DropCollectible((EnTuboTrap*)a, gPlayState);
+        }
+        Actor_Kill(a);
+        return;
+    }
+    if (e.kind == Kind::Spider) {
+        StrikeSpider((EnSw*)a);
+        return;
+    }
+    if (e.kind == Kind::Bubble) {
+        if (live) {
+            ((EnElfbub*)a)->actionFunc = EnElfbub_Pop;
+            ((EnElfbub*)a)->popTimer = 6;
+            a->flags |= ACTOR_FLAG_UPDATE_CULLING_DISABLED;
+        } else
+            Actor_Kill(a);
+        return;
+    }
+    if (e.kind == Kind::Boulder) {
+        if (live) {
+            Splinter((EnGoroiwa*)a);
+            func_809425CC((EnGoroiwa*)a);
+        } else
+            Actor_Kill(a);
+        return;
+    }
     if (e.kind == Kind::Mine) {
         if (live) {
             auto* mine = (ObjMine*)a;
@@ -463,6 +711,214 @@ void Push(Entry& e, Vec3f p, unsigned sender) {
 bool Following(const Entry& e) {
     return e.received && RemoteMotion::Now() - e.received < 500 && Here(e.owner) &&
            !MMOnline::Instance->IsEnemyRoomMaster();
+}
+
+// The boulder or the ice must be on its own path. Its collision goes where it goes.
+bool OnPath(const Vec3f& p, const Vec3s& from, const Vec3s& to) {
+    Vec3f v{ (float)(to.x - from.x), 0, (float)(to.z - from.z) };
+    float length2 = SQ(v.x) + SQ(v.z);
+    float t = length2 == 0 ? 0 : std::clamp(((p.x - from.x) * v.x + (p.z - from.z) * v.z) / length2, 0.0f, 1.0f);
+    return SQ(from.x + t * v.x - p.x) + SQ(from.z + t * v.z - p.z) <= SQ(200.0f);
+}
+
+bool Number(const Json& value, float lo, float hi) {
+    return value.is_number() && value.get<float>() >= lo && value.get<float>() <= hi;
+}
+
+int IceMode(const ObjDriftice* ice) {
+    return ice->actionFunc == func_80A674C4 ? 1 : ice->actionFunc == func_80A67450 ? 2 : 0;
+}
+
+void ReceiveIce(ObjDriftice* ice, Entry& e, const Json& row, unsigned sender) {
+    Vec3f p;
+    if (row.size() != 6 || !ReadPosition(row[2], p) || !Integer(row[3], 0, ice->unk_160) || !Integer(row[4], -1, 1) ||
+        row[4] == 0 || !Integer(row[5], 0, 2))
+        return;
+    const int from = row[3], step = row[4], mode = row[5];
+    const int to = std::clamp(from + step, 0, (int)ice->unk_160);
+    if (!OnPath(p, ice->pathPoints[from], ice->pathPoints[to]) && mode != 2)
+        return;
+    ice->unk_164 = from;
+    ice->unk_168 = step;
+    if (mode != IceMode(ice)) {
+        if (IceMode(ice) == 2)
+            DynaPoly_EnableCollision(gPlayState, &gPlayState->colCtx.dyna, ice->dyna.bgId);
+        if (mode == 2) {
+            func_80A6743C(ice);
+            DynaPoly_DisableCollision(gPlayState, &gPlayState->colCtx.dyna, ice->dyna.bgId);
+        } else
+            (mode == 1 ? func_80A674A8 : func_80A671CC)(ice);
+    }
+    Push(e, p, sender);
+}
+
+void ReceiveBoulder(EnGoroiwa* b, Entry& e, const Json& row, unsigned sender) {
+    Vec3f p;
+    if (BoulderGone(b) || e.grace || (row.size() != 8 && row.size() != 9) || !ReadPosition(row[2], p) ||
+        !Integer(row[3], 0, b->unk_1D4) || !Integer(row[4], 0, b->unk_1D4) || !Integer(row[5], -1, 1) ||
+        !Number(row[6], 0.01f, 0.2f) || !Integer(row[7], 0, 1) ||
+        !OnPath(p, b->pathPoints[row[3].get<int>()], b->pathPoints[row[4].get<int>()]))
+        return;
+    // The master-to-server and server-to-guest legs each take about half a
+    // round trip. Bound prediction even if a peer reports an excessive delay.
+    int masterMs = row.size() == 9 && Integer(row[8], 0, 1000) ? row[8].get<int>() : 0;
+    e.travelMs = std::min(150, (masterMs + MMOnline::Instance->roundTripMs) / 2);
+    b->unk_1D6 = row[3].get<s16>();
+    b->unk_1D8 = row[4].get<s16>();
+    b->unk_1DA = row[5].get<s16>();
+    Actor_SetScale(&b->actor, row[6].get<float>());
+    func_8093E91C(b);
+    // It can still climb or fall here where it rolls again on the other machine.
+    if (row[7] == 1 && !BoulderRolls(b) && b->actionFunc != func_80941F10)
+        func_809419D0(b);
+    Push(e, p, sender);
+}
+
+// The boulder ran into a player. One kind breaks and starts again, the others turn around.
+void HitBoulder(EnGoroiwa* b, Entry& e, const Json& row) {
+    if (BoulderGone(b) || row.size() != 5 || !Integer(row[2], 0, b->unk_1D4) || !Integer(row[3], 0, b->unk_1D4) ||
+        !Integer(row[4], -1, 1))
+        return;
+    if ((b->actor.home.rot.z & 3) == 2) {
+        Splinter(b);
+        if (ENGOROIWA_GET_3000(&b->actor) == ENGOROIWA_3000_2) {
+            func_8093E8A0(b);
+            func_8093E91C(b);
+        }
+        func_8093EDD8(b, gPlayState);
+        func_8093EE64(b, 0);
+        func_8093EEBC(b);
+    } else {
+        b->unk_1D6 = row[2].get<s16>();
+        b->unk_1D8 = row[3].get<s16>();
+        b->unk_1DA = row[4].get<s16>();
+    }
+    func_80941EB4(b);
+    e.received = 0;
+    e.motion = {};
+}
+
+ObjGrassElement* Blade(ObjGrass* field, int index) {
+    return &field->grassGroups[index / OBJ_GRASS_GROUP_ELEM_COUNT_MAX].elements[index % OBJ_GRASS_GROUP_ELEM_COUNT_MAX];
+}
+
+template <typename F> void EachBlade(ObjGrass* field, F&& each) {
+    for (int i = 0; i < field->activeGrassGroups; i++)
+        for (int j = 0; j < field->grassGroups[i].count; j++)
+            each(i * OBJ_GRASS_GROUP_ELEM_COUNT_MAX + j, field->grassGroups[i].elements[j]);
+}
+
+constexpr size_t MAX_BLADES = 40;
+
+// The place names a blade: the order of the groups can differ after a change of the room.
+Json BladeRow(ObjGrass* field, const Entry& e, const std::vector<int>& blades) {
+    auto places = Json::array();
+    for (int index : blades) {
+        const Vec3f& p = Blade(field, index)->pos;
+        places.push_back(Json::array({ (int)std::lround(p.x), (int)std::lround(p.z) }));
+    }
+    return Json::array({ e.key, "mow", places });
+}
+
+void Mow(ObjGrass* field, Entry& e, const Json& row, bool live) {
+    if (row.size() != 3 || !row[2].is_array() || row[2].size() > MAX_BLADES)
+        return;
+    for (const auto& place : row[2]) {
+        if (!place.is_array() || place.size() != 2 || !Integer(place[0], -32768, 32767) ||
+            !Integer(place[1], -32768, 32767))
+            return;
+        const int x = place[0], z = place[1];
+        EachBlade(field, [&](int index, ObjGrassElement& blade) {
+            if ((blade.flags & OBJ_GRASS_ELEM_REMOVED) || std::abs(blade.pos.x - x) > 1 ||
+                std::abs(blade.pos.z - z) > 1)
+                return;
+            blade.flags |= OBJ_GRASS_ELEM_REMOVED;
+            e.mown.insert(index);
+            if (live && Math_Vec3f_DistXZ(&GET_PLAYER(gPlayState)->actor.world.pos, &blade.pos) < 1000.0f) {
+                ObjGrass_SpawnFragments(&blade.pos, gPlayState);
+                ObjGrass_DropCollectible(&blade, gPlayState);
+                SoundSource_PlaySfxAtFixedWorldPos(gPlayState, &blade.pos, 20, NA_SE_EV_PLANT_BROKEN);
+            }
+        });
+    }
+}
+
+int Pots(const ObjChan* chandelier) {
+    int pots = 0;
+    for (int i = 0; i < ARRAY_COUNT(chandelier->pots); i++)
+        if (chandelier->pots[i] != nullptr)
+            pots |= 1 << i;
+    return pots;
+}
+
+// The native code breaks the pot, and every player gets a Rock Sirloin of their own. Only the
+// player who broke it starts the cutscene.
+void BreakPot(ObjChan* chandelier, Entry& e, int index) {
+    static ColliderElement blow{};
+    blow.atDmgInfo.dmgFlags = 0x4004000; // what ObjChan_PotAction waits for
+    e.pots &= ~(1 << index);
+    ObjChan* pot = chandelier->pots[index];
+    if (pot == nullptr)
+        return;
+    pot->actor.csId = CS_ID_NONE;
+    pot->collider.base.acFlags |= AC_HIT;
+    pot->collider.elem.acHitElem = &blow;
+    const bool found = CHECK_WEEKEVENTREG(WEEKEVENTREG_37_10);
+    ObjChan_PotAction(pot, gPlayState);
+    // The flag that it was found goes to the room too and often comes first. The game then
+    // leaves the pot empty, and this player would only have it after a reload of the scene.
+    if (!found || CHECK_WEEKEVENTREG(WEEKEVENTREG_37_08) || gSaveContext.unk_1014 != 0 ||
+        !GameInteractor_Should(VB_FIND_ROCK_SIRLOIN, index == 4))
+        return;
+    for (Actor* a = gPlayState->actorCtx.actorLists[ACTORCAT_ITEMACTION].first; a != nullptr; a = a->next)
+        if (a->id == ACTOR_EN_MM && a->update != nullptr)
+            return;
+    const Vec3f& p = pot->actor.world.pos;
+    Actor_Spawn(&gPlayState->actorCtx, gPlayState, ACTOR_EN_MM, p.x, p.y, p.z, 0, 0, 0, 0x8000);
+}
+
+// Every machine turns and swings it by its own code. This only keeps them together. The fire
+// starts with the switch flag, which goes to the room on its own.
+void ReceiveChandelier(ObjChan* chandelier, Entry& e, const Json& row) {
+    if (row.size() != 7 || !Integer(row[2], -32768, 32767) || !Integer(row[3], 0, 364) ||
+        !Integer(row[4], -32768, 32767) || !Number(row[5], 0.0f, 32767.0f) || !Integer(row[6], 0, ALL_POTS))
+        return;
+    auto approach = [](s16& angle, s16 target) {
+        const s16 difference = target - angle;
+        angle += std::abs(difference) > 0x800 ? difference : difference / 4;
+    };
+    if (chandelier->stateFlags & OBJCHAN_STATE_ON_FIRE) {
+        approach(chandelier->rotation, row[2].get<s16>());
+        chandelier->rotationSpeed = row[3].get<s16>();
+    }
+    // What the room master sent before it knew of a broken pot must not stop the swing.
+    if (e.grace)
+        return;
+    approach(chandelier->unk1D4, row[4].get<s16>());
+    chandelier->unk1D0 = row[5].get<float>();
+    // It stays when a player goes to the next room, and the others may have missed a pot then.
+    const int theirs = row[6];
+    for (int i = 0; i < ARRAY_COUNT(chandelier->pots); i++) {
+        const int bit = 1 << i;
+        if (!(theirs & bit) && (e.pots & bit)) {
+            BreakPot(chandelier, e, i);
+        } else if ((theirs & bit) && !(e.pots & bit)) {
+            e.grace = 20;
+            Send(Json::array({ e.key, "pot", i }));
+        }
+    }
+}
+
+// A piece of the pillar flies away without the cutscene of the player who hit it.
+void HitPillar(BgIkanaDharma* piece, s16 angle) {
+    if (piece->actionFunc != BgIkanaDharma_WaitForHit)
+        return;
+    Actor* a = &piece->dyna.actor;
+    a->world.rot.y = angle;
+    a->speed = 20.0f;
+    a->csId = CS_ID_NONE;
+    Actor_PlaySfx(a, NA_SE_EV_DARUMA_VANISH);
+    piece->actionFunc = BgIkanaDharma_StartCutscene;
 }
 
 void FollowMine(ObjMine* m, Entry& e) {
@@ -586,15 +1042,222 @@ void QueueCut(Actor* a, Entry& e, const Json& cut) {
     a->flags |= ACTOR_FLAG_INSIDE_CULLING_VOLUME;
 }
 
+void ReceiveBoat(ObjBoat* boat, Entry& e, const Json& row, unsigned sender, bool snapshot) {
+    auto* a = &boat->dyna.actor;
+    if (!snapshot && row[1] == "board" && !boat->timer) {
+        e.ridePending = true;
+        return;
+    }
+    Vec3f p;
+    if (!snapshot || row[1] != "boat" || e.grace || row.size() != 9 || !ReadPosition(row[2], p) ||
+        !Integer(row[3], 0, boat->maxPointIndex) || !Integer(row[4], -1, 1) || row[4] == 0 || !Integer(row[5], 0, 60) ||
+        !Integer(row[6], -32768, 32767) || !Integer(row[7], -32768, 32767) || !Number(row[8], -5, 5) ||
+        fabsf(p.y - a->home.pos.y) > 2)
+        return;
+    // Boats turn gradually and can cut corners. Bound them to the course with room to turn.
+    bool near = false;
+    for (int i = 1; i <= boat->maxPointIndex; ++i) {
+        auto from = boat->pathPoints[i - 1], to = boat->pathPoints[i];
+        near |= p.x >= std::min(from.x, to.x) - 600 && p.x <= std::max(from.x, to.x) + 600 &&
+                p.z >= std::min(from.z, to.z) - 600 && p.z <= std::max(from.z, to.z) + 600;
+    }
+    if (!near)
+        return;
+    boat->curPointIndex = row[3];
+    boat->direction = row[4];
+    boat->lastPointIndex = boat->direction > 0 ? boat->maxPointIndex : 0;
+    boat->timer = row[5];
+    boat->angle = row[6];
+    a->world.rot.y = a->shape.rot.y = row[7];
+    a->speed = row[8];
+    Push(e, p, sender);
+}
+
+void ReceiveTrap(EnTuboTrap* pot, Entry& e, const Json& row, unsigned sender, bool snapshot) {
+    auto* a = &pot->actor;
+    Vec3f p;
+    if (row[1] != "lift" || row.size() != (snapshot ? 8 : 3) || !Number(row[2], a->home.pos.y, a->home.pos.y + 1500))
+        return;
+    if (snapshot &&
+        (!ReadPosition(row[3], p) || Math3D_Vec3fDistSq(&a->home.pos, &p) > SQ(2000.0f) || !row[4].is_boolean() ||
+         !Integer(row[5], -32768, 32767) || !Number(row[6], -30, 0) || !Number(row[7], -3, 0)))
+        return;
+    if (pot->actionFunc == EnTuboTrap_Idle) {
+        Actor_ChangeCategory(gPlayState, &gPlayState->actorCtx, a, ACTORCAT_ENEMY);
+        a->flags |= ACTOR_FLAG_ATTENTION_ENABLED | ACTOR_FLAG_UPDATE_CULLING_DISABLED;
+        pot->originPos = a->world.pos;
+        pot->targetHeight = row[2];
+        pot->actionFunc = EnTuboTrap_Levitate;
+        e.target = sender;
+        Actor_PlaySfx(a, NA_SE_EV_POT_MOVE_START);
+    }
+    if (snapshot) {
+        pot->targetHeight = row[2];
+        if (row[4].get<bool>()) {
+            pot->actionFunc = EnTuboTrap_FlyAtPlayer;
+            a->speed = 10;
+            a->world.rot.y = row[5];
+            a->velocity.y = row[6];
+            a->gravity = row[7];
+        }
+        Push(e, p, sender);
+    }
+}
+
+// Alien movement is a function of the shared clock and this invader's spawn
+// time. Share that time after every kill, including for a late joiner.
+int AlienPhase(EnInvadepoh* alien) {
+    auto fn = alien->actionFunc;
+    if (fn == EnInvadepoh_Alien_WarpIn || fn == EnInvadepoh_Alien_FloatForward)
+        return 1;
+    if (fn == EnInvadepoh_Alien_Damaged || fn == EnInvadepoh_Alien_Dead)
+        return 2;
+    return fn == EnInvadepoh_Alien_WaitToRespawn ? 3 : 0;
+}
+
+void ReceiveAlien(EnInvadepoh* alien, const Json& row, bool snapshot) {
+    const int phase = AlienPhase(alien);
+    if (!phase)
+        return;
+    const int index = EN_INVADEPOH_GET_INDEX(&alien->actor);
+    if (snapshot) {
+        if (row.size() != 5 || !Integer(row[2], 1, 3) || !Integer(row[3], 0, CLOCK_TIME(3, 0)) ||
+            !Integer(row[4], 0, 12) || phase == 2)
+            return;
+        const int delay = row[3].get<int>();
+        ALIEN_SET_SPAWN_TIME_OFFSET(index, delay);
+        ALIEN_SET_KILL_COUNT(row[4].get<int>());
+        if (row[2] == 3 && phase == 1)
+            EnInvadepoh_Alien_SetupWaitToRespawn(alien);
+        if (row[2] != 2)
+            return;
+    } else if (row.size() != 3 || !Integer(row[2], 0, CLOCK_TIME(3, 0)) ||
+               row[2] != ALIEN_GET_SPAWN_TIME_OFFSET(index)) {
+        return;
+    }
+    if (phase == 1) {
+        auto& a = alien->actor;
+        a.speed = a.velocity.y = a.gravity = 0;
+        alien->collider.base.acFlags &= ~AC_HIT;
+        SoundSource_PlaySfxAtFixedWorldPos(gPlayState, &a.world.pos, 50, NA_SE_EN_INVADER_DEAD);
+        EnInvadepoh_Alien_SetupDamaged(alien);
+    }
+}
+
 void Receive(Actor* a, Entry& e, const Json& row, unsigned sender, bool snapshot) {
     const auto& op = row[1];
     if (e.broken)
         return;
-    if (e.kind == Kind::Guard) {
+    if (e.kind == Kind::Balloon && op == "break") {
+        MarkBroken(e);
+        auto* balloon = (EnPoFusen*)a;
+        if (balloon->actionFunc != EnPoFusen_Pop)
+            EnPoFusen_IncrementRomaniPop(balloon);
+        balloon->collider.base.acFlags &= ~AC_HIT;
+        if (snapshot)
+            Actor_Kill(a);
+    } else if (e.kind == Kind::Balloon && snapshot && op == "bob" && row.size() == 5 &&
+               Integer(row[2], -32768, 32767) && Integer(row[3], -600, 600) && Integer(row[4], -32768, 32767)) {
+        auto* balloon = (EnPoFusen*)a;
+        balloon->randScaleChange = row[2].get<s16>();
+        balloon->randYRotChange = row[3].get<s16>();
+        a->shape.rot.y = row[4].get<s16>();
+    } else if (e.kind == Kind::Alien && op == "alien") {
+        ReceiveAlien((EnInvadepoh*)a, row, snapshot);
+    } else if (e.kind == Kind::Chick && snapshot && op == "flock" && row.size() == 8) {
+        Vec3f p;
+        if (ReadPosition(row[2], p) && Integer(row[3], -32768, 32767) && Integer(row[4], 0, 19) &&
+            Integer(row[5], 0, 20) && Integer(row[6], 0, 20) && Integer(row[7], 0, 600) &&
+            (row[4] == 0 || (row[4].get<int>() & 1)) && row[6] <= row[5] &&
+            Math3D_Vec3fDistSq(&p, &a->home.pos) < SQ(5000.0f)) {
+            Push(e, p, sender);
+            a->shape.rot.y = a->world.rot.y = row[3].get<s16>();
+            EnNwc_ApplyFlock((EnNwc*)a, gPlayState, row[4], row[5], row[6], row[7]);
+        }
+    } else if (e.kind == Kind::Guard) {
         ReceiveGuard(a, e, row, snapshot);
-    } else if (op == "break" && (e.kind == Kind::Mine || e.kind == Kind::Wood)) {
+    } else if (op == "break" && e.kind == Kind::Pillar) {
+        MarkBroken(e);
+        if (snapshot)
+            Actor_Kill(a);
+        else
+            HitPillar((BgIkanaDharma*)a, row.size() == 3 && Integer(row[2], -32768, 32767) ? row[2].get<s16>() : 0);
+    } else if (op == "break" && (e.kind == Kind::Mine || e.kind == Kind::Wood || e.kind == Kind::Bubble ||
+                                 e.kind == Kind::Boulder || e.kind == Kind::Spider || e.kind == Kind::Trap)) {
         Break(a, e, !snapshot);
-    } else if (e.kind == Kind::Mine && row.size() == 3 && OBJMINE_GET_LINK_COUNT(a)) {
+    } else if (e.kind == Kind::Flower && snapshot && op == "spin" && row.size() == 3 &&
+               Integer(row[2], -32768, 32767) && ((BgNumaHana*)a)->actionFunc == BgNumaHana_OpenedIdle) {
+        a->shape.rot.y = row[2];
+    } else if (e.kind == Kind::Trap) {
+        ReceiveTrap((EnTuboTrap*)a, e, row, sender, snapshot);
+    } else if (e.kind == Kind::Boat) {
+        ReceiveBoat((ObjBoat*)a, e, row, sender, snapshot);
+    } else if (e.kind == Kind::Lily && snapshot && !e.grace) {
+        auto* lily = (BgLotus*)a;
+        if (op == "hidden" && row.size() == 3 && Integer(row[2], 0, 100)) {
+            if (lily->actionFunc != func_80AD6B68) {
+                a->flags |= ACTOR_FLAG_UPDATE_CULLING_DISABLED;
+                a->draw = nullptr;
+                DynaPoly_DisableCollision(gPlayState, &gPlayState->colCtx.dyna, lily->dyna.bgId);
+                lily->actionFunc = func_80AD6B68;
+            }
+            // Stay under until the authority's camera has let it return.
+            lily->unk166 = std::max(5, row[2].get<int>());
+        } else if (op == "float" && row.size() == 4 && Integer(row[2], -32768, 32767) && Integer(row[3], 1, 96)) {
+            if (lily->actionFunc == func_80AD6B68) {
+                a->draw = BgLotus_Draw;
+                DynaPoly_EnableCollision(gPlayState, &gPlayState->colCtx.dyna, lily->dyna.bgId);
+                Actor_SetScale(a, 0.1f);
+                a->world.pos.y = std::max(lily->unk160, a->floorHeight);
+                a->flags &= ~ACTOR_FLAG_UPDATE_CULLING_DISABLED;
+                lily->unk166 = 0;
+                lily->actionFunc = func_80AD68DC;
+            }
+            if (lily->actionFunc == func_80AD68DC && a->params == 0) {
+                a->world.rot.y = row[2];
+                lily->unk168 = row[3];
+            }
+        }
+    } else if (e.kind == Kind::Boulder) {
+        if (snapshot && op == "roll")
+            ReceiveBoulder((EnGoroiwa*)a, e, row, sender);
+        else if (!snapshot && op == "hit")
+            HitBoulder((EnGoroiwa*)a, e, row);
+    } else if (e.kind == Kind::Ice && snapshot && op == "drift") {
+        ReceiveIce((ObjDriftice*)a, e, row, sender);
+    } else if (e.kind == Kind::Chandelier) {
+        if (snapshot && op == "turn") {
+            ReceiveChandelier((ObjChan*)a, e, row);
+        } else if (!snapshot && op == "pot" && row.size() == 3 && Integer(row[2], 0, 4)) {
+            BreakPot((ObjChan*)a, e, row[2]);
+            e.grace = 10;
+        }
+    } else if (e.kind == Kind::Field && op == "mow") {
+        Mow((ObjGrass*)a, e, row, !snapshot);
+    } else if (e.kind == Kind::Mirror && !snapshot && op == "light") {
+        e.awakeUntil = RemoteMotion::Now() + LIGHT_MS;
+    } else if (e.kind == Kind::Lily && !snapshot && op == "sink") {
+        auto* lily = (BgLotus*)a;
+        if (lily->actionFunc == func_80AD68DC) {
+            lily->unk166 = 40;
+            a->flags |= ACTOR_FLAG_UPDATE_CULLING_DISABLED;
+            lily->actionFunc = func_80AD6A88;
+        }
+    } else if (e.kind == Kind::Icicle && !snapshot && op == "fall") {
+        auto* icicle = (BgIcicle*)a;
+        if (icicle->actionFunc == BgIcicle_Wait) {
+            icicle->shiverTimer = 10;
+            icicle->actionFunc = BgIcicle_Shiver;
+            e.awakeUntil = RemoteMotion::Now() + 4000;
+        }
+    } else if (e.kind == Kind::Mine && !snapshot && op == "swing" && row.size() == 3 &&
+               OBJMINE_GET_TYPE(a) == OBJMINE_TYPE_AIR && Integer(row[2], -32768, 32767)) {
+        auto& chain = ((ObjMine*)a)->chain.air;
+        chain.knockbackAngle = row[2].get<s16>();
+        chain.knockback = 0.04f;
+        e.awakeUntil = RemoteMotion::Now() + 4000;
+    } else if (e.kind == Kind::Mine && row.size() == 3 && OBJMINE_GET_TYPE(a) == OBJMINE_TYPE_WATER &&
+               OBJMINE_GET_LINK_COUNT(a)) {
         Vec3f p;
         if (!ReadPosition(row[2], p))
             return;
@@ -692,12 +1355,391 @@ void TestArrow(Actor* target) {
 }
 
 int testFrame = 0;
+
+// The state of an actor of the case "things" of the test: 1 while nobody did anything to
+// it. For a field of grass it is the number of cut blades, for a mirror whether it is lit.
+int TestState(Actor* a) {
+    if (a->id == ACTOR_EN_TALK_GIBUD)
+        return EN_TALK_GIBUD_REQUESTED_ITEM_INDEX(a) == 1 ? 1 : -1;
+    switch (a->id) {
+        case ACTOR_EN_PO_FUSEN:
+            return 1;
+        case ACTOR_EN_INVADEPOH:
+            return EN_INVADEPOH_GET_TYPE(a) == EN_INVADEPOH_TYPE_ALIEN ? AlienPhase((EnInvadepoh*)a) : -1;
+        case ACTOR_EN_NWC:
+            return ((EnNwc*)a)->state == NWC_STATE_FOLLOWING ? a->home.rot.z + 1 : 1;
+        case ACTOR_BG_DBLUE_WATERFALL:
+            return ((BgDblueWaterfall*)a)->unk_19E == 255;
+        case ACTOR_BG_NUMA_HANA:
+            return BG_NUMA_HANA_GET_TYPE(a) ? -1 : ((BgNumaHana*)a)->actionFunc == BgNumaHana_ClosedIdle;
+        case ACTOR_BG_HAKUGIN_POST: {
+            if (testFrame % 40 == 0 && testFrame < 320)
+                MMO_DEBUG_LOG("[MMOnline] Test pillar height {} up {} hit {}", ((BgHakuginPost*)a)->unk_16C,
+                              Flags_GetSwitch(gPlayState, 0x34), Flags_GetSwitch(gPlayState, 0x35));
+            int count = 0;
+            for (int i = 0; i < D_80A9E028.count; ++i)
+                count += D_80A9E028.unk_0000[i].unk_34 == 1;
+            return count;
+        }
+        case ACTOR_EN_TUBO_TRAP:
+        case ACTOR_OBJ_BOAT:
+        case ACTOR_BG_ICICLE:
+        case ACTOR_OBJ_COMB:
+        case ACTOR_EN_ELFORG:
+        case ACTOR_EN_SW:
+        case ACTOR_EN_ST:
+        case ACTOR_EN_SI:
+        case ACTOR_OBJ_DRIFTICE:
+        case ACTOR_EN_WF:
+        case ACTOR_EN_TITE:
+        case ACTOR_EN_MM:
+            return 1;
+        case ACTOR_OBJ_CHAN:
+            // A pot, or whether the chandelier burns.
+            return OBJCHAN_SUBTYPE(a) == OBJCHAN_SUBTYPE_POT || !(((ObjChan*)a)->stateFlags & OBJCHAN_STATE_ON_FIRE);
+        case ACTOR_OBJ_SNOWBALL:
+            return a->draw != nullptr;
+        case ACTOR_BG_KIN2_PICTURE:
+            return ((BgKin2Picture*)a)->actionFunc == BgKin2Picture_Wait;
+        case ACTOR_BG_IKANA_DHARMA:
+            return ((BgIkanaDharma*)a)->actionFunc == BgIkanaDharma_WaitForHit;
+        case ACTOR_OBJ_MINE:
+            return ((ObjMine*)a)->actionFunc != ObjMine_Explode;
+        case ACTOR_EN_GOROIWA:
+            return ((EnGoroiwa*)a)->actionFunc != func_80942604;
+        case ACTOR_BG_LOTUS:
+            return ((BgLotus*)a)->actionFunc == func_80AD68DC;
+        case ACTOR_EN_ELFBUB:
+            return ((EnElfbub*)a)->actionFunc != EnElfbub_Pop;
+        case ACTOR_BG_IKANA_MIRROR:
+            return ((BgIkanaMirror*)a)->lightAbsorptionAlpha > 0 || ((BgIkanaMirror*)a)->lightEmissionAlpha > 0;
+        case ACTOR_OBJ_GRASS: {
+            auto* field = (ObjGrass*)a;
+            int cut = 0;
+            for (int i = 0; i < field->activeGrassGroups; i++)
+                for (int j = 0; j < field->grassGroups[i].count; j++)
+                    cut += (field->grassGroups[i].elements[j].flags & OBJ_GRASS_ELEM_REMOVED) != 0;
+            return cut;
+        }
+        default:
+            return -1;
+    }
+}
+
+// A bomb and a sword hit at the collider of the actor, or the player at its place.
+void TestThing(Actor* a, int test) {
+    static ColliderElement hit{};
+    Player* player = GET_PLAYER(gPlayState);
+    if (a->id == ACTOR_EN_TALK_GIBUD) {
+        // Start at the final confirmation of the five-bean trade.
+        if (testFrame == 80) {
+            auto* gibdo = (EnTalkGibud*)a;
+            gibdo->isTalking = true;
+            player->stateFlags1 |= PLAYER_STATE1_20 | PLAYER_STATE1_20000000;
+            a->flags |= ACTOR_FLAG_FREEZE_EXCEPTION;
+            EnTalkGibud_SetupDisappear(gibdo);
+        }
+        return;
+    }
+    // Explosive, and light for the boulders.
+    hit.atDmgInfo.dmgFlags = 0x408;
+    auto strike = [&](Collider& base, ColliderElement& element) {
+        base.ac = &player->actor;
+        base.acFlags |= AC_HIT;
+        element.acElemFlags |= ACELEM_HIT;
+        element.acHitElem = &hit;
+        a->colChkInfo.damage = 8;
+        a->colChkInfo.damageEffect = 0;
+    };
+    auto stand = [&](float height) {
+        player->actor.world.pos = a->world.pos;
+        player->actor.world.pos.y += height;
+        player->actor.prevPos = player->actor.world.pos;
+    };
+    if (a->id == ACTOR_EN_PO_FUSEN && testFrame == 40) {
+        auto* b = (EnPoFusen*)a;
+        b->collider.base.acFlags |= AC_HIT;
+        a->colChkInfo.damageEffect = 0xF;
+    }
+    if (a->id == ACTOR_EN_INVADEPOH && EN_INVADEPOH_GET_TYPE(a) == EN_INVADEPOH_TYPE_ALIEN &&
+        EN_INVADEPOH_GET_INDEX(a) == 0 && testFrame == 60) {
+        auto* alien = (EnInvadepoh*)a;
+        alien->collider.base.ac = &player->actor;
+        alien->collider.base.acFlags |= AC_HIT;
+    }
+    if (a->id == ACTOR_EN_NWC && testFrame >= 40) {
+        player->currentMask = PLAYER_MASK_BREMEN;
+        player->stateFlags3 |= PLAYER_STATE3_20000000;
+        if (a->home.pos.x == -4782 && testFrame == 40)
+            stand(0);
+    }
+    if (a->id == ACTOR_EN_TUBO_TRAP && testFrame == 40 && a->home.pos.x == -1440) {
+        a->flags |= ACTOR_FLAG_INSIDE_CULLING_VOLUME;
+        return;
+    }
+    if (testFrame == 40 && a->id == ACTOR_BG_DBLUE_WATERFALL)
+        Flags_SetSwitch(gPlayState, BGDBLUEWATERFALL_GET_SWITCH_FLAG(a));
+    if (testFrame == 40 && a->id == ACTOR_BG_NUMA_HANA)
+        Flags_SetSwitch(gPlayState, BG_NUMA_HANA_SWITCH_FLAG(a));
+    if (a->id == ACTOR_BG_HAKUGIN_POST && testFrame == 40)
+        Flags_SetSwitch(gPlayState, BGHAKUGINPOST_GET_SWITCH_FLAG(a) + 1);
+    if (a->id == ACTOR_BG_HAKUGIN_POST && testFrame == 180)
+        Flags_SetSwitch(gPlayState, 0x35);
+    if (a->id == ACTOR_OBJ_BOAT && testFrame == 40) {
+        DynaPolyActor_SetPlayerOnTop(&((ObjBoat*)a)->dyna);
+        a->flags |= ACTOR_FLAG_INSIDE_CULLING_VOLUME;
+    }
+    if (a->id == ACTOR_BG_IKANA_MIRROR && testFrame >= 40 && testFrame < 100)
+        return strike(((BgIkanaMirror*)a)->mirrorCollider.base, ((BgIkanaMirror*)a)->mirrorColliderElements[0].base);
+    if (a->id == ACTOR_EN_ELFORG && testFrame == (STRAY_FAIRY_TYPE(a) == STRAY_FAIRY_TYPE_CLOCK_TOWN ? 40 : 100))
+        return stand(-10);
+    if (a->id == ACTOR_OBJ_CHAN) {
+        // Fire at the chandelier, and later a Goron at two of its pots. The last one has the sirloin.
+        static ColliderElement fire{}, punch{};
+        fire.atDmgInfo.dmgFlags = 0x800;
+        punch.atDmgInfo.dmgFlags = 0x4000;
+        auto* part = (ObjChan*)a;
+        const bool isPot = OBJCHAN_SUBTYPE(a) == OBJCHAN_SUBTYPE_POT;
+        if (isPot ? (testFrame == 160 && (part->myPotIndex == 1 || part->myPotIndex == 4)) : testFrame == 40) {
+            strike(part->collider.base, part->collider.elem);
+            part->collider.elem.acHitElem = isPot ? &punch : &fire;
+        }
+        return;
+    }
+    if (a->id == ACTOR_EN_SI && testFrame == 180) {
+        ((EnSi*)a)->collider.base.ocFlags2 |= OC2_HIT_PLAYER;
+        return;
+    }
+    const bool hangs = a->id == ACTOR_BG_ICICLE && a->shape.rot.x != 0;
+    // Under each of them for a moment.
+    if (hangs && testFrame / 10 == (a->home.pos.z < 1000 ? 6 : 8)) {
+        stand(-60);
+        return;
+    }
+    if (a->id == ACTOR_EN_GOROIWA && test != 3 && testFrame == 140) {
+        ((EnGoroiwa*)a)->collider.base.atFlags |= AT_HIT;
+        return;
+    }
+    if (testFrame != 40)
+        return;
+    a->flags |= ACTOR_FLAG_UPDATE_CULLING_DISABLED;
+    switch (a->id) {
+        case ACTOR_BG_ICICLE:
+            if (!hangs)
+                strike(((BgIcicle*)a)->collider.base, ((BgIcicle*)a)->collider.elem);
+            return;
+        case ACTOR_OBJ_SNOWBALL:
+            return strike(((ObjSnowball*)a)->collider.base, ((ObjSnowball*)a)->colliderElements[0].base);
+        case ACTOR_OBJ_COMB:
+            return strike(((ObjComb*)a)->collider.base, ((ObjComb*)a)->collider.elements[0].base);
+        case ACTOR_BG_KIN2_PICTURE:
+            return strike(((BgKin2Picture*)a)->colliderTris.base, ((BgKin2Picture*)a)->colliderElement[0].base);
+        case ACTOR_BG_IKANA_DHARMA:
+            if (a->bgCheckFlags & BGCHECKFLAG_GROUND)
+                strike(((BgIkanaDharma*)a)->collider.base, ((BgIkanaDharma*)a)->collider.elem);
+            return;
+        case ACTOR_OBJ_MINE:
+            if (OBJMINE_GET_TYPE(a) == OBJMINE_TYPE_PATH || test == 3)
+                ((ObjMine*)a)->collider.base.ocFlags2 |= OC2_HIT_PLAYER;
+            return;
+        case ACTOR_EN_GOROIWA:
+            if (test == 3)
+                strike(((EnGoroiwa*)a)->collider.base, ((EnGoroiwa*)a)->colliderElements[0].base);
+            return;
+        case ACTOR_EN_ELFBUB:
+            return strike(((EnElfbub*)a)->collider.base, ((EnElfbub*)a)->collider.elem);
+        case ACTOR_EN_SW:
+            return strike(((EnSw*)a)->collider.base, ((EnSw*)a)->collider.elem);
+        case ACTOR_EN_ST:
+            strike(((EnSt*)a)->collider4.base, ((EnSt*)a)->collider4.elem);
+            return strike(((EnSt*)a)->collider2.base, ((EnSt*)a)->collider2.elem);
+        case ACTOR_BG_LOTUS:
+            if (a->xzDistToPlayer < 100.0f)
+                stand(30);
+            return;
+        case ACTOR_OBJ_GRASS:
+            for (auto& blade : ((ObjGrass*)a)->grassElemColliders)
+                if (blade.entity != nullptr)
+                    strike(blade.collider.base, blade.collider.elem);
+            return;
+    }
+}
+
+// Mode 3 hits what stands or rolls on its way too, 4 only watches.
+void TestThings(int mode) {
+    if (gPlayState->sceneId == SCENE_REDEAD) {
+        GET_PLAYER(gPlayState)->currentMask = PLAYER_MASK_GIBDO;
+        if (testFrame == 280)
+            SPDLOG_INFO("[MMOnline] Test Gibdo switch {} frozen {}", !!Flags_GetSwitch(gPlayState, 41),
+                        !!(GET_PLAYER(gPlayState)->stateFlags1 & (PLAYER_STATE1_20 | PLAYER_STATE1_20000000)));
+    }
+    for (auto& list : gPlayState->actorCtx.actorLists) {
+        for (Actor* a = list.first; a != nullptr; a = a->next) {
+            int state = TestState(a);
+            if (state < 0 || !Active(a))
+                continue;
+            if (testFrame % 20 == 0) {
+                Vec3f p = a->world.pos;
+                SPDLOG_INFO("[MMOnline] Test thing {} {} {} {} {} frame {} state {} at {:.0f} {:.0f} {:.0f}", a->id,
+                            a->params, (int)a->home.pos.x, (int)a->home.pos.y, (int)a->home.pos.z, testFrame, state,
+                            p.x, p.y, p.z);
+            }
+            if (mode != 4)
+                TestThing(a, mode);
+        }
+    }
+    if (testFrame % 20 == 0)
+        SPDLOG_INFO("[MMOnline] Test tokens frame {} count {} player {:.0f} {:.0f} {:.0f}", testFrame,
+                    Inventory_GetSkullTokenCount(gPlayState->sceneId), GET_PLAYER(gPlayState)->actor.world.pos.x,
+                    GET_PLAYER(gPlayState)->actor.world.pos.y, GET_PLAYER(gPlayState)->actor.world.pos.z);
+    // The text of the fairy ends as if the player had read it.
+    if (mode != 4 && testFrame == 100 && Message_GetState(&gPlayState->msgCtx) != TEXT_STATE_NONE)
+        Message_CloseTextbox(gPlayState);
+}
+
+// Mode 6 is a player whose dawn comes later than that of the room master. The enemies of
+// the scene are not there yet when the room master tells about them, and then the scene
+// places them. Mode 7 only counts.
+void TestDawn(int mode) {
+    const int count = std::abs(gPlayState->numSetupActors);
+    std::map<std::pair<int, int>, int> enemies;
+    for (Actor* a = gPlayState->actorCtx.actorLists[ACTORCAT_ENEMY].first; a != nullptr; a = a->next) {
+        if (a->update == nullptr)
+            continue;
+        const Vec3f& home = a->home.pos;
+        // A copy of a guest has no place in the list of the scene, so the place names it.
+        for (int i = 0; i < count; i++) {
+            const ActorEntry& entry = gPlayState->setupActorList[i];
+            if ((entry.id & 0x1FFF) == a->id && std::abs(entry.pos.x - home.x) < 2 &&
+                std::abs(entry.pos.z - home.z) < 2) {
+                enemies[{ a->id, i }]++;
+                if (mode == 6 && testFrame == 40)
+                    Actor_Kill(a);
+                break;
+            }
+        }
+    }
+    static std::set<int> placed;
+    if (testFrame == 40) {
+        placed.clear();
+        for (auto& [key, number] : enemies)
+            placed.insert(key.second);
+    }
+    if (mode == 6 && testFrame == 200) {
+        for (int i : placed) {
+            currentActorListIndex = i;
+            Actor_SpawnEntry(&gPlayState->actorCtx, &gPlayState->setupActorList[i], gPlayState);
+        }
+        currentActorListIndex = -1;
+    }
+    if (testFrame % 20 == 0)
+        for (auto& [key, number] : enemies)
+            SPDLOG_INFO("[MMOnline] Test enemy {} {} frame {} count {}", key.first, key.second, testFrame, number);
+}
+
+// Debug saves only. Exercise an actual scene exit, the ranch practice layer and
+// its return, the night invasion and the local player's sword controls.
+void TestRanch(int mode) {
+    auto* play = gPlayState;
+    Player* player = GET_PLAYER(play);
+    if (mode == 14 && play->sceneId == SCENE_30GYOSON) {
+        if (testFrame == 10 && player->transformation == PLAYER_FORM_HUMAN) {
+            INV_CONTENT(ITEM_MASK_BUNNY) = ITEM_MASK_BUNNY;
+            SET_CUR_FORM_BTN_ITEM(EQUIP_SLOT_C_LEFT, ITEM_MASK_BUNNY);
+            SET_CUR_FORM_BTN_SLOT(EQUIP_SLOT_C_LEFT, SLOT(ITEM_MASK_BUNNY));
+            player->currentMask = gSaveContext.save.equippedMask = PLAYER_MASK_BUNNY;
+        } else if (testFrame == 100) {
+            if (player->transformation == PLAYER_FORM_HUMAN)
+                player->currentMask = gSaveContext.save.equippedMask = PLAYER_MASK_NONE;
+            SPDLOG_INFO("[MMOnline] Test water entry form {}", (int)player->transformation);
+            player->actor.world.pos = { -1604, 80, 4673 };
+            player->actor.prevPos = player->actor.home.pos = player->actor.world.pos;
+            player->actor.velocity.y = -15;
+        }
+        if (testFrame % 10 == 0) {
+            int own = 0, remote = 0;
+            for (const auto& mark : play->footprintInfo) {
+                if (mark.actor == &player->actor)
+                    ++own;
+                else if (mark.actor) {
+                    const auto& clients = MMOnline::Instance->clients;
+                    if (std::any_of(clients.begin(), clients.end(),
+                                    [&](const auto& c) { return c.second.puppet == mark.actor; }))
+                        ++remote;
+                }
+            }
+            SPDLOG_INFO("[MMOnline] Test prints own {} remote {} floor {} at {} {} {}", own, remote,
+                        player->floorSfxOffset, player->actor.world.pos.x, player->actor.world.pos.y,
+                        player->actor.world.pos.z);
+        }
+        return;
+    }
+    if ((mode == 12 || mode == 13) && play->sceneId == SCENE_INISIE_BS) {
+        if (mode == 13 && testFrame == 10) {
+            CUR_FORM_EQUIP(EQUIP_SLOT_B) = ITEM_NONE;
+            gSaveContext.buttonStatus[EQUIP_SLOT_B] = BTN_DISABLED;
+            SPDLOG_INFO("[MMOnline] Test sword empty B");
+        }
+        if (player->meleeWeaponState > 0)
+            SPDLOG_INFO("[MMOnline] Test sword swing {}", (int)player->meleeWeaponState);
+        if (testFrame % 20 == 0 && !Play_InCsMode(play)) {
+            SPDLOG_INFO("[MMOnline] Test sword press equip {} B {} status {} state {} cs {}",
+                        GET_CUR_EQUIP_VALUE(EQUIP_TYPE_SWORD), CUR_FORM_EQUIP(EQUIP_SLOT_B),
+                        gSaveContext.buttonStatus[EQUIP_SLOT_B], player->stateFlags1, (int)player->csAction);
+        }
+        return;
+    }
+    if (play->sceneId != SCENE_F01)
+        return;
+    if (mode == 10 || mode == 11) {
+        static bool reloaded = false;
+        gSaveContext.save.time = CLOCK_TIME(2, 45);
+        gSaveContext.save.isNight = true;
+        if (!reloaded && testFrame == 20) {
+            reloaded = true;
+            play->nextEntrance = ENTRANCE(ROMANI_RANCH, 0);
+            play->transitionTrigger = TRANS_TRIGGER_START;
+            play->transitionType = TRANS_TYPE_FADE_BLACK;
+        }
+        if (reloaded)
+            TestThings(mode == 10 ? 4 : 5);
+        return;
+    }
+    for (Actor* a = play->actorCtx.actorLists[ACTORCAT_NPC].first; a; a = a->next) {
+        if (a->id != ACTOR_EN_MA4 || !Active(a))
+            continue;
+        auto* r = (EnMa4*)a;
+        if (testFrame % 20 == 0)
+            SPDLOG_INFO("[MMOnline] Test practice layer {} spawn {} score {} talk {} frame {}",
+                        Cutscene_GetSceneLayer(play), (int)play->curSpawn, r->poppedBalloonCounter,
+                        player->talkActor == a && (player->stateFlags1 & PLAYER_STATE1_TALKING), testFrame);
+        if (mode == 9 && !Cutscene_GetSceneLayer(play) && play->curSpawn == 0 && testFrame == 50) {
+            EnMa4_SetupBeginHorsebackGame(r);
+        }
+        if (r->actionFunc == EnMa4_HorsebackGameWait && testFrame > 120 && testFrame % 6 == 0) {
+            for (auto& [b, entry] : entries) {
+                if (entry.kind == Kind::Balloon && !entry.broken && Active(b)) {
+                    ((EnPoFusen*)b)->collider.base.acFlags |= AC_HIT;
+                    b->colChkInfo.damageEffect = 0xF;
+                    break;
+                }
+            }
+        }
+    }
+}
+
 void TestStep(int mode) {
     auto& online = *MMOnline::Instance;
     if (std::none_of(online.clients.begin(), online.clients.end(), [](const auto& c) { return Here(c.first); }))
         return;
     if (++testFrame % 100 == 0)
         SPDLOG_INFO("[MMOnline] Test frame {}", testFrame);
+    if (mode >= 8)
+        return TestRanch(mode);
+    if (mode >= 6)
+        return TestDawn(mode);
+    if (mode >= 3)
+        return TestThings(mode);
     for (auto& [a, e] : entries) {
         if (!Active(a))
             continue;
@@ -754,6 +1796,8 @@ void TestObstacle(Actor* a) {
     };
     a->flags |= ACTOR_FLAG_UPDATE_CULLING_DISABLED;
     switch (a->id) {
+        case ACTOR_OBJ_HUGEBOMBIWA:
+            return cylinder(((ObjHugebombiwa*)a)->collider);
         case ACTOR_BG_ASTR_BOMBWALL:
             return tris(((BgAstrBombwall*)a)->collider);
         case ACTOR_BG_LAST_BWALL:
@@ -854,6 +1898,32 @@ void TestInput(Actor* a, Entry& e) {
 
 void RegisterHooks() {
     CVarRegisterInteger(DebugTest, 0);
+    COND_HOOK(OnGameStateMainStart, true, []() {
+        if (gPlayState && gPlayState->sceneId == SCENE_30GYOSON && gSaveContext.fileNum >= 0xFE &&
+            CVarGetInteger(DebugTest, 0) == 14 && testFrame > 10 && testFrame < 85) {
+            Input* input = CONTROLLER1(&gPlayState->state);
+            input->cur.stick_y = input->rel.stick_y = 60;
+        }
+        if (!gPlayState || gPlayState->sceneId != SCENE_INISIE_BS || !MMOnline::Instance ||
+            !MMOnline::Instance->isConnected || !MMOnline::Instance->IsSaveLoaded())
+            return;
+        Player* p = GET_PLAYER(gPlayState);
+        if (!p)
+            return;
+        Input* input = CONTROLLER1(&gPlayState->state);
+        int mode = CVarGetInteger(DebugTest, 0);
+        if (gSaveContext.fileNum >= 0xFE && (mode == 12 || mode == 13) && testFrame > 0 && testFrame % 20 == 0 &&
+            !Play_InCsMode(gPlayState)) {
+            input->press.button |= BTN_B;
+            input->cur.button |= BTN_B;
+        }
+        if (input->press.button & BTN_B)
+            SPDLOG_INFO("[MMOnline] Twinmold B press, sword {} B {} status {}/{} form {} mask {} state {:#x} "
+                        "cs {} item {} melee {}",
+                        GET_CUR_EQUIP_VALUE(EQUIP_TYPE_SWORD), CUR_FORM_EQUIP(EQUIP_SLOT_B),
+                        gSaveContext.buttonStatus[EQUIP_SLOT_B], gSaveContext.bButtonStatus, p->transformation,
+                        p->currentMask, p->stateFlags1, (int)p->csAction, p->heldItemAction, p->meleeWeaponState);
+    });
     COND_HOOK(OnActorInit, true, [](Actor* a) { Track(a); });
     COND_HOOK(OnActorDestroy, true, [](Actor* a) {
         if (testFrame && entries.contains(a) && entries.at(a).broken)
@@ -863,6 +1933,7 @@ void RegisterHooks() {
     COND_HOOK(OnSceneInit, true, [](s8, s8) {
         room = -1;
         testFrame = 0;
+        MMOnline_TakePlayerEffects();
     });
 }
 
@@ -904,9 +1975,63 @@ void AddToPayload(Json& payload) {
     for (auto& [a, e] : entries) {
         if (!Active(a) || e.broken)
             continue;
-        if (e.kind == Kind::Guard && GuardState((EnGe2*)a)) {
+        if (e.kind == Kind::Balloon) {
+            auto* b = (EnPoFusen*)a;
+            rows.push_back(Json::array({ e.key, "bob", b->randScaleChange, b->randYRotChange, a->shape.rot.y }));
+        } else if (e.kind == Kind::Alien) {
+            int phase = AlienPhase((EnInvadepoh*)a);
+            if (phase)
+                rows.push_back(
+                    Json::array({ e.key, "alien", phase, ALIEN_GET_SPAWN_TIME_OFFSET(EN_INVADEPOH_GET_INDEX(a)),
+                                  ALIEN_GET_KILL_COUNT() }));
+        } else if (e.kind == Kind::Chick) {
+            auto* chick = (EnNwc*)a;
+            if (!chick->grog || chick->actionFunc == EnNwc_LoadNiwSkeleton)
+                continue;
+            const auto& counts = chick->grog->actor.home.rot;
+            const int order = chick->state == NWC_STATE_FOLLOWING ? a->home.rot.z : 0;
+            rows.push_back(Json::array({ e.key, "flock", Position(a->world.pos), a->shape.rot.y, order, counts.z,
+                                         counts.x, order ? chick->transformTimer : 0 }));
+        } else if (e.kind == Kind::Guard && GuardState((EnGe2*)a)) {
             rows.push_back(GuardRow(a, e));
-        } else if (e.kind == Kind::Mine && OBJMINE_GET_LINK_COUNT(a)) {
+        } else if (e.kind == Kind::Flower && ((BgNumaHana*)a)->actionFunc == BgNumaHana_OpenedIdle) {
+            rows.push_back(Json::array({ e.key, "spin", a->shape.rot.y }));
+        } else if (e.kind == Kind::Boat) {
+            auto* b = (ObjBoat*)a;
+            rows.push_back(Json::array({ e.key, "boat", Position(a->world.pos), b->curPointIndex, b->direction,
+                                         b->timer, b->angle, a->shape.rot.y, a->speed }));
+        } else if (e.kind == Kind::Trap && ((EnTuboTrap*)a)->actionFunc != EnTuboTrap_Idle) {
+            auto* t = (EnTuboTrap*)a;
+            rows.push_back(
+                Json::array({ e.key, "lift", t->targetHeight, Position(a->world.pos),
+                              t->actionFunc == EnTuboTrap_FlyAtPlayer, a->world.rot.y, a->velocity.y, a->gravity }));
+        } else if (e.kind == Kind::Lily) {
+            auto* lily = (BgLotus*)a;
+            if (lily->actionFunc == func_80AD6B68)
+                rows.push_back(Json::array({ e.key, "hidden", lily->unk166 }));
+            else if (lily->actionFunc == func_80AD68DC && (!a->params || refresh))
+                rows.push_back(Json::array({ e.key, "float", a->world.rot.y, a->params ? 96 : lily->unk168 }));
+        } else if (e.kind == Kind::Boulder && !BoulderGone((EnGoroiwa*)a)) {
+            auto* b = (EnGoroiwa*)a;
+            rows.push_back(Json::array({ e.key, "roll", Position(a->world.pos), b->unk_1D6, b->unk_1D8, b->unk_1DA,
+                                         a->scale.x, BoulderRolls(b), MMOnline::Instance->roundTripMs }));
+        } else if (e.kind == Kind::Ice) {
+            auto* ice = (ObjDriftice*)a;
+            rows.push_back(
+                Json::array({ e.key, "drift", Position(a->world.pos), ice->unk_164, ice->unk_168, IceMode(ice) }));
+        } else if (e.kind == Kind::Chandelier) {
+            auto* chandelier = (ObjChan*)a;
+            rows.push_back(Json::array({ e.key, "turn", chandelier->rotation, chandelier->rotationSpeed,
+                                         chandelier->unk1D4, chandelier->unk1D0, e.pots }));
+        } else if (e.kind == Kind::Field && refresh && !e.mown.empty()) {
+            // A part at a time, for a player who comes later.
+            std::vector<int> blades;
+            auto it = e.mown.lower_bound(e.nextMown);
+            for (; it != e.mown.end() && blades.size() < MAX_BLADES; ++it)
+                blades.push_back(*it);
+            e.nextMown = it == e.mown.end() ? 0 : *it;
+            rows.push_back(BladeRow((ObjGrass*)a, e, blades));
+        } else if (e.kind == Kind::Mine && OBJMINE_GET_TYPE(a) == OBJMINE_TYPE_WATER && OBJMINE_GET_LINK_COUNT(a)) {
             rows.push_back(Json::array({ e.key, "mine", Position(a->world.pos) }));
         } else if (e.kind == Kind::Sign && refresh) {
             rows.push_back(Json::array({ e.key, e.repairing ? "repair" : "sign", e.cuts }));
@@ -943,6 +2068,26 @@ void Before(Actor* a) {
     auto& e = it->second;
     if (e.grace)
         --e.grace;
+    if (e.kind == Kind::Alien) {
+        auto* alien = (EnInvadepoh*)a;
+        e.before = AlienPhase(alien) == 1 && (alien->collider.base.acFlags & AC_HIT);
+    } else if (e.kind == Kind::Boat) {
+        e.before = ((ObjBoat*)a)->timer;
+        if (e.ridePending) {
+            DynaPolyActor_SetPlayerOnTop(&((ObjBoat*)a)->dyna);
+            e.ridePending = false;
+            e.before = 1;
+        }
+    } else if (e.kind == Kind::Trap) {
+        e.before = ((EnTuboTrap*)a)->actionFunc == EnTuboTrap_Idle;
+        if (testFrame == 40 && a->home.pos.x == -1440 && CVarGetInteger(DebugTest, 0) == 5) {
+            a->xzDistToPlayer = 50;
+            a->playerHeightRel = 0;
+            GET_PLAYER(gPlayState)->actor.world.pos.y = a->world.pos.y;
+        }
+        if (!e.before && Here(e.target))
+            a->yawTowardsPlayer = Math_Vec3f_Yaw(&a->world.pos, &MMOnline::Instance->clients.at(e.target).posRot.pos);
+    }
     if (testFrame && CVarGetInteger(DebugTest, 0) == 1)
         TestInput(a, e);
     switch (e.kind) {
@@ -960,6 +2105,36 @@ void Before(Actor* a) {
         case Kind::Mine:
             e.before = ((ObjMine*)a)->collider.base.acFlags & AC_HIT;
             break;
+        case Kind::Pillar:
+            e.before = ((BgIkanaDharma*)a)->actionFunc == BgIkanaDharma_WaitForHit;
+            break;
+        case Kind::Bubble:
+            e.before = ((EnElfbub*)a)->actionFunc != EnElfbub_Pop;
+            break;
+        case Kind::Icicle:
+            e.before = ((BgIcicle*)a)->actionFunc == BgIcicle_Wait;
+            break;
+        case Kind::Lily:
+            e.before = ((BgLotus*)a)->actionFunc == func_80AD68DC;
+            break;
+        case Kind::Boulder:
+            e.before = BoulderRolls((EnGoroiwa*)a) && (((EnGoroiwa*)a)->collider.base.atFlags & AT_HIT);
+            break;
+        case Kind::Spider:
+            e.before = a->colChkInfo.health;
+            break;
+        case Kind::Mirror: {
+            auto* mirror = (BgIkanaMirror*)a;
+            const int64_t now = RemoteMotion::Now();
+            // Light on the mirror here goes to the others. Theirs must not come back from here.
+            if ((mirror->mirrorCollider.base.acFlags & AC_HIT) && now - e.received >= LIGHT_MS / 3) {
+                e.received = now;
+                Send(Json::array({ e.key, "light" }));
+            }
+            if (e.awakeUntil > now && mirror->actionFunc == BgIkanaMirror_Wait)
+                mirror->mirrorCollider.base.acFlags |= AC_HIT;
+            break;
+        }
         case Kind::Platform:
             e.before = Phase((ObjBean*)a);
             break;
@@ -973,10 +2148,28 @@ void Before(Actor* a) {
 
 void After(Actor* a) {
     auto it = entries.find(a);
+    if (it != entries.end() && it->second.kind == Kind::Trap && !a->update && !it->second.broken) {
+        MarkBroken(it->second);
+        Send(Json::array({ it->second.key, "break" }));
+    }
     if (it == entries.end() || !Active(a) || it->second.broken)
         return;
     auto& e = it->second;
     switch (e.kind) {
+        case Kind::Balloon:
+            if (((EnPoFusen*)a)->actionFunc == EnPoFusen_Pop) {
+                MarkBroken(e);
+                Send(Json::array({ e.key, "break" }));
+            }
+            break;
+        case Kind::Alien:
+            if (e.before && AlienPhase((EnInvadepoh*)a) == 2)
+                Send(Json::array({ e.key, "alien", ALIEN_GET_SPAWN_TIME_OFFSET(EN_INVADEPOH_GET_INDEX(a)) }));
+            break;
+        case Kind::Chick:
+            if (Following(e))
+                a->world.pos = e.motion.Position(a->world.pos, e.latest, RemoteMotion::Now());
+            break;
         case Kind::Guard:
             if (!e.before && GuardState((EnGe2*)a)) {
                 ((EnGe2*)a)->collider.base.acFlags &= ~AC_HIT;
@@ -996,6 +2189,9 @@ void After(Actor* a) {
             if (m->actionFunc == ObjMine_Explode) {
                 MarkBroken(e);
                 Send(Json::array({ e.key, "break" }));
+            } else if (OBJMINE_GET_TYPE(a) == OBJMINE_TYPE_AIR) {
+                if (e.before && OBJMINE_GET_LINK_COUNT(a))
+                    Send(Json::array({ e.key, "swing", m->chain.air.knockbackAngle }));
             } else if (e.before && OBJMINE_GET_LINK_COUNT(a)) {
                 e.awakeUntil = RemoteMotion::Now() + 4000;
                 Send(Json::array({ e.key, "push", Position(m->chain.water.knockbackDir) }));
@@ -1003,6 +2199,94 @@ void After(Actor* a) {
                 FollowMine(m, e);
             break;
         }
+        case Kind::Pillar:
+            if (e.before && ((BgIkanaDharma*)a)->actionFunc != BgIkanaDharma_WaitForHit) {
+                MarkBroken(e);
+                Send(Json::array({ e.key, "break", a->world.rot.y }));
+            }
+            break;
+        case Kind::Bubble:
+            if (e.before && ((EnElfbub*)a)->actionFunc == EnElfbub_Pop) {
+                MarkBroken(e);
+                Send(Json::array({ e.key, "break" }));
+            }
+            break;
+        case Kind::Spider:
+            if (e.before && a->colChkInfo.health == 0) {
+                MarkBroken(e);
+                Send(Json::array({ e.key, "break" }));
+            }
+            break;
+        case Kind::Icicle:
+            if (e.before && ((BgIcicle*)a)->actionFunc == BgIcicle_Shiver)
+                Send(Json::array({ e.key, "fall" }));
+            break;
+        case Kind::Lily:
+            if (e.before && ((BgLotus*)a)->actionFunc == func_80AD6A88) {
+                e.grace = 8;
+                Send(Json::array({ e.key, "sink" }));
+            }
+            break;
+        case Kind::Chandelier: {
+            const int pots = Pots((ObjChan*)a);
+            for (int i = 0; i < 5; i++) {
+                if (!(pots & (1 << i)) && (e.pots & (1 << i))) {
+                    e.grace = 20;
+                    Send(Json::array({ e.key, "pot", i }));
+                }
+            }
+            e.pots = pots;
+            break;
+        }
+        case Kind::Field: {
+            auto* field = (ObjGrass*)a;
+            std::vector<int> blades;
+            EachBlade(field, [&](int index, const ObjGrassElement& blade) {
+                if ((blade.flags & OBJ_GRASS_ELEM_REMOVED) && blades.size() < MAX_BLADES && e.mown.insert(index).second)
+                    blades.push_back(index);
+            });
+            if (!blades.empty())
+                Send(BladeRow(field, e, blades));
+            break;
+        }
+        case Kind::Boulder: {
+            auto* b = (EnGoroiwa*)a;
+            if (BoulderGone(b)) {
+                MarkBroken(e);
+                Send(Json::array({ e.key, "break" }));
+            } else if (e.before && (b->actionFunc == func_80941F10 || b->actionFunc == func_80941E28)) {
+                // What the room master sent before it knew must not take it back.
+                e.grace = 20;
+                e.received = 0;
+                Send(Json::array({ e.key, "hit", b->unk_1D6, b->unk_1D8, b->unk_1DA }));
+            } else if (Following(e)) {
+                // Predict along the current segment only. At the end the boulder
+                // may shatter or restart, so wait for the master's next segment.
+                const Vec3s& end = b->pathPoints[b->unk_1D8];
+                bool rolling = BoulderRolls(b) && SQ(e.latest.x - end.x) + SQ(e.latest.z - end.z) > SQ(50.0f);
+                a->world.pos = e.motion.Position(a->world.pos, e.latest, RemoteMotion::Now(), rolling ? e.travelMs : 0);
+            }
+            break;
+        }
+        case Kind::Trap:
+            if (e.before && ((EnTuboTrap*)a)->actionFunc != EnTuboTrap_Idle)
+                Send(Json::array({ e.key, "lift", ((EnTuboTrap*)a)->targetHeight }));
+            if (Following(e)) {
+                a->world.pos = e.motion.Position(a->world.pos, e.latest, RemoteMotion::Now());
+                Collider_UpdateCylinder(a, &((EnTuboTrap*)a)->collider);
+            }
+            break;
+        case Kind::Boat:
+            if (!e.before && ((ObjBoat*)a)->timer == 60) {
+                Send(Json::array({ e.key, "board" }));
+                e.grace = 6;
+                e.received = 0;
+            }
+            [[fallthrough]];
+        case Kind::Ice:
+            if (Following(e))
+                a->world.pos = e.motion.Position(a->world.pos, e.latest, RemoteMotion::Now());
+            break;
         case Kind::Sign: {
             auto* s = (EnKanban*)a;
             if (s->partFlags == 0xffff) {
@@ -1064,6 +2348,51 @@ void After(Actor* a) {
     }
 }
 
+// These actors normally read the switch only on entry or after a local hit.
+// Let the room change their collision without taking over the local camera.
+static void ApplySwitch(Actor* a, Kind kind) {
+    if (kind == Kind::Waterfall) {
+        auto* w = (BgDblueWaterfall*)a;
+        bool frozen = (Flags_GetSwitch(gPlayState, BGDBLUEWATERFALL_GET_SWITCH_FLAG(a)) != 0) !=
+                      (BGDBLUEWATERFALL_GET_100(a) != 0);
+        if (w->actionFunc == func_80B84928 && frozen != (w->unk_19F == 255)) {
+            if (frozen)
+                func_80B84B9C(w, gPlayState);
+            else
+                func_80B84EF0(w, gPlayState);
+        }
+    } else if (kind == Kind::Flower) {
+        auto* flower = (BgNumaHana*)a;
+        if (flower->actionFunc == BgNumaHana_ClosedIdle && a->child && a->child->update &&
+            Flags_GetSwitch(gPlayState, BG_NUMA_HANA_SWITCH_FLAG(a))) {
+            DynaPoly_EnableCollision(gPlayState, &gPlayState->colCtx.dyna, ((DynaPolyActor*)a->child)->bgId);
+            BgNumaHana_Open(flower, gPlayState);
+            BgNumaHana_UpdatePetalPosRots(flower);
+        }
+    } else if (kind == Kind::SnowPost) {
+        auto* post = (BgHakuginPost*)a;
+        const int down = BGHAKUGINPOST_GET_SWITCH_FLAG(a);
+        // A remote switch should not queue another camera behind a local cutscene.
+        if (post->actionFunc == func_80A9D260 &&
+            ((post->unkFunc == func_80A9CD00 && WorldSync::RemoteSwitchOn(down + 1)) ||
+             (post->unkFunc == func_80A9D0A0 && WorldSync::RemoteSwitchOn(down)))) {
+            post->csLength = -1;
+            post->unkFunc(post);
+        }
+        if (!Flags_GetSwitch(gPlayState, down + 1))
+            return;
+        // Each breakable section has its own collider and switch. Use the normal slide and shatter states.
+        for (int i = 0; i < D_80A9E028.count; ++i) {
+            auto& part = D_80A9E028.unk_0000[i];
+            if (part.collider && part.unk_34 == 1 && Flags_GetSwitch(gPlayState, part.switchFlag)) {
+                part.unk_20 = 20.0f;
+                part.unk_28 = a->yawTowardsPlayer + 0x8000;
+                part.unk_34 = 2;
+            }
+        }
+    }
+}
+
 void Update() {
     if (!gPlayState || !MMOnline::Instance->IsSaveLoaded())
         return;
@@ -1076,6 +2405,9 @@ void Update() {
     for (auto& [a, e] : entries) {
         if (!Active(a))
             continue;
+        if ((e.kind == Kind::Waterfall || e.kind == Kind::Flower || e.kind == Kind::SnowPost) &&
+            MMOnline::Instance->isConnected && MMOnline_SharesWorld())
+            ApplySwitch(a, e.kind);
         if (e.kind == Kind::Obstacle) {
             const Obstacle* obstacle = FindObstacle(a->id);
             const int flag = obstacle->whole(a);
@@ -1096,7 +2428,10 @@ void Update() {
         } else if (e.kind == Kind::Wood && Panel(a) && Flags_GetSwitch(gPlayState, OBJ_TARU_GET_SWITCH_FLAG(a))) {
             Break(a, e, false);
         }
-        if (!e.pending.empty() || e.kind == Kind::Piece || (e.kind == Kind::Sign && !e.cuts.empty()) ||
+        if ((e.kind == Kind::Boat && (e.ridePending || Following(e) || RemoteNear(a, 2500.0f))) ||
+            (e.kind == Kind::Lily && RemoteNear(a, 1000.0f)) || !e.pending.empty() || e.kind == Kind::Piece ||
+            (e.kind == Kind::Sign && !e.cuts.empty()) ||
+            (e.kind == Kind::Icicle && e.awakeUntil > RemoteMotion::Now()) ||
             (e.kind == Kind::Mine && (e.awakeUntil > RemoteMotion::Now() || Following(e) || RemoteNear(a, 2000.0f))) ||
             (e.kind == Kind::Platform && RemoteNear(a, 1500.0f)))
             a->flags |= ACTOR_FLAG_INSIDE_CULLING_VOLUME;
@@ -1114,7 +2449,39 @@ int TakeCut(Actor* a) {
     return cut;
 }
 
+bool KillSpider(Actor* a, bool dies) {
+    auto it = entries.find(a);
+    if (it == entries.end() || it->second.kind != Kind::Spider)
+        return false;
+    if (dies && Active(a))
+        Break(a, it->second, true);
+    return true;
+}
+
 } // namespace EnvironmentSync
+
+// Grog and all ten chicks must agree on one trail when two players march.
+extern "C" Player* MMOnline_MarchLeader(Player* local) {
+    auto* online = MMOnline::Instance;
+    if (!online || !online->isConnected || !online->ownClientId)
+        return local;
+    const bool marching = local->stateFlags3 & PLAYER_STATE3_20000000;
+    for (auto& [id, client] : online->clients) {
+        if (marching && id >= online->ownClientId)
+            break;
+        if (EnvironmentSync::Here(id) && client.puppet && client.puppet->update &&
+            (client.pose.flags3 & PLAYER_STATE3_20000000) && client.currentMask == PLAYER_MASK_BREMEN &&
+            RemoteMotion::Now() - client.cutsceneTimeMs < 1000)
+            return (Player*)client.puppet;
+    }
+    return local;
+}
+
+extern "C" int MMOnline_FollowsFlock(Actor* actor) {
+    auto& entries = EnvironmentSync::entries;
+    auto it = entries.find(actor);
+    return it != entries.end() && EnvironmentSync::Following(it->second);
+}
 
 extern "C" int MMOnline_TakeSignCut(Actor* a) {
     return EnvironmentSync::TakeCut(a);

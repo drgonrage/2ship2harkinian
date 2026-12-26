@@ -4,6 +4,7 @@
  */
 
 #include "global.h"
+#include "2s2h/Network/MMOnline/PlayerEffects.h"
 #include "2s2h/GameInteractor/GameInteractor.h"
 
 #include "objects/gameplay_keep/gameplay_keep.h"
@@ -75,6 +76,10 @@ typedef struct BunnyEarKinematics {
 } BunnyEarKinematics; // size = 0xC
 
 BunnyEarKinematics sBunnyEarKinematics;
+
+Vec3s* MMOnline_BunnyEarRotation(void) {
+    return &sBunnyEarKinematics.rot;
+}
 
 Vec3f* sPlayerCurBodyPartPos;
 

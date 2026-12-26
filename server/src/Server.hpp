@@ -15,6 +15,7 @@
 #include "FrameCodec.h"
 #include "Terminal.hpp"
 #include "sox.hpp"
+#include "TlsStream.h"
 
 namespace MMOnline {
 
@@ -24,6 +25,14 @@ bool StopRequested();
 struct Client {
     uint32_t id = 0;
     SoxHandle socket = INVALID_SOCKET;
+    std::unique_ptr<TlsStream> tls;
+    bool negotiating = false;
+    std::string steamId;
+    std::string account;
+    std::string profileName;
+    nlohmann::json profile;
+    uint64_t nextLoginMs = 0;
+    uint64_t nextSaveMs = 0;
     std::string recvBuffer;
     std::string sendBuffer;
     size_t sendOffset = 0;
@@ -171,6 +180,23 @@ class Server {
     int Run();
 
   private:
+    TlsStream::Context m_tls;
+    std::string m_bridgeKey, m_steamHost;
+    bool m_profiles = false;
+    struct Resume {
+        std::string room, name, account;
+        uint64_t expires;
+    };
+    std::unordered_map<std::string, Resume> m_resume;
+    std::future<bool> m_auth;
+    std::string m_authSession, m_authAccount;
+    uint32_t m_authClient = 0;
+    uint64_t m_nextAuthMs = 0, m_nextResumeSweep = 0;
+    std::string ProfilePath(const Client& client, const std::string& account) const;
+    bool LoadProfiles();
+    void OpenProfile(Client& client, const std::string& account, bool resumed = false);
+    void HandleProfile(Client& client, const std::string& type, const nlohmann::json& packet);
+    void PollProfiles();
     void AcceptClients();
     void PollClients();
     void ReadClient(Client& client);

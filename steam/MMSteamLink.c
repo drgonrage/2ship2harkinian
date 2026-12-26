@@ -551,6 +551,7 @@ static Program sGame;
 // The lobby that this helper is in.
 static SteamID sLobby = 0;
 static SteamID sHost = 0;
+static char sBridgeKey[33];
 static SteamAPICall sPendingCall = 0;
 static bool sLobbyFailed = false;
 static SteamID sInviteLobby = 0;
@@ -1487,6 +1488,15 @@ static void ReceiveFrames(void) {
                     link->socket = ConnectLocal(options.serverPort, link);
                     if (link->socket == BAD_SOCKET) {
                         CloseLocal(link);
+                    } else if (sBridgeKey[0]) {
+                        // This first frame is constructed here from Steam's sender, never from the game.
+                        uint8_t frame[192];
+                        int n = snprintf((char*)frame + 4, sizeof(frame) - 4,
+                                         "{\"type\":\"STEAM_IDENTITY\",\"key\":\"%s\",\"id\":\"%llu\"}", sBridgeKey,
+                                         (unsigned long long)peer);
+                        for (int i = 0; i < 4; ++i)
+                            frame[i] = (uint8_t)((uint32_t)n >> (8 * i));
+                        QueueLocal(link, frame, (size_t)n + 4);
                     }
                 }
             } else if (link != NULL && link->socket != BAD_SOCKET && !link->remoteClosed) {
@@ -1876,6 +1886,15 @@ static void StopProgram(Program* program, const char* name) {
 #endif
 }
 
+// Only use sibling build trees for a helper running from this checkout's
+// steam/build directory. Packaged copies look beside themselves as before.
+static bool InSourceBuild(void) {
+    const char suffix[] = SEP "steam" SEP "build";
+    size_t length = strlen(sDir);
+    return length >= sizeof(suffix) - 1 && strcmp(sDir + length - (sizeof(suffix) - 1), suffix) == 0 &&
+           FileExists(".." SEP "MMSteamLink.c") && FileExists(".." SEP ".." SEP "CMakeLists.txt");
+}
+
 static bool FindGame(void) {
     if (options.gameExe[0] != '\0') {
         return CanRun(options.gameExe);
@@ -1890,6 +1909,17 @@ static bool FindGame(void) {
         if (CanRun(options.gameExe)) {
             return true;
         }
+    }
+    if (InSourceBuild()) {
+#ifdef _WIN32
+        const char* game = "2ship.exe";
+#else
+        const char* game = "2s2h.elf";
+#endif
+        snprintf(options.gameExe, sizeof(options.gameExe), "%s" SEP ".." SEP ".." SEP "build" SEP "mm" SEP "%s", sDir,
+                 game);
+        if (CanRun(options.gameExe))
+            return true;
     }
     options.gameExe[0] = '\0';
     return false;
@@ -1917,9 +1947,9 @@ static void SetRoomOwner(bool roomOwner) {
 // The server and the game of the host both get this key, so that no friend can say
 // that they are the host and move everybody to another room. With --no-server the
 // server has its own key or none: a key that is already set is kept for that.
-static bool PrepareRoomKey(void) {
-    const char* given = getenv("MMO_ROOM_KEY");
-    if (given != NULL && given[0] != '\0') {
+static bool PrepareKey(const char* variable) {
+    const char* given = getenv(variable);
+    if (strcmp(variable, "MMO_ROOM_KEY") == 0 && given != NULL && given[0] != '\0') {
         return true;
     }
     uint8_t bytes[16];
@@ -1940,7 +1970,9 @@ static bool PrepareRoomKey(void) {
     for (size_t i = 0; i < sizeof(bytes); i++) {
         snprintf(key + 2 * i, 3, "%02x", bytes[i]);
     }
-    SetVariable("MMO_ROOM_KEY", key);
+    SetVariable(variable, key);
+    if (strcmp(variable, "MMO_STEAM_BRIDGE") == 0)
+        memcpy(sBridgeKey, key, sizeof(key));
     return true;
 }
 
@@ -1984,6 +2016,9 @@ static bool StartServer(void) {
     }
     if (options.serverExe[0] == '\0') {
         snprintf(options.serverExe, sizeof(options.serverExe), "%s" SEP SERVER_NAME, sDir);
+        if (!CanRun(options.serverExe) && InSourceBuild())
+            snprintf(options.serverExe, sizeof(options.serverExe),
+                     "%s" SEP ".." SEP ".." SEP "server" SEP "build" SEP SERVER_NAME, sDir);
     }
     if (options.statePath[0] == '\0') {
         snprintf(options.statePath, sizeof(options.statePath), "%s" SEP "mmo_server_state.json", sDir);
@@ -2125,9 +2160,22 @@ static void ShowServerReplies(void) {
 }
 
 static int RunHost(void) {
-    if (!PrepareRoomKey() || !StartServer()) {
+    const char* profiles = getenv("MMO_PROFILES");
+    if (profiles && strcmp(profiles, "1") == 0) {
+        SteamID host = steam.GetSteamID(steam.user);
+        if (!host || options.noServer || !PrepareKey("MMO_STEAM_BRIDGE")) {
+            Fail("Player profiles need Steam and a server started by the host.");
+            return 1;
+        }
+        char id[32];
+        snprintf(id, sizeof(id), "%llu", (unsigned long long)host);
+        SetVariable("MMO_STEAM_HOST", id);
+    }
+    if (!PrepareKey("MMO_ROOM_KEY") || !StartServer()) {
         return 1;
     }
+    SetVariable("MMO_STEAM_BRIDGE", NULL);
+    SetVariable("MMO_STEAM_HOST", NULL);
     sPendingCall = steam.CreateLobby(steam.matchmaking, LOBBY_FRIENDS_ONLY, MAX_MEMBERS);
     if (!WaitForLobby(20000)) {
         if (!sLobbyFailed) {

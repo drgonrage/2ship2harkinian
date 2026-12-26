@@ -369,6 +369,7 @@ void Server::SendRoomInfo(Client& client) {
                                  { "room", client.room },
                                  { "saveId", world.saveId },
                                  { "session", client.session },
+                                 { "profiles", m_profiles },
                                  // What an older server cannot do.
                                  { "features", { "worldAck", "playerRelay", "chat" } } });
 }
@@ -471,7 +472,10 @@ void Server::StartNewWorldCycle(const std::string& room, bool moonCrash) {
             DropCycleEntries(scene);
         }
         DropCycleEntries(world.items);
-        world.saved = nlohmann::json{ { "scenes", world.scenes }, { "items", world.items } };
+        world.saved = nlohmann::json{ { "scenes", world.scenes },
+                                      { "items", world.items },
+                                      { "songCycle", world.cycle },
+                                      { "previousCrash", world.keepFrom } };
     }
     Log("MMOnlineServer: room '%s' world starts cycle %d with %zu items\n", room.c_str(), world.cycle,
         world.items.size());

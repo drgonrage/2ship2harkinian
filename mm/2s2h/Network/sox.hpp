@@ -70,7 +70,7 @@ int soxUdpWrite(SoxHandle socketId, const char* data, size_t len, struct sockadd
 int soxUdpRead(SoxHandle socketId, char* out, size_t outLen, struct sockaddr_in6* addrIP);
 int soxUdpPeek(SoxHandle socketId, char* out, size_t outLen);
 
-bool soxTcpListen(SoxHandle socketId, int port);
+bool soxTcpListen(SoxHandle socketId, int port, bool localOnly = false);
 SoxHandle soxTcpAccept(SoxHandle socketId);
 void soxUnlockPort(SoxHandle socketId);
 

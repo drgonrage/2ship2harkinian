@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <cstring>
+#include <cctype>
 #include <deque>
 
 #include <imgui.h>
@@ -33,6 +34,9 @@ std::deque<Line> sLines;
 // UTF-8 has up to 4 bytes for each character.
 char sText[MAX_CHARACTERS * 4 + 1];
 bool sIsTyping = false;
+bool sPassword = false;
+bool sRegister = false;
+std::string sSession;
 bool sBlocksInput = false;
 // The text field gets the keyboard one or two frames after it was opened.
 bool sHadFocus = false;
@@ -75,7 +79,9 @@ void Open(const char* text) {
 
 void Close() {
     sIsTyping = false;
-    sText[0] = '\0';
+    sPassword = false;
+    sSession.clear();
+    std::fill(std::begin(sText), std::end(sText), 0);
 }
 
 bool CanOpen() {
@@ -111,9 +117,39 @@ void UpdateInputBlock() {
 }
 
 void Send() {
+    auto& online = *MMOnline::Instance;
+    if (sPassword) {
+        if (online.IsSecure() && online.serverProfiles && online.sessionKey == sSession && !online.profileLinked) {
+            if (strlen(sText) < 12 || strlen(sText) > 128)
+                Add("", "Use a password of 12 to 128 bytes.");
+            else
+                online.SignIn(sRegister, sText);
+        }
+        Close();
+        return;
+    }
     std::string text = sText;
-    size_t first = text.find_first_not_of(' ');
+    Close();
+    size_t first = text.find_first_not_of(" \t\n\r");
     if (first == std::string::npos) {
+        return;
+    }
+    auto command = text.substr(first);
+    std::transform(command.begin(), command.end(), command.begin(), [](unsigned char c) { return std::tolower(c); });
+    // Never send a password typed on a command line, even to an older server.
+    if (command.starts_with("/login") || command.starts_with("/register")) {
+        if (command != "/login" && command != "/register")
+            Add("", "Enter /login or /register alone. Use the private prompt for the password.");
+        else if (!online.IsSecure() || !online.serverProfiles)
+            Add("", "Direct login requires a tls:// server with player saves enabled. Steam signs in automatically.");
+        else if (online.profileLinked)
+            Add("", "A player save is already linked.");
+        else {
+            sRegister = command == "/register";
+            sSession = online.sessionKey;
+            sPassword = true;
+            Open("");
+        }
         return;
     }
     if (!MMOnline::Instance->SendPacket_Chat(text.substr(first))) {
@@ -122,19 +158,22 @@ void Send() {
 }
 
 void DrawField(ImGuiID keyOwner) {
+    if (sPassword)
+        ImGui::TextUnformatted(sRegister ? "Create password (12 to 128 bytes)" : "Password for your player save");
     if (!sHadFocus) {
         ImGui::SetKeyboardFocusHere();
     }
     ImGui::SetNextItemWidth(-1.0f);
-    bool isEntered = ImGui::InputTextWithHint("##MMOnlineChat", "Enter sends, Esc cancels", sText, sizeof(sText),
-                                              ImGuiInputTextFlags_EnterReturnsTrue | ImGuiInputTextFlags_CallbackEdit |
-                                                  ImGuiInputTextFlags_CallbackAlways,
-                                              OnTextEvent);
+    bool isEntered = ImGui::InputTextWithHint(
+        sPassword ? "##MMOnlinePassword" : "##MMOnlineChat", "Enter sends, Esc cancels", sText, sizeof(sText),
+        (sPassword ? ImGuiInputTextFlags_Password | ImGuiInputTextFlags_NoUndoRedo : 0) |
+            ImGuiInputTextFlags_EnterReturnsTrue | ImGuiInputTextFlags_CallbackEdit |
+            ImGuiInputTextFlags_CallbackAlways,
+        OnTextEvent);
     sHadFocus = sHadFocus || ImGui::IsItemActive();
 
     if (isEntered) {
         Send();
-        Close();
     } else if (ImGui::IsKeyPressed(ImGuiKey_Escape, ImGuiInputFlags_None, keyOwner)) {
         MMO_DEBUG_LOG("[MMOnline] Chat: cancelled");
         Close();
@@ -176,7 +215,7 @@ void Add(const std::string& name, const std::string& text, bool isOwn) {
 void Window::Draw() {
     bool isOn =
         MMOnline::Instance != nullptr && MMOnline::Instance->isEnabled && CVarGetInteger(MMOnlineCVar::Chat, 1) != 0;
-    if (!isOn) {
+    if (!isOn || (sPassword && (!MMOnline::Instance->IsSecure() || sSession != MMOnline::Instance->sessionKey))) {
         Close();
         UpdateInputBlock();
         return;

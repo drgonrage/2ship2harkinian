@@ -68,6 +68,15 @@ class ServerCase(unittest.TestCase):
 
 
 class ServerRelayTest(ServerCase):
+    def test_heartbeat_timing(self):
+        sender = self.join("Alpha")
+        viewer = self.join("Beta")
+        sender.send(dict(type="HEARTBEAT", sentMs=12345))
+        self.assertEqual(sender.expect("HEARTBEAT"), dict(type="HEARTBEAT", sentMs=12345))
+        self.assertIsNone(viewer.expect("HEARTBEAT", 0.2))
+        sender.send(dict(type="HEARTBEAT"))
+        self.assertIsNone(sender.expect("HEARTBEAT", 0.2))
+
     def test_destinations(self):
         sender = self.join("Alpha")
         nearby = self.join("Beta")

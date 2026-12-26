@@ -8,6 +8,7 @@
  */
 
 #include "z_en_nwc.h"
+#include "2s2h/Network/MMOnline/EnvironmentSync.h"
 #include "overlays/actors/ovl_En_Niw/z_en_niw.h"
 #include "objects/object_nwc/object_nwc.h"
 
@@ -28,15 +29,6 @@ void EnNwc_CheckForBreman(EnNwc* this, PlayState* play);
 
 void EnNwc_DrawAdultBody(Actor* thisx, PlayState* play);
 EnHs* EnNwc_FindGrog(PlayState* play);
-
-typedef enum EnNwcState {
-    /* -1 */ NWC_STATE_NIW_LOADED = -1, // set after loading object_niw
-    /*  0 */ NWC_STATE_CHECK_BREMAN,    // checking for breman mask
-    /*  1 */ NWC_STATE_TURNING,         // turning to face a new direction to explore
-    /*  2 */ NWC_STATE_HOPPING_FORWARD, // hopping to go explore
-    /*  3 */ NWC_STATE_FOLLOWING,       // following the player
-    /*  4 */ NWC_STATE_RUNNING          // running from the player after failed breman march
-} EnNwcState;
 
 ActorProfile En_Nwc_Profile = {
     /**/ ACTOR_EN_NWC,
@@ -141,7 +133,7 @@ s32 EnNwc_PlayerReleasedBremanMarch(EnNwc* this, PlayState* play) {
         return false;
     }
 
-    if (player->stateFlags3 & PLAYER_STATE3_20000000) {
+    if (MMOnline_MarchLeader(player)->stateFlags3 & PLAYER_STATE3_20000000) {
         return false;
     }
 
@@ -155,11 +147,13 @@ s32 EnNwc_PlayerReleasedBremanMarch(EnNwc* this, PlayState* play) {
 s32 EnNwc_IsFound(EnNwc* this, PlayState* play) {
     Player* player = GET_PLAYER(play);
 
-    if (this->grog == NULL) {
+    if (this->grog == NULL || this->grog->actor.home.rot.z >= 20) {
         return false;
     }
 
-    if ((player->stateFlags3 & PLAYER_STATE3_20000000) && (this->actor.xzDistToPlayer < 100.0f)) {
+    player = MMOnline_MarchLeader(player);
+    if (!MMOnline_FollowsFlock(&this->actor) && (player->stateFlags3 & PLAYER_STATE3_20000000) &&
+        Actor_WorldDistXZToActor(&this->actor, &player->actor) < 100.0f) {
         return true;
     }
 
@@ -319,7 +313,7 @@ void EnNwc_Follow(EnNwc* this, PlayState* play) {
 
         // first nwc in the line follows player, the rest follow the previous one
         if (this->actor.home.rot.z == 1) {
-            newRotY = this->actor.yawTowardsPlayer;
+            newRotY = Actor_WorldYawTowardActor(&this->actor, &MMOnline_MarchLeader(GET_PLAYER(play))->actor);
         } else {
             // for some reason the array is 10 * 2, incremented by 2, so this is "index - 1"
             newRotY = Math_Vec3f_Yaw(&this->actor.world.pos, &chickCoords[this->actor.home.rot.z - 2]);
@@ -339,7 +333,7 @@ void EnNwc_Follow(EnNwc* this, PlayState* play) {
     this->actor.world.rot.y = newRotY;
     Math_SmoothStepToS(&this->actor.shape.rot.y, this->actor.world.rot.y, 2, 0xBB8, 0xC8);
 
-    if (EnNwc_PlayerReleasedBremanMarch(this, play)) {
+    if (!MMOnline_FollowsFlock(&this->actor) && EnNwc_PlayerReleasedBremanMarch(this, play)) {
         this->grog->actor.home.rot.x = 0; // reset adult count
         this->grog->actor.home.rot.z = 0; // reset chick follow count
 
@@ -454,6 +448,29 @@ void EnNwc_CheckForBreman(EnNwc* this, PlayState* play) {
     }
 
     EnNwc_CheckFound(this, play);
+}
+
+// Keep native hopping, growth, object selection and dust while the room master
+// decides which chick joined which place in the line.
+void EnNwc_ApplyFlock(EnNwc* this, PlayState* play, int order, int found, int adults, int timer) {
+    if (!this->grog || this->actionFunc == EnNwc_LoadNiwSkeleton)
+        return;
+    this->grog->actor.home.rot.z = found;
+    this->grog->actor.home.rot.x = adults;
+    if (order) {
+        this->actor.home.rot.z = order;
+        if (this->state != NWC_STATE_FOLLOWING)
+            EnNwc_ChangeState(this, NWC_STATE_FOLLOWING);
+        this->transformTimer = timer;
+    } else if (this->state == NWC_STATE_FOLLOWING) {
+        EnNwc_ChangeState(this, NWC_STATE_RUNNING);
+    }
+    int grown = order && order <= adults;
+    if (grown != (this->hasGrownUp & 1)) {
+        this->hasGrownUp = grown;
+        EnNwc_SpawnDust(this, play);
+        Actor_SetScale(&this->actor, grown ? 0.002f : 0.01f);
+    }
 }
 
 void EnNwc_Update(Actor* thisx, PlayState* play) {

@@ -78,5 +78,7 @@ build/
 # MM Online server build output and clock file
 server/build/
 server/mmo_server_state.json*
+# Private multiplayer account records and backups beside custom state files
+*.players/
 *.z64
 __pycache__/

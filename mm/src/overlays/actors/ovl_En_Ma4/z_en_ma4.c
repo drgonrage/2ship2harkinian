@@ -7,6 +7,9 @@
 #include "z_en_ma4.h"
 #include "2s2h/GameInteractor/GameInteractor.h"
 
+int MMOnline_CanStartPractice(void);
+int MMOnline_RanchSpectator(int entrance);
+
 #define FLAGS                                                                                  \
     (ACTOR_FLAG_ATTENTION_ENABLED | ACTOR_FLAG_FRIENDLY | ACTOR_FLAG_UPDATE_CULLING_DISABLED | \
      ACTOR_FLAG_DRAW_CULLING_DISABLED | ACTOR_FLAG_UPDATE_DURING_OCARINA)
@@ -243,10 +246,10 @@ void EnMa4_Init(Actor* thisx, PlayState* play) {
     } else {
         EnMa4_InitPath(this, play);
 
-        if (gSaveContext.save.entrance == ENTRANCE(ROMANI_RANCH, 1)) {
+        if (gSaveContext.save.entrance == ENTRANCE(ROMANI_RANCH, 1) && !MMOnline_RanchSpectator(1)) {
             EnMa4_ChangeAnim(this, ENMA4_ANIM_0);
             this->state = MA4_STATE_AFTERHORSEBACKGAME;
-        } else if (gSaveContext.save.entrance == ENTRANCE(ROMANI_RANCH, 10)) {
+        } else if (gSaveContext.save.entrance == ENTRANCE(ROMANI_RANCH, 10) && !MMOnline_RanchSpectator(10)) {
             EnMa4_ChangeAnim(this, ENMA4_ANIM_0);
             this->state = MA4_STATE_AFTERDESCRIBETHEMCS;
         } else {
@@ -698,6 +701,19 @@ void EnMa4_SetupBeginHorsebackGame(EnMa4* this) {
 }
 
 void EnMa4_BeginHorsebackGame(EnMa4* this, PlayState* play) {
+    if (play->transitionTrigger != TRANS_TRIGGER_OFF || play->transitionMode != TRANS_MODE_OFF) {
+        return;
+    }
+    int ready = MMOnline_CanStartPractice();
+    if (ready == 0) {
+        return;
+    }
+    if (ready < 0) {
+        this->state = MA4_STATE_DEFAULT;
+        this->actor.flags &= ~ACTOR_FLAG_TALK_OFFER_AUTO_ACCEPTED;
+        EnMa4_SetupWait(this);
+        return;
+    }
     play->nextEntrance = ENTRANCE(ROMANI_RANCH, 0);
     gSaveContext.nextCutsceneIndex = 0xFFF0;
     play->transitionTrigger = TRANS_TRIGGER_START;
@@ -742,22 +758,19 @@ void EnMa4_SetupHorsebackGameWait(EnMa4* this, PlayState* play) {
 }
 
 void EnMa4_HorsebackGameWait(EnMa4* this, PlayState* play) {
-    static s16 D_80AC0258 = 0;
     Player* player = GET_PLAYER(play);
 
     player->stateFlags3 |= PLAYER_STATE3_400;
     EnMa4_HorsebackGameCheckPlayerInteractions(this, play);
 
-    if (D_80AC0258 != this->poppedBalloonCounter) {
-        D_80AC0258 = this->poppedBalloonCounter;
-        play->interfaceCtx.minigamePoints = 1;
-    }
+    // Two clients can pop different balloons in the same frame.
+    play->interfaceCtx.minigamePoints = this->poppedBalloonCounter - this->unk_334;
+    this->unk_334 = this->poppedBalloonCounter;
 
     if ((gSaveContext.timerCurTimes[TIMER_ID_MINIGAME_2] >= SECONDS_TO_TIMER(120)) ||
         GameInteractor_Should(VB_WIN_ROMANI_PRACTICE, this->poppedBalloonCounter == 10, this)) {
         gSaveContext.timerStates[TIMER_ID_MINIGAME_2] = TIMER_STATE_6;
         EnMa4_SetupHorsebackGameEnd(this, play);
-        D_80AC0258 = 0;
     }
 }
 

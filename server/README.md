@@ -19,7 +19,7 @@ inside the repository.
 
 The server needs zlib. Linux and macOS use the system zlib (on Linux the
 `zlib` development package). On Windows the build downloads zlib 1.3.1 and
-links it in, with the C++ runtime, so `MMOnlineServer.exe` runs on its own.
+links it in with the C++ runtime. A dynamically linked OpenSSL build also needs its OpenSSL runtime libraries.
 `-DMMONLINE_BUNDLED_ZLIB=ON` does the same on other systems.
 
 The Windows download from GitHub (`2ship-windows`) contains
@@ -34,6 +34,79 @@ every room clock from scratch.
 
 Start the game, open the menu, then **Network → MM Online**. Set the host and
 port, then tick **Enable MM Online**.
+
+## TLS and player saves
+
+Both features are optional. Existing room state and local slots keep their formats. Use a trusted host. The server can see your login password while processing it, so choose a unique password for each server.
+
+### Quick start on Linux
+
+Run these commands in the folder containing the packaged game, helper and server. For Steam, start Steam and sign in, then run the following command on the host. Friends join normally. No password or TLS settings are needed in this mode.
+
+```sh
+MMO_PROFILES=1 ./MMSteamLink host
+```
+
+From a development checkout, use `MMO_PROFILES=1 ./steam/build/MMSteamLink host`. The helper checks its own folder first, then looks in `server/build` and `build/mm`. Explicit `--server-exe` and `--game-exe` paths take priority.
+
+For a direct test on one computer, create a certificate once in a private folder outside the repo. This example uses a separate test world. Keep the private key on the host.
+
+```sh
+dir="$HOME/.local/share/mmo-local-test"
+mkdir -p -m 700 "$dir"
+openssl req -x509 -newkey rsa:2048 -nodes -days 365 -subj /CN=localhost \
+  -addext 'subjectAltName=DNS:localhost,IP:127.0.0.1' \
+  -keyout "$dir/key.pem" -out "$dir/cert.pem"
+```
+
+Start the server in one terminal each time you play.
+
+```sh
+dir="$HOME/.local/share/mmo-local-test"
+MMO_PROFILES=1 MMO_TLS_CERT="$dir/cert.pem" MMO_TLS_KEY="$dir/key.pem" \
+  ./MMOnlineServer --state "$dir/world.json"
+```
+
+Start the game in a second terminal.
+
+```sh
+MMO_TLS_CA="$HOME/.local/share/mmo-local-test/cert.pem" ./2ship.appimage
+```
+
+In **Network → MM Online**, enter **tls://localhost** in Host and **21051** in Port. Choose your name and room, enable chat and at least one sharing option, then connect. Press **Y**, send `/register` by itself and enter the password in the private prompt. On subsequent visits use `/login` with the same room and name. For other PCs, use the actual server name and a matching certificate as described below.
+
+### Direct connections
+
+Install OpenSSL development files before configuring the client and server. Both builds look for OpenSSL 1.1.1 or newer. A build without it rejects TLS configuration and direct logins. Use a certificate whose subject alternative names include the hostname or IP that players enter.
+
+For example, start the server from a shell with these environment variables set.
+
+```sh
+MMO_TLS_CERT=/path/to/fullchain.pem MMO_TLS_KEY=/path/to/key.pem MMO_PROFILES=1 \
+  ./server/build/MMOnlineServer --port 21051
+```
+
+1. The certificate chain and private key must be PEM files. Keep the key on the server. Leave out `MMO_PROFILES` to require TLS without player accounts.
+2. Enter `tls://game.example.org` in **Host** and use the separate **Port** field. The client requires TLS 1.2 or later, checks the certificate chain and server name, and never retries in plaintext. For a private CA, set `MMO_TLS_CA` to a trusted CA file on the player's machine before starting the game. Otherwise the client uses OpenSSL's default trust paths.
+3. Set **Name** before connecting. Direct accounts use the exact name in that room. Keep text chat and at least one sharing option enabled. At file select or in game, type `/register` once or `/login` on subsequent visits. Press Enter, then type the password in the masked field. Enter submits and Escape cancels. The password must be 12 to 128 UTF-8 bytes. Never append it to a command.
+4. Guests may still play. A connection name carries no account or admin rights. Only one connection may use a particular room profile at once. A reconnect can resume a linked profile for two minutes with its private session token. After a server restart, direct players sign in again.
+
+The server hashes passwords on a bounded worker with a random salt and PBKDF2-HMAC-SHA256 (600,000 iterations). Credentials travel in a separate TLS-protected frame outside the chat and compression streams. The room can still receive ordinary gameplay from guests. Keep the server restricted to players you trust.
+
+### Steam hosting
+
+Set `MMO_PROFILES=1` on the host before starting MMSteamLink, and have the helper launch the server. Leave the direct TLS variables unset. The helper uses the host's Steam identity and accepts friends through the Steam lobby. Each guest connection gets the sender ID from the host's Steam networking API. The helper sends that identity on the local stream before the game handshake, using a fresh bridge key shared only with the server. The server listens on IPv4 loopback in this mode. The host game proves ownership with the existing room key. Keep both keys private.
+
+Steam names still override the **Name** field. Steam profiles sign in automatically and use a separate namespace from direct accounts. A name change keeps the same Steam profile. This design trusts the host machine and helper. The local connections between game, helper and server use loopback TCP.
+
+### What gets saved
+
+- The room keeps the shared clock, world flags, shared collectibles, heart upgrades, quests and story under the existing sharing options.
+- A verified player keeps inventory slots, bottles, equipment, upgrades, C-button assignments, health, magic, rupees and ammunition. Room items, trades and quest flags are reconciled after the personal inventory loads. Every two seconds during gameplay the client sends changed values and retries until acknowledged. A Song of Time empties bottles, clears trades, rupees and ammunition, and resets the Razor Sword. A moon crash returns to the last song checkpoint when available. Restoring respects the current slot's capacities.
+- The first ordinary room slot used while signed in links its slot number and eight game name bytes. A returning player with a matching room slot goes through the game's normal load path. On a new computer, a profile with an inventory creates its linked slot through the game’s new-file routine. An existing file or backup blocks creation. For older resource-only profiles, first sign in and play on the original computer to upload the inventory. Renamed, offline and debug slots cannot overwrite the profile. Local files still hold the complete game save. A different slot can still be played locally.
+- Back up the room state file together with its adjacent `.players/` directory, such as `mmo_server_state.json.players/`. Each room and account gets a separate versioned file. Protect that folder because it contains password hashes and personal save data. The server writes via a temporary file and keeps a `.bak` copy. It ignores abandoned temporary files and reads the backup when the main record is damaged. If both copies are unreadable, the server leaves them untouched. The host must restore a working backup.
+
+Run `python3 -B server/test/profiles_test.py` for the TLS, account and storage tests. To include the hidden Linux game test, set `MMO_TEST_SLOT` to an existing normal new-cycle room save. The test copies it to a temporary home. Run `python3 -B steam/test/profiles_test.py` with the built mock Steam library for the identity test.
 
 ## Wire format
 
@@ -53,7 +126,11 @@ Each JSON object has a `type` field:
 
 | Type | Direction | Purpose |
 | --- | --- | --- |
-| `HANDSHAKE` | client → server | First packet. Carries `room`, `clientId` (0 for a new one) and the full client state. The server answers with `ALL_CLIENT_STATE` and fixes the client id. |
+| `STEAM_IDENTITY` | host helper → server | Once per guest stream, only with the private bridge key. |
+| `PROFILE_AUTH` | client → server | Direct registration or login over TLS only. |
+| `PROFILE` | server → client | Private linked resources or a new profile with an empty save. |
+| `PROFILE_SAVE` and `PROFILE_SAVED` | both | A validated resource update and its private acknowledgement. |
+| `HANDSHAKE` | client → server | First game packet. Carries `room`, `clientId` (0 for a new one) and the full client state. The server answers with `ALL_CLIENT_STATE` and fixes the client id. |
 | `ALL_CLIENT_STATE` | server → client | Full list of clients in the room. Each entry has `self` set for the receiving client. Sent on join, leave and disconnect. |
 | `UPDATE_CLIENT_STATE` | both | One client's slow state changed (scene, room, entrance, form, name). The server stores it and relays it to the room. |
 | `PLAYER_UPDATE` | both | Realtime player position, rotation, pose, form, Tatl, weapon effects, sounds, the note of the instrument, the tip of the hookshot while it is out and the textbox of the NPC that the player talks to. Sent once per frame, only when another client is in the same scene. The server gives it to every client with a loaded save in that scene. An older game sends one for each client, with `targetClientId`, and the server forwards it to that one only. |
@@ -74,7 +151,7 @@ Each JSON object has a `type` field:
 | `WORLD_SCENE_CLEAR` | server → client | The temporary flags and torches of a scene are gone. |
 | `TIME_STATE` | client → server | The pause state, `sceneNum`, `day` and `time` of one client, once a second. The server uses it to start the room clock when the client is in Clock Town, and to stop the clock only when every loaded client is paused. |
 | `WORLD_TIME` | server → client | The clock of the room: `time`, `day` and the client id that reported it. The server owns it and advances it. Sent when a client joins, four times a second, and when the clock starts or stops. |
-| `HEARTBEAT` | client → server | Keeps an idle client connected. |
+| `HEARTBEAT` | both | Keeps an idle client connected. The server echoes an optional `sentMs` to the sender so the game can estimate transit time for rolling boulders. |
 | `CHAT` | both | One line of the chat. The client sends `text`. The server sends `text`, `name` and `clientId` to the whole room, the sender included. With `system` set it is a notice without a name, for one player or the room. See [Chat and commands](#chat-and-commands). |
 | `SERVER_MESSAGE` | server → client | Info or error, for example a version mismatch. |
 
@@ -92,7 +169,7 @@ python3 server/test/mmo_proxy_test.py --case clock   # one case
 ```
 
 - `stable match` sends two NPC entries with the same id and params. The second
-  client must move only the entry with variant 0.
+  client must reject the incorrect home and follow the entry with the original home.
 - `server clock` reports clock `0x2AAA`, then pauses only the first client,
   then both clients. The server clock must tick in the first two phases and
   stop in the last one. The second client must take the clock from the server.
@@ -111,6 +188,7 @@ python3 server/test/mmo_proxy_test.py --case clock   # one case
   its connection around a story flag, an owl statue, a map, a floor, two powers, a
   mask and an egg: while they are on their way, before they are made, and after they
   arrived but before the answer. The room must have each of them once.
+- `--case ranch --headless` runs two clients through the entrance checks, scoring, Romani’s retry dialogue, Great Bay movement effects and the Twinmold sword test. Use `--case things --scene Ranch --headless` for balloons, invaders and chicks, and `--case obstacles --scene Milk --headless` for the Milk Road boulder.
 - `--case chat` (needs `--headless`, Linux) presses real keys in two hidden games
   (`virtual_keyboard.py`). It checks that typing does not move the player, that
   Escape cancels without opening the menu, that a message reaches both games, and
@@ -124,7 +202,7 @@ python3 server/test/mmo_proxy_test.py --case clock   # one case
   Time, which also ends the slow time. A player without a save is not asked.
 - `spawn` runs in the same spot. The proxy adds one `ENEMY_SPAWN` packet from
   the first client. The server must pass it to the second client, and the
-  second client must make the enemy, log it and report it back.
+  second client must make the enemy and log it without echoing the spawn.
 - `enemy sync` runs in Termina Field and moves every enemy in the packets of
   the first client. The second client must match the enemies and follow them.
   Both clients start next to the Deku Babas near the south of the field. The
@@ -297,8 +375,12 @@ attack, double defense). A power is a `WORLD_ITEM` with `power` instead of
 Nothing that a player buys is shared: the All-Night Mask, the bomb bags, the
 Razor Sword, a Hero's Shield, a Powder Keg that costs money and the heart piece
 that the business scrub sells. Prizes of games are shared, although a game costs
-money. Each player also keeps their own rupees and ammunition from elsewhere and
-the Clock Town stray fairy.
+money. Each player also keeps their own rupees and ammunition from elsewhere.
+
+A pickup that counts for the room goes away for everybody in the scene: a heart
+piece, a small key, a stray fairy (also the one in Clock Town and those in
+bubbles) and the token of a gold Skulltula. The token itself appears for
+everybody, because the spider dies on every client.
 
 ### Quests
 
@@ -589,7 +671,8 @@ see `IsBlock` in `Packets.cpp`, with their state in `EnemyStateTable.c`):
   seconds, and a player who comes later gets them there.
 
 Cuccos are driven by the room master like enemies. Small rocks, grass, pots,
-crates and snowballs (`PropTable` in `EnemyStateTable.c`) are separate copies on
+crates, snowballs of both sizes, icicles, beehives and the paintings of the Ocean
+Spider House (`sProps` in `EnemyStateTable.c`) are separate copies on
 every client. When a player lifts or throws one, the copies are lifted and thrown
 too, and then break by their own code. A hit goes out as an `ENEMY_HIT` with
 `prop` set. Every client drops its own items.
@@ -598,7 +681,13 @@ An enemy is named by its spawn point, not by a number in a list: the client
 sends the home position that the enemy had when the scene loaded, and the other
 clients pick the enemy with the same id, params and spawn point. This stays
 right when the two players have a different number of enemies, for example
-after one of them killed an enemy that the other one still has.
+after one of them killed an enemy that the other one still has. Some enemies
+change their params when they start, so `ENEMY_SPAWN` also has the place of the
+enemy in the actor list of the scene (`index`, or -1).
+
+The scene places its actors again at every dawn and dusk, and each client does
+that at its own moment. A spawn that comes before makes a copy, which goes as
+soon as the scene places the real one. `--case dawns` checks it in four scenes.
 
 Enemy packets only count inside the room that both players are in. Two players
 in the same scene but in different rooms do not share enemies, because each
@@ -648,7 +737,7 @@ calls its swarm (the `enemy-wizrobe` and `cucco-swarm` places). The boss and ene
 `gMMOnline.DebugKillEnemies` is for the two-client test only. With value 1, the
 client kills the enemies within 2000 units of the local player, eight seconds
 after another player enters the scene. It uses the normal kill path, so the
-death goes to the server. The client resets the value to 0 after the kill.
+master reports deaths and a guest reports lethal hits. The client resets the value to 0 after the kill.
 
 ## Puppet effects
 
@@ -754,6 +843,26 @@ client and is not synced during the fight.
   player goes to the room master as a rescue hit. The opening cutscene breaks its
   ruin on every machine.
 
+## Sync exceptions
+
+| Area | What each player handles separately |
+| --- | --- |
+| Scene transitions | Goron Racetrack, personal item and mask scenes, doors, shop and dialogue camera angles, and repeat viewings of remembered scenes. Time songs, the moon crash, carnival midnight and the Bombers’ game use their own triggers. |
+| Conversations | Players within 500 units of both the speaker and the NPC see the text when free. Only the initiator advances the interaction. Active scripts and automatic talk prompts stay with their owner. The Bombers and mayor’s meeting share poses. After a miniboss fight each player can speak to the character. |
+| Rides | Remote players are hidden during Cremia’s ride. The swamp tour boat runs for its own passenger. Great Bay’s cutscene boat follows scene cues. |
+| World and inventory | Great Fairy Fountain scene flags, first visits and transformations, the scarecrow song, race data, purchases, non-chest rupees and ammunition, and temporary shop and minigame flags. Temporary switches only reach players in the scene. See [Story](#story) and [Shared world](#shared-world) for the differences between progress, purchases and pickups. |
+| Combat | Each client handles its own camera, arrests, Giant’s Mask transformation, Garo fire ring and Ghost Hut operator. Wart shares stages and popped bubbles. Majora’s projectiles, Bio Deku Baba fragments and Dampé’s fires run locally. The room master handles Twinmold ruin damage, including forwarded guest hits. |
+| Spawns and effects | Actors that require a local parent, including Deep Pythons and Bio Deku Baba heads, are created by the native scene or parent. Wizrobe fire and Gyorg’s fish come from the attack or cutscene. Puppet visuals and copied Cucco swarms cause no damage. Cucco movement is shared, but each client keeps its own damage counter. |
+| Audio | System sounds and sounds without a position stay local. Ocarina notes use a separate channel. The looping sequence for Saria’s Song is excluded from remote fanfares. |
+
+These rules are in `RemoteAudio.cpp`, `Packets.cpp` (`IsSharedExit`, `IsSceneCutscene`, `IsPoseOnlyNpc`), `BossSync.cpp` (`IsLocalOnly`, `IsNeverSpawned`) and `WorldSync.cpp` (`LOCAL_EVENTS`, `IsSharedScene`, `IsStoryEvent`). An actor without an explicit registration may still follow a shared switch or a parent.
+
+### Romani Ranch
+
+For daytime Epona practice, each player in the same room and scene layer within 1,000 units must be human. The initiator asks for fresh confirmation through player updates. A missing answer cancels after five seconds. Each participant checks their own form again before following the entrance. Only the initiator receives Romani’s interactive retry prompt. The others can see the conversation nearby, as with Pierre.
+
+Either rider can pop a balloon. The actor key includes the scene layer so daytime targets and practice targets stay separate. A pop advances Romani’s own counter once, even if two shots arrive together. The room master also shares the balloon’s movement phase, alien spawn times and the order and growth of Grog’s chicks. The lowest client ID among active marchers leads the flock.
+
 ## Cutscenes
 
 When a player starts a cutscene of the scene, the players nearby start it too.
@@ -781,7 +890,7 @@ Some cutscenes start with a change of the scene, for example the warp after a
 boss. `cutsceneExit` carries the entrance and the cutscene index while the player
 leaves, and the players nearby go along. `IsSharedExit` leaves out the ones that
 all clients start anyway (time songs, moon crash, midnight of the carnival) and
-the start and end of races.
+Goron Racetrack transitions.
 
 Cutscenes that an actor runs with its own code (`Cutscene_StartManual`), like the
 intro of a boss, can not be started from outside and are not shared. The ones of
@@ -825,7 +934,14 @@ both clients. These messages add no fields to the server save.
 | Spawn category | Supported actors | What other players see |
 | --- | --- | --- |
 | PROP | Square signs (`En_Kanban`) | Cuts, moving pieces and repairs. The sign resets when everyone moves away. |
-| PROP | Water mines (`Obj_Mine`) | Chain movement, impacts and explosions. |
+| PROP | Mines in the water and in the air (`Obj_Mine`) | Chain movement, impacts and explosions. |
+| PROP → ENEMY | Flying pots (`En_Tubo_Trap`) | Either player can wake a pot. Lift, flight and impact use one actor identity. |
+| BG | Pirate boats (`Obj_Boat`) | Boarding and path motion update the rideable boats. Cutscene boats use the native scene cues. |
+| BG and PROP | Woodfall flower, Great Bay waterfall and Snowhead pillar | Room switches update the live flower collision, freeze or thaw the waterfall and remove individual pillar sections. |
+| BG | The chandelier of the Goron Shrine (`Obj_Chan`) | It turns and swings alike, and its pots break. Every player gets a Rock Sirloin. |
+| PROP and BG | Rolling boulders (`En_Goroiwa`), floating ice (`Obj_Driftice`) | They follow the room master. A boulder also turns around or breaks for everybody. |
+| BG and others | The stone pillar (`Bg_Ikana_Dharma`), icicles that fall (`Bg_Icicle`), mirrors (`Bg_Ikana_Mirror`), lily pads (`Bg_Lotus`), fields of grass (`Obj_Grass`) | The hit, the fall, the light, the sinking and the cut blades. Lily pads share their drift, sinking, hidden time and return. |
+| ENEMY and others | Gold Skulltulas (`En_Sw`), fairies in bubbles (`En_Elfbub`) | The spider dies and leaves its token. The bubble pops. |
 | BG | Panels and barrels (`Obj_Taru`), large crates (`Obj_Kibako2`) | Broken wood stops blocking movement. Nearby players within 600 units run the native barrel or crate drop logic. |
 | BG and ITEMACTION | Magic beans (`Obj_Bean`) | Linked soil changes category after spawning. Watering starts growth without a reload. Either player can start the ride. |
 | BG, PROP and others | Obstacles that a switch removes: bombable walls and floors, spider webs, sun blocks, ivy, the ceiling blocks of Ikana Castle, gravestones, the fireplace gate, big icicles, lilies and the sleeping scrub | They break as soon as the shared switch is set, with their own effects and no cutscene. |
@@ -848,6 +964,11 @@ spawn, so `EnvironmentSync` looks at it all the time and removes one that is sti
 One that this player hit keeps its own cutscene. Run
 `python3 server/test/mmo_proxy_test.py --headless --case obstacles` to break them in twelve
 scenes with two games each, three scenes at a time. `--scene ikana` runs only those scenes.
+
+Run `python3 server/test/mmo_proxy_test.py --headless --case things` for the rest of the
+table, the props with colliders, the fairies and the tokens. Add `--scene Gibdo` to test
+the five-bean trade in Beneath the Well in both directions. Each game runs its own
+talking Gibdos. The shared switch opens the door without copying a player freeze.
 
 Run `python3 mm/2s2h/Network/MMOnline/tools/actor_coverage.py --category PROP`
 to inspect explicit registrations. Use `--list` for all spawn profiles.
@@ -910,5 +1031,6 @@ room master for 9 seconds (Linux and macOS) and checks both changes of master.
 - Rooms are created on demand by the `room` string in the handshake.
 - The server drops a client after 20 seconds without a packet, and a connection
   without a handshake after 10 seconds. See [Lost connections](#lost-connections).
-- There is no encryption and no authentication. Do not expose it to the internet
-  as it is.
+- Plain TCP remains the default for legacy servers. It has no encryption or account login.
+  Use [TLS and player saves](#tls-and-player-saves) for direct accounts. Profile authentication
+  controls access to personal saves. Clients still report gameplay, so restrict access to trusted players.

@@ -5,6 +5,7 @@
  */
 #include "2s2h/GameInteractor/GameInteractor.h"
 #include "z_en_talk_gibud.h"
+#include "2s2h/Network/MMOnline/WorldSync.h"
 #include "z64rumble.h"
 
 #define FLAGS                                                                                 \
@@ -1159,6 +1160,14 @@ void EnTalkGibud_UpdateEffect(EnTalkGibud* this, PlayState* play) {
 
 void EnTalkGibud_Update(Actor* thisx, PlayState* play) {
     EnTalkGibud* this = (EnTalkGibud*)thisx;
+
+    // A remote trade opens this door. Let a local conversation or disappearance
+    // finish first so the player always gets control back.
+    if (!this->isTalking && this->actionFunc != EnTalkGibud_Disappear && this->actionFunc != EnTalkGibud_Grab &&
+        this->switchFlag != SWITCH_FLAG_NONE && MMOnline_SharesWorld() && Flags_GetSwitch(play, this->switchFlag)) {
+        Actor_Kill(thisx);
+        return;
+    }
 
     EnTalkGibud_CheckForGibdoMask(this, play);
     EnTalkGibud_UpdateDamage(this, play);

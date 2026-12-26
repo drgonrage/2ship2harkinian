@@ -20,6 +20,7 @@
 #include "BenPort.h"
 #include <string.h>
 #include "2s2h/BenGui/HudEditor.h"
+#include "2s2h/Network/MMOnline/BossSync.h"
 #include "2s2h/BenGui/CosmeticEditor.h"
 #include "2s2h_assets.h"
 #include "2s2h/GameInteractor/GameInteractor.h"
@@ -3300,6 +3301,19 @@ void Interface_UpdateButtonsPart2(PlayState* play) {
 
             // Apply B button restriction
             if (interfaceCtx->restrictions.bButton == 0) {
+                // A rider without a bow can leave practice with an empty B slot.
+                // Restore only an equipped sword, after normal controls return.
+                // Theft and the smith clear the equipment value too.
+                if (CUR_FORM_EQUIP(EQUIP_SLOT_B) == ITEM_NONE && player->transformation == PLAYER_FORM_HUMAN &&
+                    GET_PLAYER_FORM == PLAYER_FORM_HUMAN && MMOnline_IsConnected() &&
+                    GET_CUR_EQUIP_VALUE(EQUIP_TYPE_SWORD) >= EQUIP_VALUE_SWORD_KOKIRI &&
+                    GET_CUR_EQUIP_VALUE(EQUIP_TYPE_SWORD) <= EQUIP_VALUE_SWORD_GILDED &&
+                    !Play_InCsMode(play) && !interfaceCtx->bButtonPlayerDoAction) {
+                    CUR_FORM_EQUIP(EQUIP_SLOT_B) =
+                        ITEM_SWORD_KOKIRI + GET_CUR_EQUIP_VALUE(EQUIP_TYPE_SWORD) - EQUIP_VALUE_SWORD_KOKIRI;
+                    Interface_LoadItemIconImpl(play, EQUIP_SLOT_B);
+                    restoreHudVisibility = true;
+                }
                 if ((BUTTON_ITEM_EQUIP(CUR_FORM, EQUIP_SLOT_B) == ITEM_BOW) ||
                     (BUTTON_ITEM_EQUIP(CUR_FORM, EQUIP_SLOT_B) == ITEM_BOMB) ||
                     (BUTTON_ITEM_EQUIP(CUR_FORM, EQUIP_SLOT_B) == ITEM_BOMBCHU)) {

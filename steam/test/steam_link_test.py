@@ -466,7 +466,9 @@ def run_games(args):
     root = tempfile.mkdtemp(prefix="mmsg")
     server_port = free_port()
     local_port = free_port()
-    host = Side(root, "Hosty", HOST_ID, args)
+    # Reproduce a developer checkout for the host and a one-folder release for the guest.
+    host = Side(root, "steam/build", HOST_ID, args)
+    host.name = host.env["MOCK_STEAM_NAME"] = "Hosty"
     friend = Side(root, "Friendo", FRIEND_ID, args)
 
     class Options:
@@ -494,14 +496,21 @@ def run_games(args):
         host_game = write_game_wrapper(host, homes[0], root, 0)
         friend_game = write_game_wrapper(friend, homes[1], root, 1)
 
-        host.start(["host", "--port", str(server_port), "--server-exe", args.server, "--game-exe", host_game])
+        Path(root, "CMakeLists.txt").touch()
+        Path(root, "steam", "MMSteamLink.c").touch()
+        Path(root, "server/build").mkdir(parents=True)
+        Path(root, "build/mm").mkdir(parents=True)
+        Path(root, "server/build/MMOnlineServer").symlink_to(Path(args.server).resolve())
+        Path(root, "build/mm/2s2h.elf").symlink_to(host_game)
+        Path(friend.dir, "2ship.appimage").symlink_to(friend_game)
+        host.start(["host", "--port", str(server_port)])
         lobby_match = host.wait_for(r"\n    (\d+)\n")
         check(lobby_match, "the host made a lobby and started its game")
         if not lobby_match:
             print(host.output())
             return results
         time.sleep(8)
-        friend.start(["join", lobby_match.group(1), "--local-port", str(local_port), "--game-exe", friend_game])
+        friend.start(["join", lobby_match.group(1), "--local-port", str(local_port)])
         check(friend.wait_for(r"Started the game"), "the friend's helper started the game")
 
         deadline = time.time() + 60

@@ -20,6 +20,7 @@
 
 extern "C" {
 #include "z64.h"
+#include "PlayerEffects.h"
 #include "variables.h"
 #include "functions.h"
 }
@@ -141,6 +142,11 @@ struct MMOnlinePoseState {
     // PLAYER_STATE2_8: the player made a noise, such as a fast step. A ReDead or a
     // Gibdo of the room master wakes up from that of a puppet too.
     bool noise = false;
+    u16 movementFlags = 0;
+    Vec3s bunnyEars{};
+    MMOnlinePlayerEffects effects{};
+    f32 waterDepth = -1.0f;
+    s16 sceneLayer = -1;
     u8 trail = 0;        // player->unk_3D0.unk_00: Goron roll trail kind (1, 2, 3)
     f32 sink = 0.0f;     // player->unk_ABC: Deku flower burrow depth, Goron roll height
     s16 barrier = 0;     // player->unk_B62: Zora barrier strength
@@ -569,7 +575,7 @@ class MMOnline : public Network {
         PLAYER_STATE1_400000 | PLAYER_STATE1_ZORA_BOOMERANG_THROWN | PLAYER_STATE1_8000000;
     static constexpr u32 DrawStateFlags3 = PLAYER_STATE3_100 | PLAYER_STATE3_200 | PLAYER_STATE3_1000 |
                                            PLAYER_STATE3_2000 | PLAYER_STATE3_40000 | PLAYER_STATE3_8000 |
-                                           PLAYER_STATE3_100000;
+                                           PLAYER_STATE3_100000 | PLAYER_STATE3_20000000;
 
     // Set by the gMMOnline.Debug CVar. Guards the verbose puppet logs.
     static bool DebugLogsEnabled();
@@ -621,6 +627,10 @@ class MMOnline : public Network {
     bool serverConfirmsWorld = false;
     bool serverRelaysPlayers = false;
     bool serverHasChat = false;
+    int roundTripMs = 0;
+    int64_t heartbeatSentMs = 0;
+    bool serverProfiles = false;
+    bool profileLinked = false;
     // From ROOM_INFO. Proves to the server that ownClientId is this client's, so that a
     // reconnect takes the id back from a connection that the server still holds open.
     std::string sessionKey;
@@ -694,6 +704,7 @@ class MMOnline : public Network {
     void KillPuppetForClient(uint32_t clientId);
 
     bool IsSaveLoaded() const;
+    void RestoreProfileInventory(int cycle);
     // This machine was silent, so another client runs the enemies and NPCs. Follow it
     // for a moment before taking them back, or they would jump to an old state.
     void FollowAfterSilence();
@@ -725,6 +736,7 @@ class MMOnline : public Network {
     // second.
     // False when there is no connection.
     bool SendPacket_Chat(const std::string& text);
+    void SignIn(bool create, const char* password);
     void SendPacket_TimeState();
     // Time votes (Song of Time and Song of Double Time). The client that
     // plays the song asks the room. The other clients get the game prompt and

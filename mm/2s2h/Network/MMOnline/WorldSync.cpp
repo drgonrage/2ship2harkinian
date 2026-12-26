@@ -21,8 +21,13 @@ extern "C" {
 #include "overlays/actors/ovl_En_Akindonuts/z_en_akindonuts.h"
 #include "overlays/actors/ovl_En_Bomjima/z_en_bomjima.h"
 #include "overlays/actors/ovl_En_Bomjimb/z_en_bomjimb.h"
+#include "overlays/actors/ovl_En_Elfbub/z_en_elfbub.h"
 #include "overlays/actors/ovl_En_Elforg/z_en_elforg.h"
+#include "overlays/actors/ovl_En_Si/z_en_si.h"
 #include "overlays/actors/ovl_Obj_Syokudai/z_obj_syokudai.h"
+
+void EnElforg_ClockTownFairyCollected(EnElforg*, PlayState*);
+void EnElfbub_Pop(EnElfbub*, PlayState*);
 
 // Copied from z_player.c and z_sram_NES.c.
 typedef struct GetItemEntry {
@@ -1056,6 +1061,8 @@ extern "C" int MMOnline_BomberCatchAnswer(int number) {
 
 namespace {
 
+void RemoveClockTownFairy();
+
 void ApplyEvent(int event, bool on, bool isNew) {
     if (!IsSharedEvent(event) || (CHECK_WEEKEVENTREG(event) != 0) == on) {
         return;
@@ -1064,6 +1071,9 @@ void ApplyEvent(int event, bool on, bool isNew) {
     u8& byte = WEEKEVENTREG(event >> 8);
     byte = on ? (byte | (event & 0xFF)) : (byte & ~(event & 0xFF));
     OnBombersEvent(event, on);
+    if (on && event == WEEKEVENTREG_08_80) {
+        RemoveClockTownFairy();
+    }
     if (!on || !IsHandoverEvent(event)) {
         return;
     }
@@ -1494,6 +1504,32 @@ bool RemoveBossHearts(const FlagId& flag) {
     return acceptedHere;
 }
 
+// Another player took the stray fairy in Clock Town. Both of its places have the same flag.
+void RemoveClockTownFairy() {
+    Actor* next = nullptr;
+    for (Actor* actor = gPlayState->actorCtx.actorLists[ACTORCAT_ITEMACTION].first; actor != nullptr; actor = next) {
+        next = actor->next;
+        // This player can have caught it at the same time. It then talks to the player, who
+        // would stay frozen without it.
+        if (actor->update != nullptr && actor->id == ACTOR_EN_ELFORG &&
+            STRAY_FAIRY_TYPE(actor) == STRAY_FAIRY_TYPE_CLOCK_TOWN &&
+            ((EnElforg*)actor)->actionFunc != EnElforg_ClockTownFairyCollected &&
+            GameInteractor_Should(VB_KILL_CLOCK_TOWN_STRAY_FAIRY, true, actor)) {
+            Actor_Kill(actor);
+        }
+    }
+}
+
+// The bubble of a fairy that is gone would stay here empty.
+void PopBubble(const Actor* fairy) {
+    for (Actor* actor = gPlayState->actorCtx.actorLists[ACTORCAT_MISC].first; actor != nullptr; actor = actor->next) {
+        if (actor == fairy->parent && actor->id == ACTOR_EN_ELFBUB && actor->update != nullptr) {
+            ((EnElfbub*)actor)->actionFunc = EnElfbub_Pop;
+            ((EnElfbub*)actor)->popTimer = 6;
+        }
+    }
+}
+
 // Another player took this item, so it cannot lie here any more.
 void RemovePickups(const FlagId& flag) {
     if (!IsLive(flag)) {
@@ -1503,7 +1539,10 @@ void RemovePickups(const FlagId& flag) {
         Actor* next = nullptr;
         for (Actor* actor = gPlayState->actorCtx.actorLists[category].first; actor != nullptr; actor = next) {
             next = actor->next;
-            if (actor->update == nullptr || actor->parent != nullptr) {
+            // An item with a parent is in the hands of this player. The parent of a fairy is
+            // its bubble, and the parent of a token is the Skulltula that left it.
+            bool isBubbleFairy = actor->id == ACTOR_EN_ELFORG && STRAY_FAIRY_TYPE(actor) == STRAY_FAIRY_TYPE_BUBBLE;
+            if (actor->update == nullptr || (actor->parent != nullptr && !isBubbleFairy && actor->id != ACTOR_EN_SI)) {
                 continue;
             }
             bool taken = false;
@@ -1517,6 +1556,11 @@ void RemovePickups(const FlagId& flag) {
                 taken = type != STRAY_FAIRY_TYPE_FAIRY_FOUNTAIN && type != STRAY_FAIRY_TYPE_CLOCK_TOWN &&
                         type != STRAY_FAIRY_TYPE_RETURNING_TO_FOUNTAIN && word == flag.word &&
                         (int)STRAY_FAIRY_GET_FLAG(actor) % 32 == flag.bit;
+            } else if (actor->id == ACTOR_EN_SI) {
+                taken = flag.word == WORD_CHEST && ENSI_GET_CHEST_FLAG(actor) == flag.bit;
+            }
+            if (taken && isBubbleFairy) {
+                PopBubble(actor);
             }
             if (taken) {
                 Actor_Kill(actor);
@@ -2334,6 +2378,7 @@ void GivePendingShows() {
 void Handle(const std::string& type, const nlohmann::json& payload) {
     if (type == "WORLD_STATE") {
         sCycle = Int(payload, "cycle", 0);
+        MMOnline::Instance->RestoreProfileInventory(sCycle);
         // The items first: their flags tell if this player has them already. Then
         // the save loses the items that the room does not have.
         for (const auto& [key, item] : payload.at("items").items()) {
@@ -2493,6 +2538,15 @@ void TestBossHeart(int mode) {
 } // namespace
 
 namespace WorldSync {
+
+bool RemoteSwitchOn(int flag) {
+    auto it = sRemoteSwitches.find(flag);
+    return it != sRemoteSwitches.end() && it->second.second;
+}
+
+int CurrentCycle() {
+    return sCycle;
+}
 
 static void Reset() {
     sWasReady = false;

@@ -56,6 +56,8 @@ s32 BgOpenShutter_OpenForOther(Actor* thisx, PlayState* play);
 #include <string>
 
 namespace WorldSync {
+int CurrentCycle();
+bool RemoteSwitchOn(int flag);
 void RegisterHooks();
 void Update();
 void OnDisconnect();

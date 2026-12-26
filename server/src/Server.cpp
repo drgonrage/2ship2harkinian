@@ -201,7 +201,29 @@ Server::~Server() {
 int Server::Run() {
     soxInitialize();
 
-    m_listenSocket = soxCreateTcpSocket();
+    if (auto* key = std::getenv("MMO_STEAM_BRIDGE"))
+        m_bridgeKey = key;
+    if (auto* host = std::getenv("MMO_STEAM_HOST"))
+        m_steamHost = host;
+    const auto* cert = std::getenv("MMO_TLS_CERT");
+    const auto* key = std::getenv("MMO_TLS_KEY");
+    if (cert || key) {
+        m_tls = TlsStream::ServerContext(cert, key);
+        if (!m_tls || !m_bridgeKey.empty()) {
+            Log("MMOnlineServer: TLS unavailable, invalid certificate/key, or incompatible Steam mode\n");
+            return 1;
+        }
+        Log("MMOnlineServer: TLS required\n");
+    }
+    if (!m_bridgeKey.empty() && (!m_oneRoom || m_bridgeKey.size() < 32 || m_steamHost.empty() || m_ownerKey.empty()))
+        return 1;
+    const char* profiles = std::getenv("MMO_PROFILES");
+    m_profiles = profiles && std::string(profiles) == "1";
+    if (m_profiles && ((!m_tls && m_bridgeKey.empty()) || m_statePath.empty() || !LoadProfiles())) {
+        Log("MMOnlineServer: profiles need TLS or a Steam bridge and readable persistent storage\n");
+        return 1;
+    }
+    m_listenSocket = m_bridgeKey.empty() ? soxCreateTcpSocket() : socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
     if (m_listenSocket == INVALID_SOCKET) {
         Log("MMOnlineServer: could not create listen socket\n");
         return 1;
@@ -209,7 +231,7 @@ int Server::Run() {
 
     soxUnblockSocket(m_listenSocket);
 
-    if (!soxTcpListen(m_listenSocket, m_port)) {
+    if (!soxTcpListen(m_listenSocket, m_port, !m_bridgeKey.empty())) {
         Log("MMOnlineServer: could not listen on port %d\n", m_port);
         return 1;
     }
@@ -226,6 +248,7 @@ int Server::Run() {
     while (m_running && !StopRequested()) {
         AcceptClients();
         PollClients();
+        PollProfiles();
         ReapClients();
         ReadTerminal();
         UpdateTimeVotes();
@@ -265,12 +288,23 @@ void Server::AcceptClients() {
             continue;
         }
 
-        soxUnblockSocket(socket);
+        if (!soxUnblockSocket(socket)) {
+            soxCloseSocket(socket);
+            continue;
+        }
         soxDisableNagle(socket);
         soxEnableKeepAlive(socket);
 
         auto client = std::make_unique<Client>();
         client->socket = socket;
+        if (m_tls) {
+            client->tls = std::make_unique<TlsStream>();
+            if (!client->tls->Start(socket, m_tls)) {
+                soxCloseSocket(socket);
+                continue;
+            }
+            client->negotiating = true;
+        }
         client->connectedAt = time(nullptr);
         client->lastReceivedAt = client->connectedAt;
         client->lastReceivedMs = SteadyMs();
@@ -303,9 +337,11 @@ void Server::PollClients() {
         if (!client->Connected()) {
             continue;
         }
+        if (client->tls && client->tls->Pending())
+            client->framesPending = true;
         buffered |= client->framesPending;
         FD_SET(client->socket, &readSet);
-        if (!client->sendBuffer.empty()) {
+        if (!client->sendBuffer.empty() || (client->tls && client->tls->WantsWrite())) {
             FD_SET(client->socket, &writeSet);
         }
         if (client->socket > maxSocket) {
@@ -328,6 +364,17 @@ void Server::PollClients() {
     for (auto& [id, client] : m_clients) {
         if (!client->Connected()) {
             continue;
+        }
+        if (client->negotiating) {
+            if (!FD_ISSET(client->socket, &readSet) && !FD_ISSET(client->socket, &writeSet))
+                continue;
+            int result = client->tls->Handshake();
+            if (!result)
+                Disconnect(*client, "TLS handshake failed");
+            if (result <= 0)
+                continue;
+            client->negotiating = false;
+            client->framesPending = true;
         }
         if (client->framesPending || FD_ISSET(client->socket, &readSet)) {
             toRead.emplace_back(id, client->socket);
@@ -357,7 +404,7 @@ void Server::ReadClient(Client& client) {
                 return;
             }
             char chunk[RECV_CHUNK];
-            int got = soxTcpRead(client.socket, chunk, sizeof(chunk));
+            int got = client.tls ? client.tls->Read(chunk, sizeof(chunk)) : soxTcpRead(client.socket, chunk, sizeof(chunk));
             if (got > 0) {
                 client.recvBuffer.append(chunk, (size_t)got);
                 client.lastReceivedAt = time(nullptr);
@@ -410,6 +457,23 @@ void Server::HandlePacket(Client& client, nlohmann::json& payload) {
 
     std::string type = payload["type"].get<std::string>();
 
+    // Only the local Steam bridge may attest the identity on a fresh stream.
+    if (type == "STEAM_IDENTITY") {
+        auto peer = payload.value("id", std::string());
+        if (client.handshaken || !client.steamId.empty() || m_bridgeKey.empty() ||
+            payload.value("key", std::string()) != m_bridgeKey || peer.empty() || peer.size() > 20 ||
+            peer.find_first_not_of("0123456789") != std::string::npos || peer == m_steamHost || peer == "0") {
+            Disconnect(client, "invalid Steam identity");
+            return;
+        }
+        client.steamId = peer;
+        return;
+    }
+    if (type == "PROFILE_AUTH" || type == "PROFILE_SAVE" || type == "PROFILE" || type == "PROFILE_SAVED") {
+        if (m_profiles && client.handshaken)
+            HandleProfile(client, type, payload);
+        return;
+    }
     if (type == "HANDSHAKE") {
         if (client.handshaken) {
             return;
@@ -438,13 +502,22 @@ void Server::HandlePacket(Client& client, nlohmann::json& payload) {
         std::string session = payload.value("session", std::string());
         const bool claimsRoom = m_oneRoom && payload.value("roomOwner", false);
 
+        if (!m_bridgeKey.empty()) {
+            if (client.steamId.empty() && claimsRoom && IsRoomOwner(client, payload))
+                client.steamId = m_steamHost;
+            if (client.steamId.empty() || (claimsRoom && client.steamId != m_steamHost)) {
+                Disconnect(client, "Steam relay required");
+                return;
+            }
+        }
+        client.profileName = name;
         // The high range belongs to pending connections, including this one.
         uint32_t newId = 0;
         if (requested && requested < FIRST_PENDING_ID) {
             auto existing = m_clients.find(requested);
             if (existing == m_clients.end() || !existing->second->Connected()) {
                 newId = requested;
-            } else if (!session.empty() && existing->second->handshaken && existing->second->session == session) {
+            } else if (!session.empty() && existing->second->handshaken && existing->second->session == session && existing->second->steamId == client.steamId) {
                 // The same player is back before the server noticed that the old
                 // connection is dead. Without this it would stay as a ghost.
                 Disconnect(*existing->second, "the player connected again");
@@ -522,6 +595,24 @@ void Server::HandlePacket(Client& client, nlohmann::json& payload) {
         }
 
         SendRoomInfo(client);
+        if (m_profiles) {
+            auto resume = m_resume.find(session);
+            const bool active = resume != m_resume.end() && resume->second.expires > SteadyMs() &&
+                                resume->second.room == client.room;
+            if (!client.steamId.empty()) {
+                const auto account = "steam:" + client.steamId;
+                const bool back = active && resume->second.account == account;
+                if (back)
+                    m_resume.erase(resume);
+                OpenProfile(client, account, back);
+            } else if (active && resume->second.name == client.profileName) {
+                auto account = resume->second.account;
+                m_resume.erase(resume);
+                OpenProfile(client, account, true);
+            } else {
+                SendNotice(client, "Use /login or /register for your private player save.");
+            }
+        }
         BroadcastState(client.room);
         // Give the new client the clock at once, so it does not run on its own
         // clock until the next NPC update.
@@ -787,6 +878,8 @@ void Server::HandlePacket(Client& client, nlohmann::json& payload) {
     }
 
     if (type == "HEARTBEAT") {
+        if (payload.contains("sentMs") && payload["sentMs"].is_number_integer())
+            Send(client, { { "type", "HEARTBEAT" }, { "sentMs", payload["sentMs"] } });
         return;
     }
 
@@ -798,6 +891,14 @@ void Server::HandlePacket(Client& client, nlohmann::json& payload) {
 }
 
 void Server::Send(Client& client, const nlohmann::json& payload) {
+    // Keep private tokens and profile data out of the shared deflate dictionary.
+    if (payload["type"] == "ROOM_INFO" || payload["type"] == "PROFILE" || payload["type"] == "PROFILE_SAVED") {
+        if (client.Connected() && !client.outputFull) {
+            client.codec.AppendFrame(client.sendBuffer, payload.dump(), false);
+            client.outputFull = client.sendBuffer.size() - client.sendOffset > MAX_QUEUED_BYTES;
+        }
+        return;
+    }
     QueueFrame(client, payload.dump());
 }
 
@@ -820,7 +921,7 @@ void Server::FlushClient(Client& client) {
     }
 
     size_t size = std::min(MAX_WRITE_PER_POLL, client.sendBuffer.size() - client.sendOffset);
-    int wrote = soxTcpWrite(client.socket, client.sendBuffer.data() + client.sendOffset, size);
+    int wrote = client.tls ? client.tls->Write(client.sendBuffer.data() + client.sendOffset, size) : soxTcpWrite(client.socket, client.sendBuffer.data() + client.sendOffset, size);
     if (wrote > 0) {
         client.sendOffset += (size_t)wrote;
         if (client.sendOffset == client.sendBuffer.size() || client.sendOffset >= MAX_WRITE_PER_POLL) {
@@ -1466,6 +1567,8 @@ void Server::Disconnect(Client& client, const std::string& reason) {
     Log("MMOnlineServer: client %u left (%s)\n", client.id, reason.c_str());
 
     std::string room = client.room;
+    if (!client.account.empty() && m_resume.size() < 1024)
+        m_resume[client.session] = { room, client.profileName, client.account, SteadyMs() + 120000 };
     client.handshaken = false;
 
     auto voteIt = m_timeVotes.find(room);
