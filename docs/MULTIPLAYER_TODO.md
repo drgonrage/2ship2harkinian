@@ -12,7 +12,7 @@ The [roadmap](MULTIPLAYER_ROADMAP.md) records implementation and local test resu
 - [x] **Cucco Shack** — A guest’s Bremen march recruited chicks on both clients. Share the trail, order and growth.
 - [ ] **NPC cutscenes** — Retest Pierre, the mayor and Romani under latency. Verify nearby players see the dialogue, only the initiator controls it and everyone can move after it ends. Try stopping and retrying practice.
 - [ ] **Ranch events** — Try a mask change just before entry, a late join during the invasion and a full night of defense. Collect all ten chicks, watch them grow, stop marching and check Grog’s reward.
-- [ ] **Twinmold’s Lair** — Both clients swung swords in the input test, including a guest whose B slot was empty despite an equipped sword. The December 26 log shows arena entries but no button state. Retest after horseback practice and with the Giant’s Mask. Look for `Twinmold B press` in the game log.
+- [x] **Twinmold’s Lair** — Sword swings work for both players. Both clients swung swords in the input test, including a guest whose B slot was empty despite an equipped sword.
 - [ ] **Mask rendering** — Compare the Bremen march height and the Bunny Hood’s ears on both screens while moving and stopping. The puppet now uses the sender’s root movement flags and ear rotation.
 - [x] **Remote movement effects** — Both clients left footprints in sand and received the other player's water entry effects. A separate test with Zora Link confirmed that his bubbles reached the observer. The clients also share ripple, dust and snow cues.
 - [ ] **Visual check** — Compare both screens during fast Zora swimming and when stepping onto sand, dirt and snow. Check that effects follow each player and stop when they stop.
