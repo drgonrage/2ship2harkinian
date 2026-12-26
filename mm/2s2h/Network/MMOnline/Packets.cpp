@@ -41,6 +41,7 @@ extern ActorOverlay gActorOverlayTable[ACTOR_ID_MAX];
 #include "overlays/actors/ovl_En_Elf/z_en_elf.h"
 #include "overlays/actors/ovl_En_Horse/z_en_horse.h"
 #include "overlays/actors/ovl_En_Stop_heishi/z_en_stop_heishi.h"
+#include "overlays/actors/ovl_En_Talk_Gibud/z_en_talk_gibud.h"
 #include "overlays/actors/ovl_En_Look_Nuts/z_en_look_nuts.h"
 #include "overlays/actors/ovl_En_Ge2/z_en_ge2.h"
 #include "overlays/actors/ovl_Obj_Oshihiki/z_obj_oshihiki.h"
@@ -55,6 +56,13 @@ extern ActorOverlay gActorOverlayTable[ACTOR_ID_MAX];
 #include "overlays/actors/ovl_Arrow_Fire/z_arrow_fire.h"
 #include "overlays/actors/ovl_Arrow_Ice/z_arrow_ice.h"
 #include "overlays/actors/ovl_Arrow_Light/z_arrow_light.h"
+s32 EnTalkGibud_IsTrading(EnTalkGibud* gibdo, PlayState* play);
+s32 EnTalkGibud_IsPrivate(EnTalkGibud* gibdo);
+s32 EnTalkGibud_IsActive(EnTalkGibud* gibdo);
+void EnTalkGibud_ShowRedead(EnTalkGibud* gibdo, PlayState* play);
+void EnTalkGibud_SetupIdle(EnTalkGibud* gibdo);
+void EnTalkGibud_SetupWalkToHome(EnTalkGibud* gibdo);
+s32 EnTalkGibud_PlayerInRangeWithCorrectState(EnTalkGibud* gibdo, PlayState* play);
 s32 CutsceneManager_GetStartMethod(void);
 Actor* CutsceneManager_GetTargetActor(void);
 s16 CutsceneManager_GetSceneCsCount(void);
@@ -322,6 +330,11 @@ struct ShownText {
 };
 ShownText sShownText;
 
+// The Gibdos under the well are enemies, but they talk.
+bool IsTalkingGibdo(const Actor* actor) {
+    return actor->id == ACTOR_EN_TALK_GIBUD;
+}
+
 // The NPC that talks to this player now. A textbox without an NPC, for example for
 // a found item, is private.
 Actor* TalkingNpc() {
@@ -329,9 +342,12 @@ Actor* TalkingNpc() {
         return nullptr;
     }
     // The NPC can be gone before its text is.
-    for (Actor* actor = gPlayState->actorCtx.actorLists[ACTORCAT_NPC].first; actor != nullptr; actor = actor->next) {
-        if (actor == sTextNpc) {
-            return actor->update != nullptr ? actor : nullptr;
+    for (u8 category : { ACTORCAT_NPC, ACTORCAT_ENEMY }) {
+        for (Actor* actor = gPlayState->actorCtx.actorLists[category].first; actor != nullptr; actor = actor->next) {
+            if (actor == sTextNpc) {
+                return actor->update != nullptr && (category == ACTORCAT_NPC || IsTalkingGibdo(actor)) ? actor
+                                                                                                       : nullptr;
+            }
         }
     }
     return nullptr;
@@ -411,6 +427,12 @@ struct PendingRescue {
     uint32_t clientId = 0;
 };
 std::map<Actor*, PendingRescue> sPendingRescues;
+// The enemy that a hit of another player made let go of this one, and until when it does not
+// grab them again. A hit ends the pause that the enemies have after a grab, so the next one
+// would come with the end of their hurt animation, which takes about a second.
+Actor* sRescuedFrom = nullptr;
+int64_t sRescuedUntilMs = 0;
+constexpr int64_t RESCUE_PAUSE_MS = 2500;
 // The last rescue hit sent for an enemy. A sword stays in the collider for a few
 // frames, and that is one hit.
 std::map<Actor*, int64_t> sRescueSentMs;
@@ -520,6 +542,8 @@ void FreeLocalPlayer(Actor* holder) {
     }
     sGrabbedBy = nullptr;
     sEngagedEnemies.erase(holder);
+    sRescuedFrom = holder;
+    sRescuedUntilMs = NowMs() + RESCUE_PAUSE_MS;
 }
 
 bool IsHeldCarry(u8 carry) {
@@ -967,6 +991,86 @@ bool IsNearestToStandingNpc(Actor* actor, int64_t now) {
                                            });
 }
 
+// MARK: - Gibdos of the well
+
+// Every machine has its own Gibdo, which notices only the player there. The machine of the
+// player that it goes after, or that hit it last, runs it until it is back home, and the
+// others follow that copy. A trade only shares the pose, because its actions hold the player.
+
+// Until when this machine takes the Gibdo from the one that ran it before.
+std::map<Actor*, int64_t> sGibdoClaims;
+constexpr int64_t GIBDO_CLAIM_MS = 400;
+// When this machine last followed the Gibdo of another one. The list of followed enemies
+// is made again every frame, after the packets are sent. The other game can hang for a
+// moment, so this one waits before it goes on with the Gibdo of a player who left.
+std::map<Actor*, int64_t> sGibdoFollowedMs;
+constexpr int64_t GIBDO_FOLLOW_MS = 2000;
+// It went after somebody before this update.
+bool sWasGibdoActive = false;
+constexpr int64_t GIBDO_RELEASE_MS = 300;
+
+bool IsAwayFromHome(Actor* actor) {
+    constexpr f32 HOME_DIST = 8.0f;
+    return DistSqXZ(actor->world.pos, actor->home.pos) > SQ(HOME_DIST);
+}
+
+bool IsTradingGibdo(Actor* actor) {
+    return IsTalkingGibdo(actor) && EnTalkGibud_IsTrading((EnTalkGibud*)actor, gPlayState);
+}
+
+bool IsBusyGibdo(Actor* actor) {
+    return EnTalkGibud_IsActive((EnTalkGibud*)actor) || IsTradingGibdo(actor) || IsAwayFromHome(actor);
+}
+
+bool HasGibdoClaim(Actor* actor) {
+    auto claim = sGibdoClaims.find(actor);
+    return claim != sGibdoClaims.end() && NowMs() < claim->second;
+}
+
+bool HasFollowedGibdo(Actor* actor) {
+    auto followed = sGibdoFollowedMs.find(actor);
+    return followed != sGibdoFollowedMs.end() && NowMs() - followed->second < GIBDO_FOLLOW_MS;
+}
+
+void ClaimGibdo(Actor* actor) {
+    MMO_DEBUG_LOG("[MMOnline] Gibdo {} goes after this player", actor->params);
+    sGibdoClaims[actor] = NowMs() + GIBDO_CLAIM_MS;
+    sOwnCarried[actor] = NowMs() + GIBDO_RELEASE_MS;
+    sFollowedEnemies.erase(actor);
+    sGibdoFollowedMs.erase(actor);
+}
+
+// True when this machine must follow the Gibdo of another player.
+bool FollowsGibdo(Actor* actor, const MMOnlineEnemyState& state, uint32_t clientId) {
+    if (IsTradingGibdo(actor) || HoldsLocalPlayer(actor)) {
+        return false;
+    }
+    // One that holds a player counts most, and one that only stands there least.
+    auto rank = [](const MMOnlineEnemyState& of) {
+        return of.carry == MMONLINE_CARRY_HOLDS_PLAYER ? 2 : of.behavior.valid ? 1 : 0;
+    };
+    int theirs = rank(state);
+    auto other = sFollowedEnemies.find(actor);
+    if (other != sFollowedEnemies.end() && other->second.id == actor->id && rank(other->second.state) > theirs) {
+        return false;
+    }
+    if (sOwnCarried.count(actor) == 0) {
+        return true;
+    }
+    int own = EnTalkGibud_IsPrivate((EnTalkGibud*)actor) ? 0 : 1;
+    bool isClaimed = HasGibdoClaim(actor);
+    bool theyClaim = state.carry == MMONLINE_CARRY_HELD;
+    bool yields = theirs != own            ? theirs > own
+                  : isClaimed != theyClaim ? theyClaim
+                                           : clientId < MMOnline::Instance->ownClientId;
+    if (yields) {
+        MMO_DEBUG_LOG("[MMOnline] Gibdo {} goes after client {}", actor->params, clientId);
+        sOwnCarried.erase(actor);
+        sGibdoClaims.erase(actor);
+    }
+    return yields;
+}
+
 void UpdateOwnCarried() {
     const uint32_t ownClientId = MMOnline::Instance->ownClientId;
     constexpr int64_t PROP_RELEASE_MS = 300;
@@ -1028,6 +1132,13 @@ void UpdateOwnCarried() {
                 }
                 continue;
             }
+            if (IsTalkingGibdo(actor) && !HoldsLocalPlayer(actor)) {
+                // A trade is always this machine's own.
+                if (IsTradingGibdo(actor) || (!HasFollowedGibdo(actor) && IsBusyGibdo(actor))) {
+                    sOwnCarried[actor] = now + GRABBER_RELEASE_MS;
+                }
+                continue;
+            }
             if (category == ACTORCAT_NPC) {
                 auto held = sHeldByOthersMs.find(actor);
                 bool heldByOther = held != sHeldByOthersMs.end() && now - held->second < HELD_BY_OTHERS_MS;
@@ -1065,7 +1176,7 @@ void UpdateOwnCarried() {
             } else if (RunsDogHere(actor, sOwnCarried.count(actor) != 0)) {
                 sOwnCarried[actor] = now + GRABBER_RELEASE_MS;
             } else if (category == ACTORCAT_ENEMY && IsTalkingTo(actor)) {
-                // The Gibdos under the well talk. The text stays with this player.
+                // The patrolling Gibdos talk too. The text stays with this player.
                 sOwnCarried[actor] = now + TALK_RELEASE_MS;
             } else if (IsHeldByLocalPlayer(actor)) {
                 if (category == ACTORCAT_ENEMY) {
@@ -1079,6 +1190,12 @@ void UpdateOwnCarried() {
 
     for (auto it = sOwnCarried.begin(); it != sOwnCarried.end();) {
         it = (now >= it->second || live.find(it->first) == live.end()) ? sOwnCarried.erase(it) : std::next(it);
+    }
+    for (auto it = sGibdoClaims.begin(); it != sGibdoClaims.end();) {
+        it = (now >= it->second || live.find(it->first) == live.end()) ? sGibdoClaims.erase(it) : std::next(it);
+    }
+    for (auto it = sGibdoFollowedMs.begin(); it != sGibdoFollowedMs.end();) {
+        it = (live.find(it->first) == live.end()) ? sGibdoFollowedMs.erase(it) : std::next(it);
     }
     for (auto it = sLoggedOwnHolds.begin(); it != sLoggedOwnHolds.end();) {
         Actor* actor = *it++;
@@ -1247,7 +1364,11 @@ void ApplyNpcState(Actor* actor, MMOnlineEnemyState& npc, const Vec3f& from) {
 // The part of an enemy that does not depend on where it stands: pose, AI state,
 // speed and hit flash. Returns true when the AI state was set too.
 bool ApplyEnemyAction(Actor* actor, const MMOnlineEnemyState& enemy) {
+    s16 gibdoType = IsTalkingGibdo(actor) ? ((EnTalkGibud*)actor)->type : (s16)0;
     bool behavior = enemy.fresh && ActorSync::ApplyBehavior(actor, enemy.behavior);
+    if (IsTalkingGibdo(actor) && gibdoType != ((EnTalkGibud*)actor)->type) {
+        EnTalkGibud_ShowRedead((EnTalkGibud*)actor, gPlayState);
+    }
     // Between two packets, an enemy with synced AI goes on by itself. All other
     // enemies keep the last pose, because their own AI does something else.
     if (enemy.fresh || !enemy.behavior.valid) {
@@ -1535,7 +1656,8 @@ nlohmann::json EnemyToJson(Actor* actor, const Vec3f& homePos) {
                                                   actor->shape.shadowScale,
                                                   (int)actor->shape.shadowAlpha });
 
-    nlohmann::json behavior = IsPoseOnlyNpc(actor) ? nlohmann::json() : ActorSync::BehaviorToJson(actor);
+    bool isPoseOnly = IsPoseOnlyNpc(actor) || (IsTalkingGibdo(actor) && EnTalkGibud_IsPrivate((EnTalkGibud*)actor));
+    nlohmann::json behavior = isPoseOnly ? nlohmann::json() : ActorSync::BehaviorToJson(actor);
     item.push_back(ActorSync::SkeletonsToJson(actor, !behavior.is_null()));
     auto target = sEnemyTargets.find(actor);
     uint32_t targetId = (target != sEnemyTargets.end()) ? target->second : MMOnline::Instance->ownClientId;
@@ -1545,6 +1667,8 @@ nlohmann::json EnemyToJson(Actor* actor, const Vec3f& homePos) {
     int carry = MMONLINE_CARRY_NONE;
     if (HoldsLocalPlayer(actor)) {
         carry = MMONLINE_CARRY_HOLDS_PLAYER;
+    } else if (IsTalkingGibdo(actor)) {
+        carry = HasGibdoClaim(actor) ? MMONLINE_CARRY_HELD : MMONLINE_CARRY_RELEASED;
     } else if (IsHeldByLocalPlayer(actor) || IsBusyWithLocalPlayer(actor) ||
                (actor->category == ACTORCAT_ENEMY && IsTalkingTo(actor)) ||
                (IsGuard(actor) && GuardBusyWithLocal(actor)) || (IsBlock(actor) && sOwnCarried.count(actor) != 0)) {
@@ -5137,6 +5261,15 @@ void MMOnline::ApplyRemoteCarried() {
                 }
                 continue;
             }
+            if (actor != nullptr && IsTalkingGibdo(actor)) {
+                if (!FollowsGibdo(actor, state, clientId)) {
+                    continue;
+                }
+                sGibdoFollowedMs[actor] = NowMs();
+                if (state.hasHealth) {
+                    actor->colChkInfo.health = state.health;
+                }
+            }
             if (actor == nullptr || YieldsToOwnPlayer(actor, state)) {
                 continue;
             }
@@ -5527,6 +5660,11 @@ extern "C" void MMOnline_EndActorTarget(PlayState* play) {
     sUpdatingActor = nullptr;
 }
 
+// True while the enemy that updates now must leave the player that it lost to a rescue alone.
+extern "C" s32 MMOnline_IsRescuedPlayer(void) {
+    return sUpdatingActor != nullptr && sUpdatingActor == sRescuedFrom && NowMs() < sRescuedUntilMs;
+}
+
 // Player_GrabPlayer took the player of this machine.
 extern "C" void MMOnline_NotifyPlayerGrabbed(void) {
     if (sUpdatingActor != nullptr && sUpdatingActor->category == ACTORCAT_ENEMY) {
@@ -5617,7 +5755,14 @@ extern "C" void MMOnline_NotifyNpcBusy(void) {
 // it in its own update.
 extern "C" void MMOnline_NotifyTextbox(Actor* actor) {
     MMOnline_NotifyNpcBusy();
-    sTextNpc = (actor != nullptr && actor->category == ACTORCAT_NPC) ? actor : sUpdatingNpc;
+    if (actor != nullptr && actor->category == ACTORCAT_PLAYER && gPlayState != nullptr) {
+        // The answer to an item that the player shows belongs to the player.
+        Actor* talkActor = GET_PLAYER(gPlayState)->talkActor;
+        if (talkActor != nullptr && IsTalkingGibdo(talkActor)) {
+            actor = talkActor;
+        }
+    }
+    sTextNpc = (actor != nullptr && (actor->category == ACTORCAT_NPC || IsTalkingGibdo(actor))) ? actor : sUpdatingNpc;
 }
 
 extern "C" void MMOnline_DrawRemoteText(PlayState* play, Gfx** gfxP) {
@@ -5747,6 +5892,75 @@ extern "C" void MMOnline_KeepNpcHere(Actor* actor) {
     if (MMOnline::Instance != nullptr && MMOnline::Instance->isConnected) {
         sBusyNpcs[actor] = NowMs() + NPC_BUSY_MS;
     }
+}
+
+// Returns false when the update of the Gibdo must not run.
+static bool BeforeGibdoUpdate(Actor* actor) {
+    EnTalkGibud* gibdo = (EnTalkGibud*)actor;
+    auto it = sFollowedEnemies.find(actor);
+    if (it == sFollowedEnemies.end() || it->second.id != actor->id || sOwnCarried.count(actor) != 0 ||
+        IsTradingGibdo(actor)) {
+        sWasGibdoActive = EnTalkGibud_IsActive(gibdo);
+        bool isWaiting = sOwnCarried.count(actor) == 0 && HasFollowedGibdo(actor);
+        // The other game hangs, or its player just left.
+        if (isWaiting && sWasGibdoActive && !IsTradingGibdo(actor)) {
+            return false;
+        }
+        // Everybody has it at home while nobody deals with it.
+        if (!isWaiting && !sWasGibdoActive && !EnTalkGibud_IsPrivate(gibdo) && IsAwayFromHome(actor)) {
+            EnTalkGibud_SetupWalkToHome(gibdo);
+            sWasGibdoActive = true;
+        }
+        return true;
+    }
+
+    FollowedEnemy& followed = it->second;
+    // It reacts to the player who hits it.
+    if (ActorSync::HasPendingHit(actor)) {
+        ClaimGibdo(actor);
+        return true;
+    }
+    // It stands with a player who wears the mask. This player can wear one too, or be attacked.
+    if (!followed.state.behavior.valid) {
+        if (EnTalkGibud_IsActive(gibdo)) {
+            EnTalkGibud_SetupIdle(gibdo);
+        }
+        return true;
+    }
+
+    const RemoteTarget* target = nullptr;
+    for (const RemoteTarget& remote : sRemoteTargets) {
+        if (followed.state.hasTarget && remote.clientId == followed.state.targetClientId && remote.sameRoom &&
+            MMOnline_IsPuppetActor(remote.puppet)) {
+            target = &remote;
+        }
+    }
+    if (target == nullptr) {
+        ApplyEnemyState(actor, followed.state, actor->prevPos);
+        ActorSync::SetRescueCollision(actor);
+        followed.posed = followed.updated = true;
+        return false;
+    }
+
+    // It hears this player, who is closer than the one that it goes after.
+    constexpr f32 NOTICE_DIST = 150.0f;
+    constexpr f32 MARGIN = 40.0f;
+    Player* player = GET_PLAYER(gPlayState);
+    if ((player->stateFlags2 & PLAYER_STATE2_8) && actor->xzDistToPlayer <= NOTICE_DIST &&
+        actor->xzDistToPlayer < std::sqrt(DistSqXZ(actor->world.pos, target->pos)) - MARGIN &&
+        Player_GetMask(gPlayState) != PLAYER_MASK_GIBDO && !IsLocalPlayerOccupied() &&
+        EnTalkGibud_PlayerInRangeWithCorrectState(gibdo, gPlayState)) {
+        ClaimGibdo(actor);
+        return true;
+    }
+
+    // Until the next packet it goes on after the same player as on the other machine.
+    sUpdateTarget = target->puppet;
+    actor->xzDistToPlayer = followed.state.xzDistToPlayer;
+    actor->playerHeightRel = followed.state.playerHeightRel;
+    actor->yawTowardsPlayer = followed.state.yawTowardsPlayer;
+    actor->xyzDistToPlayerSq = SQ(actor->xzDistToPlayer) + SQ(actor->playerHeightRel);
+    return true;
 }
 
 bool MMOnline::BeforeActorUpdate(Actor* actor) {
@@ -5887,7 +6101,7 @@ bool MMOnline::BeforeActorUpdate(Actor* actor) {
         }
     }
 
-    if (!IsEnemyOrCucco(actor)) {
+    if (!IsEnemyOrCucco(actor) && !IsTalkingGibdo(actor)) {
         return true;
     }
 
@@ -5945,6 +6159,9 @@ bool MMOnline::BeforeActorUpdate(Actor* actor) {
     }
     if (!sLoggedOtherHolds.empty()) {
         LogHold(sLoggedOtherHolds, actor, false, "another player");
+    }
+    if (IsTalkingGibdo(actor)) {
+        return BeforeGibdoUpdate(actor);
     }
     if (carried != sFollowedEnemies.end() && carried->second.id == actor->id &&
         IsHeldCarry(carried->second.state.carry)) {
@@ -6081,17 +6298,26 @@ void MMOnline::AfterActorUpdate(Actor* actor) {
         return;
     }
 
-    if (!MMOnline_IsSyncedEnemy(actor) && actor->category != ACTORCAT_PROP) {
+    if (!MMOnline_IsSyncedEnemy(actor) && actor->category != ACTORCAT_PROP && !IsTalkingGibdo(actor)) {
         return;
     }
 
     auto it = sFollowedEnemies.find(actor);
     if (it == sFollowedEnemies.end() || it->second.id != actor->id) {
+        // It noticed this player.
+        if (IsTalkingGibdo(actor) && isConnected && !sWasGibdoActive && EnTalkGibud_IsActive((EnTalkGibud*)actor)) {
+            ClaimGibdo(actor);
+        }
         return;
     }
 
     // The player can pick it up or talk to it in this update.
-    if (IsOwnCarried(actor) || IsTalkingTo(actor)) {
+    if (IsOwnCarried(actor) || IsTalkingTo(actor) || IsTradingGibdo(actor)) {
+        return;
+    }
+    // It noticed this player while it stood with another one.
+    if (IsTalkingGibdo(actor) && !it->second.state.behavior.valid && EnTalkGibud_IsActive((EnTalkGibud*)actor)) {
+        ClaimGibdo(actor);
         return;
     }
 
@@ -7661,10 +7887,13 @@ void MMOnline::ResetEnemySyncState() {
     sLocalKills.clear();
     sEnemyTargets.clear();
     sOwnCarried.clear();
+    sGibdoClaims.clear();
+    sGibdoFollowedMs.clear();
     sSentCarried = false;
     sGrabbedBy = nullptr;
     sEngagedEnemies.clear();
     sPendingRescues.clear();
+    sRescuedFrom = nullptr;
     sRescueSentMs.clear();
     RestoreGuardDraw();
     sGuardLooks.clear();

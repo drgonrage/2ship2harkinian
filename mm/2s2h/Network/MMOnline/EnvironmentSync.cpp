@@ -1430,17 +1430,8 @@ int TestState(Actor* a) {
 void TestThing(Actor* a, int test) {
     static ColliderElement hit{};
     Player* player = GET_PLAYER(gPlayState);
-    if (a->id == ACTOR_EN_TALK_GIBUD) {
-        // Start at the final confirmation of the five-bean trade.
-        if (testFrame == 80) {
-            auto* gibdo = (EnTalkGibud*)a;
-            gibdo->isTalking = true;
-            player->stateFlags1 |= PLAYER_STATE1_20 | PLAYER_STATE1_20000000;
-            a->flags |= ACTOR_FLAG_FREEZE_EXCEPTION;
-            EnTalkGibud_SetupDisappear(gibdo);
-        }
-        return;
-    }
+    if (a->id == ACTOR_EN_TALK_GIBUD)
+        return; // PressForGibdo makes the trade.
     // Explosive, and light for the boulders.
     hit.atDmgInfo.dmgFlags = 0x408;
     auto strike = [&](Collider& base, ColliderElement& element) {
@@ -1565,13 +1556,56 @@ void TestThing(Actor* a, int test) {
     }
 }
 
+bool FrozenByGibdo() {
+    const Player* player = GET_PLAYER(gPlayState);
+    return player->stateFlags1 & (PLAYER_STATE1_20 | PLAYER_STATE1_TALKING | PLAYER_STATE1_20000000);
+}
+
+// Both players stand at the Gibdo that wants beans. The one with the beans talks to it and
+// shows them with the buttons, like a real player.
+void PressForGibdo(Input* input, int mode) {
+    if (testFrame < 60 || Flags_GetSwitch(gPlayState, 41))
+        return;
+    Player* player = GET_PLAYER(gPlayState);
+    for (Actor* a = gPlayState->actorCtx.actorLists[ACTORCAT_ENEMY].first; a != nullptr; a = a->next) {
+        if (a->id != ACTOR_EN_TALK_GIBUD || EN_TALK_GIBUD_REQUESTED_ITEM_INDEX(a) != 1)
+            continue;
+        if (testFrame > 62)
+            continue;
+        player->actor.world.pos = a->world.pos;
+        player->actor.world.pos.x += (mode == 4 ? 60 : 45) * Math_SinS(a->shape.rot.y);
+        player->actor.world.pos.z += (mode == 4 ? 60 : 45) * Math_CosS(a->shape.rot.y);
+        player->actor.prevPos = player->actor.world.pos;
+    }
+    if (mode == 4 || testFrame % 5)
+        return;
+    if (Message_GetState(&gPlayState->msgCtx) == TEXT_STATE_PAUSE_MENU) {
+        INV_CONTENT(ITEM_MAGIC_BEANS) = ITEM_MAGIC_BEANS;
+        AMMO(ITEM_MAGIC_BEANS) = 10;
+        BUTTON_ITEM_EQUIP(0, EQUIP_SLOT_C_LEFT) = ITEM_MAGIC_BEANS;
+        input->press.button |= BTN_CLEFT;
+    } else if (gPlayState->msgCtx.msgMode != MSGMODE_NONE ||
+               (player->stateFlags2 & PLAYER_STATE2_CAN_ACCEPT_TALK_OFFER)) {
+        input->press.button |= BTN_A;
+    }
+}
+
+void WearGibdoMask() {
+    // The game takes off a mask that is on no button.
+    INV_CONTENT(ITEM_MASK_GIBDO) = ITEM_MASK_GIBDO;
+    BUTTON_ITEM_EQUIP(0, EQUIP_SLOT_C_RIGHT) = ITEM_MASK_GIBDO;
+    gSaveContext.save.equippedMask = PLAYER_MASK_GIBDO;
+    GET_PLAYER(gPlayState)->currentMask = PLAYER_MASK_GIBDO;
+}
+
 // Mode 3 hits what stands or rolls on its way too, 4 only watches.
 void TestThings(int mode) {
     if (gPlayState->sceneId == SCENE_REDEAD) {
-        GET_PLAYER(gPlayState)->currentMask = PLAYER_MASK_GIBDO;
-        if (testFrame == 280)
-            SPDLOG_INFO("[MMOnline] Test Gibdo switch {} frozen {}", !!Flags_GetSwitch(gPlayState, 41),
-                        !!(GET_PLAYER(gPlayState)->stateFlags1 & (PLAYER_STATE1_20 | PLAYER_STATE1_20000000)));
+        WearGibdoMask();
+        if (testFrame % 5 == 0)
+            SPDLOG_INFO("[MMOnline] Test Gibdo frame {} switch {} frozen {} cs {} text {:#x} beans {}", testFrame,
+                        !!Flags_GetSwitch(gPlayState, 41), FrozenByGibdo(), CutsceneManager_GetCurrentCsId(),
+                        gPlayState->msgCtx.msgMode ? gPlayState->msgCtx.currentTextId : 0, AMMO(ITEM_MAGIC_BEANS));
     }
     for (auto& list : gPlayState->actorCtx.actorLists) {
         for (Actor* a = list.first; a != nullptr; a = a->next) {
@@ -1593,7 +1627,8 @@ void TestThings(int mode) {
                     Inventory_GetSkullTokenCount(gPlayState->sceneId), GET_PLAYER(gPlayState)->actor.world.pos.x,
                     GET_PLAYER(gPlayState)->actor.world.pos.y, GET_PLAYER(gPlayState)->actor.world.pos.z);
     // The text of the fairy ends as if the player had read it.
-    if (mode != 4 && testFrame == 100 && Message_GetState(&gPlayState->msgCtx) != TEXT_STATE_NONE)
+    if (mode != 4 && testFrame == 100 && gPlayState->sceneId != SCENE_REDEAD &&
+        Message_GetState(&gPlayState->msgCtx) != TEXT_STATE_NONE)
         Message_CloseTextbox(gPlayState);
 }
 
@@ -1728,12 +1763,50 @@ void TestRanch(int mode) {
     }
 }
 
+// Without the mask the Gibdo that wants beans attacks. In mode 16 the player walks into it, in
+// mode 18 they make it come from some steps away. In modes 15 and 17 they stand behind it and
+// watch, in 17 with the mask. In modes 19 and 20 they hit it once from there.
+void TestGibdoGrab(int mode) {
+    Player* player = GET_PLAYER(gPlayState);
+    if (mode == 17)
+        WearGibdoMask();
+    for (Actor* a = gPlayState->actorCtx.actorLists[ACTORCAT_ENEMY].first; a != nullptr; a = a->next) {
+        if (a->id != ACTOR_EN_TALK_GIBUD || EN_TALK_GIBUD_REQUESTED_ITEM_INDEX(a) != 1)
+            continue;
+        // It hears steps, so the player walks on the spot until it holds them or comes.
+        const bool isHeld = player->stateFlags2 & PLAYER_STATE2_80;
+        const bool provokes = mode == 16 || mode == 18;
+        if (testFrame == 60 || (provokes && testFrame > 60 && testFrame < 85 && !isHeld)) {
+            const f32 dist = mode == 16 ? 45 : mode == 18 ? 110 : -100;
+            player->actor.world.pos.x = a->home.pos.x + dist * Math_SinS(a->home.rot.y);
+            player->actor.world.pos.z = a->home.pos.z + dist * Math_CosS(a->home.rot.y);
+            player->actor.prevPos = player->actor.world.pos;
+        }
+        if ((mode == 19 || mode == 20) && testFrame == 150) {
+            static ColliderElement sword{};
+            sword.atDmgInfo.dmgFlags = DMG_SWORD;
+            ColliderCylinder& collider = ((EnTalkGibud*)a)->collider;
+            collider.elem.acHitElem = &sword;
+            collider.elem.acElemFlags |= ACELEM_HIT;
+            collider.base.acFlags |= AC_HIT;
+            a->colChkInfo.damage = 1;
+            a->colChkInfo.damageEffect = 0xF;
+        }
+        if (testFrame % 5 == 0)
+            SPDLOG_INFO("[MMOnline] Test Gibdo grab frame {} held {} HP {} at {:.0f} {:.0f} anim {:.0f} health {}",
+                        testFrame, isHeld, gSaveContext.save.saveInfo.playerData.health, a->world.pos.x, a->world.pos.z,
+                        ((EnTalkGibud*)a)->skelAnime.animLength, a->colChkInfo.health);
+    }
+}
+
 void TestStep(int mode) {
     auto& online = *MMOnline::Instance;
     if (std::none_of(online.clients.begin(), online.clients.end(), [](const auto& c) { return Here(c.first); }))
         return;
     if (++testFrame % 100 == 0)
         SPDLOG_INFO("[MMOnline] Test frame {}", testFrame);
+    if (mode >= 15 && mode <= 20)
+        return TestGibdoGrab(mode);
     if (mode >= 8)
         return TestRanch(mode);
     if (mode >= 6)
@@ -1903,6 +1976,15 @@ void RegisterHooks() {
             CVarGetInteger(DebugTest, 0) == 14 && testFrame > 10 && testFrame < 85) {
             Input* input = CONTROLLER1(&gPlayState->state);
             input->cur.stick_y = input->rel.stick_y = 60;
+        }
+        if (gPlayState && gPlayState->sceneId == SCENE_REDEAD && gSaveContext.fileNum >= 0xFE &&
+            GET_PLAYER(gPlayState)) {
+            const int test = CVarGetInteger(DebugTest, 0);
+            Input* input = CONTROLLER1(&gPlayState->state);
+            if (test == 4 || test == 5)
+                PressForGibdo(input, test);
+            if ((test == 16 || test == 18) && testFrame > 60 && testFrame < 85)
+                input->cur.stick_y = input->rel.stick_y = 60;
         }
         if (!gPlayState || gPlayState->sceneId != SCENE_INISIE_BS || !MMOnline::Instance ||
             !MMOnline::Instance->isConnected || !MMOnline::Instance->IsSaveLoaded())

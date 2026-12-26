@@ -21605,6 +21605,7 @@ s32 Player_StartFishing(PlayState* play) {
 // the other player grabs them with its own copy, and then runs that enemy for everybody.
 bool MMOnline_IsPuppetActor(Actor* actor);
 void MMOnline_NotifyPlayerGrabbed(void);
+s32 MMOnline_IsRescuedPlayer(void);
 // #endregion
 
 void func_8085B170(PlayState* play, Player* this) {
@@ -21620,7 +21621,7 @@ void func_8085B170(PlayState* play, Player* this) {
 }
 
 s32 Player_GrabPlayer(PlayState* play, Player* this) {
-    if (MMOnline_IsPuppetActor(&this->actor)) { // 2S2H [MMOnline]
+    if (MMOnline_IsPuppetActor(&this->actor) || MMOnline_IsRescuedPlayer()) { // 2S2H [MMOnline]
         return false;
     }
     if (!Player_InBlockingCsMode(play, this) && (this->invincibilityTimer >= 0) && !func_801240DC(this)) {

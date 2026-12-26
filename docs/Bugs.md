@@ -1,0 +1,1 @@
+- [x] Other clients get stuck when a player trades with a gibdo

@@ -21,7 +21,7 @@ The [sync exceptions](../server/README.md#sync-exceptions) describe which intera
 
 ## Known issues
 
-- [x] **Gibdo bean trade** — The player making the trade finishes the disappearance locally. The door switch removes the other copies. Both host and guest tests start at the final confirmation and verify that neither player stays frozen.
+- [x] **Gibdo bean trade** — The player making the trade finishes the disappearance locally. The door switch removes the other copies. A trading Gibdo only sends its pose, because its actions froze the others. In a chase, a grab or a fight, the game of the player it goes after runs it and the others follow, with or without the Gibdo Mask. Players nearby see the conversation. The tests make the whole trade with button presses as host, as guest and as both at once.
 
 - [x] **Lost progress** — A flag, item, trade or egg was lost when the connection dropped before the server had it, or while it was down. The server now confirms each change and the game sends the rest again. See [the notes](../server/README.md#changes-that-the-room-must-get).
 - [x] **Duplicate uploads** — Each game uploaded its player update once for every other player in the scene. It now sends one, and the server gives it to the others.

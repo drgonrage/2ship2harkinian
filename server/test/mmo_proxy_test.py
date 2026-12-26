@@ -2381,6 +2381,19 @@ TRAP, BOAT = 0x8D, 0x22C
 THINGS = (
     ("Gibdo beans guest", 0x48, 0, (185., 0., 180.), 4, 5, {0x1DA: 1}),
     ("Gibdo beans host", 0x48, 0, (185., 0., 180.), 5, 4, {0x1DA: 1}),
+    ("Gibdo beans both", 0x48, 0, (185., 0., 180.), 5, 5, {0x1DA: 1}),
+    ("Gibdo grab guest", 0x48, 0, (185., 0., 180.), 15, 16, {}),
+    ("Gibdo grab host", 0x48, 0, (185., 0., 180.), 16, 15, {}),
+    ("Gibdo grab masked guest", 0x48, 0, (185., 0., 180.), 17, 16, {}),
+    ("Gibdo grab masked host", 0x48, 0, (185., 0., 180.), 16, 17, {}),
+    ("Gibdo grab rescue guest", 0x48, 0, (185., 0., 180.), 20, 16, {}),
+    ("Gibdo grab rescue host", 0x48, 0, (185., 0., 180.), 16, 20, {}),
+    ("Gibdo walk guest", 0x48, 0, (185., 0., 180.), 15, 18, {}),
+    ("Gibdo walk host", 0x48, 0, (185., 0., 180.), 18, 15, {}),
+    ("Gibdo walk hit guest", 0x48, 0, (185., 0., 180.), 19, 18, {}),
+    ("Gibdo walk hit host", 0x48, 0, (185., 0., 180.), 18, 19, {}),
+    ("Gibdo walk masked guest", 0x48, 0, (185., 0., 180.), 17, 18, {}),
+    ("Gibdo walk masked host", 0x48, 0, (185., 0., 180.), 18, 17, {}),
     ("Ranch balloon", 0x32, 0, (-580., 265., -1280.), 4, 5, {0x1A6: 1}),
     ("Ranch chicks", 0x3F, 0, (-4782., 132., -1287.), 4, 5, {0x9D: 1}),
     ("Ranch aliens", 0x32, 0, (-580., 265., -1280.), 10, 11, {0x200: 1}),
@@ -2537,9 +2550,60 @@ def run_things(args):
                 continue
             yield changed.get(actor, 0) == count, "%s: %d of %d actors 0x%X changed for both" % (
                 name, changed.get(actor, 0), count, actor)
+        if first_mode >= 15 and second_mode >= 15:
+            rows = [{int(frame): (held == "true", int(health), (int(x), int(z)), anim,
+                                  int(hour) * 3600 + int(minute) * 60 + float(second))
+                     for hour, minute, second, frame, held, health, x, z, anim in
+                     re.findall(r"\[(\d+):(\d+):([\d.]+)\].*Test Gibdo grab frame (\d+) held (\w+) HP (\d+) at (-?\d+) (-?\d+) anim (\d+)", log)}
+                    for log in logs]
+            held, watched = rows if first_mode in (16, 18) else rows[::-1]
+            grab = [frame for frame in held if held[frame][0]]
+            if 16 in (first_mode, second_mode):
+                yield len(grab) > 8 and held[grab[-1]][1] < held[60][1], (
+                    "%s: the Gibdo holds and hurts one player %s" % (name, grab[:1] + grab[-1:]))
+            else:
+                way = max((math.dist(row[2], held[60][2]) for row in held.values()), default=0) if 60 in held else 0
+                yield way > 30, "%s: the Gibdo walks to one player (%d)" % (name, way)
+            if 20 in (first_mode, second_mode):
+                # A Gibdo of the well waits a second after a player who gets free alone.
+                free = next((frame for frame in sorted(held) if frame > 140 and not held[frame][0]), None)
+                again = next((frame for frame in grab if free and frame > free), None)
+                pause = held[again][4] - held[free][4] if again else 99
+                yield free and free < 200 and pause > 2, (
+                    "%s: the hit frees the player and leaves time to run (free %s, held again %s, %.1f s)" % (
+                        name, free, again, pause))
+            if 19 in (first_mode, second_mode):
+                health = [[int(row) for row in re.findall(r"Test Gibdo grab frame .* health (\d+)", log)] for log in logs]
+                yield all(row and row[0] - row[-1] == 1 for row in health), (
+                    "%s: one hit of the watcher counts once for both %s" % (name, [row[:1] + row[-1:] for row in health]))
+            # After the hold, or a hit, it can turn to the other player.
+            last = grab[-1] + 30 if 16 in (first_mode, second_mode) and grab else 300
+            last = 150 if 19 in (first_mode, second_mode) else last
+            seen = [row for frame, row in watched.items() if frame < last]
+            yield seen and not any(row[0] for row in seen) and len({row[1] for row in seen}) == 1, (
+                "%s: the other player is not held or hurt %s" % (name, sorted({row[1] for row in seen})))
+            # The two games do not count the frames from the same moment, so this goes by the clock.
+            shown = [frame for frame in watched if 80 <= frame <= 300]
+            same = [frame for frame in shown if any(
+                math.dist(watched[frame][2], held[other][2]) < 8 and watched[frame][3] == held[other][3]
+                for other in held if abs(watched[frame][4] - held[other][4]) < 0.5)]
+            yield shown and len(same) >= 0.9 * len(shown), (
+                "%s: both see the same place and animation (%d of %d)" % (name, len(same), len(shown)))
+            return
         if 0x1DA in changes:
-            yield all("Test Gibdo switch true frozen false" in log for log in logs), (
+            yield all("Test Gibdo frame 280 switch true frozen false" in log for log in logs), (
                 name + ": door open and both players released without leaving the room")
+            for who, log, other, mode in (("host", logs[0], logs[1], first_mode), ("guest", logs[1], logs[0], second_mode)):
+                stuck = re.findall(r"Test Gibdo frame (\d+) switch \w+ frozen true cs -1 ", log)
+                # After the walk into the room. The end of the door scene can show in one sample.
+                stuck = [int(frame) for frame in stuck if int(frame) >= 60]
+                stuck = [frame for frame in stuck if frame + 5 in stuck]
+                # The door shows itself to everyone when it opens (a cutscene of the scene).
+                if mode == 4:
+                    yield not stuck, "%s: the watching %s is never frozen outside the door scene %s" % (name, who, stuck)
+                    yield "Showing the conversation" in log, "%s: the watching %s sees the conversation" % (name, who)
+                else:
+                    yield "text 0x138a" in log or stuck, "%s: the %s talked to the Gibdo" % (name, who)
         if 0x18F in changes:
             heights = [re.findall(r"Test pillar height ([-.0-9]+)", log) for log in logs]
             yield all(len(h) >= 7 and float(h[0]) == -2400 and float(h[-1]) == -600 for h in heights), (

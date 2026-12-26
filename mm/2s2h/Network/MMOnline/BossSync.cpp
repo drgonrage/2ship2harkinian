@@ -372,7 +372,7 @@ bool IsNeverSpawned(s16 id, s16 params) {
 }
 
 bool IsLocalOnly(const Actor* actor) {
-    // Only the player handing over an item may run the trade and its freeze timer.
+    // The player that it deals with runs it, not the room master (FollowsGibdo in Packets.cpp).
     // A completed trade reaches everyone through the door switch.
     if (actor->id == ACTOR_EN_TALK_GIBUD)
         return true;

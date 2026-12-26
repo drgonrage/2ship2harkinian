@@ -405,6 +405,11 @@ void EnTalkGibud_Grab(EnTalkGibud* this, PlayState* play) {
             break;
 
         case EN_TALK_GIBUD_GRAB_ATTACK:
+            // 2S2H [MMOnline] It held another player until now, so it must not hurt this one
+            if (MMOnline_SharesWorld() && !(player->stateFlags2 & PLAYER_STATE2_80)) {
+                this->grabDamageTimer = 0;
+            }
+
             if (this->grabDamageTimer == 20) {
                 u16 damageSfxId = player->ageProperties->voiceSfxIdOffset + NA_SE_VO_LI_DAMAGE_S;
 
@@ -833,9 +838,12 @@ void EnTalkGibud_Talk(EnTalkGibud* this, PlayState* play) {
                 if (this->textId == 0x138A) {
                     // Remove the requested item/amount from the player's inventory
                     requestedItem = &sRequestedItemTable[this->requestedItemIndex];
-                    if (GameInteractor_Should(VB_GIBDO_TRADE_SEQUENCE_DO_TRADE, true, this,
-                                              false)) { // We don't want to try to change their inventory if they don't
-                                                        // need to trade anything
+                    // 2S2H [MMOnline] Another player can have paid during this talk
+                    s32 isPaid = MMOnline_SharesWorld() && (this->switchFlag != SWITCH_FLAG_NONE) &&
+                                 Flags_GetSwitch(play, this->switchFlag);
+                    if (!isPaid && GameInteractor_Should(VB_GIBDO_TRADE_SEQUENCE_DO_TRADE, true, this,
+                                                         false)) { // We don't want to try to change their inventory if
+                                                                   // they don't need to trade anything
                         if (!requestedItem->isBottledItem) {
                             if (GameInteractor_Should(VB_GIBDO_TRADE_SEQUENCE_TAKE_MORE_THAN_ONE_ITEM, true,
                                                       requestedItem)) {
@@ -1158,13 +1166,46 @@ void EnTalkGibud_UpdateEffect(EnTalkGibud* this, PlayState* play) {
     }
 }
 
+// #region 2S2H [MMOnline]
+/**
+ * True from the button press that starts the talk until the player has control again. These
+ * actions hold the player, who only leaves the talk when a textbox closes.
+ */
+s32 EnTalkGibud_IsTrading(EnTalkGibud* this, PlayState* play) {
+    Player* player = GET_PLAYER(play);
+
+    return this->isTalking || (this->actor.flags & ACTOR_FLAG_TALK) || (this->actionFunc == EnTalkGibud_Talk) ||
+           (this->actionFunc == EnTalkGibud_Disappear) ||
+           ((player->talkActor == &this->actor) && (player->stateFlags1 & PLAYER_STATE1_TALKING));
+}
+
+/**
+ * True for the actions that are only about the player of this machine and their Gibdo Mask.
+ * Other machines show the pose, but must not run them.
+ */
+s32 EnTalkGibud_IsPrivate(EnTalkGibud* this) {
+    return (this->actionFunc == EnTalkGibud_PassiveIdle) || (this->actionFunc == EnTalkGibud_Talk) ||
+           (this->actionFunc == EnTalkGibud_Disappear);
+}
+
+/** True while it goes after somebody, reacts to a hit, or is on its way home. */
+s32 EnTalkGibud_IsActive(EnTalkGibud* this) {
+    return !EnTalkGibud_IsPrivate(this) && (this->actionFunc != EnTalkGibud_Idle);
+}
+
+/** Its skeleton changes when it burns. A copy that learns of it from another machine does it here. */
+void EnTalkGibud_ShowRedead(EnTalkGibud* this, PlayState* play) {
+    SkelAnime_InitFlex(play, &this->skelAnime, &gRedeadSkel, NULL, this->jointTable, this->morphTable, GIBDO_LIMB_MAX);
+}
+// #endregion
+
 void EnTalkGibud_Update(Actor* thisx, PlayState* play) {
     EnTalkGibud* this = (EnTalkGibud*)thisx;
 
     // A remote trade opens this door. Let a local conversation or disappearance
     // finish first so the player always gets control back.
-    if (!this->isTalking && this->actionFunc != EnTalkGibud_Disappear && this->actionFunc != EnTalkGibud_Grab &&
-        this->switchFlag != SWITCH_FLAG_NONE && MMOnline_SharesWorld() && Flags_GetSwitch(play, this->switchFlag)) {
+    if (!EnTalkGibud_IsTrading(this, play) && this->actionFunc != EnTalkGibud_Grab && this->switchFlag != SWITCH_FLAG_NONE && MMOnline_SharesWorld() &&
+        Flags_GetSwitch(play, this->switchFlag)) {
         Actor_Kill(thisx);
         return;
     }

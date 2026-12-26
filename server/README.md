@@ -978,8 +978,13 @@ scenes with two games each, three scenes at a time. `--scene ikana` runs only th
 
 Run `python3 server/test/mmo_proxy_test.py --headless --case things` for the rest of the
 table, the props with colliders, the fairies and the tokens. Add `--scene Gibdo` to test
-the five-bean trade in Beneath the Well in both directions. Each game runs its own
-talking Gibdos. The shared switch opens the door without copying a player freeze.
+the five-bean trade in Beneath the Well as host, as guest and as both at once. The test
+shows the beans with button presses. The game of the
+player that a well Gibdo goes after runs it, and the others follow that copy. In a trade it
+only sends its pose, because its actions hold the player who sees them. The others see its
+text, and the shared switch opens the door and removes their copy. `--scene "Gibdo grab"`
+has it hold one player, and `--scene "Gibdo walk"` has it chase one. Both compare its place
+and animation in the two games, also with the Gibdo Mask on the player who watches.
 
 Run `python3 mm/2s2h/Network/MMOnline/tools/actor_coverage.py --category PROP`
 to inspect explicit registrations. Use `--list` for all spawn profiles.
