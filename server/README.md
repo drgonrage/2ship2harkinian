@@ -140,7 +140,8 @@ Each JSON object has a `type` field:
 | `WORLD_TORCH` | both | One torch was lit, and for how many milliseconds (`ms`, -1 for good). |
 | `WORLD_SCENE_ENTER` | client → server | The client entered a scene. When nobody else is in it, the scene starts over. |
 | `WORLD_SCENE_CLEAR` | server → client | The temporary flags and torches of a scene are gone. |
-| `TIME_STATE` | client → server | The pause state, `sceneNum`, `day` and `time` of one client, once a second. The server uses it to start the room clock when the client is in Clock Town, and to stop the clock only when every loaded client is paused. |
+| `TIME_STATE` | client → server | The pause state, `sceneNum`, `day` and `time` of one client, once a second. The server uses it to start the room clock when the client is in Clock Town, and to stop the clock only when every loaded client is paused. `menu` says that the player is in a menu, and is also sent at once when that changes. |
+| `ROOM_PAUSED` | server → client | `paused`: every player of the room is in a menu, so the world stops. Sent when a client joins and on every change. See [The pause menu](#the-pause-menu). |
 | `WORLD_TIME` | server → client | The clock of the room: `time`, `day` and the client id that reported it. The server owns it and advances it. Sent when a client joins, four times a second, and when the clock starts or stops. |
 | `HEARTBEAT` | both | Keeps an idle client connected. The server echoes an optional `sentMs` to the sender so the game can estimate transit time for rolling boulders. With `pingMs`, the last ping that this game measured (-1 for none), the answer also has `pings`: the client id and ping of each player in the room. |
 | `CHAT` | both | One line of the chat. The client sends `text`. The server sends `text`, `name` and `clientId` to the whole room, the sender included. With `system` set it is a notice without a name, for one player or the room. See [Chat and commands](#chat-and-commands). |
@@ -298,6 +299,21 @@ Every client sends `TIME_STATE` once a second with its pause state. The clock
 stops only when all loaded clients in the room are paused, for example in the
 pause menu, a message or a cutscene. A clock with no loaded clients is also
 stopped. A client that is not paused keeps the room clock running.
+
+## The pause menu
+
+The world goes on behind the pause menu and the Bombers' Notebook while another
+player of the room plays (`MenuPause.cpp`). The player stands still, because the
+buttons only reach the menu. The picture behind the menu is live. When the player
+is hurt or grabbed, or a text, a cutscene or another scene starts, the menu closes
+as if the player had pressed start.
+
+The world stops as in the game without other players when everybody is in a menu.
+The server finds that out from `menu` in `TIME_STATE` and sends `ROOM_PAUSED`.
+Players on the file select do not count. A text or a cutscene stops the clock, but
+not the world. A player who is alone in the room, and one on a server that never
+sends `ROOM_PAUSED`, pauses at once. The game over screen and the map of the Song of
+Soaring still stop the world of their own player.
 
 ## Chat and commands
 

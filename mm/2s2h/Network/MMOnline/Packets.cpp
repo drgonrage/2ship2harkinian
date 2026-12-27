@@ -4,6 +4,7 @@
 #include "EnvironmentSync.h"
 #include "2s2h/ObjectExtension/ActorListIndex.h"
 #include "KeatonGrass.h"
+#include "MenuPause.h"
 #include "EnemyStateTable.h"
 #include "WorldSync.h"
 
@@ -3780,6 +3781,8 @@ void MMOnline::SendPacket_TimeState() {
     payload["clientId"] = ownClientId;
     payload["isSaveLoaded"] = loaded;
     payload["paused"] = paused;
+    // The world only stops when everybody is in a menu (MenuPause).
+    payload["menu"] = loaded && MenuPause::IsInMenu();
     payload["time"] = (int)gSaveContext.save.time;
     payload["day"] = (int)gSaveContext.save.day;
     // The server starts the room clock only when a client is in Clock Town.
@@ -5144,7 +5147,7 @@ void MMOnline::UpdateActorAuthority() {
     u8 frozen = 0;
     if (IsSaveLoaded()) {
         u32 playerState = GET_PLAYER(gPlayState)->stateFlags1;
-        bool all = gPlayState->pauseCtx.state != PAUSE_STATE_OFF || gPlayState->csCtx.state != CS_STATE_IDLE ||
+        bool all = MMOnline_IsWorldStopped(gPlayState) || gPlayState->csCtx.state != CS_STATE_IDLE ||
                    gPlayState->haltAllActors || gPlayState->soaringCsOrSoTCsPlaying;
         if (all || (playerState & ENEMY_FREEZE)) {
             frozen |= MMONLINE_FROZEN_ENEMIES;

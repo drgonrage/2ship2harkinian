@@ -42,6 +42,7 @@ u8 sMotionBlurStatus;
 #include "debug.h"
 #include "BenPort.h"
 #include "2s2h/GameInteractor/GameInteractor.h"
+#include "2s2h/Network/MMOnline/MenuPause.h"
 #include "2s2h/Enhancements/FrameInterpolation/FrameInterpolation.h"
 #include "2s2h/Enhancements/Graphics/Graphics.h"
 #include "2s2h/DeveloperTools/CollisionViewer.h"
@@ -425,6 +426,12 @@ void Play_Destroy(GameState* thisx) {
         sBombersNotebookOpen = false;
 
         sJustClosedBomberNotebook = false;
+    }
+
+    // 2S2H [MMOnline] The world behind the menu can leave the scene before the menu is closed.
+    if (IS_PAUSED(&this->pauseCtx)) {
+        Audio_SetPauseState(false);
+        Audio_PlaySfx_PauseMenuOpenOrClose(SFX_PAUSE_MENU_CLOSE);
     }
 
     BombersNotebook_Destroy(&sBombersNotebook);
@@ -966,11 +973,77 @@ const char D_801DFA34[][4] = {
     "h",   "i",  "f",  "fa", "fb", "fc", "fd", "fe",  "ff",  "fg", "fh", "fi", "fj", "fk",
 };
 
+// #region 2S2H [MMOnline] Two parts of Play_UpdateMain, because online the world goes on behind the menu.
+static void Play_UpdateWorld(PlayState* this) {
+    u8 freezeFlashTimer;
+
+    MMOnline_BeginBehindMenu(this);
+    this->gameplayFrames++;
+    Rumble_SetUpdateEnabled(true);
+
+    if ((this->actorCtx.freezeFlashTimer != 0) && ((this->actorCtx.freezeFlashTimer--) < 5)) {
+        freezeFlashTimer = this->actorCtx.freezeFlashTimer;
+        if (GameInteractor_Should(VB_FLASH_SCREEN_FOR_ENEMY_KILL,
+                                  (freezeFlashTimer > 0) && ((freezeFlashTimer % 2) != 0))) {
+            this->envCtx.fillScreen = true;
+            this->envCtx.screenFillColor[0] = this->envCtx.screenFillColor[1] = this->envCtx.screenFillColor[2] = 150;
+            this->envCtx.screenFillColor[3] = 80;
+        } else {
+            this->envCtx.fillScreen = false;
+        }
+    } else {
+        Room_ProcessRoomRequest(this, &this->roomCtx);
+        CollisionCheck_AT(this, &this->colChkCtx);
+        CollisionCheck_OC(this, &this->colChkCtx);
+        CollisionCheck_Damage(this, &this->colChkCtx);
+        CollisionCheck_ClearContext(this, &this->colChkCtx);
+        if (!this->haltAllActors) {
+            Actor_UpdateAll(this, &this->actorCtx);
+        }
+        Cutscene_UpdateManual(this, &this->csCtx);
+        Cutscene_UpdateScripted(this, &this->csCtx);
+        Effect_UpdateAll(this);
+        EffectSs_UpdateAll(this);
+        EffFootmark_Update(this);
+    }
+    MMOnline_EndBehindMenu(this);
+}
+
+static void Play_UpdateCameras(PlayState* this) {
+    s32 i;
+
+    MMOnline_HoldInput(this);
+    this->nextCamera = this->activeCamId;
+    for (i = 0; i < NUM_CAMS; i++) {
+        if ((i != this->nextCamera) && (this->cameraPtrs[i] != NULL)) {
+            Camera_Update(this->cameraPtrs[i]);
+        }
+    }
+    Camera_Update(this->cameraPtrs[this->nextCamera]);
+    MMOnline_ReleaseInput(this);
+}
+
+// The Bombers' Notebook covers the whole screen and replaces Play_UpdateMain.
+static void Play_UpdateBehindNotebook(PlayState* this) {
+    gSegments[4] = OS_K0_TO_PHYSICAL(this->objectCtx.slots[this->objectCtx.mainKeepSlot].segment);
+    gSegments[5] = OS_K0_TO_PHYSICAL(this->objectCtx.slots[this->objectCtx.subKeepSlot].segment);
+    gSegments[2] = OS_K0_TO_PHYSICAL(this->sceneSegment);
+    Actor_SetMovementScale(this->state.framerateDivisor);
+    AnimTaskQueue_Reset(&this->animTaskQueue);
+    Object_UpdateEntries(&this->objectCtx);
+    Play_UpdateWorld(this);
+    AnimTaskQueue_Update(this, &this->animTaskQueue);
+    Play_UpdateCameras(this);
+    Play_UpdateWaterCamera(this, this->cameraPtrs[this->nextCamera]);
+    Environment_Update(this, &this->envCtx, &this->lightCtx, &this->pauseCtx, &this->msgCtx, &this->gameOverCtx,
+                       this->state.gfxCtx);
+}
+// #endregion
+
 void Play_UpdateMain(PlayState* this) {
     s32 pad;
     Input* input = this->state.input;
     s32 sp5C = false;
-    u8 freezeFlashTimer;
 
     gSegments[4] = OS_K0_TO_PHYSICAL(this->objectCtx.slots[this->objectCtx.mainKeepSlot].segment);
     gSegments[5] = OS_K0_TO_PHYSICAL(this->objectCtx.slots[this->objectCtx.subKeepSlot].segment);
@@ -1023,41 +1096,15 @@ void Play_UpdateMain(PlayState* this) {
                 KaleidoSetup_Update(this);
             }
 
-            sp5C = IS_PAUSED(&this->pauseCtx);
+            // 2S2H [MMOnline] Online the world goes on behind the menu.
+            MMOnline_UpdateMenuPause(this);
+            sp5C = MMOnline_IsWorldStopped(this);
 
             AnimTaskQueue_Reset(&this->animTaskQueue);
             Object_UpdateEntries(&this->objectCtx);
 
             if (!sp5C && (IREG(72) == 0)) {
-                this->gameplayFrames++;
-                Rumble_SetUpdateEnabled(true);
-
-                if ((this->actorCtx.freezeFlashTimer != 0) && ((this->actorCtx.freezeFlashTimer--) < 5)) {
-                    freezeFlashTimer = this->actorCtx.freezeFlashTimer;
-                    if (GameInteractor_Should(VB_FLASH_SCREEN_FOR_ENEMY_KILL,
-                                              (freezeFlashTimer > 0) && ((freezeFlashTimer % 2) != 0))) {
-                        this->envCtx.fillScreen = true;
-                        this->envCtx.screenFillColor[0] = this->envCtx.screenFillColor[1] =
-                            this->envCtx.screenFillColor[2] = 150;
-                        this->envCtx.screenFillColor[3] = 80;
-                    } else {
-                        this->envCtx.fillScreen = false;
-                    }
-                } else {
-                    Room_ProcessRoomRequest(this, &this->roomCtx);
-                    CollisionCheck_AT(this, &this->colChkCtx);
-                    CollisionCheck_OC(this, &this->colChkCtx);
-                    CollisionCheck_Damage(this, &this->colChkCtx);
-                    CollisionCheck_ClearContext(this, &this->colChkCtx);
-                    if (!this->haltAllActors) {
-                        Actor_UpdateAll(this, &this->actorCtx);
-                    }
-                    Cutscene_UpdateManual(this, &this->csCtx);
-                    Cutscene_UpdateScripted(this, &this->csCtx);
-                    Effect_UpdateAll(this);
-                    EffectSs_UpdateAll(this);
-                    EffFootmark_Update(this);
-                }
+                Play_UpdateWorld(this);
             } else {
                 Rumble_SetUpdateEnabled(false);
             }
@@ -1082,15 +1129,7 @@ void Play_UpdateMain(PlayState* this) {
     }
 
     if (!sp5C || gDbgCamEnabled) {
-        s32 i;
-
-        this->nextCamera = this->activeCamId;
-        for (i = 0; i < NUM_CAMS; i++) {
-            if ((i != this->nextCamera) && (this->cameraPtrs[i] != NULL)) {
-                Camera_Update(this->cameraPtrs[i]);
-            }
-        }
-        Camera_Update(this->cameraPtrs[this->nextCamera]);
+        Play_UpdateCameras(this);
     }
 
     if (!sp5C) {
@@ -1120,7 +1159,8 @@ void Play_Update(PlayState* this) {
         sJustClosedBomberNotebook = false;
     } else if (CHECK_BTN_ALL(CONTROLLER1(&this->state)->press.button, BTN_L) ||
                CHECK_BTN_ALL(CONTROLLER1(&this->state)->press.button, BTN_B) ||
-               CHECK_BTN_ALL(CONTROLLER1(&this->state)->press.button, BTN_START) || (gIrqMgrResetStatus != 0)) {
+               CHECK_BTN_ALL(CONTROLLER1(&this->state)->press.button, BTN_START) || (gIrqMgrResetStatus != 0) ||
+               MMOnline_WantsMenuClosed()) {
         sBombersNotebookOpen = false;
         this->pauseCtx.bombersNotebookOpen = false;
         sBombersNotebook.loadState = BOMBERS_NOTEBOOK_LOAD_STATE_NONE;
@@ -1135,6 +1175,11 @@ void Play_Update(PlayState* this) {
     if (sBombersNotebookOpen) {
         BombersNotebook_Update(this, &sBombersNotebook, this->state.input);
         Message_Update(this);
+        // 2S2H [MMOnline]
+        MMOnline_UpdateMenuPause(this);
+        if (MMOnline_RunsBehindMenu()) {
+            Play_UpdateBehindNotebook(this);
+        }
     } else {
         Play_UpdateMain(this);
     }
@@ -1195,17 +1240,24 @@ void Play_DrawMain(PlayState* this) {
     static bool lastAltAssets;
     static bool hasCapturedPauseBuffer;
     u8 recapturePauseBuffer = false;
+    // 2S2H [MMOnline] The world goes on behind the menu, so it is drawn instead of the picture of it. The picture is
+    // taken again when the world stops.
+    static u8 wasLive;
+    u8 isLive = MMOnline_RunsBehindMenu() && ((R_PAUSE_BG_PRERENDER_STATE == PAUSE_BG_PRERENDER_PROCESS) ||
+                                              (R_PAUSE_BG_PRERENDER_STATE == PAUSE_BG_PRERENDER_READY));
 
     // If the size has changed, alt assets toggled or dropped frames leading to the buffer not being copied,
     // set the prerender state back to setup to copy a new frame.
     // This requires not rendering kaleido during this copy to avoid kaleido itself being copied too.
-    if ((R_PAUSE_BG_PRERENDER_STATE == PAUSE_BG_PRERENDER_PROCESS ||
+    if (!isLive &&
+        (R_PAUSE_BG_PRERENDER_STATE == PAUSE_BG_PRERENDER_PROCESS ||
          R_PAUSE_BG_PRERENDER_STATE == PAUSE_BG_PRERENDER_READY) &&
-        (lastPauseWidth != OTRGetGameRenderWidth() || lastPauseHeight != OTRGetGameRenderHeight() ||
+        (wasLive || lastPauseWidth != OTRGetGameRenderWidth() || lastPauseHeight != OTRGetGameRenderHeight() ||
          lastAltAssets != ResourceMgr_IsAltAssetsEnabled() || !hasCapturedPauseBuffer || sJustClosedBomberNotebook)) {
         R_PAUSE_BG_PRERENDER_STATE = PAUSE_BG_PRERENDER_SETUP;
         recapturePauseBuffer = true;
     }
+    wasLive = isLive;
     // #endregion
 
     if (R_PAUSE_BG_PRERENDER_STATE >= PAUSE_BG_PRERENDER_UNK4) {
@@ -1213,7 +1265,8 @@ void Play_DrawMain(PlayState* this) {
         R_PAUSE_BG_PRERENDER_STATE = PAUSE_BG_PRERENDER_OFF;
     }
 
-    if ((R_PAUSE_BG_PRERENDER_STATE <= PAUSE_BG_PRERENDER_SETUP) && (gTransitionTileState <= TRANS_TILE_SETUP)) {
+    if ((isLive || (R_PAUSE_BG_PRERENDER_STATE <= PAUSE_BG_PRERENDER_SETUP)) &&
+        (gTransitionTileState <= TRANS_TILE_SETUP)) {
         if (this->skyboxCtx.shouldDraw || (this->roomCtx.curRoom.roomShape->base.type == ROOM_SHAPE_TYPE_IMAGE)) {
             func_8012CF0C(gfxCtx, false, true, 0, 0, 0);
         } else {
@@ -1258,7 +1311,8 @@ void Play_DrawMain(PlayState* this) {
         View_Apply(&this->view, 0xF);
 
         // Setup mirror mode matrix handling when we are not drawing kaleido
-        if (R_PAUSE_BG_PRERENDER_STATE <= PAUSE_BG_PRERENDER_SETUP && CVarGetInteger("gModes.MirroredWorld.State", 0)) {
+        if ((isLive || R_PAUSE_BG_PRERENDER_STATE <= PAUSE_BG_PRERENDER_SETUP) &&
+            CVarGetInteger("gModes.MirroredWorld.State", 0)) {
             gSPSetExtraGeometryMode(POLY_OPA_DISP++, G_EX_INVERT_CULLING);
             gSPSetExtraGeometryMode(POLY_XLU_DISP++, G_EX_INVERT_CULLING);
             gSPMatrix(POLY_OPA_DISP++, this->view.shipMirrorProjectionPtr,
@@ -1355,7 +1409,7 @@ void Play_DrawMain(PlayState* this) {
             goto PauseRenderDraw;
         } else {
         PauseRenderDraw:
-            if (R_PAUSE_BG_PRERENDER_STATE == PAUSE_BG_PRERENDER_READY) {
+            if ((R_PAUSE_BG_PRERENDER_STATE == PAUSE_BG_PRERENDER_READY) && !isLive) {
                 Gfx* sp8C = POLY_OPA_DISP;
 
                 FB_DrawFromFramebuffer(&sp8C, gPauseFrameBuffer, 255);
@@ -1542,6 +1596,12 @@ void Play_DrawMain(PlayState* this) {
             // Draw Enhancements that need to be placed in the world. This happens before the PostWorldDraw
             // so that they aren't drawn when the pause menu is up (e.g. collision viewer, actor name tags)
             GameInteractor_ExecuteOnPlayDrawWorldEnd();
+
+            // 2S2H [MMOnline] The menu over it is not mirrored.
+            if (isLive && CVarGetInteger("gModes.MirroredWorld.State", 0)) {
+                gSPClearExtraGeometryMode(POLY_OPA_DISP++, G_EX_INVERT_CULLING);
+                gSPClearExtraGeometryMode(POLY_XLU_DISP++, G_EX_INVERT_CULLING);
+            }
 
         PostWorldDraw:
             if (1) {

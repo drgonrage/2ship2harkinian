@@ -5,6 +5,7 @@
 #include "EnvironmentSync.h"
 #include "KeatonGrass.h"
 #include "Lobby.h"
+#include "MenuPause.h"
 #include "PingMenu.h"
 #include "WorldSync.h"
 
@@ -332,6 +333,7 @@ void MMOnline::OnDisconnected() {
     EnvironmentSync::Disconnect();
     KeatonGrass::Disconnect();
     CartSync::OnDisconnect();
+    MenuPause::OnDisconnect();
     MMOnline_ClearShotEvents();
     RemovePuppets();
     RemoveGuests();
@@ -599,7 +601,10 @@ void MMOnline::Tick() {
 
     // The server advances the clock. This report lets it stop the clock only
     // when every client in the room is paused.
-    if (now - m_lastTimeState >= 1) {
+    // A menu that opens or closes counts at once.
+    static bool sWasInMenu = false;
+    if (now - m_lastTimeState >= 1 || sWasInMenu != MenuPause::IsInMenu()) {
+        sWasInMenu = MenuPause::IsInMenu();
         m_lastTimeState = now;
         SendPacket_TimeState();
     }
@@ -767,7 +772,8 @@ void MMOnline::ProcessIncoming() {
         std::string type = payload["type"].get<std::string>();
 
         try {
-            if (Lobby::HandlePacket(type, payload) || WorldSync::HandlePacket(type, payload, bytes)) {
+            if (Lobby::HandlePacket(type, payload) || MenuPause::HandlePacket(type, payload) ||
+                WorldSync::HandlePacket(type, payload, bytes)) {
                 continue;
             }
             if (type == HEARTBEAT) {

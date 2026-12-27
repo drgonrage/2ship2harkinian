@@ -77,6 +77,8 @@ python3 server/test/mmo_proxy_test.py --headless --case dawns
 - [x] **Scripted guards and compound props** — Keep arrest cameras, cue-driven guards and boat sentry detection local. Share the live effects of switches on the Woodfall flower, Great Bay waterfall and Snowhead pillar sections.
 - [x] **Flying pots and boats** — The two-game tests cover a guest waking a Snowhead pot and all four patrol boats in the Pirates' Fortress. The Great Bay Coast boat only follows cutscene cues.
 - [x] **Lily pads** — Share drift direction and phase, sinking, underwater time and return.
+- [x] **The pause menu** — The world goes on behind it until every player of the room is in a menu. A hit, a text, a cutscene or another scene closes it. See the server README.
+- [ ] Open the menu in a boss fight, a minigame, on Cremia's cart and on a slow connection. The automated tests only cover the Snowhead Temple.
 - [ ] Play through the Inverted Stone Tower pot rooms, ride the pirate boats with a guest and check the three temple puzzles under latency. Check camera transitions, collision and the room master leaving.
 
 Mines on a path are in the code of the game but in no scene.

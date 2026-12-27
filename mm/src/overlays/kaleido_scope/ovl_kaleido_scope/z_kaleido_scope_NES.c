@@ -25,6 +25,7 @@
 #include "2s2h_assets.h"
 
 #include "2s2h/GameInteractor/GameInteractor.h"
+#include "2s2h/Network/MMOnline/MenuPause.h"
 
 #include "2s2h/Enhancements/Songs/Songs.h"
 #include <libultraship/bridge/consolevariablebridge.h>
@@ -3307,6 +3308,50 @@ u16 sCursorPointsToOcarinaModes[] = {
     OCARINA_MODE_WARP_TO_STONE_TOWER,
 };
 
+// #region 2S2H [MMOnline] Something happens to the player behind the menu. Closes it like the start button does, as
+// soon as it is not in the middle of something. Called in every frame until it is closed.
+static void KaleidoScope_CloseEarly(PlayState* play) {
+    PauseContext* pauseCtx = &play->pauseCtx;
+
+    if (pauseCtx->state == PAUSE_STATE_MAIN) {
+        switch (pauseCtx->mainState) {
+            case PAUSE_MAIN_STATE_SWITCHING_PAGE:
+            case PAUSE_MAIN_STATE_EQUIP_ITEM:
+            case PAUSE_MAIN_STATE_EQUIP_MASK:
+            case PAUSE_MAIN_STATE_BOMBERS_NOTEBOOK_OPEN:
+                return;
+
+            case PAUSE_MAIN_STATE_IDLE:
+                break;
+
+            default:
+                AudioOcarina_SetInstrument(OCARINA_INSTRUMENT_OFF);
+                break;
+        }
+        if (pauseCtx->itemDescriptionOn) {
+            pauseCtx->itemDescriptionOn = false;
+            if (!MMOnline_HasTextBehindMenu()) {
+                play->msgCtx.msgLength = 0;
+                play->msgCtx.msgMode = MSGMODE_NONE;
+            }
+        }
+        Interface_SetAButtonDoAction(play, DO_ACTION_NONE);
+        pauseCtx->mainState = PAUSE_MAIN_STATE_IDLE;
+        pauseCtx->state = PAUSE_STATE_UNPAUSE_SETUP;
+        sPauseMenuVerticalOffset = -6240.0f;
+        Audio_PlaySfx_PauseMenuOpenOrClose(SFX_PAUSE_MENU_CLOSE);
+    } else if ((pauseCtx->state == PAUSE_STATE_SAVEPROMPT) &&
+               ((pauseCtx->savePromptState == PAUSE_SAVEPROMPT_STATE_1) ||
+                (pauseCtx->savePromptState == PAUSE_SAVEPROMPT_STATE_5))) {
+        Interface_SetAButtonDoAction(play, DO_ACTION_NONE);
+        pauseCtx->savePromptState = PAUSE_SAVEPROMPT_STATE_3;
+        sPauseMenuVerticalOffset = -6240.0f;
+        D_8082B90C = pauseCtx->roll;
+        Audio_PlaySfx_PauseMenuOpenOrClose(SFX_PAUSE_MENU_CLOSE);
+    }
+}
+// #endregion
+
 void KaleidoScope_Update(PlayState* play) {
     static s16 sUnpausedHudVisibility = HUD_VISIBILITY_IDLE;
     static s16 sNextMainState = PAUSE_MAIN_STATE_IDLE;
@@ -3333,6 +3378,11 @@ void KaleidoScope_Update(PlayState* play) {
     s16 stepB;
     s16 stepA;
     s16 stickAdjX = input->rel.stick_x;
+
+    // 2S2H [MMOnline]
+    if (MMOnline_WantsMenuClosed()) {
+        KaleidoScope_CloseEarly(play);
+    }
 
     MapDisp_UpdateDungeonMap(play);
 

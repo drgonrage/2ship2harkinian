@@ -6,6 +6,7 @@
 #include <stdio.h>
 #include "2s2h/BenPort.h"
 #include "2s2h/GameInteractor/GameInteractor.h"
+#include "2s2h/Network/MMOnline/MenuPause.h"
 #include <libultraship/bridge/consolevariablebridge.h>
 
 #define DYNA_RAYCAST_FLOORS 1
@@ -3306,10 +3307,8 @@ f32 BgCheck_RaycastFloorDyna(DynaRaycast* dynaRaycast) {
 
     dynaActor = DynaPoly_GetActor(dynaRaycast->colCtx, *dynaRaycast->bgId);
     if ((result != BGCHECK_Y_MIN) && (dynaActor != NULL) && (dynaRaycast->play != NULL)) {
-        pauseState = (dynaRaycast->play->pauseCtx.state != PAUSE_STATE_OFF);
-        if (!pauseState) {
-            pauseState = dynaRaycast->play->pauseCtx.debugEditor != DEBUG_EDITOR_NONE;
-        }
+        // 2S2H [MMOnline] The same as IS_PAUSED, but online the world can go on behind the menu.
+        pauseState = MMOnline_IsWorldStopped(dynaRaycast->play);
         if (!pauseState && (dynaRaycast->colCtx->dyna.bgActorFlags[*dynaRaycast->bgId] & BGACTOR_1)) {
             bgId = *dynaRaycast->bgId;
             polyMin = &dynaRaycast->dyna->polyList[(u16)dynaRaycast->dyna->bgActors[bgId].dynaLookup.polyStartIndex];

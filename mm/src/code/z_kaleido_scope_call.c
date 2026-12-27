@@ -2,6 +2,7 @@
 
 #include "z64.h"
 #include "z64shrink_window.h"
+#include "2s2h/Network/MMOnline/MenuPause.h"
 
 void (*sKaleidoScopeUpdateFunc)(PlayState* play);
 void (*sKaleidoScopeDrawFunc)(PlayState* play);
@@ -82,7 +83,8 @@ void KaleidoScopeCall_Draw(PlayState* play) {
     if (R_PAUSE_BG_PRERENDER_STATE == PAUSE_BG_PRERENDER_READY) {
         if (((play->pauseCtx.state >= PAUSE_STATE_OPENING_3) && (play->pauseCtx.state <= PAUSE_STATE_SAVEPROMPT)) ||
             ((play->pauseCtx.state >= PAUSE_STATE_GAMEOVER_3) && (play->pauseCtx.state <= PAUSE_STATE_UNPAUSE_SETUP))) {
-            if (gKaleidoMgrCurOvl == kaleidoScopeOvl) {
+            // 2S2H [MMOnline] The player behind the menu takes the overlay for itself.
+            if ((gKaleidoMgrCurOvl == kaleidoScopeOvl) || MMOnline_RunsBehindMenu()) {
                 sKaleidoScopeDrawFunc(play);
             }
         }

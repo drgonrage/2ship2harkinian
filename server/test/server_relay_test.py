@@ -715,6 +715,38 @@ class ChatTest(ChatCase):
         self.assertIn("Write /speed", self.command("/speed 5")[0])
         self.assertIsNotNone(self.world_time(beta, lambda clock: clock["day"] == 3))
 
+    def test_world_stops_when_everybody_is_in_a_menu(self):
+        def play(peer, menu, **more):
+            peer.send(dict(type="TIME_STATE", isSaveLoaded=True, paused=menu, menu=menu, day=1, time=0x4000,
+                           sceneNum=10, **more))
+
+        def told(peer, paused):
+            packet = peer.expect("ROOM_PAUSED")
+            self.assertEqual(packet and packet["paused"], paused)
+
+        alpha, beta, other = self.join("Alpha"), self.join("Beta"), self.join("Other", room="other")
+        play(alpha, False), play(beta, False), play(other, False)
+        for peer in (alpha, beta, other):
+            while (packet := peer.expect("ROOM_PAUSED", 0.3)) is not None:
+                last = packet["paused"]
+            self.assertFalse(last)
+        play(alpha, True)
+        self.assertIsNone(alpha.expect("ROOM_PAUSED", 0.3))
+        play(beta, True)
+        told(alpha, True), told(beta, True)
+        self.assertIsNone(other.expect("ROOM_PAUSED", 0.3))
+        # A text or a cutscene stops the clock, but not the world.
+        beta.send(dict(type="TIME_STATE", isSaveLoaded=True, paused=True, menu=False))
+        told(alpha, False), told(beta, False)
+        # Somebody who leaves, or is on the file select, holds nobody up.
+        beta.send(dict(type="TIME_STATE", isSaveLoaded=False, paused=True, menu=False))
+        told(alpha, True)
+        gamma = self.join("Gamma")
+        play(gamma, False)
+        told(alpha, False)
+        gamma.close()
+        told(alpha, True)
+
     def test_terminal_clock_while_paused(self):
         alpha = self.join("Alpha")
         self.start_clock(alpha)

@@ -271,6 +271,7 @@ int Server::Run() {
         ReapClients();
         ReadTerminal();
         UpdateTimeVotes();
+        UpdateMenuPause();
         TickClocks();
 
         std::this_thread::sleep_for(std::chrono::milliseconds(1));
@@ -767,6 +768,8 @@ void Server::HandlePacket(Client& client, nlohmann::json& payload) {
         // Pause state and the day of the room clock. The clock itself is
         // advanced on the server.
         client.paused = payload.contains("paused") ? JsonFlag(payload["paused"], true) : true;
+        // An older game does not say it, but its world does stop.
+        client.inMenu = payload.contains("menu") ? JsonFlag(payload["menu"], false) : client.paused;
         if (payload.contains("isSaveLoaded")) {
             const bool wasPlaying = IsPlaying(client);
             client.state["isSaveLoaded"] = JsonFlag(payload["isSaveLoaded"], false);
@@ -1072,6 +1075,28 @@ uint32_t Server::LowestClientIdInRoom(const std::string& room) const {
     }
 
     return lowest;
+}
+
+void Server::UpdateMenuPause() {
+    std::unordered_map<std::string, bool> rooms;
+    for (auto& [id, client] : m_clients) {
+        if (!client->Connected() || !client->handshaken) {
+            continue;
+        }
+        const bool isPlaying = IsPlaying(*client);
+        auto [room, isNew] = rooms.try_emplace(client->room, true);
+        room->second = room->second && (!isPlaying || client->inMenu);
+    }
+    for (auto& [id, client] : m_clients) {
+        if (!client->Connected() || !client->handshaken) {
+            continue;
+        }
+        const bool isPaused = rooms[client->room];
+        if (client->toldMenuPause != isPaused) {
+            client->toldMenuPause = isPaused;
+            Send(*client, { { "type", "ROOM_PAUSED" }, { "paused", isPaused } });
+        }
+    }
 }
 
 void Server::TickClocks() {

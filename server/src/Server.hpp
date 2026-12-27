@@ -5,6 +5,7 @@
 #include <ctime>
 #include <future>
 #include <memory>
+#include <optional>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
@@ -66,6 +67,10 @@ struct Client {
     // From the last TIME_STATE packet. A paused client must not stop the room
     // clock while another client still plays.
     bool paused = true;
+    // It is in the pause menu, from the same packet.
+    bool inMenu = false;
+    // What it was told about the menus of the room last. Nothing yet: empty.
+    std::optional<bool> toldMenuPause;
     // The clock that its game shows, from the same packet. Day -1 without a save.
     int gameDay = -1;
     int gameTime = 0;
@@ -276,6 +281,8 @@ class Server {
     void BroadcastWorldTime(const std::string& room);
     // Advances every room clock by the game rate. Stops a clock only when all
     // loaded clients in that room are paused.
+    // The world of a room stops when every player in it is in a menu. Tells the players on every change.
+    void UpdateMenuPause();
     void TickClocks();
     bool RoomAllPaused(const std::string& room) const;
     // Time vote (Song of Time or Song of Double Time). The clock changes when

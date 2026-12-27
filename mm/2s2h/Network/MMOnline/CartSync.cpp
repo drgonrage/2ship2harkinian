@@ -1,5 +1,6 @@
 #include "MMOnline.h"
 #include "CartSync.h"
+#include "MenuPause.h"
 #include "WorldSync.h"
 
 #include <algorithm>
@@ -120,7 +121,7 @@ void ResetRide() {
 }
 
 bool IsPaused() {
-    return gPlayState->pauseCtx.state != PAUSE_STATE_OFF;
+    return MMOnline_IsWorldStopped(gPlayState);
 }
 
 // On the cart of the same scene, with fresh news.
