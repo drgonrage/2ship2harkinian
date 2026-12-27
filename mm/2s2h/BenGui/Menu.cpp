@@ -28,6 +28,29 @@ extern std::shared_ptr<BenModalWindow> mModalWindow;
 }
 std::vector<SearchWidget> extraSearchWidgets = {};
 
+static bool CanReloadScene() {
+    return gPlayState != nullptr && gSaveContext.gameMode == GAMEMODE_NORMAL &&
+           gPlayState->transitionTrigger == TRANS_TRIGGER_OFF && gPlayState->transitionMode == TRANS_MODE_OFF &&
+           gPlayState->gameOverCtx.state == GAMEOVER_INACTIVE;
+}
+
+// For a player who is stuck: into the same scene again, through the entrance they came in.
+static void ReloadScene() {
+    if (!CanReloadScene()) {
+        return;
+    }
+    gPlayState->nextEntrance = gSaveContext.save.entrance;
+    // Not to the place of an earlier respawn, and without the cutscene that is running now.
+    gSaveContext.respawnFlag = 0;
+    gSaveContext.nextCutsceneIndex = 0xFFEF;
+    // The pictograph box would stay on the screen.
+    CLEAR_EVENTINF(EVENTINF_41);
+    gPlayState->transitionType = TRANS_TYPE_FADE_BLACK_FAST;
+    gSaveContext.nextTransitionType = TRANS_TYPE_FADE_BLACK_FAST;
+    gPlayState->transitionTrigger = TRANS_TRIGGER_START;
+    SPDLOG_INFO("[Menu] Reload the scene at entrance {:#x}", (int)gPlayState->nextEntrance);
+}
+
 namespace Ship {
 std::string disabledTempTooltip;
 const char* disabledTooltip;
@@ -647,13 +670,15 @@ void Menu::DrawElement() {
     float headerHeight = headerSizes.at(0).y + style.FramePadding.y * 2;
     ImVec2 buttonSize = ImGui::CalcTextSize(ICON_FA_TIMES_CIRCLE) + style.FramePadding * 2;
     bool scrollbar = false;
-    if (headerWidth > menuSize.x - buttonSize.x * 3 - style.ItemSpacing.x * 3) {
+    // Quit, reload, reset and close.
+    const float buttonsWidth = (buttonSize.x + style.ItemSpacing.x) * 4;
+    if (headerWidth > menuSize.x - buttonsWidth) {
         headerHeight += style.ScrollbarSize;
         scrollbar = true;
     }
     ImGui::SameLine();
     ImGui::SetNextWindowSizeConstraints({ 0, headerHeight }, { headerWidth, headerHeight });
-    ImVec2 headerSelSize = { menuSize.x - buttonSize.x * 3 - style.ItemSpacing.x * 3, headerHeight };
+    ImVec2 headerSelSize = { menuSize.x - buttonsWidth, headerHeight };
     if (scrollbar) {
         headerSelSize.y += style.ScrollbarSize;
     }
@@ -713,7 +738,7 @@ void Menu::DrawElement() {
         ImGui::PopStyleColor();
     }
     ImGui::EndChild();
-    ImGui::SameLine(menuSize.x - (buttonSize.x * 3) - style.ItemSpacing.x * 3);
+    ImGui::SameLine(menuSize.x - buttonsWidth);
     UIWidgets::ButtonOptions options = {};
     options.color = UIWidgets::Colors::Red;
     options.size = UIWidgets::Sizes::Inline;
@@ -732,6 +757,31 @@ void Menu::DrawElement() {
             nullptr);
     }
     ImGui::PopStyleVar();
+    auto closeMenu = [this]() {
+        ToggleVisibility();
+
+        // Update gamepad navigation after close based on if other menus are still visible
+        auto mImGuiIo = &ImGui::GetIO();
+        if (CVarGetInteger(CVAR_IMGUI_CONTROLLER_NAV, 0) &&
+            Ship::Context::GetRawInstance()->GetWindow()->GetGui()->GetMenuOrMenubarVisible()) {
+            mImGuiIo->ConfigFlags |= ImGuiConfigFlags_NavEnableGamepad;
+        } else {
+            mImGuiIo->ConfigFlags &= ~ImGuiConfigFlags_NavEnableGamepad;
+        }
+    };
+    ImGui::SameLine();
+    UIWidgets::ButtonOptions reloadOptions = {};
+    reloadOptions.color = UIWidgets::Colors::Blue;
+    reloadOptions.size = UIWidgets::Sizes::Inline;
+    reloadOptions.tooltip = "Reload Scene: if you are stuck, start again where you entered this area";
+    reloadOptions.disabled = !CanReloadScene();
+    reloadOptions.disabledTooltip = "Reload Scene: only while you play";
+    if (UIWidgets::Button(ICON_FA_REFRESH, reloadOptions)) {
+        ReloadScene();
+        if (!IsMenuPopped()) {
+            closeMenu();
+        }
+    }
     ImGui::SameLine();
     UIWidgets::ButtonOptions options2 = {};
     options2.color = UIWidgets::Colors::Red;
@@ -755,16 +805,7 @@ void Menu::DrawElement() {
     options3.size = UIWidgets::Sizes::Inline;
     options3.tooltip = "Close Menu (Esc)";
     if (UIWidgets::Button(ICON_FA_TIMES_CIRCLE, options3)) {
-        ToggleVisibility();
-
-        // Update gamepad navigation after close based on if other menus are still visible
-        auto mImGuiIo = &ImGui::GetIO();
-        if (CVarGetInteger(CVAR_IMGUI_CONTROLLER_NAV, 0) &&
-            Ship::Context::GetRawInstance()->GetWindow()->GetGui()->GetMenuOrMenubarVisible()) {
-            mImGuiIo->ConfigFlags |= ImGuiConfigFlags_NavEnableGamepad;
-        } else {
-            mImGuiIo->ConfigFlags &= ~ImGuiConfigFlags_NavEnableGamepad;
-        }
+        closeMenu();
     }
 
     pos.y += headerHeight + style.ItemSpacing.y;
