@@ -6,6 +6,7 @@
 
 #include "z_bg_hakugin_elvpole.h"
 #include "objects/object_hakugin_obj/object_hakugin_obj.h"
+#include "2s2h/Network/MMOnline/WorldSync.h"
 
 #define FLAGS (ACTOR_FLAG_UPDATE_CULLING_DISABLED)
 
@@ -85,7 +86,8 @@ void func_80ABD92C(BgHakuginElvpole* this, PlayState* play) {
     } else if ((BGHAKUGINELVPOLE_GET_SWITCH_FLAG(thisx) != 0x7F) &&
                Flags_GetSwitch(play, BGHAKUGINELVPOLE_GET_SWITCH_FLAG(thisx))) {
         this->unk_15E = 0x64;
-        this->unk_160 = true;
+        // 2S2H [MMOnline] Only the player who used the switch sees the camera.
+        this->unk_160 = !MMOnline_IsSwitchUsedByOther(BGHAKUGINELVPOLE_GET_SWITCH_FLAG(thisx), 1);
     }
 
     if (sp28 || (this->unk_15C & 7)) {

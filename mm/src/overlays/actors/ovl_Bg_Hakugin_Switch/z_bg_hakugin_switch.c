@@ -8,6 +8,7 @@
 #include "z_bg_hakugin_switch.h"
 #include "z64rumble.h"
 #include "objects/object_goronswitch/object_goronswitch.h"
+#include "2s2h/Network/MMOnline/WorldSync.h"
 
 #define FLAGS (ACTOR_FLAG_UPDATE_CULLING_DISABLED)
 
@@ -195,6 +196,12 @@ void func_80B15A68(BgHakuginSwitch* this, PlayState* play) {
     s32 pad;
     BgHakuginSwitchStruct* s = &D_80B1688C[BGHAKUGINSWITCH_GET_7(&this->dyna.actor)];
     s32 sp18 = !(s->unk_14 & 0x40);
+
+    // 2S2H [MMOnline] Only the player who pressed the switch sees the camera.
+    if (MMOnline_IsSwitchUsedByOther(BGHAKUGINSWITCH_GET_SWITCH_FLAG(&this->dyna.actor), 1)) {
+        this->unk_1B4(this, play);
+        return;
+    }
 
     if (CutsceneManager_IsNext(this->curCsId)) {
         if (sp18) {
@@ -464,7 +471,10 @@ void func_80B16494(BgHakuginSwitch* this, PlayState* play) {
 
 void func_80B16520(BgHakuginSwitch* this, PlayState* play) {
     if (!Flags_GetSwitch(play, BGHAKUGINSWITCH_GET_SWITCH_FLAG(&this->dyna.actor))) {
-        if (BGHAKUGINSWITCH_GET_7(&this->dyna.actor) == BGHAKUGINSWITCH_GET_7_1) {
+        // 2S2H [MMOnline] The other switch of the central pillar, one flag next to this one, brings this one up again.
+        // Only the player who pressed it sees the camera.
+        if ((BGHAKUGINSWITCH_GET_7(&this->dyna.actor) == BGHAKUGINSWITCH_GET_7_1) &&
+            !MMOnline_IsSwitchUsedByOther(BGHAKUGINSWITCH_GET_SWITCH_FLAG(&this->dyna.actor) - 1, 3)) {
             func_80B16180(this, func_80B165A0, 0, this->additionalCsId);
         } else {
             func_80B165A0(this, play);

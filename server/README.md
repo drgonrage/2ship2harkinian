@@ -973,7 +973,9 @@ player who joins one, so it does not play again when they come there later.
 - The cutscenes of one player alone are not sent: items, masks, doors, and the
   camera of a shop or a conversation.
 - The cameras of the valves, wheels and geysers of the Great Bay Temple are only for the
-  player who changed the water (`IsWaterCamera`, `MMOnline_IsSwitchChangeRemote`).
+  player who changed the water (`IsMachineCamera`, `MMOnline_IsSwitchChangeRemote`). So
+  are those of the Goron switches and the pillars of the Snowhead Temple
+  (`MMOnline_IsSwitchUsedByOther`).
 
 Some cutscenes start with a change of the scene, for example the warp after a
 boss. `cutsceneExit` carries the entrance and the cutscene index while the player
@@ -1026,7 +1028,7 @@ both clients. These messages add no fields to the server save.
 | PROP | Mines in the water and in the air (`Obj_Mine`) | Chain movement, impacts and explosions. |
 | PROP → ENEMY | Flying pots (`En_Tubo_Trap`) | Either player can wake a pot. Lift, flight and impact use one actor identity. |
 | BG | Pirate boats (`Obj_Boat`) | Boarding and path motion update the rideable boats. Cutscene boats use the native scene cues. |
-| BG and PROP | Woodfall flower, Great Bay waterfall and Snowhead pillar | Room switches update the live flower collision, freeze or thaw the waterfall and remove individual pillar sections. |
+| BG and PROP | Woodfall flower, Great Bay waterfall and Snowhead pillar | Room switches update the live flower collision, freeze or thaw the waterfall and remove individual pillar sections. A section slides the way its puncher sent it. A game that stood still while the pillar went down and up again puts its sections back from the switches. |
 | BG | Valves, water wheels, shaft, elevators and seesaws of the Great Bay Temple | Every client moves them from the shared switches, and the room master keeps them together. A push turns the valve for everybody in the room. The weight of every player counts on a seesaw. A player on a moving part is sent with the place on it (`ride` in `PLAYER_UPDATE`), so they stay on it whatever the delay is. This needs Share World. |
 | BG | The chandelier of the Goron Shrine (`Obj_Chan`) | It turns and swings alike, and its pots break. Every player gets a Rock Sirloin. |
 | PROP and BG | Rolling boulders (`En_Goroiwa`), floating ice (`Obj_Driftice`) | They follow the room master. A boulder also turns around or breaks for everybody. |

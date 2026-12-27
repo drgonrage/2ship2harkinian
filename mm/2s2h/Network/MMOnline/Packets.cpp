@@ -2900,10 +2900,12 @@ static void ForgetCutscenesOfOldScene() {
 
 extern "C" int MMOnline_IsBombersCutscene(s16 csId);
 
-// The valves, wheels and geysers of the Great Bay Temple show what the water does now. That is
-// only for the player who changed it: the others go on.
-static bool IsWaterCamera(s16 actorId) {
-    return actorId == ACTOR_BG_DBLUE_MOVEBG || actorId == ACTOR_BG_DBLUE_BALANCE || actorId == ACTOR_OBJ_HUNSUI;
+// The valves, wheels and geysers of the Great Bay Temple and the switches and pillars of the Snowhead
+// Temple show what they do now. That is only for the player who used them: the others go on.
+static bool IsMachineCamera(s16 actorId) {
+    return actorId == ACTOR_BG_DBLUE_MOVEBG || actorId == ACTOR_BG_DBLUE_BALANCE || actorId == ACTOR_OBJ_HUNSUI ||
+           actorId == ACTOR_BG_HAKUGIN_SWITCH || actorId == ACTOR_BG_HAKUGIN_POST ||
+           actorId == ACTOR_BG_HAKUGIN_ELVPOLE;
 }
 
 void MMOnline::UpdateOwnCutscene() {
@@ -2942,7 +2944,7 @@ void MMOnline::UpdateOwnCutscene() {
     // The players near play the start of the Bombers' game in their own game (WorldSync).
     // So do the players on Cremia's cart.
     if (MMOnline_IsBombersCutscene(csId) ||
-        (target != nullptr && (IsWaterCamera(target->id) || target->id == ACTOR_OBJ_UM))) {
+        (target != nullptr && (IsMachineCamera(target->id) || target->id == ACTOR_OBJ_UM))) {
         return;
     }
 
@@ -3284,7 +3286,7 @@ void MMOnline::UpdateRemoteCutscene() {
             offer = CutsceneOffer{ state.serial, now, false };
             // Decided once, so nobody walks into a cutscene that runs already.
             offer.done = !IsNearCutscene(state.pos, state.sceneLayer, state.roomNum) || !IsSceneCutscene(state.csId) ||
-                         HasSeenCutscene(state.csId) || IsWaterCamera(state.actorId);
+                         HasSeenCutscene(state.csId) || IsMachineCamera(state.actorId);
         }
         if (offer.done) {
             continue;

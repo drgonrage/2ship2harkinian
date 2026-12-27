@@ -105,6 +105,8 @@ extern BgHakuginPostUnkStruct D_80A9E028;
 void func_80A9D260(BgHakuginPost*, PlayState*); // waiting for the pillar camera
 void func_80A9CD00(BgHakuginPost*);             // start rising
 void func_80A9D0A0(BgHakuginPost*);             // start falling
+void func_80A9CE1C(BgHakuginPost*, PlayState*); // stands raised
+f32 BgHakuginPost_RestoreSections(BgHakuginPost*, PlayState*);
 void EnTuboTrap_Idle(EnTuboTrap*, PlayState*);
 void EnTuboTrap_Levitate(EnTuboTrap*, PlayState*);
 void EnTuboTrap_FlyAtPlayer(EnTuboTrap*, PlayState*);
@@ -2889,7 +2891,19 @@ void After(Actor* a) {
 
 // These actors normally read the switch only on entry or after a local hit.
 // Let the room change their collision without taking over the local camera.
-static void ApplySwitch(Actor* a, Kind kind) {
+static // The way a section slides: the one of the game that punched it (func_80A9CE1C).
+    s16 SectionYaw(Actor* post, int switchFlag) {
+    const auto& clients = MMOnline::Instance->clients;
+    const auto client = clients.find(WorldSync::RemoteSwitchClient(switchFlag));
+    if (client == clients.end() || client->second.puppet == nullptr) {
+        return post->yawTowardsPlayer + 0x8000;
+    }
+    const Actor* puncher = client->second.puppet;
+    const s16 side = Actor_WorldYawTowardActor(post, (Actor*)puncher) + 0x58F0;
+    return (s16)(puncher->shape.rot.y - side) / 3 + side;
+}
+
+void ApplySwitch(Actor* a, Kind kind) {
     if (kind == Kind::Waterfall) {
         auto* w = (BgDblueWaterfall*)a;
         bool frozen = (Flags_GetSwitch(gPlayState, BGDBLUEWATERFALL_GET_SWITCH_FLAG(a)) != 0) !=
@@ -2920,12 +2934,26 @@ static void ApplySwitch(Actor* a, Kind kind) {
         }
         if (!Flags_GetSwitch(gPlayState, down + 1))
             return;
+        // The pillar went down and up again while this game stood still, for example in the pause menu.
+        // The room has the sections back, so put them back here too.
+        if (post->actionFunc == func_80A9CE1C && !Flags_GetSwitch(gPlayState, down)) {
+            const bool isOnTop = OwnPlayerOn(post->dyna);
+            const f32 lift = BgHakuginPost_RestoreSections(post, gPlayState);
+            if (lift > 0.0f) {
+                MMO_DEBUG_LOG("[MMOnline] The pillar gets its sections back, {:.0f} higher", lift);
+                if (isOnTop) {
+                    Actor& player = GET_PLAYER(gPlayState)->actor;
+                    player.world.pos.y += lift;
+                    player.prevPos.y += lift;
+                }
+            }
+        }
         // Each breakable section has its own collider and switch. Use the normal slide and shatter states.
         for (int i = 0; i < D_80A9E028.count; ++i) {
             auto& part = D_80A9E028.unk_0000[i];
             if (part.collider && part.unk_34 == 1 && Flags_GetSwitch(gPlayState, part.switchFlag)) {
                 part.unk_20 = 20.0f;
-                part.unk_28 = a->yawTowardsPlayer + 0x8000;
+                part.unk_28 = SectionYaw(a, part.switchFlag);
                 part.unk_34 = 2;
             }
         }

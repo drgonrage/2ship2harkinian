@@ -19,6 +19,9 @@ s32 MMOnline_SharesWorld(void);
 s32 MMOnline_IsStoneTowerInUse(void);
 // The last one of these switches that changed was changed by another player, so its camera is not for this one.
 s32 MMOnline_IsSwitchChangeRemote(s32 firstFlag, s32 count);
+// The same for the last one of them that was turned on. A machine that turns its switch off again by
+// itself does that in every game, so only turning it on says who used it.
+s32 MMOnline_IsSwitchUsedByOther(s32 firstFlag, s32 count);
 // The file select reads its slots after this: the room's slots while online.
 void MMOnline_ChooseSaveSlots(void);
 // Call these before the flag of the item is set. The others get the item too.
@@ -73,6 +76,8 @@ s32 BgOpenShutter_OpenForOther(Actor* thisx, PlayState* play);
 namespace WorldSync {
 int CurrentCycle();
 bool RemoteSwitchOn(int flag);
+// The player who changed this switch last, or 0 when it was this one or nobody here knows.
+uint32_t RemoteSwitchClient(int flag);
 void RegisterHooks();
 void Update();
 void OnDisconnect();

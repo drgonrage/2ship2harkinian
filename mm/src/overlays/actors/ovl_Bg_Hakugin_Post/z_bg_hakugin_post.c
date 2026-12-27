@@ -867,6 +867,47 @@ void func_80A9CE1C(BgHakuginPost* this, PlayState* play) {
     }
 }
 
+// #region 2S2H [MMOnline] Puts back the sections that are gone here but not in the room, on a pillar that stands
+// raised. Returns how much higher the top is now.
+f32 BgHakuginPost_RestoreSections(BgHakuginPost* this, PlayState* play) {
+    f32 oldTop = func_80A9B2B8(&D_80A9E028);
+    f32 height = 0.0f;
+    s32 isRestored = false;
+    s32 i;
+
+    for (i = 0; i < D_80A9E028.count; i++) {
+        BgHakuginPostUnkStruct1* section = &D_80A9E028.unk_0000[i];
+
+        if ((section->collider != NULL) && (section->unk_34 == 5) && !Flags_GetSwitch(play, section->switchFlag)) {
+            section->unk_34 = 1;
+            isRestored = true;
+        }
+    }
+    if (!isRestored) {
+        return 0.0f;
+    }
+
+    for (i = 0; i < D_80A9E028.count; i++) {
+        BgHakuginPostUnkStruct1* section = &D_80A9E028.unk_0000[i];
+
+        // One that slides away still carries the ones above it.
+        if ((section->unk_34 != 1) && (section->unk_34 != 2)) {
+            continue;
+        }
+        if (section->unk_34 == 1) {
+            section->unk_14.x = section->unk_08.x;
+            section->unk_14.z = section->unk_08.z;
+        }
+        section->unk_14.y = height;
+        section->unk_20 = 0.0f;
+        section->unk_24 = 0.0f;
+        section->unk_2F = 1;
+        height += D_80A9D880[section->unk_00].unk_00;
+    }
+    return func_80A9B2B8(&D_80A9E028) - oldTop;
+}
+// #endregion
+
 void func_80A9D0A0(BgHakuginPost* this) {
     this->actionFunc = func_80A9D0B4;
 }
