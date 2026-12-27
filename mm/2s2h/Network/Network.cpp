@@ -52,13 +52,28 @@ void Network::Enable(const char* host, uint16_t port) {
     disconnectReason.clear();
 
     m_tlsHost.clear();
+    m_tlsFingerprint.clear();
     if (std::string(host).rfind("tls://", 0) == 0) {
-        host += 6;
+        // tls://name#fingerprint: the server prints it when it made its own certificate.
+        m_tlsHost = host + 6;
+        const size_t mark = m_tlsHost.find('#');
+        if (mark != std::string::npos) {
+            for (unsigned char c : m_tlsHost.substr(mark + 1)) {
+                if (c != ' ')
+                    m_tlsFingerprint += (char)std::tolower(c);
+            }
+            m_tlsHost.resize(mark);
+            if (m_tlsFingerprint.size() != 64 ||
+                m_tlsFingerprint.find_first_not_of("0123456789abcdef") != std::string::npos) {
+                disconnectReason = "The part after # in Host is not complete. Copy the whole address of the server";
+                return;
+            }
+        }
+        host = m_tlsHost.c_str();
         if (!*host) {
             disconnectReason = "TLS needs a server name";
             return;
         }
-        m_tlsHost = host;
 #ifndef MMO_OPENSSL
         disconnectReason = "TLS is unavailable in this build";
         return;
@@ -200,8 +215,6 @@ void Network::SendJsonToRemote(const nlohmann::json& payload) {
     if (!isConnected) {
         return;
     }
-    if (payload.at("type") == "PROFILE_AUTH" && !IsSecure())
-        return;
     Snapshot snapshot = Classify(payload);
     std::string text = payload.dump();
     size_t size = text.size();
@@ -297,7 +310,7 @@ bool Network::TryConnect() {
         m_tls = std::make_shared<TlsStream>();
         m_accepted = false;
         m_serverMessage.clear();
-        if (m_tls->Connect(socket, m_tlsHost)) {
+        if (m_tls->Connect(socket, m_tlsHost, m_tlsFingerprint)) {
             for (int i = 0; !m_stopRequested && i < 500; ++i) {
                 int result = m_tls->Handshake();
                 if (result > 0)
@@ -307,7 +320,9 @@ bool Network::TryConnect() {
                 std::this_thread::sleep_for(10ms);
             }
         }
-        m_serverMessage = "TLS failed. Check the server name, certificate and CA.";
+        m_serverMessage = m_tlsFingerprint.empty()
+                              ? "TLS failed. Enter the whole address that the server shows, with the part after #"
+                              : "TLS failed. The server has another certificate than the address in Host, or no TLS";
         CloseConnection(m_serverMessage);
         return false;
     }

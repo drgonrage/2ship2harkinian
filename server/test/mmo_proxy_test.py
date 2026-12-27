@@ -497,7 +497,7 @@ def run_case(args, repo, name, make_rewriter, beta_wait, server_port, proxy_port
                           handle)
         processes.append(
             subprocess.Popen(
-                [args.server, "--port", str(server_port), "--state", state_path],
+                [args.server, "tls=0", "profiles=0", "--port", str(server_port), "--state", state_path],
                 stdout=server_log,
                 stderr=subprocess.STDOUT,
             )
@@ -785,7 +785,7 @@ def run_world(args):
 
     def start_server():
         process = subprocess.Popen(
-            [args.server, "--port", str(port), "--state", state_path],
+            [args.server, "tls=0", "profiles=0", "--port", str(port), "--state", state_path],
             stdout=subprocess.DEVNULL,
             stderr=subprocess.STDOUT,
         )
@@ -1124,7 +1124,7 @@ def run_songs(args):
         with open(state_path, "w", encoding="utf-8") as handle:
             json.dump({"version": 1, "rooms": {"default": {"visited": True, "day": 1, "time": 0x6000}}}, handle)
         server = subprocess.Popen(
-            [args.server, "--port", str(port), "--state", state_path],
+            [args.server, "tls=0", "profiles=0", "--port", str(port), "--state", state_path],
             stdout=subprocess.DEVNULL,
             stderr=subprocess.STDOUT,
         )
@@ -1908,7 +1908,7 @@ def run_lost_connection(args, scenario, index):
     env.setdefault("DISPLAY", args.display)
     env.setdefault("WAYLAND_DISPLAY", args.wayland_display)
     game = None
-    server = subprocess.Popen([args.server, "--port", str(server_port), "--state", os.path.join(root, "state.json")],
+    server = subprocess.Popen([args.server, "tls=0", "profiles=0", "--port", str(server_port), "--state", os.path.join(root, "state.json")],
                               stdout=subprocess.DEVNULL)
     try:
         time.sleep(1)
@@ -2144,7 +2144,7 @@ def run_soaring(args):
         port = args.server_port + 140 + number
         games, homes, results = [], [], []
         with open(os.path.join(root, "server.log"), "wb") as out:
-            server = subprocess.Popen([args.server, "--port", str(port), "--state", os.path.join(root, "state.json")],
+            server = subprocess.Popen([args.server, "tls=0", "profiles=0", "--port", str(port), "--state", os.path.join(root, "state.json")],
                                       stdin=subprocess.PIPE, stdout=out)
 
         def scenes(index):
@@ -2294,7 +2294,7 @@ def run_lobby(args):
 
     def start_server():
         with open(os.path.join(root, "server.log"), "ab") as out:
-            return subprocess.Popen([args.server, "--port", str(port), "--state", os.path.join(root, "state.json")],
+            return subprocess.Popen([args.server, "tls=0", "profiles=0", "--port", str(port), "--state", os.path.join(root, "state.json")],
                                     stdin=subprocess.PIPE, stdout=out)
 
     def shots(name):
@@ -2425,7 +2425,7 @@ def run_chat(args):
                                env=dict(os.environ, XDG_RUNTIME_DIR=runtime, WAYLAND_DISPLAY="wayland-0"))
 
     with open(server_log, "wb") as out:
-        server = subprocess.Popen([args.server, "--port", str(port), "--state", os.path.join(root, "state.json")],
+        server = subprocess.Popen([args.server, "tls=0", "profiles=0", "--port", str(port), "--state", os.path.join(root, "state.json")],
                                   stdin=subprocess.PIPE, stdout=out)
     try:
         time.sleep(1)

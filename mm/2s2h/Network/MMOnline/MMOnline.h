@@ -653,6 +653,8 @@ class MMOnline : public Network {
     int pingMs = -1;
     std::map<uint32_t, int> roomPings;
     bool serverProfiles = false;
+    // The server has accounts with a password. Over Steam it knows the players by itself.
+    bool serverHasLogin = false;
     bool profileLinked = false;
     // From ROOM_INFO. Proves to the server that ownClientId is this client's, so that a
     // reconnect takes the id back from a connection that the server still holds open.

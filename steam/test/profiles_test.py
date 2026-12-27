@@ -19,7 +19,8 @@ class SteamProfiles(unittest.TestCase):
         host = Side(temp.name, "Hosty", HOST_ID, args)
         guest = Side(temp.name, "Friendo", FRIEND_ID, args)
         server, bridge = free_port(), free_port()
-        host.env.update(MMO_PROFILES="1", MMO_ROOM_KEY="loopback host key")
+        host.env.pop("MMO_PROFILES", None)  # on by default
+        host.env.update(MMO_ROOM_KEY="loopback host key")
         host.start(["host", "--no-game", "--port", str(server), "--server-exe",
                     str(Path(REPO, "server", "build", "MMOnlineServer"))])
         self.addCleanup(host.out.close)

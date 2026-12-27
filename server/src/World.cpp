@@ -408,6 +408,7 @@ void Server::SendRoomInfo(Client& client) {
                                  { "saveId", world.saveId },
                                  { "session", client.session },
                                  { "profiles", m_profiles },
+                                 { "login", HasLogins() },
                                  // What an older server cannot do.
                                  { "features", { "worldAck", "playerRelay", "chat", "lobby" } } });
 }

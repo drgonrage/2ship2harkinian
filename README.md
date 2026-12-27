@@ -55,8 +55,9 @@ The downloads come with a Steam helper, so friends can join without opening port
 Everybody plays in the host's room. Steam shows you as "playing Spacewar", Valve's free test app that the helper uses. The helper needs Valve's Steam library, and finds a copy in your installed Steam games. See [README-Steam.md](steam/README-Steam.md) for more.
 
 ### Play with your own server
-1. Run `MMOnlineServer` (`MMOnlineServer.exe` on Windows) on one machine. It listens on port 21051.
-2. In each game, open the menu (F1), go to **Network → MM Online**, set the host, port and room, then tick **Enable MM Online**.
+1. Run `MMOnlineServer` (`MMOnlineServer.exe` on Windows) on one machine. It listens on port 21051, and shows an address that starts with `tls://`. To play without encryption, start it with `tls=0`.
+2. In each game, open the menu (F1), go to **Network → MM Online**, copy the whole address to the host (on other computers with the name or IP address of the server in place of `localhost`), set the port and room, then tick **Enable MM Online**.
+3. To keep your items on the server, open the chat with **Y** and type `/register`, on later visits `/login`.
 
 Players in the same room play together. Changing the room connects the game again and goes back to the file select. See [server/README.md](server/README.md) for the server options and the details of what is shared.
 

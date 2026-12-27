@@ -18,6 +18,17 @@ volatile std::sig_atomic_t sStop = 0;
 void OnStopSignal(int) {
     sStop = 1;
 }
+
+// "tls=0" and the like. Anything else than 0 or 1 is a mistake.
+bool ReadSwitch(const char* argument, bool& value) {
+    const char* text = strchr(argument, '=') + 1;
+    if (strcmp(text, "0") != 0 && strcmp(text, "1") != 0) {
+        fprintf(stderr, "MMOnlineServer: use 0 or 1 in '%s'\n", argument);
+        return false;
+    }
+    value = text[0] == '1';
+    return true;
+}
 } // namespace
 
 bool MMOnline::StopRequested() {
@@ -38,6 +49,9 @@ int main(int argc, char** argv) {
     int port = 21051;
     bool oneRoom = false;
     int voteSeconds = 60;
+    bool tls = true;
+    const char* profileSetting = getenv("MMO_PROFILES");
+    bool profiles = profileSetting == nullptr || strcmp(profileSetting, "0") != 0;
     // From the environment, because everybody on the machine can read the arguments.
     const char* ownerKey = getenv("MMO_ROOM_KEY");
     std::string statePath = std::string(MMONLINE_SERVER_DIR) + "/mmo_server_state.json";
@@ -51,8 +65,17 @@ int main(int argc, char** argv) {
             voteSeconds = atoi(argv[++i]);
         } else if (strcmp(argv[i], "--one-room") == 0) {
             oneRoom = true;
+        } else if (strncmp(argv[i], "tls=", 4) == 0) {
+            if (!ReadSwitch(argv[i], tls))
+                return 1;
+        } else if (strncmp(argv[i], "profiles=", 9) == 0) {
+            if (!ReadSwitch(argv[i], profiles))
+                return 1;
         } else if (strcmp(argv[i], "--help") == 0) {
-            printf("Usage: MMOnlineServer [--port <number>] [--state <file>] [--one-room] [--vote-seconds <number>]\n");
+            printf("Usage: MMOnlineServer [tls=0] [profiles=0] [--port <number>] [--state <file>] [--one-room]\n"
+                   "                      [--vote-seconds <number>]\n");
+            printf("  tls=0       connections and passwords without encryption\n");
+            printf("  profiles=0  no logins and player saves\n");
             printf("  --state     JSON file for the room clocks (default: %s)\n", statePath.c_str());
             printf("  --one-room  everybody plays in the room of the room owner (the game of the\n"
                    "              host, which MMSteamLink starts), whatever room they have set,\n"
@@ -63,6 +86,6 @@ int main(int argc, char** argv) {
         }
     }
 
-    MMOnline::Server server(port, statePath, oneRoom, ownerKey != nullptr ? ownerKey : "", voteSeconds);
+    MMOnline::Server server(port, statePath, oneRoom, ownerKey != nullptr ? ownerKey : "", voteSeconds, tls, profiles);
     return server.Run();
 }

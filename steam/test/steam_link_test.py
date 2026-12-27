@@ -205,7 +205,7 @@ def run_relay(args):
             log = open(os.path.join(host.dir, "MMOnlineServer.log"), "w", encoding="utf-8")
             state = os.path.join(host.dir, "mmo_server_state.json")
             server = subprocess.Popen(
-                [args.server, "--port", str(server_port), "--state", state], stdout=log, stderr=subprocess.STDOUT
+                [args.server, "tls=0", "profiles=0", "--port", str(server_port), "--state", state], stdout=log, stderr=subprocess.STDOUT
             )
             time.sleep(1.0)
             host.start(["host", "--no-game", "--no-server", "--port", str(server_port)])

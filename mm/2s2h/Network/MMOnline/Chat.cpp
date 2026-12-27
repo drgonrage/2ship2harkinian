@@ -119,7 +119,7 @@ void UpdateInputBlock() {
 void Send() {
     auto& online = *MMOnline::Instance;
     if (sPassword) {
-        if (online.IsSecure() && online.serverProfiles && online.sessionKey == sSession && !online.profileLinked) {
+        if (online.isConnected && online.serverHasLogin && online.sessionKey == sSession && !online.profileLinked) {
             if (strlen(sText) < 12 || strlen(sText) > 128)
                 Add("", "Use a password of 12 to 128 bytes.");
             else
@@ -140,8 +140,8 @@ void Send() {
     if (command.starts_with("/login") || command.starts_with("/register")) {
         if (command != "/login" && command != "/register")
             Add("", "Enter /login or /register alone. Use the private prompt for the password.");
-        else if (!online.IsSecure() || !online.serverProfiles)
-            Add("", "Direct login requires a tls:// server with player saves enabled. Steam signs in automatically.");
+        else if (!online.isConnected || !online.serverHasLogin)
+            Add("", "This server has no login with a password. Steam signs in automatically.");
         else if (online.profileLinked)
             Add("", "A player save is already linked.");
         else {
@@ -160,6 +160,8 @@ void Send() {
 void DrawField(ImGuiID keyOwner) {
     if (sPassword)
         ImGui::TextUnformatted(sRegister ? "Create password (12 to 128 bytes)" : "Password for your player save");
+    if (sPassword && !MMOnline::Instance->IsSecure())
+        ImGui::TextUnformatted("No encryption here: use a password that you use nowhere else.");
     if (!sHadFocus) {
         ImGui::SetKeyboardFocusHere();
     }
@@ -215,7 +217,7 @@ void Add(const std::string& name, const std::string& text, bool isOwn) {
 void Window::Draw() {
     bool isOn =
         MMOnline::Instance != nullptr && MMOnline::Instance->isEnabled && CVarGetInteger(MMOnlineCVar::Chat, 1) != 0;
-    if (!isOn || (sPassword && (!MMOnline::Instance->IsSecure() || sSession != MMOnline::Instance->sessionKey))) {
+    if (!isOn || (sPassword && (!MMOnline::Instance->isConnected || sSession != MMOnline::Instance->sessionKey))) {
         Close();
         UpdateInputBlock();
         return;

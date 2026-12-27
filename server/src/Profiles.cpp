@@ -200,7 +200,7 @@ void Server::OpenProfile(Client& client, const std::string& account, bool resume
 
 void Server::HandleProfile(Client& client, const std::string& type, const Json& packet) {
     auto now = Now();
-    if (type == "PROFILE_AUTH" && client.tls && client.account.empty()) {
+    if (type == "PROFILE_AUTH" && HasLogins() && client.account.empty()) {
         if (now < client.nextLoginMs)
             return;
         client.nextLoginMs = now + 2000;

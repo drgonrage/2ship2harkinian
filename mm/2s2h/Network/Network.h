@@ -99,6 +99,7 @@ class Network {
 
     uint32_t m_session = 0; // game thread's last observed generation
     std::string m_tlsHost;
+    std::string m_tlsFingerprint;
     std::shared_ptr<TlsStream> m_tls;
     struct addrinfo* m_address = nullptr;
     uint16_t m_port = 0;

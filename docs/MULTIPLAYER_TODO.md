@@ -95,10 +95,10 @@ The [chat and command notes](../server/README.md#chat-and-commands) list the key
 
 ## Phase 5 — Secure connections and player identity
 
-- [x] Protect direct accounts with [verified TLS](../server/README.md#tls-and-player-saves). Plain connections cannot log in.
+- [x] Protect direct accounts with [verified TLS](../server/README.md#tls-and-player-saves). It is on by default, together with the player saves. With `tls=0` players can log in too, without encryption.
 - [x] Keep the Steam name override and obtain identity from the host bridge. The mock Steam test covers a false ID, matching names and one account returning with a new name.
 - [x] Use **Name**, `/register` and `/login` with a private password field. The hidden game test checks that the password stays out of logs.
-- [ ] Test Windows TLS packaging and real Steam hosting with `MMO_PROFILES=1` on two machines.
+- [ ] Test Windows TLS packaging and real Steam hosting with player profiles on two machines.
 
 ## Phase 6 — Optional server-side player saves
 

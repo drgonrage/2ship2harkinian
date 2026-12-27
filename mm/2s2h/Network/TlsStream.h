@@ -20,6 +20,16 @@ class TlsStream {
     std::unique_ptr<SSL, decltype(&SSL_free)> ssl{ nullptr, SSL_free };
     size_t retrySize = 0;
     bool needsWrite = false;
+    std::string pin;
+
+    // Accepts exactly the certificate whose fingerprint the player entered. The
+    // handshake itself proves that the server has the key of it.
+    static int VerifyPin(X509_STORE_CTX* store, void* pin) {
+        if (Fingerprint(X509_STORE_CTX_get0_cert(store)) == *static_cast<std::string*>(pin))
+            return 1;
+        X509_STORE_CTX_set_error(store, X509_V_ERR_CERT_REJECTED);
+        return 0;
+    }
 
     static Context MakeContext(bool server) {
         Context ctx(SSL_CTX_new(server ? TLS_server_method() : TLS_client_method()), SSL_CTX_free);
@@ -47,6 +57,20 @@ class TlsStream {
     }
 
   public:
+    // The SHA-256 of the certificate in lower case hex, empty on an error.
+    static std::string Fingerprint(X509* cert) {
+        unsigned char digest[EVP_MAX_MD_SIZE];
+        unsigned int size = 0;
+        std::string out;
+        if (!cert || X509_digest(cert, EVP_sha256(), digest, &size) != 1)
+            return out;
+        for (unsigned int i = 0; i < size; ++i) {
+            out += "0123456789abcdef"[digest[i] >> 4];
+            out += "0123456789abcdef"[digest[i] & 15];
+        }
+        return out;
+    }
+
     static Context ServerContext(const char* cert, const char* key) {
         auto ctx = MakeContext(true);
         if (!ctx || !cert || !key || SSL_CTX_use_certificate_chain_file(ctx.get(), cert) != 1 ||
@@ -63,8 +87,20 @@ class TlsStream {
         return true;
     }
 
-    bool Connect(SoxHandle socket, const std::string& host) {
+    // With a fingerprint only that certificate is accepted, whatever its names are.
+    bool Connect(SoxHandle socket, const std::string& host, const std::string& fingerprint) {
         auto ctx = MakeContext(false);
+        if (!fingerprint.empty()) {
+            if (!ctx)
+                return false;
+            pin = fingerprint;
+            SSL_CTX_set_verify(ctx.get(), SSL_VERIFY_PEER, nullptr);
+            SSL_CTX_set_cert_verify_callback(ctx.get(), VerifyPin, &pin);
+            if (!Start(socket, ctx))
+                return false;
+            SSL_set_connect_state(ssl.get());
+            return true;
+        }
         const char* ca = std::getenv("MMO_TLS_CA");
         if (!ctx ||
             !(ca ? SSL_CTX_load_verify_locations(ctx.get(), ca, nullptr) : SSL_CTX_set_default_verify_paths(ctx.get())))
@@ -117,7 +153,7 @@ class TlsStream {
     bool Start(SoxHandle, const Context&) {
         return false;
     }
-    bool Connect(SoxHandle, const std::string&) {
+    bool Connect(SoxHandle, const std::string&, const std::string&) {
         return false;
     }
     int Handshake() {

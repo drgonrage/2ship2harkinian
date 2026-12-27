@@ -2029,7 +2029,9 @@ static bool StartServer(void) {
     }
     char port[16];
     snprintf(port, sizeof(port), "%d", options.serverPort);
-    const char* const args[] = { "--port", port, "--state", options.statePath, "--one-room", NULL };
+    // Without the bridge the helper connects to it as a game does: over loopback, without TLS.
+    const char* const args[] = { "--port", port, "--state", options.statePath, "--one-room",
+                                 sBridgeKey[0] ? NULL : "tls=0", NULL };
     if (!Launch(&sServer, options.serverExe, args, "MMOnlineServer.log", NULL, NULL, true)) {
         return false;
     }
@@ -2161,7 +2163,12 @@ static void ShowServerReplies(void) {
 
 static int RunHost(void) {
     const char* profiles = getenv("MMO_PROFILES");
-    if (profiles && strcmp(profiles, "1") == 0) {
+    const char* roomKey = getenv("MMO_ROOM_KEY");
+    // On by default. Not with a server that already runs, because it does not know the key
+    // of the bridge, and not with a game that the host starts without the key of the room:
+    // the server would not let it in.
+    bool byDefault = !options.noServer && (!options.noGame || (roomKey != NULL && roomKey[0] != '\0'));
+    if (profiles != NULL ? strcmp(profiles, "0") != 0 : byDefault) {
         SteamID host = steam.GetSteamID(steam.user);
         if (!host || options.noServer || !PrepareKey("MMO_STEAM_BRIDGE")) {
             Fail("Player profiles need Steam and a server started by the host.");

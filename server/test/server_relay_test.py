@@ -17,6 +17,8 @@ from mmo_proxy_test import PROTOCOL_VERSION, WorldClient, new_inflater, recv_fra
 
 class ServerCase(unittest.TestCase):
     arguments = ()
+    # Plain connections and no accounts. profiles_test.py tests both.
+    security = ("tls=0", "profiles=0")
     room_key = None
 
     def setUp(self):
@@ -41,7 +43,7 @@ class ServerCase(unittest.TestCase):
         with self.log.open("wb") as log:
             # The pipe is the terminal of the server, for ChatTest.
             self.server = subprocess.Popen(
-                [os.getenv("MMO_TEST_SERVER", server), "--port", str(self.port), "--state", self.state,
+                [os.getenv("MMO_TEST_SERVER", server), *self.security, "--port", str(self.port), "--state", self.state,
                  *self.arguments], env=env,
                 stdin=subprocess.PIPE, stdout=log, stderr=subprocess.STDOUT,
                 creationflags=subprocess.CREATE_NEW_PROCESS_GROUP if os.name == "nt" else 0,
@@ -825,7 +827,7 @@ class PromptTest(ServerCase):
         self.output = b""
         server = os.getenv("MMO_TEST_SERVER", Path(__file__).resolve().parents[1] / "build" / "MMOnlineServer")
         # A session with this terminal, as in a real window.
-        self.server = subprocess.Popen([server, "--port", str(self.port), "--state", self.state], stdin=terminal,
+        self.server = subprocess.Popen([server, "tls=0", "profiles=0", "--port", str(self.port), "--state", self.state], stdin=terminal,
                                        stdout=terminal, stderr=terminal, start_new_session=True,
                                        preexec_fn=lambda: __import__("fcntl").ioctl(0, termios.TIOCSCTTY, 0))
         self.wait_for("command:")
@@ -889,7 +891,7 @@ class PromptTest(ServerCase):
             with socket.socket() as probe:
                 probe.bind(("127.0.0.1", 0))
                 port = probe.getsockname()[1]
-            server = subprocess.Popen([self.server.args[0], "--port", str(port), "--state",
+            server = subprocess.Popen([self.server.args[0], "tls=0", "profiles=0", "--port", str(port), "--state",
                                        self.state.with_name("other.json")], stdin=subprocess.PIPE, stdout=log)
             server.stdin.write(b"/time\n")
             server.stdin.flush()

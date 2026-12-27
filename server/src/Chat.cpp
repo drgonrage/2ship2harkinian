@@ -346,7 +346,7 @@ std::vector<std::string> Server::RunCommand(const std::string& line, const Clien
 
     std::vector<std::string> reply;
     if (name == "help") {
-        if (client && client->tls && m_profiles && client->account.empty())
+        if (client && HasLogins() && client->account.empty())
             reply.push_back("/register or /login - enter the command alone, then use the private password field.");
         for (const Command& entry : COMMANDS) {
             if (entry.rank <= rank) {

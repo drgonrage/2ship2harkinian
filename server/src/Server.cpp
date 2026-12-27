@@ -181,9 +181,10 @@ bool WriteStateFile(const std::string& path, const nlohmann::json& snapshot) {
 
 namespace MMOnline {
 
-Server::Server(int port, std::string statePath, bool oneRoom, std::string ownerKey, int voteSeconds)
-    : m_port(port), m_statePath(std::move(statePath)), m_oneRoom(oneRoom), m_ownerKey(std::move(ownerKey)),
-      m_voteMs((uint64_t)std::max(1, voteSeconds) * 1000) {
+Server::Server(int port, std::string statePath, bool oneRoom, std::string ownerKey, int voteSeconds, bool tls,
+               bool profiles)
+    : m_useTls(tls), m_profiles(profiles), m_port(port), m_statePath(std::move(statePath)), m_oneRoom(oneRoom),
+      m_ownerKey(std::move(ownerKey)), m_voteMs((uint64_t)std::max(1, voteSeconds) * 1000) {
 }
 
 Server::~Server() {
@@ -207,20 +208,30 @@ int Server::Run() {
         m_steamHost = host;
     const auto* cert = std::getenv("MMO_TLS_CERT");
     const auto* key = std::getenv("MMO_TLS_KEY");
-    if (cert || key) {
-        m_tls = TlsStream::ServerContext(cert, key);
-        if (!m_tls || !m_bridgeKey.empty()) {
-            Log("MMOnlineServer: TLS unavailable, invalid certificate/key, or incompatible Steam mode\n");
+    if (!m_bridgeKey.empty()) {
+        // Only the Steam helper on this machine connects, over loopback.
+        if (cert || key) {
+            Log("MMOnlineServer: a certificate cannot be used with Steam\n");
             return 1;
         }
-        Log("MMOnlineServer: TLS required\n");
+    } else if (!m_useTls) {
+#ifndef MMO_OPENSSL
+        // The passwords are hashed with it.
+        m_profiles = false;
+#endif
+    } else if (cert || key) {
+        m_tls = TlsStream::ServerContext(cert, key);
+        if (!m_tls) {
+            Log("MMOnlineServer: TLS unavailable or invalid certificate/key\n");
+            return 1;
+        }
+    } else if (!LoadOwnCertificate()) {
+        return 1;
     }
     if (!m_bridgeKey.empty() && (!m_oneRoom || m_bridgeKey.size() < 32 || m_steamHost.empty() || m_ownerKey.empty()))
         return 1;
-    const char* profiles = std::getenv("MMO_PROFILES");
-    m_profiles = profiles && std::string(profiles) == "1";
-    if (m_profiles && ((!m_tls && m_bridgeKey.empty()) || m_statePath.empty() || !LoadProfiles())) {
-        Log("MMOnlineServer: profiles need TLS or a Steam bridge and readable persistent storage\n");
+    if (m_profiles && (m_statePath.empty() || !LoadProfiles())) {
+        Log("MMOnlineServer: could not open the folder of the player saves next to the state file\n");
         return 1;
     }
     m_listenSocket = m_bridgeKey.empty() ? soxCreateTcpSocket() : socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
@@ -238,6 +249,14 @@ int Server::Run() {
 
     Log("MMOnlineServer listening on port %d\n", m_port);
     Log("MMOnlineServer state file: %s\n", m_statePath.c_str());
+    Log("MMOnlineServer: TLS %s, player saves %s\n", m_tls ? "on" : "off", m_profiles ? "on" : "off");
+    if (!m_tls && HasLogins())
+        Log("MMOnlineServer: without TLS the passwords of the players are not encrypted on the way\n");
+    if (!m_fingerprint.empty()) {
+        Log("MMOnlineServer: enter this in Host in the game (Network -> MM Online):\n");
+        Log("  tls://localhost#%s\n", m_fingerprint.c_str());
+        Log("  On other computers, put the name or IP address of this one in place of localhost.\n");
+    }
 
     LoadState();
     m_lastSaveMs = SteadyMs();
@@ -368,6 +387,8 @@ void Server::PollClients() {
         if (client->negotiating) {
             if (!FD_ISSET(client->socket, &readSet) && !FD_ISSET(client->socket, &writeSet))
                 continue;
+            if (RefusePlaintext(*client))
+                continue;
             int result = client->tls->Handshake();
             if (!result)
                 Disconnect(*client, "TLS handshake failed");
@@ -389,6 +410,24 @@ void Server::PollClients() {
             ReadClient(*it->second);
         }
     }
+}
+
+// A game without tls:// in its address. Its first bytes are the length of a frame, not
+// a TLS handshake record. Tell it what is wrong, and take nothing from it.
+bool Server::RefusePlaintext(Client& client) {
+    char head[2];
+    if (client.checkedTls || recv(client.socket, head, sizeof(head), MSG_PEEK) != sizeof(head))
+        return false;
+    client.checkedTls = true;
+    if (head[0] == 0x16 && head[1] == 0x03)
+        return false;
+    client.tls.reset();
+    client.negotiating = false;
+    Send(client, { { "type", "SERVER_MESSAGE" },
+                   { "message", "It needs TLS. In Host, enter the tls:// address that the server shows" } });
+    client.closeAtMs = SteadyMs() + REFUSED_CLOSE_MS;
+    Log("MMOnlineServer: refused a client: it connected without TLS\n");
+    return true;
 }
 
 void Server::ReadClient(Client& client) {

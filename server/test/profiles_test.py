@@ -1,6 +1,8 @@
 """Isolated loopback tests. Needs an OpenSSL-enabled build and the openssl command."""
+import hashlib
 import json
 import os
+import re
 from pathlib import Path
 import shutil
 import signal
@@ -8,6 +10,7 @@ import socket
 import ssl
 import struct
 import subprocess
+import tempfile
 import time
 import unittest
 from types import SimpleNamespace
@@ -29,6 +32,8 @@ def inventory(bottle):
 
 
 class Profiles(ServerCase):
+    security = ()
+
     def start_server(self):
         self.cert = self.state.with_suffix(".crt")
         key = self.state.with_suffix(".key")
@@ -36,14 +41,17 @@ class Profiles(ServerCase):
             subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1",
                             "-subj", "/CN=localhost", "-addext", "subjectAltName=DNS:localhost,IP:127.0.0.1",
                             "-keyout", key, "-out", self.cert], check=True, stderr=subprocess.DEVNULL)
-        env = dict(MMO_TLS_CERT=str(self.cert), MMO_TLS_KEY=str(key), MMO_PROFILES="1")
+        env = dict(MMO_TLS_CERT=str(self.cert), MMO_TLS_KEY=str(key))
         with patch.dict(os.environ, env):
             super().start_server()
 
-    def connect(self, name="Alpha", session="", room="default"):
+    def open_socket(self):
         context = ssl.create_default_context(cafile=self.cert)
         raw = socket.create_connection(("127.0.0.1", self.port), timeout=5)
-        sock = context.wrap_socket(raw, server_hostname="localhost")
+        return context.wrap_socket(raw, server_hostname="localhost")
+
+    def connect(self, name="Alpha", session="", room="default"):
+        sock = self.open_socket()
         self.addCleanup(sock.close)
         c = WorldClient.__new__(WorldClient)
         c.sock, c.inflater = sock, new_inflater()
@@ -115,8 +123,10 @@ class Profiles(ServerCase):
     def test_tls_only(self):
         with socket.create_connection(("127.0.0.1", self.port), timeout=3) as sock:
             sock.sendall(struct.pack("<I", 2) + b"{}")
+            self.assertIn(b"It needs TLS", sock.recv(1000))
+            sock.settimeout(5)
             try:
-                self.assertFalse(sock.recv(10))
+                self.assertFalse(sock.recv(10))  # nothing else, and the server closes it
             except ConnectionResetError:
                 pass
         context = ssl.create_default_context(cafile=self.cert)
@@ -152,13 +162,14 @@ class Profiles(ServerCase):
                 self.assertNotIn(PASSWORD.encode(), file.read_bytes())
 
     @unittest.skipUnless(os.environ.get("MMO_TEST_SLOT"), "set MMO_TEST_SLOT to a normal room slot for a hidden game")
+    @unittest.skipUnless("MMO_TEST_SLOT" in os.environ, "set MMO_TEST_SLOT to a room save")
     def test_game_login(self):
         self.game_login(Path(os.environ["MMO_TEST_SLOT"]))
 
     def test_new_machine(self):
         self.game_login(None)
 
-    def game_login(self, source):
+    def game_login(self, source, host="tls://localhost", env=None):
         from virtual_keyboard import VirtualKeyboard
 
         repo = Path(__file__).resolve().parents[2]
@@ -182,7 +193,7 @@ class Profiles(ServerCase):
                 shutil.copy(source, folder / filename)
         c.sock.close()
         prepare_home(repo, repo / "2ship2harkinian.json", home, "Alpha", self.port,
-                     extra_cvars={"Host": "tls://localhost", "FlagSync": 1, "QuestSync": 1, "Chat": 1})
+                     extra_cvars={"Host": host, "FlagSync": 1, "QuestSync": 1, "Chat": 1})
         config = home / "2ship2harkinian.json"
         settings = json.loads(config.read_text())
         settings["WarpPoints"] = {}
@@ -190,7 +201,8 @@ class Profiles(ServerCase):
         config.write_text(json.dumps(settings))
         args = SimpleNamespace(game=str(repo / "build/mm/2s2h.elf"), headless=True)
         with (root / "game.log").open("w") as log:
-            game = start_game(args, str(home), dict(os.environ, MMO_TLS_CA=str(self.cert)), log, 0)
+            game = start_game(args, str(home), dict(os.environ, **(dict(MMO_TLS_CA=str(self.cert)) if env is None else env)),
+                              log, 0)
         try:
             deadline = time.monotonic() + 50
             while "save slots " + c.room_info["saveId"] not in read_game_log(home):
@@ -262,6 +274,118 @@ class Profiles(ServerCase):
         path.with_suffix(".json.bak").write_text("{")
         self.assertIn("failed", self.sign_in(True).expect("CHAT")["text"])
         self.assertEqual(path.read_text(), "{")
+
+
+class OwnCertificate(Profiles):
+    """The server without any option: it makes its certificate, and has accounts."""
+
+    def start_server(self):
+        ServerCase.start_server(self)
+        self.cert = Path(str(self.state) + ".tls-key.pem")
+        self.address = re.search(r"tls://localhost#[0-9a-f]{64}\n", self.log.read_text()).group().strip()
+
+    def test_certificate(self):
+        if os.name != "nt":
+            self.assertEqual(self.cert.stat().st_mode & 0o777, 0o600)
+        with ssl.create_default_context(cafile=self.cert).wrap_socket(
+                socket.create_connection(("127.0.0.1", self.port)), server_hostname="localhost") as sock:
+            self.assertEqual(hashlib.sha256(sock.getpeercert(True)).hexdigest(), self.address.split("#")[1])
+        content, address = self.cert.read_bytes(), self.address
+        self.stop_server()
+        self.start_server()
+        self.assertEqual((self.cert.read_bytes(), self.address), (content, address))
+        # A damaged file stops the server, and is not replaced.
+        self.stop_server()
+        self.cert.write_text("damaged")
+        result = run_server("--port", str(self.port), "--state", self.state)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("could not use the certificate", result.stdout)
+        self.assertEqual(self.cert.read_text(), "damaged")
+        self.cert.write_bytes(content)
+        self.start_server()
+
+    def test_address_in_the_game(self):
+        """The network code of the game, without the game."""
+        repo = Path(__file__).resolve().parents[2]
+        network = repo / "mm/2s2h/Network"
+        with tempfile.TemporaryDirectory() as folder:
+            program = Path(folder, "client")
+            subprocess.run(["c++", "-std=c++20", "-pthread", "-DMMO_OPENSSL", f"-I{repo / 'server/src'}", f"-I{network}",
+                            repo / "server/test/tls_address_test.cpp",
+                            *(network / f"{name}.cpp" for name in ("Network", "FrameCodec", "sox")),
+                            "-lz", "-lssl", "-lcrypto", "-o", program], check=True)
+
+            def connect(address, **env):
+                return subprocess.run([program, address, str(self.port)], env=dict(os.environ, **env), text=True,
+                                      capture_output=True, timeout=20).stdout.strip()
+
+            name, mark = self.address.split("#")
+            wrong = ("0" if mark[0] != "0" else "1") + mark[1:]
+            self.assertEqual(connect(self.address), "connected")
+            self.assertEqual(connect(f"tls://127.0.0.1#{mark.upper()}"), "connected")
+            self.assertIn("another certificate", connect(f"{name}#{wrong}"))
+            # The certificate alone is no reason to trust it.
+            self.assertIn("whole address", connect(name))
+            self.assertIn("not complete", connect(self.address[:-1]))
+            self.assertIn("not complete", connect(name + "#"))
+            # Also not when the usual check would accept it.
+            self.assertIn("another certificate", connect(f"{name}#{wrong}", MMO_TLS_CA=str(self.cert)))
+            self.assertEqual(connect(name, MMO_TLS_CA=str(self.cert)), "connected")
+            self.assertIn("needs TLS", connect("127.0.0.1"))
+
+    def test_new_machine(self):
+        self.game_login(None, self.address, {})
+
+
+class WithoutTls(Profiles):
+    """tls=0 keeps the accounts."""
+    security = ("tls=0",)
+
+    def start_server(self):
+        ServerCase.start_server(self)
+        self.assertIn("TLS off, player saves on", self.log.read_text())
+        self.assertFalse(Path(str(self.state) + ".tls-key.pem").exists())
+
+    def open_socket(self):
+        return socket.create_connection(("127.0.0.1", self.port), timeout=5)
+
+    def test_tls_only(self):
+        self.connect()
+
+    def test_new_machine(self):
+        self.game_login(None, "127.0.0.1", {})
+
+
+class Switches(unittest.TestCase):
+    def check(self, *options, env=None, expected):
+        with tempfile.TemporaryDirectory() as folder, socket.socket() as probe:
+            probe.bind(("127.0.0.1", 0))
+            port = probe.getsockname()[1]
+            probe.close()
+            state = Path(folder, "state.json")
+            result = run_server(*options, "--port", str(port), "--state", state, env=env)
+            self.assertIn(expected, result.stdout)
+            self.assertEqual(Path(str(state) + ".players").exists(), "saves on" in result.stdout)
+
+    def test_switches(self):
+        self.check(expected="TLS on, player saves on")
+        self.check("tls=1", "profiles=1", expected="TLS on, player saves on")
+        self.check("profiles=0", expected="TLS on, player saves off")
+        self.check("tls=0", expected="TLS off, player saves on")
+        self.check("tls=0", "profiles=0", expected="TLS off, player saves off")
+        self.check(env=dict(MMO_PROFILES="0"), expected="TLS on, player saves off")
+        self.check("tls=off", expected="use 0 or 1 in 'tls=off'")
+
+
+def run_server(*options, env=None):
+    """Start the server, stop it when it listens, and return what it printed."""
+    program = Path(__file__).resolve().parents[1] / "build" / ("MMOnlineServer.exe" if os.name == "nt" else "MMOnlineServer")
+    server = subprocess.Popen([os.getenv("MMO_TEST_SERVER", program), *options], env=dict(os.environ, **(env or {})),
+                              stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    time.sleep(0.7)
+    server.terminate()
+    output, _ = server.communicate(timeout=10)
+    return subprocess.CompletedProcess(options, server.returncode, output)
 
 
 if __name__ == "__main__":

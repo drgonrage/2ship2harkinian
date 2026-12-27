@@ -265,7 +265,7 @@ static std::pair<std::string, uint16_t> ServerAddress() {
 }
 
 void MMOnline::SignIn(bool create, const char* password) {
-    if (!IsSecure() || !serverProfiles || profileLinked)
+    if (!isConnected || !serverHasLogin || profileLinked)
         return;
     // Don't send credentials to the old connection while the settings are changing.
     if (ServerAddress() != sConnectedAddress || sConnectedRoom != CVarGetString(MMOnlineCVar::Room, "default") ||
@@ -327,7 +327,7 @@ void MMOnline::OnDisconnected() {
     // Only a previously signed-in connection can resume without a fresh login.
     profile = {};
     profile.requested = profileLinked;
-    serverProfiles = profileLinked = false;
+    serverProfiles = serverHasLogin = profileLinked = false;
     isAccepted = false;
     EnvironmentSync::Disconnect();
     KeatonGrass::Disconnect();
@@ -850,8 +850,8 @@ void MMOnline::ProcessIncoming() {
                 HandlePacket_Chat(payload);
             } else if (type == SERVER_MESSAGE) {
                 HandlePacket_ServerMessage(payload);
-            } else if (type == "PROFILE" && serverProfiles && !profileLinked && (!IsSecure() || profile.requested) &&
-                       payload.contains("save")) {
+            } else if (type == "PROFILE" && serverProfiles && !profileLinked &&
+                       (!serverHasLogin || profile.requested) && payload.contains("save")) {
                 auto& save = payload["save"];
                 if (save.is_null() || PlayerSave::Valid(save)) {
                     profileLinked = true;
@@ -882,7 +882,8 @@ void MMOnline::ProcessIncoming() {
                 serverHasLobby = has("lobby");
                 const bool steamRelay =
                     std::getenv("MMO_SERVER") && std::getenv("MMO_NAME") && sConnectedAddress.first == "127.0.0.1";
-                serverProfiles = payload.value("profiles", false) && (IsSecure() || steamRelay);
+                serverHasLogin = payload.value("login", payload.value("profiles", false) && IsSecure());
+                serverProfiles = payload.value("profiles", false) && (serverHasLogin || steamRelay);
             }
         } catch (const std::exception& e) { SPDLOG_ERROR("[MMOnline] Failed to handle {}: {}", type, e.what()); }
     }

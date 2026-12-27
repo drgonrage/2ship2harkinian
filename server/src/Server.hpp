@@ -27,6 +27,7 @@ struct Client {
     SoxHandle socket = INVALID_SOCKET;
     std::unique_ptr<TlsStream> tls;
     bool negotiating = false;
+    bool checkedTls = false;
     std::string steamId;
     std::string account;
     std::string profileName;
@@ -184,13 +185,18 @@ class Server {
     // statePath is the JSON file that keeps the room clocks across a restart.
     // oneRoom: every client plays in the room of the room owner (see --one-room).
     // ownerKey: what the room owner has to show in its handshake (MMO_ROOM_KEY).
-    Server(int port, std::string statePath, bool oneRoom = false, std::string ownerKey = "", int voteSeconds = 60);
+    // tls, profiles: on unless the host turned them off.
+    Server(int port, std::string statePath, bool oneRoom = false, std::string ownerKey = "", int voteSeconds = 60,
+           bool tls = true, bool profiles = true);
     ~Server();
 
     int Run();
 
   private:
     TlsStream::Context m_tls;
+    // Of the certificate that the server made itself. The players enter it with the address.
+    std::string m_fingerprint;
+    bool m_useTls = true;
     std::string m_bridgeKey, m_steamHost;
     bool m_profiles = false;
     struct Resume {
@@ -203,6 +209,12 @@ class Server {
     uint32_t m_authClient = 0;
     uint64_t m_nextAuthMs = 0, m_nextResumeSweep = 0;
     std::string ProfilePath(const Client& client, const std::string& account) const;
+    bool LoadOwnCertificate();
+    bool RefusePlaintext(Client& client);
+    // Accounts with a password. Steam knows the players by itself.
+    bool HasLogins() const {
+        return m_profiles && m_bridgeKey.empty();
+    }
     bool LoadProfiles();
     void OpenProfile(Client& client, const std::string& account, bool resumed = false);
     void HandleProfile(Client& client, const std::string& type, const nlohmann::json& packet);

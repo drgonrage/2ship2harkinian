@@ -50,12 +50,12 @@ Closing the game stops it too. The server saves the room when it stops, and
 also each time the world changes. On Windows, stop with `q` or Ctrl+C rather
 than by closing the window: closing it gives the server only a few seconds.
 
-### Optional player profiles
+### Player profiles
 
-Open a terminal in the game folder. The host can enable profiles for this session on Linux with `MMO_PROFILES=1 ./MMSteamLink host`. On Windows, use PowerShell.
+The server keeps the items of each player. This is on by default. To turn it off for this session, open a terminal in the game folder. On Linux, use `MMO_PROFILES=0 ./MMSteamLink host`. On Windows, use PowerShell.
 
 ```powershell
-$env:MMO_PROFILES = "1"
+$env:MMO_PROFILES = "0"
 .\MMSteamLink.exe host
 ```
 
@@ -109,7 +109,8 @@ MMSteamLink [host | join [lobby id]]
   --state <p>        the state file of the server
   --game-exe <p>     the game (default: 2ship.appimage or 2ship.exe next to MMSteamLink)
   --no-server        use a server that already runs on --port. If that server was
-                     started with MMO_ROOM_KEY, set the same value here
+                     started with MMO_ROOM_KEY, set the same value here.
+                     It must run with tls=0, and there are no player profiles
   --no-game          do not start the game; start it yourself
   --quiet-errors     no error windows
 ```

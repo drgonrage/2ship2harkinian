@@ -33,60 +33,50 @@ Use `--state <file>` to put the file somewhere else. Delete the file to start
 every room clock from scratch.
 
 Start the game, open the menu, then **Network → MM Online**. Set the host and
-port, then tick **Enable MM Online**.
+port, then tick **Enable MM Online**. The server shows the address for the host when it starts, see
+[TLS and player saves](#tls-and-player-saves).
 
 ## TLS and player saves
 
-Both features are optional. Existing room state and local slots keep their formats. Use a trusted host. The server can see your login password while processing it, so choose a unique password for each server.
+The server starts with TLS and player saves on. Existing room state and local slots keep their formats. Use a trusted host. The server can see your login password while processing it, so choose a unique password for each server.
 
-### Quick start on Linux
+| Start | Connections | Player saves |
+|---|---|---|
+| `./MMOnlineServer` | TLS | on |
+| `./MMOnlineServer profiles=0` | TLS | off |
+| `./MMOnlineServer tls=0` | not encrypted | on |
+| `./MMOnlineServer tls=0 profiles=0` | not encrypted | off |
 
-Run these commands in the folder containing the packaged game, helper and server. For Steam, start Steam and sign in, then run the following command on the host. Friends join normally. No password or TLS settings are needed in this mode.
+### Quick start
 
-```sh
-MMO_PROFILES=1 ./MMSteamLink host
-```
+1. Start `MMOnlineServer`. At the first start it makes its own certificate. It then shows an address such as `tls://localhost#3f0c…`.
+2. In **Network → MM Online**, copy the whole address to **Host**, with the part after `#`. On other computers, put the name or IP address of the server in place of `localhost`. The port stays in its own field.
+3. Choose your name and room, enable chat and at least one sharing option, then connect. Press **Y**, send `/register` by itself and enter the password in the private prompt. On later visits use `/login` with the same room and name.
 
-From a development checkout, use `MMO_PROFILES=1 ./steam/build/MMSteamLink host`. The helper checks its own folder first, then looks in `server/build` and `build/mm`. Explicit `--server-exe` and `--game-exe` paths take priority.
+The part after `#` is the SHA-256 fingerprint of the certificate. The game accepts only that certificate, so nobody else can pose as the server. Give the address to the players over a channel that you trust. It stays the same as long as the server keeps its certificate.
 
-For a direct test on one computer, create a certificate once in a private folder outside the repo. This example uses a separate test world. Keep the private key on the host.
+The certificate and its private key are in `mmo_server_state.json.tls-key.pem`, next to the state file. Keep that file private, and move it together with the state file. If it is damaged, the server does not start. Restore it, or delete it to get a new certificate and a new address.
 
-```sh
-dir="$HOME/.local/share/mmo-local-test"
-mkdir -p -m 700 "$dir"
-openssl req -x509 -newkey rsa:2048 -nodes -days 365 -subj /CN=localhost \
-  -addext 'subjectAltName=DNS:localhost,IP:127.0.0.1' \
-  -keyout "$dir/key.pem" -out "$dir/cert.pem"
-```
+A game with an address without `tls://` gets a message that the server needs TLS.
 
-Start the server in one terminal each time you play.
+With `tls=0` the players enter only the name or IP address. **Then passwords and everything else travel without encryption**, and others on the network can read them. The game says so in the password prompt. Use this on a network that you trust, or through a VPN.
 
-```sh
-dir="$HOME/.local/share/mmo-local-test"
-MMO_PROFILES=1 MMO_TLS_CERT="$dir/cert.pem" MMO_TLS_KEY="$dir/key.pem" \
-  ./MMOnlineServer --state "$dir/world.json"
-```
-
-Start the game in a second terminal.
-
-```sh
-MMO_TLS_CA="$HOME/.local/share/mmo-local-test/cert.pem" ./2ship.appimage
-```
-
-In **Network → MM Online**, enter **tls://localhost** in Host and **21051** in Port. Choose your name and room, enable chat and at least one sharing option, then connect. Press **Y**, send `/register` by itself and enter the password in the private prompt. On subsequent visits use `/login` with the same room and name. For other PCs, use the actual server name and a matching certificate as described below.
+For Steam, see [Steam hosting](#steam-hosting). It needs no address, password or TLS settings.
 
 ### Direct connections
 
-Install OpenSSL development files before configuring the client and server. Both builds look for OpenSSL 1.1.1 or newer. A build without it rejects TLS configuration and direct logins. Use a certificate whose subject alternative names include the hostname or IP that players enter.
+Install OpenSSL development files before configuring the client and server. Both builds look for OpenSSL 1.1.1 or newer. A server without it only starts with `tls=0`, and has no logins.
+
+To use a certificate of your own, for example for a domain, its subject alternative names must include the hostname or IP that players enter. The players then need no fingerprint.
 
 For example, start the server from a shell with these environment variables set.
 
 ```sh
-MMO_TLS_CERT=/path/to/fullchain.pem MMO_TLS_KEY=/path/to/key.pem MMO_PROFILES=1 \
+MMO_TLS_CERT=/path/to/fullchain.pem MMO_TLS_KEY=/path/to/key.pem \
   ./server/build/MMOnlineServer --port 21051
 ```
 
-1. The certificate chain and private key must be PEM files. Keep the key on the server. Leave out `MMO_PROFILES` to require TLS without player accounts.
+1. The certificate chain and private key must be PEM files. Keep the key on the server.
 2. Enter `tls://game.example.org` in **Host** and use the separate **Port** field. The client requires TLS 1.2 or later, checks the certificate chain and server name, and never retries in plaintext. For a private CA, set `MMO_TLS_CA` to a trusted CA file on the player's machine before starting the game. Otherwise the client uses OpenSSL's default trust paths.
 3. Set **Name** before connecting. Direct accounts use the exact name in that room. Keep text chat and at least one sharing option enabled. At file select or in game, type `/register` once or `/login` on subsequent visits. Press Enter, then type the password in the masked field. Enter submits and Escape cancels. The password must be 12 to 128 UTF-8 bytes. Never append it to a command.
 4. Guests may still play. A connection name carries no account or admin rights. Only one connection may use a particular room profile at once. A reconnect can resume a linked profile for two minutes with its private session token. After a server restart, direct players sign in again.
@@ -95,7 +85,7 @@ The server hashes passwords on a bounded worker with a random salt and PBKDF2-HM
 
 ### Steam hosting
 
-Set `MMO_PROFILES=1` on the host before starting MMSteamLink, and have the helper launch the server. Leave the direct TLS variables unset. The helper uses the host's Steam identity and accepts friends through the Steam lobby. Each guest connection gets the sender ID from the host's Steam networking API. The helper sends that identity on the local stream before the game handshake, using a fresh bridge key shared only with the server. The server listens on IPv4 loopback in this mode. The host game proves ownership with the existing room key. Keep both keys private.
+Player saves are on when MMSteamLink starts the server and the game. Set `MMO_PROFILES=0` on the host to turn them off. They are also off with `--no-server`, and with `--no-game` unless `MMO_ROOM_KEY` or `MMO_PROFILES=1` is set. The game that you start yourself then needs the same `MMO_ROOM_KEY`. A server for `--no-server` must run with `tls=0`. Leave the direct TLS variables unset. The helper uses the host's Steam identity and accepts friends through the Steam lobby. Each guest connection gets the sender ID from the host's Steam networking API. The helper sends that identity on the local stream before the game handshake, using a fresh bridge key shared only with the server. The server listens on IPv4 loopback in this mode. The host game proves ownership with the existing room key. Keep both keys private.
 
 Steam names still override the **Name** field. Steam profiles sign in automatically and use a separate namespace from direct accounts. A name change keeps the same Steam profile. This design trusts the host machine and helper. The local connections between game, helper and server use loopback TCP.
 
@@ -106,7 +96,7 @@ Steam names still override the **Name** field. Steam profiles sign in automatica
 - The first ordinary room slot used while signed in links its slot number and eight game name bytes. A returning player with a matching room slot goes through the game's normal load path. On a new computer, a profile with an inventory creates its linked slot through the game’s new-file routine. An existing file or backup blocks creation. For older resource-only profiles, first sign in and play on the original computer to upload the inventory. Renamed, offline and debug slots cannot overwrite the profile. Local files still hold the complete game save. A different slot can still be played locally.
 - Back up the room state file together with its adjacent `.players/` directory, such as `mmo_server_state.json.players/`. Each room and account gets a separate versioned file. Protect that folder because it contains password hashes and personal save data. The server writes via a temporary file and keeps a `.bak` copy. It ignores abandoned temporary files and reads the backup when the main record is damaged. If both copies are unreadable, the server leaves them untouched. The host must restore a working backup.
 
-Run `python3 -B server/test/profiles_test.py` for the TLS, account and storage tests. To include the hidden Linux game test, set `MMO_TEST_SLOT` to an existing normal new-cycle room save. The test copies it to a temporary home. Run `python3 -B steam/test/profiles_test.py` with the built mock Steam library for the identity test.
+Run `python3 -B server/test/profiles_test.py` for the TLS, account and storage tests. It also starts hidden games on Linux. To include the test with an existing save, set `MMO_TEST_SLOT` to an existing normal new-cycle room save. The test copies it to a temporary home. Run `python3 -B steam/test/profiles_test.py` with the built mock Steam library for the identity test.
 
 ## Wire format
 
@@ -127,7 +117,7 @@ Each JSON object has a `type` field:
 | Type | Direction | Purpose |
 | --- | --- | --- |
 | `STEAM_IDENTITY` | host helper → server | Once per guest stream, only with the private bridge key. |
-| `PROFILE_AUTH` | client → server | Direct registration or login over TLS only. |
+| `PROFILE_AUTH` | client → server | Direct registration or login, when `login` in `ROOM_INFO` is true. |
 | `PROFILE` | server → client | Private linked resources or a new profile with an empty save. |
 | `PROFILE_SAVE` and `PROFILE_SAVED` | both | A validated resource update and its private acknowledgement. |
 | `HANDSHAKE` | client → server | First game packet. Carries `room`, `clientId` (0 for a new one) and the full client state. The server answers with `ALL_CLIENT_STATE` and fixes the client id. |
@@ -1136,6 +1126,5 @@ room master for 9 seconds (Linux and macOS) and checks both changes of master.
 - Rooms are created on demand by the `room` string in the handshake.
 - The server drops a client after 20 seconds without a packet, and a connection
   without a handshake after 10 seconds. See [Lost connections](#lost-connections).
-- Plain TCP remains the default for legacy servers. It has no encryption or account login.
-  Use [TLS and player saves](#tls-and-player-saves) for direct accounts. Profile authentication
+- With `tls=0` nothing is encrypted, see [TLS and player saves](#tls-and-player-saves). Profile authentication
   controls access to personal saves. Clients still report gameplay, so restrict access to trusted players.
