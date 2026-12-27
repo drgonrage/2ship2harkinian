@@ -20,7 +20,6 @@
 extern "C" {
 #include "variables.h"
 #include "functions.h"
-#include "overlays/actors/ovl_En_St/z_en_st.h"
 #include "overlays/actors/ovl_En_Rail_Skb/z_en_rail_skb.h"
 extern PlayState* gPlayState;
 int ResourceMgr_OTRSigCheck(char* imgData);
@@ -707,9 +706,21 @@ Behavior BehaviorFromJson(const nlohmann::json& value, s16 actorId) {
     return behavior;
 }
 
-bool ApplyBehavior(Actor* actor, const Behavior& behavior) {
+bool HasSkeleton(Actor* actor) {
+    return !SkelAnimesOf(actor).empty();
+}
+
+bool ApplyBehavior(Actor* actor, const Behavior& behavior, const std::vector<Skeleton>& skeletons) {
     // The init would run later and start the actor again from this state.
     if (!behavior.valid || actor->init != nullptr) {
+        return false;
+    }
+
+    // Some actors (Sakon, the lady of the Bomb Shop, a Skulltula) make their skeleton in
+    // their first update, not when they load. The state of a copy that has done that would
+    // skip it here, and the next animation update would crash. So this one goes on by itself
+    // until both have the same skeletons.
+    if (SkelAnimesOf(actor).size() != skeletons.size()) {
         return false;
     }
 
@@ -748,12 +759,6 @@ bool ApplyBehavior(Actor* actor, const Behavior& behavior) {
     // A Skullfish swims around its Desbreko, and a Stalchild of Ikana goes to its grave.
     if ((actor->id == ACTOR_EN_PRZ && actor->parent == nullptr) ||
         (actor->id == ACTOR_EN_RAIL_SKB && ((EnRailSkb*)actor)->unk_22C == nullptr)) {
-        return false;
-    }
-
-    // It makes its skeleton in its first update, not when it loads. Without that
-    // the actions of the other one crash.
-    if (actor->id == ACTOR_EN_ST && ((EnSt*)actor)->skelAnime.skeleton == nullptr) {
         return false;
     }
 

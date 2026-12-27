@@ -16,6 +16,7 @@ constexpr int TEMP_WORDS[] = { 4, 5 };
 // 6 is an event flag of the story. The scene is the number of its byte.
 // Collectibles only come with their item, and 8 means no flag at all.
 constexpr int WORD_EVENT = 6;
+constexpr int KOUME_EVENT[2] = { 12, 3 }; // WEEKEVENTREG_SAVED_KOUME
 constexpr int WORD_COLLECTIBLE = 7;
 // The hidden Bombers of Clock Town: event byte 11, bits 0 to 4, set when one is
 // caught. They are the caught list of the room.
@@ -137,6 +138,34 @@ bool Server::ConfirmWorldChange(Client& client, const nlohmann::json& payload) {
     return seq <= last;
 }
 
+// Koume lies hurt in the Woods of Mystery until a player gives her a potion. Every game sets
+// the event then, so the event alone does not tell who it was.
+void Server::RecordKoumeSaver(const Client& client, bool gavePotion) {
+    constexpr size_t MAX_SAVERS = 50;
+    RoomWorld& world = m_worlds[client.room];
+    auto& savers = world.koumeSavers;
+    if (!savers.empty() && IntField(savers.back(), "cycle", -1) == world.cycle) {
+        if (!gavePotion || BoolField(savers.back(), "gavePotion")) {
+            return; // the first one counts
+        }
+        savers.erase(savers.size() - 1);
+    }
+    while (savers.size() >= MAX_SAVERS) {
+        savers.erase(0);
+    }
+    const RoomClock& clock = m_roomClocks[client.room];
+    std::string name = client.state.value("name", std::string("Player"));
+    savers.push_back(nlohmann::json{ { "name", name },
+                                     { "profile", client.profileName },
+                                     { "clientId", client.id },
+                                     { "cycle", world.cycle },
+                                     { "day", clock.day },
+                                     { "time", clock.time },
+                                     { "gavePotion", gavePotion } });
+    Log("MMOnlineServer: room '%s' Koume saved by '%s' (client %u) in cycle %d%s\n", client.room.c_str(), name.c_str(),
+        client.id, world.cycle, gavePotion ? "" : ", from the event flag only");
+}
+
 bool Server::HandleWorldPacket(Client& client, const std::string& type, const nlohmann::json& payload) {
     if (type == "WORLD_STATE_REQUEST") {
         SendWorldState(client);
@@ -203,6 +232,11 @@ bool Server::HandleWorldPacket(Client& client, const std::string& type, const nl
         return true;
     }
 
+    if (type == "WORLD_KOUME_SAVED") {
+        RecordKoumeSaver(client, true);
+        return true;
+    }
+
     if (type == "WORLD_FLAG") {
         auto changes = payload.find("changes");
         if (changes == payload.end() || !changes->is_array()) {
@@ -239,6 +273,10 @@ bool Server::HandleWorldPacket(Client& client, const std::string& type, const nl
                 continue;
             }
             stored = entry;
+            if (!isLate && word == WORD_EVENT && scene == KOUME_EVENT[0] && bit == KOUME_EVENT[1] &&
+                BoolField(entry, "on")) {
+                RecordKoumeSaver(client, false);
+            }
             if (isLate) {
                 world.saved["scenes"][std::to_string(scene)][std::to_string(word) + ":" + std::to_string(bit)] = entry;
             }
@@ -371,7 +409,7 @@ void Server::SendRoomInfo(Client& client) {
                                  { "session", client.session },
                                  { "profiles", m_profiles },
                                  // What an older server cannot do.
-                                 { "features", { "worldAck", "playerRelay", "chat" } } });
+                                 { "features", { "worldAck", "playerRelay", "chat", "lobby" } } });
 }
 
 void Server::SendWorldState(Client& client) {

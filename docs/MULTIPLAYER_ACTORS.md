@@ -1,6 +1,6 @@
 # Actors in multiplayer
 
-325 of the 574 actors have some sync. This list was made from the code on 2026-12-27.
+329 of the 574 actors have some sync. This list was made from the code on 2026-12-27.
 It groups actors by the category they spawn with. An actor can have more than one variant,
 and the sync can cover only some of them.
 See the [sync exceptions](../server/README.md#sync-exceptions) for what stays with each player.
@@ -111,7 +111,7 @@ Every enemy within 4,000 units of a player is shared, up to 64 in a room. This g
 | Wizrobe Fire/Ice Attack | `EN_WIZ_FIRE` | Made by the shared attack of the Wizrobe |
 | Wolfos/White Wolfos | `EN_WF` | Position, animation, health and behaviour |
 
-## NPCs (152)
+## NPCs (153)
 
 Every NPC within 2,000 units of a player is shared, up to 48 in a scene. An NPC that talks to a player is run by the game of that player, and the others get its position and animation.
 
@@ -169,6 +169,7 @@ Every NPC within 2,000 units of a player is shared, up to 48 in a scene. An NPC 
 | Enemy Frog (beta) | `EN_FG` | Position, animation and behaviour |
 | Evan (Zora Synthesizer) | `EN_ZOS` | Position, animation and behaviour |
 | Fishing Pond Elements | `EN_FISHING` | Position, animation and behaviour |
+| Flat/Sharp | `EN_PO_COMPOSER` | Healed Sharp, for players in the same room of his cave. The rest is local |
 | Frog Choir Frog | `EN_MINIFROG` | Position, animation and behaviour |
 | Gabora | `EN_KGY` | Position, animation and behaviour |
 | Gate-Blocking Soldier | `EN_STOP_HEISHI` | The player it deals with runs it, the others see that |
@@ -270,7 +271,7 @@ Every NPC within 2,000 units of a player is shared, up to 48 in a scene. An NPC 
 | Zora with Directions/Pot Game Zora | `EN_ZOT` | Position, animation and behaviour |
 | Zubora | `EN_KBT` | Position, animation and behaviour |
 
-## Objects and scenery (62)
+## Objects and scenery (65)
 
 Only the actions in the last column are shared.
 
@@ -336,6 +337,9 @@ Only the actions in the last column are shared.
 | Sun Block | `OBJ_LIGHTBLOCK` | Breaks or disappears for everybody |
 | Swamp Tour Boat | `BG_INGATE` | Where the swamp tour boat of another player is |
 | Tent-Shaped spide web | `OBJ_SPIDERTENT` | Breaks or disappears for everybody |
+| Elevator (Great Bay Temple) | `BG_DBLUE_ELEVATOR` | Movement, players on it |
+| Great Bay Moving parts | `BG_DBLUE_MOVEBG` | Turning of the valves, the water wheel and the shaft with the platforms, players on them |
+| Seesaw/Waterwheel w/ platforms (Great Bay Temple) | `BG_DBLUE_BALANCE` | Movement, the weight of every player, players on it |
 | Waterfall (Great Bay Temple) | `BG_DBLUE_WATERFALL` | Freezing and breaking |
 | Wooden Barrel/Breakable Pirate Panel | `OBJ_TARU` | Breaking |
 
@@ -375,7 +379,7 @@ Drawn in the other games as copies.
 | Spin Attack/Sword Beam | `EN_M_THUNDER` | Spin attack light |
 | Zora Boomerang | `EN_BOOM` | Zora fins |
 
-## May follow a shared flag (61)
+## May follow a shared flag (58)
 
 These have no sync of their own. They read a switch, chest or cleared room flag, and the flags of the scene are shared. So the result can be the same for everybody, but the movement on the way is not sent. This part comes from a search in the code and was not tested actor by actor.
 
@@ -384,14 +388,12 @@ These have no sync of their own. They read a switch, chest or cleared room flag,
 | (Unknown) - EnFr | `EN_FR` |
 | Brown Elevator (Dampe's Grave) | `OBJ_LIFT` |
 | Deku Shrine Flames | `EN_LIGHT` |
-| Elevator (Great Bay Temple) | `BG_DBLUE_ELEVATOR` |
 | Event Trigger | `EN_TIME_TAG` |
 | Flat's Tomb | `BG_HAKA_TOMB` |
 | Flat's Tomb Curtain | `BG_HAKA_CURTAIN` |
 | Garo Spawner | `EN_ENCOUNT3` |
 | Goron Link Switch | `BG_HAKUGIN_SWITCH` |
 | Gossip Stone | `EN_GS` |
-| Great Bay Moving parts | `BG_DBLUE_MOVEBG` |
 | Great Bay Temple Weather(?) | `BG_BREAKWALL` |
 | Great Fairy | `BG_DY_YOSEIZO` |
 | Group Rupee spawner | `OBJ_MURE3` |
@@ -415,7 +417,6 @@ These have no sync of their own. They read a switch, chest or cleared room flag,
 | Ring of Fire | `OBJ_FIRESHIELD` |
 | Rotating Room (Stone Tower Temple) | `BG_IKANA_ROTARYROOM` |
 | Sakon's Hideout Object | `OBJ_NOZOKI` |
-| Seesaw/Waterwhell w/ platforms (Great Bay Temple) | `BG_DBLUE_BALANCE` |
 | Sliding Doors (Deku Shrine) | `BG_CRACE_MOVEBG` |
 | Sliding grated shutters | `OBJ_Y2SHUTTER` |
 | Soft Soil w/Skulltula (Swamp Spider House) | `OBJ_MAKEKINSUTA` |
@@ -443,7 +444,7 @@ These have no sync of their own. They read a switch, chest or cleared room flag,
 | Wooden Door (copy) | `EN_DOOR_ETC` |
 | Wooden Ladder | `BG_LADDER` |
 
-## No sync (188)
+## No sync (187)
 
 Each game runs its own copy. Many are effects, cutscene actors, or move the same way in every game anyway.
 
@@ -504,7 +505,6 @@ Each game runs its own copy. Many are effects, cutscene actors, or move the same
 | Fireworks | `EN_HANABI` |
 | Fish | `EN_FISH` |
 | Flag/Carnival Platform (South Clock Town) | `OBJ_TOKEI_TURRET` |
-| Flat/Sharp | `EN_PO_COMPOSER` |
 | Floating Block (Deku Shrine/Snowhead Temple) | `BG_DANPEI_MOVEBG` |
 | Floating Block (Deku Shrine/Snowhead Temple) | `OBJ_DANPEILIFT` |
 | gameplay_keep item(?) | `EN_A_OBJ` |

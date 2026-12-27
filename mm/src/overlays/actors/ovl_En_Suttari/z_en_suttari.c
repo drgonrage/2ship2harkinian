@@ -10,6 +10,7 @@
 #include "overlays/actors/ovl_En_Elf/z_en_elf.h"
 #include "overlays/effects/ovl_Effect_Ss_Solder_Srch_Ball/z_eff_ss_solder_srch_ball.h"
 #include "2s2h/GameInteractor/GameInteractor.h"
+#include "2s2h/Network/MMOnline/WorldSync.h" // 2S2H [MMOnline]
 
 #define FLAGS (ACTOR_FLAG_ATTENTION_ENABLED | ACTOR_FLAG_FRIENDLY | ACTOR_FLAG_UPDATE_CULLING_DISABLED)
 
@@ -1036,11 +1037,15 @@ void func_80BAC6E8(EnSuttari* this, PlayState* play) {
             return;
         }
     } else if (play->sceneId == SCENE_BACKTOWN) {
-        if ((CURRENT_TIME >= CLOCK_TIME(0, 20)) && (CURRENT_TIME < CLOCK_TIME(6, 0))) {
+        // 2S2H [MMOnline] He stays while he is still there for another player
+        s32 isActiveForOthers = MMOnline_IsActiveForOthers(&this->actor);
+
+        if ((CURRENT_TIME >= CLOCK_TIME(0, 20)) && (CURRENT_TIME < CLOCK_TIME(6, 0)) && !isActiveForOthers) {
             Actor_Kill(&this->actor);
         }
 
-        if ((gSaveContext.save.entrance == ENTRANCE(NORTH_CLOCK_TOWN, 7)) || CHECK_WEEKEVENTREG(WEEKEVENTREG_58_40)) {
+        if ((gSaveContext.save.entrance == ENTRANCE(NORTH_CLOCK_TOWN, 7)) ||
+            (CHECK_WEEKEVENTREG(WEEKEVENTREG_58_40) && !isActiveForOthers)) {
             Actor_Kill(&this->actor);
         }
         this->csIdList[0] = this->actor.csId;

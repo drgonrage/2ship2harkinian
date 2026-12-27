@@ -5,6 +5,7 @@
  */
 
 #include "z_en_tru.h"
+#include "2s2h/Network/MMOnline/WorldSync.h"
 #include "objects/gameplay_keep/gameplay_keep.h"
 
 #define FLAGS                                                                                  \
@@ -763,6 +764,7 @@ s32 func_80A872AC(EnTru* this, PlayState* play) {
             (player->exchangeItemAction == PLAYER_IA_BOTTLE_POTION_BLUE)) {
             this->unk_34E |= 0x2000;
             this->unk_38C = player->exchangeItemAction;
+            MMOnline_OnKoumeSaved(); // 2S2H [MMOnline]
         } else if (player->exchangeItemAction != PLAYER_IA_NONE) {
             this->unk_34E |= 0x4000;
         }
@@ -907,6 +909,7 @@ s32 func_80A8777C(Actor* thisx, PlayState* play) {
 
             if ((itemAction == PLAYER_IA_BOTTLE_POTION_RED) || (itemAction == PLAYER_IA_BOTTLE_POTION_BLUE)) {
                 this->unk_34E |= 8;
+                MMOnline_OnKoumeSaved(); // 2S2H [MMOnline]
                 if (itemAction == PLAYER_IA_BOTTLE_POTION_RED) {
                     this->unk_390 = 1;
                 } else {

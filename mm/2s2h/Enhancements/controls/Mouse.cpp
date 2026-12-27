@@ -1,6 +1,7 @@
 #include "Mouse.h"
 #include "MouseCapture.h"
 #include "2s2h/GameInteractor/GameInteractor.h"
+#include "2s2h/Network/MMOnline/Lobby.h"
 #include "z64player.h"
 #include "global.h"
 #include <ship/Context.h>
@@ -43,7 +44,8 @@ void MouseCapture::MigrateSettings() {
 
 void MouseCapture::Update() {
     auto window = GetWindow();
-    const bool isOn = CVAR_MOUSE_LOOK_VALUE != 0;
+    // The lobby has buttons to click.
+    const bool isOn = CVAR_MOUSE_LOOK_VALUE != 0 && !Lobby::IsOpen();
     // libultraship captures the mouse itself when Escape closes the menu.
     window->SetAutoCaptureMouse(isOn);
     // Only on a change: some desktops refuse it, and it would fail again in every frame.

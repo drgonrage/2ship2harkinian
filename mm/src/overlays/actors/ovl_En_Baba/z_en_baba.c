@@ -6,6 +6,7 @@
 
 #include "z_en_baba.h"
 #include "2s2h/GameInteractor/GameInteractor.h"
+#include "2s2h/Network/MMOnline/WorldSync.h" // 2S2H [MMOnline]
 
 #define FLAGS (ACTOR_FLAG_ATTENTION_ENABLED | ACTOR_FLAG_FRIENDLY | ACTOR_FLAG_UPDATE_CULLING_DISABLED)
 
@@ -526,8 +527,10 @@ void EnBaba_FinishInit(EnBaba* this, PlayState* play) {
         if ((BOMB_SHOP_LADY_GET_TYPE(&this->actor) == BOMB_SHOP_LADY_TYPE_FOLLOW_SCHEDULE) &&
             (gSaveContext.save.entrance != ENTRANCE(NORTH_CLOCK_TOWN, 7)) &&
             (BOMB_SHOP_LADY_GET_PATH_INDEX(&this->actor) != BOMB_SHOP_LADY_PATH_INDEX_NONE)) {
-            if (CHECK_WEEKEVENTREG(WEEKEVENTREG_58_40) ||
-                ((CURRENT_TIME >= CLOCK_TIME(0, 20)) && (CURRENT_TIME < CLOCK_TIME(6, 0)))) {
+            // 2S2H [MMOnline] She stays while she still walks for another player
+            if ((CHECK_WEEKEVENTREG(WEEKEVENTREG_58_40) ||
+                 ((CURRENT_TIME >= CLOCK_TIME(0, 20)) && (CURRENT_TIME < CLOCK_TIME(6, 0)))) &&
+                !MMOnline_IsActiveForOthers(&this->actor)) {
                 Actor_Kill(&this->actor);
                 return;
             }
@@ -538,7 +541,8 @@ void EnBaba_FinishInit(EnBaba* this, PlayState* play) {
             this->actionFunc = EnBaba_FollowSchedule;
         } else if ((BOMB_SHOP_LADY_GET_TYPE(&this->actor) == BOMB_SHOP_LADY_TYPE_IDLE) &&
                    (gSaveContext.save.entrance == ENTRANCE(NORTH_CLOCK_TOWN, 7))) {
-            if (CHECK_WEEKEVENTREG(WEEKEVENTREG_81_02)) {
+            // 2S2H [MMOnline] She may talk to another player now
+            if (CHECK_WEEKEVENTREG(WEEKEVENTREG_81_02) && !MMOnline_IsGuestStarting()) {
                 Actor_Kill(&this->actor);
                 return;
             }

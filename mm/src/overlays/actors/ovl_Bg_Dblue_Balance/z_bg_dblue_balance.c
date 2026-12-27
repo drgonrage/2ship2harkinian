@@ -5,6 +5,7 @@
  */
 
 #include "z_bg_dblue_balance.h"
+#include "2s2h/Network/MMOnline/WorldSync.h"
 #include "objects/object_dblue_object/object_dblue_object.h"
 #include "prevent_bss_reordering.h"
 
@@ -573,7 +574,9 @@ void func_80B833C4(BgDblueBalance* this, PlayState* play) {
     s16 sp24;
 
     if (this->isSwitchFlagSet) {
-        if (!this->isSwitchFlagSet2 && (this->unk_17F == 0)) {
+        // 2S2H [MMOnline] Only the player who stopped the water sees the camera.
+        if (!this->isSwitchFlagSet2 && (this->unk_17F == 0) &&
+            !MMOnline_IsSwitchChangeRemote(BGDBLUEBALANCE_GET_SWITCH_FLAG(&this->dyna.actor), 1)) {
             this->unk_17F = 1;
         }
 

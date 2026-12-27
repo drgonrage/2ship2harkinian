@@ -2,6 +2,7 @@
 #define MM_ONLINE_H
 #ifdef __cplusplus
 
+#include <array>
 #include <cstdint>
 #include <ctime>
 #include <map>
@@ -359,6 +360,15 @@ struct MMOnlineClientState {
     // Realtime data, sent every frame while another player is in the scene.
     PosRot posRot{};
     RemoteMotion motion;
+    // The moving part that the player stands on (its key and which piece), and the place on it.
+    // See EnvironmentSync::PlaceRider.
+    bool isRiding = false;
+    std::array<int, 7> ride{};
+    Vec3f ridePos{};
+    RemoteMotion rideMotion;
+    bool rideShown = false;
+    Vec3f rideShownPos{};
+    Vec3f rideGap{};
     // In the small copy of Twinmold's arena (Giant's Mask). posRot is in the arena of
     // this machine already.
     bool inGiantArena = false;
@@ -625,10 +635,12 @@ class MMOnline : public Network {
     // From ROOM_INFO. Empty without a connection.
     std::string roomSaveId;
     // From the "features" of ROOM_INFO. The server answers each lasting change of the
-    // world, gives one player update to everybody in the scene, and has a chat.
+    // world, gives one player update to everybody in the scene, has a chat, and has a lobby
+    // before the opening cutscene.
     bool serverConfirmsWorld = false;
     bool serverRelaysPlayers = false;
     bool serverHasChat = false;
+    bool serverHasLobby = false;
     int roundTripMs = 0;
     int64_t heartbeatSentMs = 0;
     // For the ping menu, -1 while unknown. Unlike roundTripMs without the wait for the
@@ -884,6 +896,9 @@ class MMOnline : public Network {
     void SendPacket_RescueHit(Actor* actor, const ActorSync::RescueHit& hit);
     void HandlePacket_RescueHit(nlohmann::json& payload);
     void HandlePacket_PropHit(nlohmann::json& payload);
+    // The characters that the scene places only for a player who came through one entrance.
+    void UpdateGuests();
+    void RemoveGuests();
     bool BeforeActorUpdate(Actor* actor);
     void AfterActorUpdate(Actor* actor);
     // A guard that deals with another player is drawn as the one of that player.

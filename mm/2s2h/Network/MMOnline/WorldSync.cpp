@@ -137,6 +137,9 @@ std::map<int, std::map<std::string, int64_t>> sTorches;
 std::set<const Actor*> sKnownTorches;
 // Who changed a switch of this scene last, when that was another player.
 std::map<int, std::pair<uint32_t, bool>> sRemoteSwitches;
+// For each switch of this scene that changed: the number of the change, and whether another player made it.
+std::map<int, std::pair<uint64_t, bool>> sSwitchChanges;
+uint64_t sSwitchChangeCount = 0;
 std::map<FlagId, FlagActivity> sActivity;
 std::deque<PendingShow> sShows;
 // Items that this player gets from something that is already shared.
@@ -362,6 +365,7 @@ void OnOwnFlag(s16 scene, FlagType type, u32 flag, bool on) {
         }
         word = WORDS[flag / 32];
         sRemoteSwitches.erase((int)flag);
+        sSwitchChanges[(int)flag] = { ++sSwitchChangeCount, false };
     } else if (type == FLAG_CYCL_SCENE_CHEST) {
         word = WORD_CHEST;
     } else if (type == FLAG_CYCL_SCENE_CLEARED_ROOM) {
@@ -1255,6 +1259,10 @@ void ApplyFlag(const FlagId& flag, bool on, int dungeon, uint32_t clientId) {
     }
     if (IsSet(flag) == on || (IsTemp(flag) && !IsLive(flag))) {
         return;
+    }
+    if (IsLive(flag) && (flag.word <= WORD_SWITCH1 || IsTemp(flag))) {
+        int base = flag.word <= WORD_SWITCH1 ? flag.word : flag.word - WORD_SWITCH2 + 2;
+        sSwitchChanges[base * 32 + flag.bit] = { ++sSwitchChangeCount, true };
     }
     SetFlag(flag, on);
 
@@ -2230,7 +2238,7 @@ bool IsLasting(const nlohmann::json& packet) {
         int word = Int(packet["changes"][0], "word", -1);
         return word != WORD_SWITCH2 && word != WORD_SWITCH3;
     }
-    return type == "WORLD_ITEM" || type == "WORLD_TRADE" || type == "WORLD_EGG";
+    return type == "WORLD_ITEM" || type == "WORLD_TRADE" || type == "WORLD_EGG" || type == "WORLD_KOUME_SAVED";
 }
 
 // Names this game for the server, which counts the changes of each game.
@@ -2464,6 +2472,7 @@ void OnSceneInit(s16 scene) {
     }
     sKnownTorches.clear();
     sRemoteSwitches.clear();
+    sSwitchChanges.clear();
     sActivity.clear();
     sLeaving.clear(); // the new scene knows the flags
     sOwnShowKey.clear();
@@ -2557,6 +2566,7 @@ static void Reset() {
     sTorches.clear();
     sKnownTorches.clear();
     sRemoteSwitches.clear();
+    sSwitchChanges.clear();
     sActivity.clear();
     sOwnShowKey.clear();
     sShows.clear();
@@ -2816,6 +2826,29 @@ extern "C" s32 MMOnline_SharesWorld(void) {
     return SharesWorld();
 }
 
+extern "C" s32 MMOnline_IsSwitchChangeRemote(s32 firstFlag, s32 count) {
+    std::pair<uint64_t, bool> last{ 0, false };
+    for (auto it = sSwitchChanges.lower_bound(firstFlag); it != sSwitchChanges.end() && it->first < firstFlag + count;
+         ++it) {
+        last = std::max(last, it->second);
+    }
+    return last.second && SharesWorld();
+}
+
+extern "C" s32 MMOnline_IsStoneTowerInUse(void) {
+    if (!SharesWorld()) {
+        return false;
+    }
+    const auto& clients = MMOnline::Instance->clients;
+    // Also one without a signal for a moment: it is still there when it comes back.
+    return std::any_of(clients.begin(), clients.end(), [](const auto& entry) {
+        const MMOnlineClientState& client = entry.second;
+        return !client.self && entry.first != MMOnline::Instance->ownClientId && client.isSaveLoaded &&
+               (client.sceneNum == SCENE_F40 || client.sceneNum == SCENE_F41 || client.sceneNum == SCENE_INISIE_N ||
+                client.sceneNum == SCENE_INISIE_R || client.sceneNum == SCENE_INISIE_BS);
+    });
+}
+
 extern "C" void MMOnline_OnChestOpened(Actor* chest, s32 getItemId, s32 chestFlag, s32 collectibleFlag, s32 slow) {
     // The fairy of a chest flies out and is taken later. An ice trap is only
     // for the one who opened it.
@@ -2873,6 +2906,12 @@ extern "C" void MMOnline_OnZoraEggAdded(s32 count) {
 
 extern "C" void MMOnline_OnKeyUsed(void) {
     sKeyDungeon = (int)gSaveContext.mapIndex;
+}
+
+extern "C" void MMOnline_OnKoumeSaved(void) {
+    if (SharesStory()) {
+        Send({ { "type", "WORLD_KOUME_SAVED" } });
+    }
 }
 
 extern "C" void MMOnline_OnTorchLit(Actor* torch, s32 frames) {

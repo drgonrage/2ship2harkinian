@@ -5,6 +5,7 @@
  */
 
 #include "z_en_bom_bowl_man.h"
+#include "2s2h/Network/MMOnline/WorldSync.h"
 #include "objects/object_cs/object_cs.h"
 #include "2s2h/GameInteractor/GameInteractor.h"
 
@@ -163,7 +164,8 @@ void EnBomBowlMan_Init(Actor* thisx, PlayState* play) {
                                                         CHECK_WEEKEVENTREG(WEEKEVENTREG_ENTERED_BOMBERS_CODE) &&
                                                             !CHECK_QUEST_ITEM(QUEST_BOMBERS_NOTEBOOK),
                                                         this),
-                              this)) {
+                              this) ||
+        MMOnline_IsGuestStarting()) { // 2S2H [MMOnline] He talks to another player
         this->csId = this->actor.csId;
         if (this->csId == 0) {
             Actor_Kill(&this->actor);

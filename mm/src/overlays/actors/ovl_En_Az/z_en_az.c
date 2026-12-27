@@ -6,6 +6,7 @@
 
 #include "prevent_bss_reordering.h"
 #include "z_en_az.h"
+#include "2s2h/Network/MMOnline/WorldSync.h"
 #include "overlays/actors/ovl_En_Twig/z_en_twig.h"
 #include "overlays/actors/ovl_En_Fish/z_en_fish.h"
 
@@ -246,7 +247,8 @@ void EnAz_Init(Actor* thisx, PlayState* play2) {
             phi_v1 = true;
             break;
     }
-    if (phi_v1) {
+    // 2S2H [MMOnline] The race of another player
+    if (phi_v1 && !MMOnline_IsGuestStarting()) {
         Actor_Kill(&this->actor);
         return;
     }

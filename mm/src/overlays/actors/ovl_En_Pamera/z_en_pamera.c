@@ -5,6 +5,7 @@
  */
 
 #include "z_en_pamera.h"
+#include "2s2h/Network/MMOnline/WorldSync.h"
 #include "overlays/actors/ovl_En_Bom/z_en_bom.h"
 #include "overlays/actors/ovl_En_Door/z_en_door.h"
 
@@ -179,7 +180,7 @@ void EnPamera_Init(Actor* thisx, PlayState* play) {
         if (CHECK_WEEKEVENTREG(WEEKEVENTREG_61_04)) {
             if (!CHECK_WEEKEVENTREG(WEEKEVENTREG_59_01) || (gSaveContext.save.entrance != ENTRANCE(IKANA_CANYON, 2))) {
                 if ((gSaveContext.save.entrance != ENTRANCE(IKANA_CANYON, 2)) &&
-                    CHECK_WEEKEVENTREG(WEEKEVENTREG_59_01)) {
+                    CHECK_WEEKEVENTREG(WEEKEVENTREG_59_01) && !MMOnline_LeavesPamelaFlag()) { // 2S2H [MMOnline]
                     CLEAR_WEEKEVENTREG(WEEKEVENTREG_59_01);
                 }
                 func_80BD8700(this);

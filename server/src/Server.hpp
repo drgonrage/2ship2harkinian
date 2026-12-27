@@ -74,6 +74,11 @@ struct Client {
     double chatLeft = 0.0;
     uint64_t chatMs = 0;
     bool chatWarned = false;
+    // It picked a new file and waits for the start. See Lobby.cpp.
+    bool inLobby = false;
+    bool isReady = false;
+    // When its game goes into the opening cutscene, 0 without a start.
+    uint64_t lobbyStartMs = 0;
 
     bool Connected() const {
         return socket != INVALID_SOCKET;
@@ -133,6 +138,9 @@ struct RoomWorld {
     // The eggs in the tank of the Marine Research Lab: the eggs of every player go
     // into it. -1 while nobody has put one in this cycle.
     int labEggs = -1;
+    // Who saved Koume, the newest last: name, profile, clientId, cycle, day, time and
+    // gavePotion. That is false when only the event flag arrived, from an older game.
+    nlohmann::json koumeSavers = nlohmann::json::array();
     // The codes that the game draws for each save: "lottery", "spiders" and
     // "bombers". Drawn once for the room, and the same for every player.
     nlohmann::json codes = nlohmann::json::object();
@@ -229,6 +237,18 @@ class Server {
     std::string DescribeClock(const std::string& room) const;
     std::vector<const Client*> PlayersIn(const std::string& room) const;
 
+    // The lobby before the opening cutscene. See Lobby.cpp.
+    // Returns false for another type.
+    bool HandleLobbyPacket(Client& client, const std::string& type, const nlohmann::json& payload);
+    // Tells the players in the lobby who is in the room and who can start. Nothing without one.
+    void BroadcastLobby(const std::string& room);
+    // The one with the start button, 0 while nobody waits.
+    uint32_t LobbyHostId(const std::string& room) const;
+    static const char* LobbyStatus(const Client& client);
+    // In a game, or on the way into one from the lobby.
+    static bool IsPlaying(const Client& client);
+    void SendLobbyStart(Client& client, uint64_t startMs, bool isLate);
+
     void Send(Client& client, const nlohmann::json& payload);
     void QueueFrame(Client& client, const std::string& text);
     void BroadcastState(const std::string& room);
@@ -283,6 +303,7 @@ class Server {
     void SendRoomInfo(Client& client);
     void SendWorldState(Client& client);
     // The flags that only last while somebody is in the scene.
+    void RecordKoumeSaver(const Client& client, bool gavePotion);
     void ForgetEmptyScene(const std::string& room, int sceneNum, uint32_t exceptId = 0);
     void StartNewWorldCycle(const std::string& room, bool moonCrash);
     // A new day: the flags that only last for one day go off (Sram_IncrementDay).

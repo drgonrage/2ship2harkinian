@@ -368,6 +368,17 @@ s32 CutsceneManager_GetStartMethod(void) {
     return sCutsceneMgr.startMethod;
 }
 
+// The running cutscene goes on, but it does not hold the player any more.
+void CutsceneManager_ReleasePlayer(void) {
+    if ((sCutsceneMgr.startMethod == CS_START_2) && (sCutsceneMgr.targetActor != NULL)) {
+        sCutsceneMgr.targetActor->flags &= ~ACTOR_FLAG_FREEZE_EXCEPTION;
+    }
+    if (sCutsceneMgr.startMethod != CS_START_0) {
+        Player_SetCsActionWithHaltedActors(sCutsceneMgr.play, NULL, PLAYER_CSACTION_END);
+        sCutsceneMgr.startMethod = CS_START_0;
+    }
+}
+
 Actor* CutsceneManager_GetTargetActor(void) {
     return sCutsceneMgr.targetActor;
 }

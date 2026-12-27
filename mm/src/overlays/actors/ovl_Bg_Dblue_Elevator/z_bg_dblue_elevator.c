@@ -323,6 +323,51 @@ void BgDblueElevator_Move(BgDblueElevator* this, PlayState* play) {
     }
 }
 
+// 2S2H [MMOnline] The room master moves the elevator, and the others follow it.
+s32 BgDblueElevator_GetMode(BgDblueElevator* this) {
+    if (this->actionFunc == BgDblueElevator_Move) {
+        return 2;
+    }
+    return (this->actionFunc == BgDblueElevator_Pause) ? 1 : 0;
+}
+
+void BgDblueElevator_SetMode(BgDblueElevator* this, s32 mode, s32 direction, f32 posStep, s32 timer) {
+    f32 maxStep = D_80B92960[BG_DBLUE_ELEVATOR_GET_INDEX(&this->dyna.actor)].targetPosStep;
+
+    if (mode != BgDblueElevator_GetMode(this)) {
+        if (mode == 2) {
+            BgDblueElevator_SetupMove(this);
+        } else if (mode == 1) {
+            BgDblueElevator_SetupPause(this);
+        } else {
+            BgDblueElevator_SetupWaitActivation(this);
+        }
+    }
+    this->direction = direction;
+    this->posStep = CLAMP(posStep, 0.0f, maxStep);
+    if (mode == 1) {
+        this->pauseTimer = timer;
+    } else if (mode == 0) {
+        this->activationTimer = timer;
+    }
+}
+
+void BgDblueElevator_SetOffset(BgDblueElevator* this, f32 posOffset) {
+    BgDblueElevatorStruct1* ptr = &D_80B92960[BG_DBLUE_ELEVATOR_GET_INDEX(&this->dyna.actor)];
+    Vec3f basePosOffset = { 0.0f, 0.0f, 0.0f };
+    Vec3f worldOffset;
+
+    this->posOffset = CLAMP(posOffset, -ptr->targetPosOffset, ptr->targetPosOffset);
+    if (!ptr->isHorizontal) {
+        this->dyna.actor.world.pos.y = this->dyna.actor.home.pos.y + this->posOffset;
+    } else {
+        basePosOffset.x = this->posOffset;
+        Matrix_RotateYS(this->dyna.actor.shape.rot.y, MTXMODE_NEW);
+        Matrix_MultVec3f(&basePosOffset, &worldOffset);
+        Math_Vec3f_Sum(&this->dyna.actor.home.pos, &worldOffset, &this->dyna.actor.world.pos);
+    }
+}
+
 void BgDblueElevator_Update(Actor* thisx, PlayState* play) {
     BgDblueElevator* this = (BgDblueElevator*)thisx;
 

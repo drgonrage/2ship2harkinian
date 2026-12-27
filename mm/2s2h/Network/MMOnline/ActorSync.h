@@ -71,7 +71,9 @@ bool HasPose(Actor* actor, const std::vector<Skeleton>& skeletons);
 nlohmann::json BehaviorToJson(Actor* actor);
 Behavior BehaviorFromJson(const nlohmann::json& value, s16 actorId);
 // Changes nothing and returns false when the state does not fit this copy.
-bool ApplyBehavior(Actor* actor, const Behavior& behavior);
+// False until the actor has made its skeleton. Some do that in their first update.
+bool HasSkeleton(Actor* actor);
+bool ApplyBehavior(Actor* actor, const Behavior& behavior, const std::vector<Skeleton>& skeletons);
 // Keeps an NPC solid in a frame in which its update does not run.
 void SetNpcCollision(Actor* actor);
 

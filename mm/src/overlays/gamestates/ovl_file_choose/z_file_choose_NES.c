@@ -14,6 +14,7 @@
 #include "misc/title_static/title_static.h"
 #include "2s2h/Enhancements/FrameInterpolation/FrameInterpolation.h"
 #include "2s2h/GameInteractor/GameInteractor.h"
+#include "2s2h/Network/MMOnline/Lobby.h"
 #include "2s2h/Network/MMOnline/WorldSync.h"
 #include "2s2h_assets.h"
 #include <string.h>
@@ -2238,8 +2239,21 @@ void FileSelect_LoadGame(GameState* thisx) {
     FileSelectState* this = (FileSelectState*)thisx;
     u16 i;
 
+    // 2S2H [MMOnline] The player waits for the others in the lobby.
+    if (MMOnline_UpdateLobby(&this->state)) {
+        return;
+    }
+
     gSaveContext.fileNum = this->buttonIndex;
     Sram_OpenSave(this, &this->sramCtx);
+
+    // #region 2S2H [MMOnline] A new game waits in the lobby. The file is read again after it, because the file select
+    // moves the clock of the loaded one.
+    if ((gSaveContext.save.entrance == ENTRANCE(CUTSCENE, 0)) && MMOnline_OpenLobby()) {
+        this->screenFillAlpha = 255;
+        return;
+    }
+    // #endregion
 
     gSaveContext.gameMode = GAMEMODE_NORMAL;
 

@@ -138,12 +138,13 @@ Each JSON object has a `type` field:
 | `ENEMY_UPDATE` | both | Enemy positions, angles, velocity, health and the colour filter of the last hit, twenty times a second. Each enemy also carries the spawn point that names it. The server forwards it to the rest of the room. |
 | `ENEMY_DEATH` | both | One enemy died: id, params and the spawn point that names it. Any client sends it for an enemy that it killed, and the other clients kill their copy. The server relays it to the rest of the room. |
 | `ENEMY_SPAWN` | both | One client made an enemy that the other clients may not have: id, params, home position, world position, rotation and health. The server sends it only to the clients that are in the same scene and within 4000 units of the spawn point. |
-| `ROOM_INFO` | server → client | `room`, `saveId`, the id of the room's save slots, `session`, a secret of this client, and `features`, what this server can do that an older one cannot (`worldAck`, `playerRelay`, `chat`). Sent after the handshake. |
+| `ROOM_INFO` | server → client | `room`, `saveId`, the id of the room's save slots, `session`, a secret of this client, and `features`, what this server can do that an older one cannot (`worldAck`, `playerRelay`, `chat`, `lobby`). Sent after the handshake. |
 | `WORLD_STATE_REQUEST` | client → server | Asks for the shared world. Sent on join and after a new cycle. |
 | `WORLD_STATE` | server → client | The shared world of the room: `cycle`, the scene flags (`scenes`), the flags that only last while a player is in the scene (`temp`), the lit `torches`, the `items` and the `trades`. |
 | `WORLD_FLAG` | both | Scene flags that changed: `changes`, a list of `scene`, `word`, `bit`, `on`, `keep` and `dungeon`. `keep` is set when the Song of Time does not reset the flag. `dungeon` is set when a small key was used. |
 | `WORLD_ITEM` | both | One player got an item that everyone gets. `key` names the chest or the giver, so it counts only once. |
 | `WORLD_TRADE` | both | One of the three trade slots changed: `slot` and `item`, 255 when the item was handed over. |
+| `WORLD_KOUME_SAVED` | client → server | The player of this game gave Koume the potion. The server keeps who it was in `koumeSavers` of the room in its state file, one entry for each cycle, and writes it to its log. |
 | `WORLD_ACK` | server → client | The server has the change with the number `seq`. See [Changes that the room must get](#changes-that-the-room-must-get). |
 | `WORLD_ITEM_SHOWN` | both | The player who opened the chest holds the item up now. |
 | `WORLD_TORCH` | both | One torch was lit, and for how many milliseconds (`ms`, -1 for good). |
@@ -153,6 +154,9 @@ Each JSON object has a `type` field:
 | `WORLD_TIME` | server → client | The clock of the room: `time`, `day` and the client id that reported it. The server owns it and advances it. Sent when a client joins, four times a second, and when the clock starts or stops. |
 | `HEARTBEAT` | both | Keeps an idle client connected. The server echoes an optional `sentMs` to the sender so the game can estimate transit time for rolling boulders. With `pingMs`, the last ping that this game measured (-1 for none), the answer also has `pings`: the client id and ping of each player in the room. |
 | `CHAT` | both | One line of the chat. The client sends `text`. The server sends `text`, `name` and `clientId` to the whole room, the sender included. With `system` set it is a notice without a name, for one player or the room. See [Chat and commands](#chat-and-commands). |
+| `LOBBY_JOIN`, `LOBBY_READY` and `LOBBY_LEAVE` | client → server | The player waits in the lobby, is ready or not (`ready`, also in `LOBBY_JOIN`), or goes back to the file select. See [The lobby](#the-lobby). |
+| `LOBBY` | server → client | To the players in the lobby, on every change: `host`, the client id with the start button, and `players`, the `clientId` and `status` of everybody in the room (`waiting`, `ready`, `choosing` a file, `playing` or `away`). |
+| `LOBBY_START` | both | The host sends it to start the game, with `anyway` set when somebody is not ready. The server sends everybody in the lobby `delayMs`, the time until the start, and `late` when the others play already. |
 | `SERVER_MESSAGE` | server → client | Info or error, for example a version mismatch. |
 
 The protocol version is `MMO000010`. The server refuses other versions.
@@ -194,6 +198,15 @@ python3 server/test/mmo_proxy_test.py --case clock   # one case
   Escape cancels without opening the menu, that a message reaches both games, and
   that both follow the clock of the terminal and a Song of Double Time after it.
   With `--keep` and `grim` it also takes screenshots.
+- `--case soaring` (Linux and macOS) has a player soar away from the inverted Stone Tower
+  while another one is on the tower, in the temple or in Clock Town.
+- `--case temple` compares the moving parts of the Great Bay Temple in two games: the valves and their
+  cameras, the elevators, a seesaw and the shaft. `--scene valves`, `elevators`, `seesaws` or `shaft` runs one.
+- `--case lobby` (needs `--headless`, Linux) makes a new file in two hidden games with key
+  presses. It checks the ready marks, the question before a start without everybody, the
+  way back, a server restart in the lobby, that both cutscenes start within 250 ms and a
+  player who comes later. `LobbyTest` in `server_relay_test.py` checks the rules without a
+  game.
 - `time songs` (`--case songs`) needs no game. Two socket clients vote on the
   Song of Double Time by day and by night, a refusal, Pierre's dance (by
   distance, no prompt), a player far from him, his dig on the third night, the
@@ -345,6 +358,26 @@ With [MMSteamLink](../steam/README-Steam.md) the terminal is that of the helper.
 each line with a slash to the server through a pipe, and shows the lines of the server's
 log that start with `> `, which are the replies.
 
+## The lobby
+
+A file that starts with the opening cutscene opens the lobby first. It shows everybody in
+the room. The host has **Start Game**, the others have **Ready**, and **Back** goes to the
+file select. The mouse works, and A and B on the controller. The chat works too.
+
+- The host is the room owner of `--one-room` when they are in the lobby, or else the player
+  in the lobby with the lowest client id, who joined the room first. When the host leaves or
+  gets no signal, the next player is the host.
+- When somebody is not ready or still picks a file, the host has to press twice. Then
+  everybody in the lobby starts, ready or not.
+- The server picks a moment one second later. It takes half of the ping of each player off
+  their wait, so the cutscene starts at the same time for all. Skipping parts of it is up
+  to each player.
+- Somebody who opens a new file while others in the room play goes into the game at once.
+- After a lost connection the game joins the lobby again and stays ready.
+- A signed-in player whose file is made again on a new machine goes past the lobby.
+- There is no lobby offline, with an older server, in a file that is past the opening, or
+  in a randomizer file, which has no opening cutscene.
+
 ## Pings
 
 P shows the players of the room and their pings, and closes the list again. It does
@@ -377,6 +410,12 @@ server. It holds:
   tokens, and quest items from characters. A player near the opened chest
   (same scene, 600 units) holds the item up together with the opener. The
   others get it straight into the inventory with a message.
+
+The Stone Tower turns over for everybody, because its switch is shared. Players on the
+tower see it at once, and players in the temple when they come out. The Song of Soaring
+turns it back in the game, but not while another player is on the tower, in its temple or
+in Twinmold's Lair (`MMOnline_IsStoneTowerInUse`). When the last two soar away within a few
+seconds, each still sees the other there and the tower stays inverted.
 
 Rupees and ammunition from chests are shared too, and so are the Great Fairy's
 Sword and Mask and the powers from the Great Fairies (magic, double magic, spin
@@ -584,6 +623,28 @@ A client that just came into a room also counts as frozen, for 1.5 seconds, so i
 takes over the state of the others and does not reset it.
 When every client is frozen, the lowest id stays the master. Enemies do not go
 after a frozen player.
+
+The same wait of 1.5 seconds holds for the NPCs when a client loads a scene. Some
+NPCs load their skeleton in their first update. A copy takes the state of the other
+machine only when both have the same number of skeletons, or it would skip that
+update and crash. The lady of the Bomb Shop, Sakon and Kotake also leave when they
+load after somebody has seen them. They stay for a late player while another one in
+the scene still has them (`MMOnline_IsActiveForOthers`), and go on from where they
+are there.
+
+The scene places some characters only for a player who came through one entrance: the
+beavers of a race, the Gorons at the racetrack during a race, the lady of the Bomb Shop
+after the robbery, Romani with her reward, Sharp after his song, the leader of the
+Bombers at the hideout, and Pamela. The packet of the carried actors has them in
+`arrivals`, with the `entrance` of the player. A game in the same room that does not have
+one makes it with that entrance, shows it without its own update, and removes it when
+it is gone there (`UpdateGuests` in `Packets.cpp`). Pamela and Koume stay a normal
+NPC for everybody. A beaver that waits at the rapids is hidden while the same brother
+races another player.
+
+A character that speaks at once to a player who comes back from a game or a scene
+(`SpeaksOnArrival`) belongs to that player until the talk is over. The others see its
+pose.
 
 A follower applies the packet after its own actor update and before the draw.
 Before the update, or after the draw, the local AI would overwrite it. Each
@@ -896,6 +957,8 @@ player who joins one, so it does not play again when they come there later.
   (`MMOnline_TakeOverCutscene`), so it does not play twice.
 - The cutscenes of one player alone are not sent: items, masks, doors, and the
   camera of a shop or a conversation.
+- The cameras of the valves, wheels and geysers of the Great Bay Temple are only for the
+  player who changed the water (`IsWaterCamera`, `MMOnline_IsSwitchChangeRemote`).
 
 Some cutscenes start with a change of the scene, for example the warp after a
 boss. `cutsceneExit` carries the entrance and the cutscene index while the player
@@ -949,6 +1012,7 @@ both clients. These messages add no fields to the server save.
 | PROP → ENEMY | Flying pots (`En_Tubo_Trap`) | Either player can wake a pot. Lift, flight and impact use one actor identity. |
 | BG | Pirate boats (`Obj_Boat`) | Boarding and path motion update the rideable boats. Cutscene boats use the native scene cues. |
 | BG and PROP | Woodfall flower, Great Bay waterfall and Snowhead pillar | Room switches update the live flower collision, freeze or thaw the waterfall and remove individual pillar sections. |
+| BG | Valves, water wheels, shaft, elevators and seesaws of the Great Bay Temple | Every client moves them from the shared switches, and the room master keeps them together. A push turns the valve for everybody in the room. The weight of every player counts on a seesaw. A player on a moving part is sent with the place on it (`ride` in `PLAYER_UPDATE`), so they stay on it whatever the delay is. This needs Share World. |
 | BG | The chandelier of the Goron Shrine (`Obj_Chan`) | It turns and swings alike, and its pots break. Every player gets a Rock Sirloin. |
 | PROP and BG | Rolling boulders (`En_Goroiwa`), floating ice (`Obj_Driftice`) | They follow the room master. A boulder also turns around or breaks for everybody. |
 | BG and others | The stone pillar (`Bg_Ikana_Dharma`), icicles that fall (`Bg_Icicle`), mirrors (`Bg_Ikana_Mirror`), lily pads (`Bg_Lotus`), fields of grass (`Obj_Grass`) | The hit, the fall, the light, the sinking and the cut blades. Lily pads share their drift, sinking, hidden time and return. |

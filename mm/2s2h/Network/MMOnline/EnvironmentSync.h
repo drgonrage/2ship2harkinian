@@ -3,6 +3,9 @@
 struct Actor;
 #ifdef __cplusplus
 #include <nlohmann/json_fwd.hpp>
+#include "z64math.h"
+
+struct MMOnlineClientState;
 
 namespace EnvironmentSync {
 void RegisterHooks();
@@ -11,6 +14,11 @@ void Update();
 void Before(Actor* actor);
 void After(Actor* actor);
 bool GuardLocked(Actor* actor);
+// The moving part of a temple that this player stands on, and the place on it.
+void AddRide(nlohmann::json& payload);
+void ReadRide(const nlohmann::json& payload, MMOnlineClientState& client);
+// Keeps another player on the same place of that part. `from` is where the puppet was shown.
+Vec3f PlaceRider(MMOnlineClientState& client, const Vec3f& from, const Vec3f& pos);
 // True for a gold Skulltula. With `dies` it dies here too, by its own code, and
 // leaves its token.
 bool KillSpider(Actor* actor, bool dies);

@@ -12,7 +12,7 @@ import tempfile
 import time
 import unittest
 
-from mmo_proxy_test import WorldClient, new_inflater, recv_frame
+from mmo_proxy_test import PROTOCOL_VERSION, WorldClient, new_inflater, recv_frame
 
 
 class ServerCase(unittest.TestCase):
@@ -443,6 +443,28 @@ class WorldChangeTest(ServerCase):
         self.assertEqual(alpha.load_world()["eggs"], 1)
         self.change(alpha, 8, egg)
         self.assertEqual(alpha.load_world()["eggs"], 2)
+
+    def test_who_saved_koume(self):
+        alpha, beta = self.join_world("Alpha"), self.join_world("Beta")
+        event = self.flags(3, word=6, scene=12)
+        # Beta gives the potion, and the game of Alpha sets the event first.
+        self.change(alpha, 1, event)
+        self.change(beta, 1, dict(type="WORLD_KOUME_SAVED"), sender="game-b")
+        self.change(beta, 2, event, sender="game-b")
+        # Only the first one of a cycle counts.
+        self.change(alpha, 2, dict(type="WORLD_KOUME_SAVED"))
+        self.sing(alpha, beta)
+        for client in (alpha, beta):
+            client.close()
+        self.restart()
+        gamma = self.join_world("Gamma")
+        # An older game sends only the event.
+        self.change(gamma, 1, event, sender="game-c")
+        self.stop_server()
+        savers = json.loads(self.state.read_text())["rooms"]["default"]["world"]["koumeSavers"]
+        self.start_server()
+        self.assertEqual([(saver["name"], saver["gavePotion"]) for saver in savers], [("Beta", True), ("Gamma", False)])
+        self.assertLess(savers[0]["cycle"], savers[1]["cycle"])
 
     def test_the_key_of_a_game_stays_secret(self):
         alpha, beta = self.join_world("Alpha"), self.join_world("Beta")
@@ -994,6 +1016,162 @@ class HostTest(ChatCase):
         self.assertEqual(guest.room_info["room"], "second")
         self.say(guest, "/say hi")
         self.assertEqual(guest.expect("CHAT")["text"], "Server (Guest): hi")
+
+
+class LobbyCase(ServerCase):
+    def enter(self, name, ready=False, **kwargs):
+        """Joins the room from the file select and waits in the lobby."""
+        client = self.join(name, **kwargs)
+        client.send(dict(type="LOBBY_JOIN", ready=ready))
+        return client
+
+    def lobby(self, viewer, host, **statuses):
+        """Reads until the lobby looks like this. statuses: the name of the player and its status."""
+        wanted = None
+        deadline = time.monotonic() + 3
+        while time.monotonic() < deadline:
+            packet = viewer.expect("LOBBY", max(0.05, deadline - time.monotonic()))
+            if packet is None:
+                break
+            wanted = (packet["host"], sorted(entry["status"] for entry in packet["players"]))
+            if wanted == (host.client_id, sorted(statuses.values())):
+                listed = {entry["clientId"]: entry["status"] for entry in packet["players"]}
+                self.assertEqual({self.names[name]: status for name, status in statuses.items()}, listed)
+                return
+        self.fail("%s sees %s, not host %s and %s" % (viewer.name, wanted, host.client_id, statuses))
+
+    def join(self, name, handshake=None, **kwargs):
+        # Without a save, as a game on the file select.
+        state = dict(name=name, version=PROTOCOL_VERSION, isSaveLoaded=False, sceneNum=-1, roomNum=0)
+        client = super().join(name, handshake=dict(handshake or {}, state=state), **kwargs)
+        self.names = getattr(self, "names", {})
+        self.names[name] = client.client_id
+        return client
+
+
+class LobbyTest(LobbyCase):
+    def test_ready_and_start(self):
+        alpha = self.enter("Alpha")
+        self.assertIn("lobby", alpha.room_info["features"])
+        self.lobby(alpha, alpha, Alpha="waiting")
+        beta = self.enter("Beta")
+        for viewer in (alpha, beta):
+            self.lobby(viewer, alpha, Alpha="waiting", Beta="waiting")
+
+        # Only the host starts, and not by accident while somebody is not ready.
+        beta.send(dict(type="LOBBY_START", anyway=True))
+        alpha.send(dict(type="LOBBY_START"))
+        beta.send(dict(type="LOBBY_READY", ready=True))
+        self.lobby(alpha, alpha, Alpha="waiting", Beta="ready")
+        beta.send(dict(type="LOBBY_READY", ready=False))
+        self.lobby(alpha, alpha, Alpha="waiting", Beta="waiting")
+        beta.send(dict(type="LOBBY_READY", ready=True))
+        self.lobby(alpha, alpha, Alpha="waiting", Beta="ready")
+        self.assertNotIn("started the game", self.log.read_text())
+
+        # A slow connection gets less time to wait, by half of its ping.
+        beta.send(dict(type="HEARTBEAT", sentMs=1, pingMs=400))
+        self.assertTrue(beta.expect("HEARTBEAT"))
+        alpha.send(dict(type="LOBBY_START"))
+        first, second = alpha.expect("LOBBY_START"), beta.expect("LOBBY_START")
+        self.assertAlmostEqual(first["delayMs"], 1000, delta=30)
+        self.assertAlmostEqual(first["delayMs"] - second["delayMs"], 200, delta=30)
+        self.assertFalse(first["late"] or second["late"])
+        self.assertIn("started the game of room 'default' for 2 players", self.log.read_text())
+
+    def test_start_anyway(self):
+        alpha, beta = self.enter("Alpha"), self.enter("Beta")
+        menu = self.join("Gamma")
+        menu.send(dict(type="TIME_STATE", isSaveLoaded=False))
+        self.lobby(alpha, alpha, Alpha="waiting", Beta="waiting", Gamma="choosing")
+        alpha.send(dict(type="LOBBY_START", anyway=True))
+        self.assertTrue(alpha.expect("LOBBY_START") and beta.expect("LOBBY_START"))
+        self.assertIsNone(menu.expect("LOBBY_START", 0.3))
+        # It picks its file while the others load, and starts with them or right after them.
+        menu.send(dict(type="LOBBY_JOIN"))
+        self.assertLess(menu.expect("LOBBY_START")["delayMs"], 1000)
+
+    def test_late_player(self):
+        alpha = self.join("Alpha")
+        alpha.send(dict(type="TIME_STATE", isSaveLoaded=True, paused=True))
+        self.assertIn("cycle", alpha.load_world())
+        late, other = self.enter("Late"), self.enter("Other", room="other")
+        start = late.expect("LOBBY_START")
+        self.assertEqual((start["delayMs"], start["late"]), (0, True))
+        # A game in one room starts nothing in another one.
+        self.lobby(other, other, Other="waiting")
+        self.assertIsNone(other.expect("LOBBY_START", 0.3))
+
+    def test_a_running_game_does_not_block(self):
+        alpha, beta = self.enter("Alpha"), self.join("Beta")
+        beta.send(dict(type="TIME_STATE", isSaveLoaded=True, paused=True))
+        self.lobby(alpha, alpha, Alpha="waiting", Beta="playing")
+        alpha.send(dict(type="LOBBY_START"))
+        self.assertTrue(alpha.expect("LOBBY_START"))
+        self.assertIsNone(beta.expect("LOBBY_START", 0.3))
+
+    def test_host_leaves(self):
+        alpha, beta, gamma = self.enter("Alpha"), self.enter("Beta"), self.enter("Gamma", ready=True)
+        self.lobby(gamma, alpha, Alpha="waiting", Beta="waiting", Gamma="ready")
+        # Back to the file select: still in the room, but the next one gets the button.
+        alpha.send(dict(type="TIME_STATE", isSaveLoaded=False))
+        alpha.send(dict(type="LOBBY_LEAVE"))
+        self.lobby(gamma, beta, Alpha="choosing", Beta="waiting", Gamma="ready")
+        alpha.send(dict(type="LOBBY_START", anyway=True))
+        beta.close()
+        del self.names["Beta"]
+        self.lobby(gamma, gamma, Alpha="choosing", Gamma="ready")
+        self.assertNotIn("started the game", self.log.read_text())
+        # The first one of the room gets it back.
+        alpha.send(dict(type="LOBBY_JOIN"))
+        self.lobby(gamma, alpha, Alpha="waiting", Gamma="ready")
+
+    def test_lost_connection(self):
+        alpha, beta = self.enter("Alpha"), self.enter("Beta", ready=True)
+        self.lobby(alpha, alpha, Alpha="waiting", Beta="ready")
+        again = self.enter("Beta", ready=True, requested_id=beta.client_id, session=beta.room_info["session"])
+        self.assertEqual(again.client_id, beta.client_id)
+        self.lobby(alpha, alpha, Alpha="waiting", Beta="ready")
+        alpha.send(dict(type="LOBBY_START"))
+        self.assertTrue(alpha.expect("LOBBY_START") and again.expect("LOBBY_START"))
+
+    def test_silent_host(self):
+        alpha, beta = self.enter("Alpha"), self.enter("Beta")
+        for _ in range(12):
+            beta.send(dict(type="HEARTBEAT"))
+            time.sleep(0.4)
+        self.lobby(beta, beta, Alpha="away", Beta="waiting")
+        # Nobody has to wait for it.
+        beta.send(dict(type="LOBBY_START"))
+        self.assertTrue(beta.expect("LOBBY_START"))
+
+    def test_the_lobby_after_a_game(self):
+        alpha = self.enter("Alpha")
+        alpha.send(dict(type="LOBBY_START"))
+        self.assertTrue(alpha.expect("LOBBY_START"))
+        # Back at once: an own start must not count as somebody else who plays.
+        alpha.send(dict(type="LOBBY_JOIN"))
+        self.lobby(alpha, alpha, Alpha="waiting")
+
+    def test_bad_packets(self):
+        alpha = self.enter("Alpha")
+        for packet in (dict(type="LOBBY_READY", ready="yes"), dict(type="LOBBY_READY"), dict(type="LOBBY_READY", ready=[1]),
+                       dict(type="LOBBY_JOIN", ready=3)):
+            alpha.send(packet)
+            self.lobby(alpha, alpha, Alpha="waiting")
+
+
+class LobbyOwnerTest(LobbyCase):
+    arguments = ("--one-room",)
+    room_key = "secret"
+
+    def test_the_room_owner_is_the_host(self):
+        guest = self.enter("Guest", room="home")
+        self.lobby(guest, guest, Guest="waiting")
+        owner = self.enter("Owner", room="home", handshake=dict(roomOwner=True, roomKey="secret"))
+        self.lobby(guest, owner, Guest="waiting", Owner="waiting")
+        guest.send(dict(type="LOBBY_START", anyway=True))
+        self.assertIsNone(owner.expect("LOBBY_START", 0.3))
 
 
 class NoRoomKeyTest(ServerCase):

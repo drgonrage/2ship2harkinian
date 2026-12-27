@@ -7,6 +7,7 @@
 #include <cmath>
 #include <deque>
 #include <set>
+#include <utility>
 #include <libultraship/bridge/consolevariablebridge.h>
 #include "2s2h/GameInteractor/GameInteractor.h"
 #include "2s2h/ObjectExtension/ActorListIndex.h"
@@ -15,6 +16,9 @@ extern "C" {
 #include "overlays/actors/ovl_En_Talk_Gibud/z_en_talk_gibud.h"
 void EnTalkGibud_SetupDisappear(EnTalkGibud* gibdo);
 #include "overlays/actors/ovl_Bg_Astr_Bombwall/z_bg_astr_bombwall.h"
+#include "overlays/actors/ovl_Bg_Dblue_Balance/z_bg_dblue_balance.h"
+#include "overlays/actors/ovl_Bg_Dblue_Elevator/z_bg_dblue_elevator.h"
+#include "overlays/actors/ovl_Bg_Dblue_Movebg/z_bg_dblue_movebg.h"
 #include "overlays/actors/ovl_Bg_Dblue_Waterfall/z_bg_dblue_waterfall.h"
 #include "overlays/actors/ovl_Bg_Dkjail_Ivy/z_bg_dkjail_ivy.h"
 #include "overlays/actors/ovl_Bg_Haka_Bombwall/z_bg_haka_bombwall.h"
@@ -88,6 +92,15 @@ void BgNumaHana_UpdatePetalPosRots(BgNumaHana*);
 void func_80B84928(BgDblueWaterfall*, PlayState*); // waiting for an arrow
 void func_80B84B9C(BgDblueWaterfall*, PlayState*); // freeze
 void func_80B84EF0(BgDblueWaterfall*, PlayState*); // thaw
+void BgDblueMovebg_StartRemoteTurn(BgDblueMovebg*, s32 direction);
+s32 BgDblueMovebg_GetPushDirection(BgDblueMovebg*);
+s32 BgDblueMovebg_IsValveBehind(BgDblueMovebg*, PlayState*);
+s32 BgDblueElevator_GetMode(BgDblueElevator*);
+void BgDblueElevator_SetMode(BgDblueElevator*, s32 mode, s32 direction, f32 posStep, s32 timer);
+void BgDblueElevator_SetOffset(BgDblueElevator*, f32 posOffset);
+void func_80B823B0(BgDblueBalance*);             // puts the platforms at the ends of the seesaw
+void func_80B8335C(BgDblueBalance*, PlayState*); // water wheel that stands still
+void func_80B833C4(BgDblueBalance*, PlayState*); // water wheel that turns
 extern BgHakuginPostUnkStruct D_80A9E028;
 void func_80A9D260(BgHakuginPost*, PlayState*); // waiting for the pillar camera
 void func_80A9CD00(BgHakuginPost*);             // start rising
@@ -407,6 +420,11 @@ enum class Kind {
     Balloon,
     Alien,
     Chick,
+    Valve,
+    Wheel,
+    Paddle,
+    Seesaw,
+    Elevator,
 };
 Kind Classify(Actor* a) {
     switch (a->id) {
@@ -418,6 +436,24 @@ Kind Classify(Actor* a) {
             return Kind::Chick;
         case ACTOR_BG_DBLUE_WATERFALL:
             return Kind::Waterfall;
+        case ACTOR_BG_DBLUE_MOVEBG:
+            switch (BGDBLUEMOVEBG_GET_F(a)) {
+                case 1:
+                case 7:
+                    return Kind::Valve;
+                case 6: // the shaft with the platforms
+                case 8:
+                case 9:
+                    return Kind::Wheel;
+            }
+            return Kind::None;
+        case ACTOR_BG_DBLUE_BALANCE:
+            // The others are the platforms of the seesaw. They belong to it.
+            return BGDBLUEBALANCE_GET_300(a) == 3   ? Kind::Paddle
+                   : BGDBLUEBALANCE_GET_300(a) == 0 ? Kind::Seesaw
+                                                    : Kind::None;
+        case ACTOR_BG_DBLUE_ELEVATOR:
+            return Kind::Elevator;
         case ACTOR_BG_NUMA_HANA:
             return BG_NUMA_HANA_GET_TYPE(a) == BG_NUMA_HANA_TYPE_NORMAL ? Kind::Flower : Kind::None;
         case ACTOR_BG_HAKUGIN_POST:
@@ -502,6 +538,19 @@ struct Entry {
     int nextMown = 0;
     // One bit for each pot that still hangs on the chandelier.
     int pots = ALL_POTS;
+    // It ran since the last snapshot. A conversation or an item can hold it on one machine.
+    bool ran = false;
+    // How far a wheel or a seesaw is behind the one of the room master.
+    int turnLeft = 0;
+    // Frames that the switch of a valve says something else than the valve.
+    int behind = 0;
+    // What each player puts on the two platforms of a seesaw: nothing, a player or a Goron.
+    struct Weight {
+        std::array<int, 2> on{};
+        int64_t time = 0;
+    };
+    std::map<unsigned, Weight> weights;
+    Weight ownWeight;
 };
 std::map<Actor*, Entry> entries;
 std::set<Key> removed;
@@ -531,6 +580,9 @@ void Track(Actor* a) {
         key[4] = Cutscene_GetSceneLayer(gPlayState);
     if (kind == Kind::Alien)
         key = { a->id, a->params, EN_INVADEPOH_GET_INDEX(a), 0, 0, 0 };
+    // Two rooms have the same wheel in their lists, and the first of them spawns it.
+    if (kind == Kind::Wheel)
+        key[2] = 0;
     entries.insert_or_assign(a, Entry{ kind, key });
 }
 
@@ -723,6 +775,188 @@ bool OnPath(const Vec3f& p, const Vec3s& from, const Vec3s& to) {
 
 bool Number(const Json& value, float lo, float hi) {
     return value.is_number() && value.get<float>() >= lo && value.get<float>() <= hi;
+}
+
+// MARK: - Great Bay Temple
+
+// Every machine moves the parts by its own code, from the switches that the room shares. The
+// room master only keeps them together. Without the switches of the others they stay apart.
+bool IsTemplePart(Kind kind) {
+    return kind == Kind::Valve || kind == Kind::Wheel || kind == Kind::Paddle || kind == Kind::Seesaw ||
+           kind == Kind::Elevator;
+}
+
+s16& WheelAngle(Actor* a) {
+    // The shaft stands, the wheels lie.
+    return a->id == ACTOR_BG_DBLUE_MOVEBG && BGDBLUEMOVEBG_GET_F(a) == 6 ? a->shape.rot.y : a->shape.rot.x;
+}
+
+int PaddleMode(const BgDblueBalance* wheel) {
+    return wheel->actionFunc == func_80B8335C ? 0 : wheel->isSwitchFlagSet ? 2 : 1;
+}
+
+bool OwnPlayerOn(const DynaPolyActor& dyna) {
+    const Actor& player = GET_PLAYER(gPlayState)->actor;
+    return (player.bgCheckFlags & BGCHECKFLAG_GROUND) && player.floorBgId == dyna.bgId;
+}
+
+void ReceiveAngle(Actor* a, Entry& e, int angle) {
+    s16& own = WheelAngle(a);
+    e.turnLeft = (s16)(angle - own);
+    // Far apart, as for a player who just came in. Nobody may stand on it then.
+    if (std::abs(e.turnLeft) > 0x1000 && !OwnPlayerOn(*(DynaPolyActor*)a)) {
+        own = angle;
+        e.turnLeft = 0;
+    }
+}
+
+int EaseTurn(Entry& e, int limit) {
+    int step = std::clamp(e.turnLeft / 8, -limit, limit);
+    if (step == 0)
+        step = e.turnLeft;
+    e.turnLeft -= step;
+    return step;
+}
+
+Json TempleRow(Actor* a, const Entry& e) {
+    switch (e.kind) {
+        case Kind::Wheel:
+            return Json::array({ e.key, "wheel", WheelAngle(a), ((BgDblueMovebg*)a)->unk_1CC });
+        case Kind::Paddle: {
+            auto* wheel = (BgDblueBalance*)a;
+            return Json::array({ e.key, "paddle", WheelAngle(a), wheel->unk_178, PaddleMode(wheel) });
+        }
+        case Kind::Seesaw:
+            return Json::array({ e.key, "tilt", a->shape.rot.z });
+        case Kind::Elevator: {
+            auto* lift = (BgDblueElevator*)a;
+            const int mode = BgDblueElevator_GetMode(lift);
+            return Json::array({ e.key, "elevator", lift->posOffset, mode, lift->direction, lift->posStep,
+                                 mode == 1 ? lift->pauseTimer : lift->activationTimer });
+        }
+        default:
+            return nullptr;
+    }
+}
+
+void ReceiveTemple(Actor* a, Entry& e, const Json& row, unsigned sender, bool snapshot) {
+    if (!MMOnline_SharesWorld())
+        return;
+    const auto& op = row[1];
+    if (e.kind == Kind::Valve && !snapshot && op == "turn" && row.size() == 3 && Integer(row[2], -1, 1) &&
+        row[2] != 0) {
+        BgDblueMovebg_StartRemoteTurn((BgDblueMovebg*)a, row[2]);
+        e.behind = 0;
+    } else if (e.kind == Kind::Wheel && snapshot && op == "wheel" && row.size() == 4 &&
+               Integer(row[2], -32768, 32767) && Integer(row[3], -0x16C, 0x16C)) {
+        ReceiveAngle(a, e, row[2]);
+        ((BgDblueMovebg*)a)->unk_1CC = row[3].get<s16>();
+    } else if (e.kind == Kind::Paddle && snapshot && op == "paddle" && row.size() == 5 &&
+               Integer(row[2], -32768, 32767) && Integer(row[3], -0x14, 0x1F4) && Integer(row[4], 0, 2)) {
+        // Each one brakes on its own, and stops at the same place.
+        auto* wheel = (BgDblueBalance*)a;
+        const int mode = PaddleMode(wheel);
+        e.turnLeft = 0;
+        if (mode != row[4] || mode == 2)
+            return;
+        ReceiveAngle(a, e, row[2]);
+        if (mode == 1)
+            wheel->unk_178 = row[3].get<s16>();
+    } else if (e.kind == Kind::Seesaw && op == "tilt" && snapshot && row.size() == 3 &&
+               Integer(row[2], -0x1C72, 0x1C72)) {
+        e.turnLeft = e.grace ? 0 : row[2].get<int>() - a->shape.rot.z;
+    } else if (e.kind == Kind::Seesaw && op == "weight" && !snapshot && row.size() == 4 && Integer(row[2], 0, 2) &&
+               Integer(row[3], 0, 2)) {
+        e.weights[sender] = { { row[2].get<int>(), row[3].get<int>() }, RemoteMotion::Now() };
+    } else if (e.kind == Kind::Elevator && op == "elevator" && snapshot && row.size() == 7 &&
+               Number(row[2], -400, 400) && Integer(row[3], 0, 2) && Integer(row[4], -1, 1) && row[4] != 0 &&
+               Number(row[5], 0, 10) && Integer(row[6], 0, 60)) {
+        BgDblueElevator_SetMode((BgDblueElevator*)a, row[3], row[4], row[5], row[6]);
+        const Vec3f offset{ row[2].get<float>(), 0, 0 };
+        if (e.owner != sender)
+            e.motion = {};
+        e.latest = offset;
+        e.received = RemoteMotion::Now();
+        e.owner = sender;
+        e.motion.Push(offset, e.received);
+    }
+}
+
+// Every player who stands on a platform weighs on it, on every machine.
+void ShareWeight(BgDblueBalance* seesaw, Entry& e) {
+    BgDblueBalance* platforms[] = { seesaw->unk_15C, seesaw->unk_160 };
+    const int64_t now = RemoteMotion::Now();
+    std::array<int, 2> own{};
+    for (int i = 0; i < 2; i++)
+        if (platforms[i] != nullptr)
+            own[i] = platforms[i]->isHeavySwitchPressed ? 2 : platforms[i]->isSwitchPressed ? 1 : 0;
+    if (own != e.ownWeight.on || (own != std::array<int, 2>{} && now - e.ownWeight.time > 1000)) {
+        // What the room master sent before it knew must not push the seesaw back.
+        if (own != e.ownWeight.on)
+            e.grace = 10;
+        e.ownWeight = { own, now };
+        Send(Json::array({ e.key, "weight", own[0], own[1] }));
+    }
+    for (const auto& [sender, weight] : e.weights) {
+        if (now - weight.time > 3000 || !Here(sender))
+            continue;
+        for (int i = 0; i < 2; i++) {
+            if (platforms[i] != nullptr) {
+                platforms[i]->isSwitchPressed |= weight.on[i] >= 1;
+                platforms[i]->isHeavySwitchPressed |= weight.on[i] == 2;
+            }
+        }
+    }
+}
+
+void MoveTemplePart(Actor* a, Entry& e) {
+    const bool follows = !MMOnline::Instance->IsEnemyRoomMaster();
+    if (e.kind == Kind::Valve) {
+        auto* valve = (BgDblueMovebg*)a;
+        const int direction = BgDblueMovebg_GetPushDirection(valve);
+        if (direction != 0 && e.before == 0)
+            Send(Json::array({ e.key, "turn", direction }));
+        // The turn comes before the switch. This is for one that never came, or for a switch
+        // that the pusher did not get to change.
+        e.behind = BgDblueMovebg_IsValveBehind(valve, gPlayState) ? e.behind + 1 : 0;
+        if (e.behind > 40) {
+            BgDblueMovebg_StartRemoteTurn(valve, 1);
+            e.behind = 0;
+        }
+    } else if (e.kind == Kind::Elevator) {
+        auto* lift = (BgDblueElevator*)a;
+        if (Following(e))
+            BgDblueElevator_SetOffset(lift,
+                                      e.motion.Position({ lift->posOffset, 0, 0 }, e.latest, RemoteMotion::Now()).x);
+    } else if (!follows) {
+        e.turnLeft = 0;
+    } else if (e.turnLeft != 0) {
+        if (e.kind == Kind::Seesaw) {
+            // Close to the end its own code lets it bounce and rest.
+            auto* seesaw = (BgDblueBalance*)a;
+            if (std::abs(e.turnLeft) > 0x100 && std::abs(a->shape.rot.z) < 0x1C71) {
+                a->shape.rot.z = std::clamp(a->shape.rot.z + EaseTurn(e, 0x100), -0x1C70, 0x1C70);
+                func_80B823B0(seesaw);
+            }
+        } else {
+            WheelAngle(a) += EaseTurn(e, 0x100);
+        }
+    }
+}
+
+// The parts that carry a player, and which of the two platforms of a seesaw it is.
+Actor* RidePart(Actor* a, Kind kind, int part) {
+    if (kind == Kind::Seesaw && part > 0) {
+        auto* seesaw = (BgDblueBalance*)a;
+        BgDblueBalance* platform = part == 1 ? seesaw->unk_15C : seesaw->unk_160;
+        return platform != nullptr ? &platform->dyna.actor : nullptr;
+    }
+    return IsTemplePart(kind) && kind != Kind::Valve && part == 0 ? a : nullptr;
+}
+
+void PartMatrix(const Actor* a, MtxF* matrix) {
+    SkinMatrix_SetScaleRotateYRPTranslate(matrix, 1.0f, 1.0f, 1.0f, a->shape.rot.x, a->shape.rot.y, a->shape.rot.z,
+                                          a->world.pos.x, a->world.pos.y, a->world.pos.z);
 }
 
 int IceMode(const ObjDriftice* ice) {
@@ -1148,6 +1382,10 @@ void Receive(Actor* a, Entry& e, const Json& row, unsigned sender, bool snapshot
     const auto& op = row[1];
     if (e.broken)
         return;
+    if (IsTemplePart(e.kind)) {
+        ReceiveTemple(a, e, row, sender, snapshot);
+        return;
+    }
     if (e.kind == Kind::Balloon && op == "break") {
         MarkBroken(e);
         auto* balloon = (EnPoFusen*)a;
@@ -1799,10 +2037,130 @@ void TestGibdoGrab(int mode) {
     }
 }
 
+// Two players in the Great Bay Temple. One turns a valve or stands on a moving part, and both
+// write down where every part is, so the test can compare them.
+void TestTemple(int mode) {
+    if (gPlayState->sceneId != SCENE_SEA)
+        return;
+    Player* player = GET_PLAYER(gPlayState);
+    const bool first = mode == 22;
+    const int frame = ++testFrame;
+    // Search in circles for a dry floor of this part, not at its edge, and stand on it.
+    auto standOn = [&](Actor* part, f32 radius) {
+        auto floorAt = [&](Vec3f probe) {
+            CollisionPoly* poly = nullptr;
+            s32 bgId = BGCHECK_SCENE;
+            const f32 y = BgCheck_EntityRaycastFloor5(&gPlayState->colCtx, &poly, &bgId, &player->actor, &probe);
+            return bgId == ((DynaPolyActor*)part)->bgId && poly != nullptr && poly->normal.y > 0x7000 ? y
+                                                                                                      : BGCHECK_Y_MIN;
+        };
+        const Vec3f& at = part->world.pos;
+        for (int i = 0; i < 40 * 16 * 3; i++) {
+            const f32 r = radius + (i / 48) * 20;
+            const f32 height = at.y + (i % 3 == 0 ? 60 : i % 3 == 1 ? 300 : 700);
+            const Vec3f spot{ at.x + r * Math_SinS(i / 3 * 0x1000), height, at.z + r * Math_CosS(i / 3 * 0x1000) };
+            const f32 y = floorAt(spot);
+            bool isWide = y > BGCHECK_Y_MIN;
+            for (int side = 0; side < 4; side++)
+                isWide &= std::abs(floorAt({ spot.x + 25 * Math_SinS(side * 0x4000), height,
+                                             spot.z + 25 * Math_CosS(side * 0x4000) }) -
+                                   y) < 5;
+            WaterBox* water;
+            f32 surface;
+            if (!isWide ||
+                (BgCheck_GetWaterSurfaceNoBgId(gPlayState, &gPlayState->colCtx, spot.x, spot.z, &surface, &water) &&
+                 surface > y - 5))
+                continue;
+            player->actor.world.pos = player->actor.prevPos = player->actor.home.pos = { spot.x, y + 2, spot.z };
+            player->actor.velocity = gZeroVec3f;
+            SPDLOG_INFO("[MMOnline] Test temple stands at {:.0f} {:.0f} {:.0f}", spot.x, y, spot.z);
+            return;
+        }
+        SPDLOG_INFO("[MMOnline] Test temple found no floor");
+    };
+    if (frame % 10 == 0)
+        SPDLOG_INFO("[MMOnline] Test temple camera {} frame {} at {:.0f} {:.0f} {:.0f} ground {} water {:.0f}",
+                    CutsceneManager_GetCurrentCsId(), frame, player->actor.world.pos.x, player->actor.world.pos.y,
+                    player->actor.world.pos.z, player->actor.bgCheckFlags & BGCHECKFLAG_GROUND,
+                    player->actor.depthInWater);
+    for (auto& [a, e] : entries) {
+        if (!IsTemplePart(e.kind) || !Active(a))
+            continue;
+        auto* dyna = (DynaPolyActor*)a;
+        float value = 0;
+        int flag = -1;
+        if (e.kind == Kind::Valve) {
+            auto* valve = (BgDblueMovebg*)a;
+            value = (u16)a->shape.rot.y;
+            flag = valve->switchFlag;
+            if (valve->switchFlag == 0x33 && frame == (first ? 60 : 400)) {
+                SPDLOG_INFO("[MMOnline] Test temple push");
+                dyna->pushForce = 1;
+            }
+        } else if (e.kind == Kind::Wheel || e.kind == Kind::Paddle) {
+            value = (u16)WheelAngle(a);
+            flag = e.kind == Kind::Paddle ? BGDBLUEBALANCE_GET_SWITCH_FLAG(a) : ((BgDblueMovebg*)a)->switchFlag;
+            if (BGDBLUEMOVEBG_GET_F(a) == 6 && e.kind == Kind::Wheel && gPlayState->roomCtx.curRoom.num == 0 && first &&
+                frame % 60 == 40) // the walls of the room push the player off after a while
+                standOn(a, 100);
+        } else if (e.kind == Kind::Seesaw) {
+            auto* seesaw = (BgDblueBalance*)a;
+            value = a->shape.rot.z;
+            flag = BGDBLUEBALANCE_GET_SWITCH_FLAG(a);
+            // The ice leaves no room to stand on the small platform, so only put the weight there.
+            if (flag == 0x63 && first && frame >= 40 && seesaw->unk_160 != nullptr)
+                DynaPolyActor_SetSwitchPressed(&seesaw->unk_160->dyna);
+            if (flag == 0x63 && !first && frame == 250 && seesaw->unk_15C != nullptr)
+                standOn(&seesaw->unk_15C->dyna.actor, 0);
+        } else {
+            value = ((BgDblueElevator*)a)->posOffset;
+            flag = BG_DBLUE_ELEVATOR_GET_SWITCH_FLAG(a, 0);
+            if (first && a->params == 0x60 && frame == 40)
+                standOn(a, 0);
+        }
+        if (frame % 2 == 0)
+            SPDLOG_INFO("[MMOnline] Test temple part {:x} {:x} flag {} value {:.1f} frame {}", a->id, (u16)a->params,
+                        Flags_GetSwitch(gPlayState, flag) != 0, value, frame);
+        // How far the players are above the part that carries them, here and as others see it.
+        for (int part = 0; part < 3; part++) {
+            Actor* floor = RidePart(a, e.kind, part);
+            if (floor == nullptr)
+                continue;
+            if (OwnPlayerOn(*(DynaPolyActor*)floor))
+                SPDLOG_INFO("[MMOnline] Test temple rides {:x} {:x} part {} above {:.1f} frame {}", a->id,
+                            (u16)a->params, part, player->actor.world.pos.y - floor->world.pos.y, frame);
+            for (const auto& [id, client] : MMOnline::Instance->clients)
+                if (Here(id) && client.puppet != nullptr && client.rideShown && client.ride[6] == part &&
+                    std::equal(e.key.begin(), e.key.end(), client.ride.begin()))
+                    SPDLOG_INFO("[MMOnline] Test temple sees {:x} {:x} part {} above {:.1f} old {:.1f} frame {}", a->id,
+                                (u16)a->params, part, client.puppet->world.pos.y - floor->world.pos.y,
+                                Math_Vec3f_DistXYZ(&client.posRot.pos, &client.puppet->world.pos), frame);
+        }
+    }
+    if (frame % 100 == 0)
+        SPDLOG_INFO("[MMOnline] Test temple done {}", frame);
+}
+
+// The Song of Soaring on the inverted Stone Tower, from the moment that the player picked Clock Town.
+void TestSoaring() {
+    Player* player = GET_PLAYER(gPlayState);
+    if (gPlayState->sceneId != SCENE_F41 || !Flags_GetSwitch(gPlayState, 0x14) || Play_InCsMode(gPlayState) ||
+        ++testFrame != 100)
+        return;
+    SPDLOG_INFO("[MMOnline] Test soars away");
+    gPlayState->msgCtx.ocarinaMode = OCARINA_MODE_WARP_TO_SOUTH_CLOCK_TOWN;
+    Actor_Spawn(&gPlayState->actorCtx, gPlayState, ACTOR_EN_TEST7, player->actor.world.pos.x, player->actor.world.pos.y,
+                player->actor.world.pos.z, 0, 0, 0, OCARINA_MODE_WARP_TO_SOUTH_CLOCK_TOWN);
+}
+
 void TestStep(int mode) {
+    if (mode == 21)
+        return TestSoaring();
     auto& online = *MMOnline::Instance;
     if (std::none_of(online.clients.begin(), online.clients.end(), [](const auto& c) { return Here(c.first); }))
         return;
+    if (mode == 22 || mode == 23)
+        return TestTemple(mode);
     if (++testFrame % 100 == 0)
         SPDLOG_INFO("[MMOnline] Test frame {}", testFrame);
     if (mode >= 15 && mode <= 20)
@@ -2029,6 +2387,9 @@ void Disconnect() {
         e.received = 0;
         e.grace = 0;
         e.motion = {};
+        e.turnLeft = 0;
+        e.weights.clear();
+        e.ownWeight = {};
     }
 }
 
@@ -2057,7 +2418,10 @@ void AddToPayload(Json& payload) {
     for (auto& [a, e] : entries) {
         if (!Active(a) || e.broken)
             continue;
-        if (e.kind == Kind::Balloon) {
+        if (IsTemplePart(e.kind)) {
+            if (e.kind != Kind::Valve && std::exchange(e.ran, false) && MMOnline_SharesWorld())
+                rows.push_back(TempleRow(a, e));
+        } else if (e.kind == Kind::Balloon) {
             auto* b = (EnPoFusen*)a;
             rows.push_back(Json::array({ e.key, "bob", b->randScaleChange, b->randYRotChange, a->shape.rot.y }));
         } else if (e.kind == Kind::Alien) {
@@ -2134,6 +2498,86 @@ void AddToPayload(Json& payload) {
     }
     if (!rows.empty())
         payload["environment"] = std::move(rows);
+}
+
+void AddRide(Json& payload) {
+    Actor& player = GET_PLAYER(gPlayState)->actor;
+    if (!(player.bgCheckFlags & BGCHECKFLAG_GROUND) || player.floorBgId == BGCHECK_SCENE || !MMOnline_SharesWorld())
+        return;
+    auto* floor = (Actor*)DynaPoly_GetActor(&gPlayState->colCtx, player.floorBgId);
+    if (floor == nullptr)
+        return;
+    for (const auto& [a, e] : entries) {
+        if (!IsTemplePart(e.kind) || !Active(a))
+            continue;
+        for (int part = 0; part < 3; part++) {
+            if (RidePart(a, e.kind, part) != floor)
+                continue;
+            MtxF matrix, inverse;
+            PartMatrix(floor, &matrix);
+            if (SkinMatrix_Invert(&matrix, &inverse) == 2)
+                return;
+            Vec3f place;
+            SkinMatrix_Vec3fMtxFMultXYZ(&inverse, &player.world.pos, &place);
+            payload["ride"] = Json::array({ e.key, part, Position(place) });
+            return;
+        }
+    }
+}
+
+void ReadRide(const Json& payload, MMOnlineClientState& client) {
+    client.isRiding = false;
+    auto it = payload.find("ride");
+    if (it == payload.end() || !it->is_array() || it->size() != 3 || !(*it)[0].is_array() || (*it)[0].size() != 6 ||
+        !Integer((*it)[1], 0, 2))
+        return;
+    std::array<int, 7> ride;
+    for (size_t i = 0; i < 6; i++) {
+        if (!Integer((*it)[0][i], -32768, 32767))
+            return;
+        ride[i] = (*it)[0][i].get<int>();
+    }
+    ride[6] = (*it)[1].get<int>();
+    Vec3f place;
+    if (!ReadPosition((*it)[2], place))
+        return;
+    if (ride != client.ride) {
+        client.ride = ride;
+        client.rideMotion = {};
+    }
+    client.isRiding = true;
+    client.ridePos = place;
+    client.rideMotion.Push(place, RemoteMotion::Now());
+}
+
+Vec3f PlaceRider(MMOnlineClientState& client, const Vec3f& from, const Vec3f& pos) {
+    Actor* part = nullptr;
+    if (client.isRiding && MMOnline_SharesWorld() && client.sceneNum == gPlayState->sceneId) {
+        for (const auto& [a, e] : entries) {
+            if (std::equal(e.key.begin(), e.key.end(), client.ride.begin()) && Active(a)) {
+                part = RidePart(a, e.kind, client.ride[6]);
+                break;
+            }
+        }
+    }
+    Vec3f place = pos;
+    if (part != nullptr) {
+        client.rideShownPos = client.rideMotion.Position(client.rideShown ? client.rideShownPos : client.ridePos,
+                                                         client.ridePos, RemoteMotion::Now());
+        MtxF matrix;
+        PartMatrix(part, &matrix);
+        SkinMatrix_Vec3fMtxFMultXYZ(&matrix, &client.rideShownPos, &place);
+    }
+    if ((part != nullptr) != client.rideShown) {
+        // It steps on or off. The two places differ a little, so walk over to the other one.
+        client.rideShown = part != nullptr;
+        client.rideGap = { from.x - place.x, from.y - place.y, from.z - place.z };
+        if (Math3D_Vec3fMagnitude(&client.rideGap) > 150.0f)
+            client.rideGap = {};
+    }
+    Math_Vec3f_Scale(&client.rideGap, 0.7f);
+    Math_Vec3f_Sum(&place, &client.rideGap, &place);
+    return place;
 }
 
 bool GuardLocked(Actor* a) {
@@ -2220,6 +2664,13 @@ void Before(Actor* a) {
         case Kind::Platform:
             e.before = Phase((ObjBean*)a);
             break;
+        case Kind::Valve:
+            e.before = BgDblueMovebg_GetPushDirection((BgDblueMovebg*)a);
+            break;
+        case Kind::Seesaw:
+            if (MMOnline_SharesWorld())
+                ShareWeight((BgDblueBalance*)a, e);
+            break;
         case Kind::Soil:
             e.before = ((ObjBean*)a)->unk_1FE & 4;
             break;
@@ -2237,6 +2688,12 @@ void After(Actor* a) {
     if (it == entries.end() || !Active(a) || it->second.broken)
         return;
     auto& e = it->second;
+    if (IsTemplePart(e.kind)) {
+        e.ran = true;
+        if (MMOnline_SharesWorld())
+            MoveTemplePart(a, e);
+        return;
+    }
     switch (e.kind) {
         case Kind::Balloon:
             if (((EnPoFusen*)a)->actionFunc == EnPoFusen_Pop) {

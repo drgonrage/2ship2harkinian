@@ -16,6 +16,8 @@ The [roadmap](MULTIPLAYER_ROADMAP.md) records implementation and local test resu
 - [ ] **Mask rendering** — Compare the Bremen march height and the Bunny Hood’s ears on both screens while moving and stopping. The puppet now uses the sender’s root movement flags and ear rotation.
 - [x] **Remote movement effects** — Both clients left footprints in sand and received the other player's water entry effects. A separate test with Zora Link confirmed that his bubbles reached the observer. The clients also share ripple, dust and snow cues.
 - [ ] **Visual check** — Compare both screens during fast Zora swimming and when stepping onto sand, dirt and snow. Check that effects follow each player and stop when they stop.
+- [ ] **Lobby** — Open new files on two or more machines over the internet, start from the host and compare when the opening cutscene begins. Try the mouse buttons with Mouse Look on. See [the notes](../server/README.md#the-lobby).
+- [ ] **Great Bay Temple** — Play it with two or more players. Turn the valves in the water wheel room while somebody else is there, ride the wheel platforms and elevators together, and use the seesaws from both ends. The hidden games cover one valve, one elevator, one seesaw and the shaft; nobody has ridden the wheel behind the frozen waterfall yet.
 
 The [sync exceptions](../server/README.md#sync-exceptions) describe which interactions have their own rules.
 

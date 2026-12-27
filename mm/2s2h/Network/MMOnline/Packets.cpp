@@ -56,6 +56,16 @@ extern ActorOverlay gActorOverlayTable[ACTOR_ID_MAX];
 #include "overlays/actors/ovl_Arrow_Fire/z_arrow_fire.h"
 #include "overlays/actors/ovl_Arrow_Ice/z_arrow_ice.h"
 #include "overlays/actors/ovl_Arrow_Light/z_arrow_light.h"
+#include "overlays/actors/ovl_En_Az/z_en_az.h"
+#include "overlays/actors/ovl_En_Baba/z_en_baba.h"
+#include "overlays/actors/ovl_En_Bom_Bowl_Man/z_en_bom_bowl_man.h"
+#include "overlays/actors/ovl_En_Go/z_en_go.h"
+#include "overlays/actors/ovl_En_Invadepoh/z_en_invadepoh.h"
+#include "overlays/actors/ovl_En_Pamera/z_en_pamera.h"
+#include "overlays/actors/ovl_En_Po_Composer/z_en_po_composer.h"
+#include "overlays/actors/ovl_En_Tru/z_en_tru.h"
+void EnBomBowlMan_Draw(Actor* thisx, PlayState* play);
+void EnInvadepoh_Romani_Draw(Actor* thisx, PlayState* play);
 s32 EnTalkGibud_IsTrading(EnTalkGibud* gibdo, PlayState* play);
 s32 EnTalkGibud_IsPrivate(EnTalkGibud* gibdo);
 s32 EnTalkGibud_IsActive(EnTalkGibud* gibdo);
@@ -64,6 +74,7 @@ void EnTalkGibud_SetupIdle(EnTalkGibud* gibdo);
 void EnTalkGibud_SetupWalkToHome(EnTalkGibud* gibdo);
 s32 EnTalkGibud_PlayerInRangeWithCorrectState(EnTalkGibud* gibdo, PlayState* play);
 s32 CutsceneManager_GetStartMethod(void);
+void CutsceneManager_ReleasePlayer(void);
 Actor* CutsceneManager_GetTargetActor(void);
 s16 CutsceneManager_GetSceneCsCount(void);
 void CutsceneManager_SetTargetToPlayer(void);
@@ -223,6 +234,55 @@ struct FollowedEnemy {
 };
 std::map<Actor*, FollowedEnemy> sFollowedEnemies;
 std::map<Actor*, FollowedEnemy> sFollowedNpcs;
+// Since when a character waits to hear whether the others have it (WaitsForOthers).
+std::map<Actor*, int64_t> sWaitsForOthersMs;
+// The one of them that may start in this update.
+Actor* sStartingNpc = nullptr;
+constexpr int64_t WAIT_MS = 1500;
+
+// A character that the scene only places for a player who came through one entrance, here
+// for the others too (UpdateGuests).
+struct Guest {
+    s16 id = 0;
+    uint32_t clientId = 0;
+    s32 entrance = 0; // of the player who has the real one
+    bool started = false;
+    MMOnlineEnemyState state;
+};
+std::map<Actor*, Guest> sGuests;
+
+// One such character of another player.
+struct RemoteArrival {
+    MMOnlineEnemyState state;
+    bool isVisible = true;
+    std::string look; // see ArrivalToJson
+};
+struct RemoteArrivals {
+    s8 roomNum = -1;
+    s32 entrance = 0;
+    std::vector<RemoteArrival> list;
+};
+std::map<uint32_t, RemoteArrivals> sRemoteArrivals;
+bool sSentArrivals = false;
+
+// The entrance of this player, while a guest starts with the one of the other player.
+bool sHasGuestEntrance = false;
+s32 sOwnEntrance = 0;
+
+void EndGuestEntrance() {
+    if (sHasGuestEntrance) {
+        gSaveContext.save.entrance = sOwnEntrance;
+        sHasGuestEntrance = false;
+    }
+}
+
+void BeginGuestEntrance(s32 entrance) {
+    EndGuestEntrance();
+    sOwnEntrance = gSaveContext.save.entrance;
+    gSaveContext.save.entrance = entrance;
+    sHasGuestEntrance = true;
+}
+constexpr int64_t WAIT_FROZEN_MS = 10000;
 // Actors of the last frame whose update did not run, for example because they
 // are out of view. They still have to move.
 std::set<Actor*> sUpdatedActors;
@@ -374,9 +434,77 @@ std::map<Actor*, int64_t> sSceneNpcs;
 constexpr f32 SCENE_NPC_DIST = 800.0f;
 constexpr int64_t SCENE_NPC_RELEASE_MS = 1000;
 
+// Some characters wait for a player who comes back from a game or a scene, and speak at once.
+// That talk is this player's. Until it is over, the idle copy of another game must not take
+// its place. The others see it from here.
+struct ArrivalTalk {
+    s16 id = 0;
+    int64_t sinceMs = 0;
+    int64_t talkedMs = 0;
+    bool isDone = false;
+};
+std::map<Actor*, ArrivalTalk> sArrivalTalks;
+
+bool SpeaksOnArrival(const Actor* actor) {
+    s32 entrance = gSaveContext.save.entrance;
+    switch (actor->id) {
+        case ACTOR_EN_DNH:
+            return entrance == ENTRANCE(TOURIST_INFORMATION, 1);
+        case ACTOR_EN_SHN:
+            return entrance == ENTRANCE(TOURIST_INFORMATION, 2);
+        case ACTOR_EN_BJI_01:
+            return entrance == ENTRANCE(ASTRAL_OBSERVATORY, 2);
+        case ACTOR_EN_TAKARAYA:
+            return entrance == ENTRANCE(TREASURE_CHEST_SHOP, 1);
+        case ACTOR_EN_JGAME_TSN:
+            return entrance == ENTRANCE(GREAT_BAY_COAST, 13);
+        case ACTOR_EN_HS:
+            return gPlayState->curSpawn == 1;
+        case ACTOR_EN_OSN:
+            return entrance == ENTRANCE(CLOCK_TOWER_INTERIOR, 2) || entrance == ENTRANCE(CLOCK_TOWER_INTERIOR, 3) ||
+                   entrance == ENTRANCE(CLOCK_TOWER_INTERIOR, 6);
+        case ACTOR_EN_BABA:
+            return entrance == ENTRANCE(NORTH_CLOCK_TOWN, 7) &&
+                   BOMB_SHOP_LADY_GET_TYPE(actor) == BOMB_SHOP_LADY_TYPE_IDLE;
+        case ACTOR_EN_AZ:
+            return entrance == ENTRANCE(WATERFALL_RAPIDS, 2);
+        case ACTOR_EN_INVADEPOH:
+            return entrance == ENTRANCE(ROMANI_RANCH, 6) &&
+                   EN_INVADEPOH_GET_TYPE(actor) == EN_INVADEPOH_TYPE_ROMANI_REWARD;
+        default:
+            return false;
+    }
+}
+
+bool IsArrivalTalk(Actor* actor) {
+    auto it = sArrivalTalks.find(actor);
+    return it != sArrivalTalks.end() && it->second.id == actor->id && !it->second.isDone;
+}
+
+void UpdateArrivalTalks() {
+    // It speaks as soon as the screen is clear. When it never does, it is a normal NPC again.
+    constexpr int64_t START_MS = 20000;
+    constexpr int64_t END_MS = 1500;
+    int64_t now = NowMs();
+    for (Actor* actor = gPlayState->actorCtx.actorLists[ACTORCAT_NPC].first; actor != nullptr; actor = actor->next) {
+        if (actor->update == nullptr || sGuests.count(actor) != 0 || !SpeaksOnArrival(actor)) {
+            continue;
+        }
+        ArrivalTalk& talk = sArrivalTalks[actor];
+        if (talk.id != actor->id) {
+            talk = ArrivalTalk{ actor->id, now };
+        }
+        if (IsBusyWithLocalPlayer(actor) || (talk.talkedMs != 0 && Play_InCsMode(gPlayState))) {
+            talk.talkedMs = now;
+        }
+        talk.isDone = talk.isDone || (talk.talkedMs != 0 ? now - talk.talkedMs > END_MS
+                                                         : now - talk.sinceMs > START_MS && !Play_InCsMode(gPlayState));
+    }
+}
+
 bool RunsForLocalScene(Actor* actor) {
     auto it = sSceneNpcs.find(actor);
-    return it != sSceneNpcs.end() && NowMs() < it->second;
+    return (it != sSceneNpcs.end() && NowMs() < it->second) || IsArrivalTalk(actor);
 }
 
 // An enemy holds the player of this machine: it grabbed, swallowed or carries them
@@ -858,7 +986,7 @@ void ApplyBlockState(Actor* actor, MMOnlineEnemyState& state) {
     actor->world.rot = { state.worldRotX, state.worldRotY, state.worldRotZ };
     actor->shape.rot = { state.shapeRotX, state.shapeRotY, state.shapeRotZ };
     if (state.fresh) {
-        bool behavior = ActorSync::ApplyBehavior(actor, state.behavior);
+        bool behavior = ActorSync::ApplyBehavior(actor, state.behavior, state.skeletons);
         ActorSync::ApplySkeletons(actor, state.skeletons, behavior);
         state.fresh = false;
     }
@@ -1140,6 +1268,9 @@ void UpdateOwnCarried() {
                 continue;
             }
             if (category == ACTORCAT_NPC) {
+                if (sGuests.count(actor) != 0) {
+                    continue; // the player who has the real one sends it
+                }
                 auto held = sHeldByOthersMs.find(actor);
                 bool heldByOther = held != sHeldByOthersMs.end() && now - held->second < HELD_BY_OTHERS_MS;
                 bool nearest = IsNearestToStandingNpc(actor, now);
@@ -1160,7 +1291,7 @@ void UpdateOwnCarried() {
                         sSceneNpcs[actor] = now + SCENE_NPC_RELEASE_MS;
                     }
                 }
-                if (IsBusyWithLocalPlayer(actor)) {
+                if (IsBusyWithLocalPlayer(actor) || IsArrivalTalk(actor)) {
                     sOwnCarried[actor] = now + TALK_RELEASE_MS;
                 } else if (nearest && !heldByOther && !(sOwnFrozenActors & MMONLINE_FROZEN_NPCS)) {
                     auto until = sOwnCarried.try_emplace(actor, 0).first;
@@ -1345,7 +1476,7 @@ void ApplyNpcState(Actor* actor, MMOnlineEnemyState& npc, const Vec3f& from) {
 
     // Between two packets an NPC with synced AI goes on by itself.
     bool behavior = npc.fresh && npc.carry != MMONLINE_CARRY_HELD && !IsPoseOnlyNpc(actor) &&
-                    ActorSync::ApplyBehavior(actor, npc.behavior);
+                    ActorSync::ApplyBehavior(actor, npc.behavior, npc.skeletons);
     if (npc.fresh) {
         sNpcStateReceived++;
         sNpcStateApplied += behavior ? 1 : 0;
@@ -1365,7 +1496,7 @@ void ApplyNpcState(Actor* actor, MMOnlineEnemyState& npc, const Vec3f& from) {
 // speed and hit flash. Returns true when the AI state was set too.
 bool ApplyEnemyAction(Actor* actor, const MMOnlineEnemyState& enemy) {
     s16 gibdoType = IsTalkingGibdo(actor) ? ((EnTalkGibud*)actor)->type : (s16)0;
-    bool behavior = enemy.fresh && ActorSync::ApplyBehavior(actor, enemy.behavior);
+    bool behavior = enemy.fresh && ActorSync::ApplyBehavior(actor, enemy.behavior, enemy.skeletons);
     if (IsTalkingGibdo(actor) && gibdoType != ((EnTalkGibud*)actor)->type) {
         EnTalkGibud_ShowRedead((EnTalkGibud*)actor, gPlayState);
     }
@@ -1461,7 +1592,7 @@ Actor* FindByHome(s16 id, s16 params, const Vec3f& home, u8 category, f32 maxDis
 
     for (Actor* actor = gPlayState->actorCtx.actorLists[category].first; actor != nullptr; actor = actor->next) {
         if (actor->update == nullptr || actor->id != id || BossSync::SyncParams(actor) != params ||
-            MMOnline_IsPuppetActor(actor)) {
+            MMOnline_IsPuppetActor(actor) || sGuests.count(actor) != 0) {
             continue;
         }
 
@@ -1619,7 +1750,7 @@ void RecordHomes() {
 }
 
 // One enemy with every detail that the other clients need.
-nlohmann::json EnemyToJson(Actor* actor, const Vec3f& homePos) {
+nlohmann::json EnemyToJson(Actor* actor, const Vec3f& homePos, bool withBehavior = false) {
     // The packets hold the normal arena of Twinmold.
     bool isWorm = actor->id == ACTOR_BOSS_02 && Boss02_IsFighter(actor);
     if (isWorm) {
@@ -1657,7 +1788,7 @@ nlohmann::json EnemyToJson(Actor* actor, const Vec3f& homePos) {
                                                   (int)actor->shape.shadowAlpha });
 
     bool isPoseOnly = IsPoseOnlyNpc(actor) || (IsTalkingGibdo(actor) && EnTalkGibud_IsPrivate((EnTalkGibud*)actor));
-    nlohmann::json behavior = isPoseOnly ? nlohmann::json() : ActorSync::BehaviorToJson(actor);
+    nlohmann::json behavior = isPoseOnly && !withBehavior ? nlohmann::json() : ActorSync::BehaviorToJson(actor);
     item.push_back(ActorSync::SkeletonsToJson(actor, !behavior.is_null()));
     auto target = sEnemyTargets.find(actor);
     uint32_t targetId = (target != sEnemyTargets.end()) ? target->second : MMOnline::Instance->ownClientId;
@@ -1755,7 +1886,7 @@ nlohmann::json BuildSyncListJson(u8 category, const std::vector<Vec3f>& origins,
         if ((int)list.size() >= maxCount) {
             break;
         }
-        if (actor->update == nullptr || MMOnline_IsPuppetActor(actor) ||
+        if (actor->update == nullptr || MMOnline_IsPuppetActor(actor) || sGuests.count(actor) != 0 ||
             (category == ACTORCAT_PROP && !IsEnemyOrCucco(actor)) || BossSync::IsLocalOnly(actor) ||
             // After its fight it talks to every player on their own machine.
             (category == ACTORCAT_NPC && BossSync::IsMiniboss(actor)) ||
@@ -1770,6 +1901,71 @@ nlohmann::json BuildSyncListJson(u8 category, const std::vector<Vec3f>& origins,
         list.push_back(EnemyToJson(actor, HomeOf(actor)));
     }
 
+    return list;
+}
+
+// MARK: - Characters of one entrance
+
+// The scene places these only for a player who came through one entrance, so another player
+// in the same scene did not have them.
+bool IsArrival(const Actor* actor) {
+    switch (actor->id) {
+        case ACTOR_EN_TRU:
+        case ACTOR_EN_RG:
+            return true;
+        case ACTOR_EN_PAMERA:
+            return PAMELA_GET_F000(actor) == 0;
+        case ACTOR_EN_AZ: {
+            // The brothers of a race and after it. The ones that wait for a player are 0, 1 and 6.
+            int type = BEAVER_GET_PARAM_F00(actor);
+            return type >= 2 && type <= 5;
+        }
+        case ACTOR_EN_GO:
+            return ENGO_GET_TYPE(actor) == ENGO_SPECTATOR;
+        case ACTOR_EN_BABA:
+            return gPlayState->sceneId == SCENE_BACKTOWN && BOMB_SHOP_LADY_GET_TYPE(actor) == BOMB_SHOP_LADY_TYPE_IDLE;
+        case ACTOR_EN_BOM_BOWL_MAN:
+            return ENBOMBOWLMAN_GET_F0(actor) != 0;
+        case ACTOR_EN_INVADEPOH:
+            return EN_INVADEPOH_GET_TYPE(actor) == EN_INVADEPOH_TYPE_ROMANI_REWARD;
+        case ACTOR_EN_PO_COMPOSER:
+            return !POE_COMPOSER_IS_FLAT(actor) && POE_COMPOSER_SHARP_HEALED(actor);
+        default:
+            return false;
+    }
+}
+
+// Koume and Pamela stay a normal NPC for everybody: each player can talk to them, and they
+// go on when the player leaves for whom the scene placed them. The others are in the middle
+// of something with one player, so the others only watch them.
+bool StaysWithEverybody(s16 id) {
+    return id == ACTOR_EN_TRU || id == ACTOR_EN_PAMERA;
+}
+
+constexpr u8 ARRIVAL_CATEGORIES[] = { ACTORCAT_NPC, ACTORCAT_ITEMACTION };
+
+// What its draw function uses and the list of an NPC does not hold.
+std::string LookOf(Actor* actor) {
+    if (actor->id == ACTOR_EN_PO_COMPOSER) {
+        EnPoComposer* sharp = (EnPoComposer*)actor;
+        Color_RGBA8 colors[2] = { sharp->mainAlpha, sharp->lightColor };
+        return ActorSync::EncodeBytes(colors, sizeof(colors));
+    }
+    return "";
+}
+
+nlohmann::json ArrivalsToJson() {
+    nlohmann::json list = nlohmann::json::array();
+    for (u8 category : ARRIVAL_CATEGORIES) {
+        for (Actor* actor = gPlayState->actorCtx.actorLists[category].first; actor != nullptr; actor = actor->next) {
+            if (actor->update == nullptr || actor->init != nullptr || !IsArrival(actor) || sGuests.count(actor) != 0 ||
+                !ActorSync::HasSkeleton(actor)) {
+                continue;
+            }
+            list.push_back(nlohmann::json::array(
+                { EnemyToJson(actor, HomeOf(actor), true), actor->draw != nullptr, LookOf(actor) }));
+        }
+    }
     return list;
 }
 } // namespace
@@ -2578,6 +2774,7 @@ struct JoinedCutscene {
     s16 csId = CS_ID_NONE;
     bool scripted = false;
     int64_t startMs = 0;
+    u8 startMethod = 0; // How its actor started it there: 0 does not hold the player
 };
 static JoinedCutscene sJoined;
 // Its actor here, if it is not the player. The game keeps a pointer to it until the
@@ -2699,6 +2896,12 @@ static void ForgetCutscenesOfOldScene() {
 
 extern "C" int MMOnline_IsBombersCutscene(s16 csId);
 
+// The valves, wheels and geysers of the Great Bay Temple show what the water does now. That is
+// only for the player who changed it: the others go on.
+static bool IsWaterCamera(s16 actorId) {
+    return actorId == ACTOR_BG_DBLUE_MOVEBG || actorId == ACTOR_BG_DBLUE_BALANCE || actorId == ACTOR_OBJ_HUNSUI;
+}
+
 void MMOnline::UpdateOwnCutscene() {
     s16 csId = IsSaveLoaded() ? CutsceneManager_GetCurrentCsId() : (s16)CS_ID_NONE;
     bool isNew = csId != sLastCsId;
@@ -2733,7 +2936,7 @@ void MMOnline::UpdateOwnCutscene() {
         return;
     }
     // The players near play the start of the Bombers' game in their own game (WorldSync).
-    if (MMOnline_IsBombersCutscene(csId)) {
+    if (MMOnline_IsBombersCutscene(csId) || (target != nullptr && IsWaterCamera(target->id))) {
         return;
     }
 
@@ -3004,7 +3207,7 @@ static void JoinCutscene(uint32_t clientId, const MMOnlineCutsceneState& state) 
     Actor* target = actor != nullptr ? actor : &GET_PLAYER(gPlayState)->actor;
 
     // Set first: the cutscene must not count as one of this player.
-    sJoined = JoinedCutscene{ clientId, state.serial, state.csId, scripted, NowMs() };
+    sJoined = JoinedCutscene{ clientId, state.serial, state.csId, scripted, NowMs(), state.startMethod };
     sJoinedActor = actor;
     sJoinedActorCsId = state.csId;
 
@@ -3075,7 +3278,7 @@ void MMOnline::UpdateRemoteCutscene() {
             offer = CutsceneOffer{ state.serial, now, false };
             // Decided once, so nobody walks into a cutscene that runs already.
             offer.done = !IsNearCutscene(state.pos, state.sceneLayer, state.roomNum) || !IsSceneCutscene(state.csId) ||
-                         HasSeenCutscene(state.csId);
+                         HasSeenCutscene(state.csId) || IsWaterCamera(state.actorId);
         }
         if (offer.done) {
             continue;
@@ -3184,6 +3387,14 @@ void MMOnline::OnCutsceneActorDestroy(Actor* actor) {
 extern "C" s32 MMOnline_TakeOverCutscene(s16 csId) {
     if (sJoined.clientId == 0 || sJoined.csId != csId) {
         return false;
+    }
+    // It was joined with the player held. This actor does not do that: Sakon and the lady of the Bomb Shop
+    // would stand still here. The player has to be free first, because Sakon stops their updates.
+    if (!sJoined.scripted && sJoined.startMethod == 0) {
+        CutsceneManager_ReleasePlayer();
+        if (Player_InCsMode(gPlayState)) {
+            return false;
+        }
     }
     MMO_DEBUG_LOG("[MMOnline] Cutscene {} taken over by its actor", csId);
     sJoined = JoinedCutscene{};
@@ -3369,6 +3580,7 @@ void MMOnline::SendPacket_PlayerUpdate() {
     payload["roomNum"] = (int)gPlayState->roomCtx.curRoom.num;
     payload["entranceIndex"] = gSaveContext.save.entrance;
     payload["pos"] = Vec3fToJson(player->actor.world.pos);
+    EnvironmentSync::AddRide(payload);
     if (Boss02_IsGiantSpace()) {
         payload["giantArena"] = true;
     }
@@ -4283,10 +4495,12 @@ void MMOnline::SendPacket_Carried() {
 
     // The last list is empty, so the others know that the player is done.
     UpdateOwnCarried();
-    if (sOwnCarried.empty() && !sSentCarried) {
+    nlohmann::json arrivals = ArrivalsToJson();
+    if (sOwnCarried.empty() && !sSentCarried && arrivals.empty() && !sSentArrivals) {
         return;
     }
     sSentCarried = !sOwnCarried.empty();
+    sSentArrivals = !arrivals.empty();
 
     nlohmann::json payload;
     payload["type"] = ENEMY_UPDATE;
@@ -4299,6 +4513,8 @@ void MMOnline::SendPacket_Carried() {
     for (const auto& [actor, until] : sOwnCarried) {
         payload["enemies"].push_back(EnemyToJson(actor, HomeOf(actor)));
     }
+    payload["entrance"] = gSaveContext.save.entrance;
+    payload["arrivals"] = std::move(arrivals);
     SendJsonToRemote(payload);
 }
 
@@ -4644,6 +4860,7 @@ void MMOnline::HandlePacket_PlayerUpdate(nlohmann::json& payload) {
         }
         client.motion.Push(client.posRot.pos, NowMs());
     }
+    EnvironmentSync::ReadRide(payload, client);
     if (payload.contains("rot")) {
         client.posRot.rot = JsonToVec3s(payload["rot"], client.posRot.rot);
     }
@@ -4891,6 +5108,8 @@ uint32_t MMOnline::RoomAuthorityClientId() const {
     return LowestActiveClientId(true, MMONLINE_FROZEN_ENEMIES);
 }
 
+static void ForgetGuests();
+
 void MMOnline::FollowAfterSilence() {
     // The server waits 500 ms before the others send their state to this client again.
     constexpr int64_t FOLLOW_MS = 2000;
@@ -4938,9 +5157,24 @@ void MMOnline::UpdateActorAuthority() {
         if (gPlayState->state.frames < sLastFrame || gPlayState->sceneId != sLastScene || room != sLastRoom) {
             sFrozenUntilMs[0] = std::max(sFrozenUntilMs[0], now + ARRIVED_MS);
         }
+        if (gPlayState->state.frames < sLastFrame || gPlayState->sceneId != sLastScene) {
+            // From before this scene loaded: the characters can be gone by now.
+            remoteNpcs.clear();
+            sWaitsForOthersMs.clear();
+            ForgetGuests();
+            // The same for the NPCs. Else somebody with a lower id takes them over in the first
+            // frame, and what they do for the others starts again.
+            sFrozenUntilMs[1] = std::max(sFrozenUntilMs[1], now + ARRIVED_MS);
+        }
         sLastFrame = gPlayState->state.frames;
         sLastScene = gPlayState->sceneId;
         sLastRoom = room;
+    }
+
+    // A character waits to hear from the others, so one of them has to run the NPCs and send them.
+    std::erase_if(sWaitsForOthersMs, [now](const auto& entry) { return now - entry.second > 2 * WAIT_FROZEN_MS; });
+    if (!sWaitsForOthersMs.empty()) {
+        frozen |= MMONLINE_FROZEN_NPCS;
     }
 
     sOwnFrozenActors = 0;
@@ -5006,6 +5240,70 @@ static bool YieldsToOwnPlayer(Actor* actor, const MMOnlineEnemyState& state) {
         return true;
     }
     sOwnCarried.erase(actor);
+    return false;
+}
+
+// MARK: - Characters that leave once they were seen
+
+// The lady of the Bomb Shop, Sakon and Kotake set an event flag when they start. Each of them
+// that loads after that goes away at once, also for a player who comes in while the scene
+// still runs for another one.
+static bool LeavesOnceSeen(s16 id) {
+    return id == ACTOR_EN_BABA || id == ACTOR_EN_SUTTARI || id == ACTOR_EN_TRT2;
+}
+
+// What it does for another player in this scene, or nullptr.
+static MMOnlineEnemyState* FindActiveForOthers(Actor* actor) {
+    MMOnline* online = MMOnline::Instance;
+    if (online == nullptr || !online->isConnected || gPlayState == nullptr) {
+        return nullptr;
+    }
+    for (auto& [clientId, list] : online->remoteNpcs) {
+        auto client = online->clients.find(clientId);
+        if (clientId == online->ownClientId || client == online->clients.end() || !client->second.online ||
+            client->second.sceneNum != gPlayState->sceneId) {
+            continue;
+        }
+        for (MMOnlineEnemyState& state : list) {
+            // Without a skeleton it has not started there either, and may leave.
+            if (state.id == actor->id && !state.skeletons.empty() &&
+                FindByHome(state.id, state.params, state.home, ACTORCAT_NPC, SAME_HOME_DIST) == actor) {
+                return &state;
+            }
+        }
+    }
+    return nullptr;
+}
+
+extern "C" s32 MMOnline_IsActiveForOthers(Actor* actor) {
+    return FindActiveForOthers(actor) != nullptr;
+}
+
+// It decides in its first update whether it stays. For somebody who just came in, that can be
+// before the first list of the others is here, so it waits a moment for it.
+static bool WaitsForOthers(Actor* actor) {
+    if (!LeavesOnceSeen(actor->id)) {
+        return false;
+    }
+    if (actor->init == nullptr && !ActorSync::HasSkeleton(actor) && !MMOnline_IsActiveForOthers(actor)) {
+        // The others send nothing while they watch a scene, for example the one of this character.
+        bool isAnybodyHere = false;
+        bool canAnybodySend = false;
+        for (const auto& [clientId, client] : MMOnline::Instance->clients) {
+            if (clientId != MMOnline::Instance->ownClientId && client.online && client.isSaveLoaded &&
+                client.sceneNum == gPlayState->sceneId) {
+                isAnybodyHere = true;
+                canAnybodySend = canAnybodySend || !(client.frozenActors & MMONLINE_FROZEN_NPCS);
+            }
+        }
+        if (isAnybodyHere) {
+            int64_t since = sWaitsForOthersMs.try_emplace(actor, NowMs()).first->second;
+            if (NowMs() - since < (canAnybodySend ? WAIT_MS : WAIT_FROZEN_MS)) {
+                return true;
+            }
+        }
+    }
+    sWaitsForOthersMs.erase(actor);
     return false;
 }
 
@@ -5126,6 +5424,395 @@ void MMOnline::ApplyRemoteNpcs() {
         sample ? sample->id : -1, sample ? sample->world.pos.x : 0.0f, targetX);
 }
 
+static void ReadArrivals(const nlohmann::json& payload, uint32_t clientId, bool here) {
+    if (!here || !payload.contains("arrivals") || !payload["arrivals"].is_array()) {
+        sRemoteArrivals.erase(clientId);
+        return;
+    }
+    bool sameTable = payload.value("table", 0u) == ActorSync::TableId();
+    int64_t now = NowMs();
+    RemoteArrivals arrivals;
+    arrivals.roomNum = (s8)payload.value("roomNum", -1);
+    arrivals.entrance = payload.value("entrance", 0);
+    std::vector<RemoteArrival>& previous = sRemoteArrivals[clientId].list;
+    for (const auto& entry : payload["arrivals"]) {
+        RemoteArrival arrival;
+        try {
+            if (!entry.is_array() || entry.size() < 3 || !EnemyFromJson(entry[0], sameTable, arrival.state)) {
+                continue;
+            }
+            arrival.isVisible = entry[1].get<bool>();
+            arrival.look = entry[2].get<std::string>();
+        } catch (const nlohmann::json::exception&) { continue; }
+        for (RemoteArrival& old : previous) {
+            if (old.state.id == arrival.state.id && old.state.params == arrival.state.params &&
+                DistSqXZ(old.state.home, arrival.state.home) < 1.0f) {
+                arrival.state.motion = old.state.motion;
+                break;
+            }
+        }
+        arrival.state.motion.Push(arrival.state.pos, now);
+        arrivals.list.push_back(std::move(arrival));
+    }
+    sRemoteArrivals[clientId] = std::move(arrivals);
+}
+
+// MARK: - Guests
+
+extern "C" s32 MMOnline_IsGuestStarting(void) {
+    return sHasGuestEntrance;
+}
+
+// When the flag of Pamela waits for the others, or 0.
+static int64_t sPamelaLoadedMs = 0;
+
+extern "C" s32 MMOnline_LeavesPamelaFlag(void) {
+    MMOnline* online = MMOnline::Instance;
+    if (online == nullptr || !online->isConnected || gPlayState == nullptr) {
+        return false;
+    }
+    for (const auto& [clientId, client] : online->clients) {
+        if (clientId != online->ownClientId && client.online && client.isSaveLoaded &&
+            client.sceneNum == gPlayState->sceneId) {
+            sPamelaLoadedMs = NowMs();
+            return true;
+        }
+    }
+    return false;
+}
+
+// Nobody else has her after all, so she is inside.
+static void CheckPamelaFlag() {
+    constexpr int64_t CHECK_MS = 2500;
+    if (sPamelaLoadedMs == 0 || NowMs() - sPamelaLoadedMs < CHECK_MS) {
+        return;
+    }
+    sPamelaLoadedMs = 0;
+    if (gPlayState->sceneId != SCENE_IKANA) {
+        return;
+    }
+    for (Actor* actor = gPlayState->actorCtx.actorLists[ACTORCAT_NPC].first; actor != nullptr; actor = actor->next) {
+        if (actor->id == ACTOR_EN_PAMERA && MMOnline_IsActiveForOthers(actor)) {
+            return;
+        }
+    }
+    for (const auto& [clientId, arrivals] : sRemoteArrivals) {
+        for (const RemoteArrival& arrival : arrivals.list) {
+            if (arrival.state.id == ACTOR_EN_PAMERA) {
+                return;
+            }
+        }
+    }
+    CLEAR_WEEKEVENTREG(WEEKEVENTREG_59_01);
+}
+
+static bool IsInScene(const Actor* wanted, s16 id) {
+    // Every list: Romani changes hers while she starts.
+    for (const ActorListEntry& list : gPlayState->actorCtx.actorLists) {
+        for (Actor* actor = list.first; actor != nullptr; actor = actor->next) {
+            if (actor == wanted) {
+                return actor->id == id && actor->update != nullptr;
+            }
+        }
+    }
+    return false;
+}
+
+// The own one, not a guest.
+static Actor* FindOwnArrival(const MMOnlineEnemyState& state) {
+    for (u8 category : ARRIVAL_CATEGORIES) {
+        Actor* actor = FindByHome(state.id, state.params, state.home, category, SAME_HOME_DIST);
+        if (actor != nullptr) {
+            return actor;
+        }
+    }
+    return nullptr;
+}
+
+// Koume flew away in the game of the player who saved her. She only stops being drawn
+// there, so the one here would hang in the air and still offer to talk.
+static void HideSavedKoume(Actor* actor) {
+    if (actor == nullptr || actor->draw == nullptr || actor->init != nullptr || IsBusyWithLocalPlayer(actor)) {
+        return;
+    }
+    actor->draw = nullptr;
+    actor->flags &= ~ACTOR_FLAG_ATTENTION_ENABLED;
+    ((EnTru*)actor)->unk_34E = 0;
+}
+
+// The brothers of the race and the ones that wait at the rapids are different actors.
+static bool IsYoungerBeaver(int type) {
+    return type == 1 || type == 3 || type == 5 || type == 6;
+}
+
+// While a brother swims with another player he does not also stand here.
+struct HiddenBeaver {
+    ActorFunc draw = nullptr;
+    u32 flags = 0;
+};
+static std::map<Actor*, HiddenBeaver> sHiddenBeavers;
+// The one here that only shows because he talks to another player.
+static Actor* sShownBomber = nullptr;
+
+static Actor* FindOwnBeaver(int guestType) {
+    for (Actor* actor = gPlayState->actorCtx.actorLists[ACTORCAT_NPC].first; actor != nullptr; actor = actor->next) {
+        if (actor->update != nullptr && actor->id == ACTOR_EN_AZ && sGuests.count(actor) == 0 &&
+            IsYoungerBeaver(BEAVER_GET_PARAM_F00(actor)) == IsYoungerBeaver(guestType)) {
+            return actor;
+        }
+    }
+    return nullptr;
+}
+
+static void UpdateHiddenBeavers() {
+    std::set<Actor*> hidden;
+    for (const auto& [guest, info] : sGuests) {
+        if (info.id == ACTOR_EN_AZ && info.started) {
+            Actor* own = FindOwnBeaver(BEAVER_GET_PARAM_F00(guest));
+            if (own != nullptr && !IsBusyWithLocalPlayer(own)) {
+                hidden.insert(own);
+            }
+        }
+    }
+    for (auto it = sHiddenBeavers.begin(); it != sHiddenBeavers.end();) {
+        if (hidden.count(it->first) != 0) {
+            ++it;
+            continue;
+        }
+        if (IsInScene(it->first, ACTOR_EN_AZ)) {
+            it->first->draw = it->second.draw;
+            it->first->flags = it->second.flags;
+        }
+        it = sHiddenBeavers.erase(it);
+    }
+    for (Actor* actor : hidden) {
+        if (sHiddenBeavers.count(actor) == 0) {
+            sHiddenBeavers[actor] = HiddenBeaver{ actor->draw, actor->flags };
+        }
+        actor->draw = nullptr;
+        actor->flags &= ~(ACTOR_FLAG_ATTENTION_ENABLED | ACTOR_FLAG_TALK_OFFER_AUTO_ACCEPTED);
+    }
+}
+
+static void KillGuest(Actor* actor) {
+    MMO_DEBUG_LOG("[MMOnline] Guest: id {} leaves", actor->id);
+    sApplyingRemoteDeath = true;
+    Actor_Kill(actor);
+    sApplyingRemoteDeath = false;
+}
+
+static void ForgetGuests() {
+    EndGuestEntrance();
+    sGuests.clear();
+    sRemoteArrivals.clear();
+    sHiddenBeavers.clear();
+    sShownBomber = nullptr;
+    sArrivalTalks.clear();
+}
+
+void MMOnline::RemoveGuests() {
+    EndGuestEntrance();
+    if (gPlayState != nullptr) {
+        for (const auto& [actor, guest] : sGuests) {
+            if (IsInScene(actor, guest.id)) {
+                KillGuest(actor);
+            }
+        }
+        sGuests.clear();
+        UpdateHiddenBeavers();
+    }
+    ForgetGuests();
+}
+
+static void SpawnGuest(uint32_t clientId, const RemoteArrivals& arrivals, const RemoteArrival& arrival) {
+    // One that went away here, or could not start, is not tried again at once.
+    constexpr int64_t RETRY_MS = 3000;
+    static std::map<std::pair<s16, s16>, int64_t> sTriedMs;
+    const MMOnlineEnemyState& state = arrival.state;
+    int64_t now = NowMs();
+    int64_t& tried = sTriedMs[{ state.id, state.params }];
+    // The Gorons of the race share their params, and all of them come at once.
+    if (state.id != ACTOR_EN_GO && state.id != ACTOR_EN_RG && tried != 0 && now - tried < RETRY_MS) {
+        return;
+    }
+    tried = now;
+    if (state.id == ACTOR_EN_TRU && CHECK_WEEKEVENTREG(WEEKEVENTREG_SAVED_KOUME)) {
+        return; // she is about to fly away
+    }
+
+    BeginGuestEntrance(arrivals.entrance);
+    Actor* actor =
+        Actor_Spawn(&gPlayState->actorCtx, gPlayState, state.id, state.home.x, state.home.y, state.home.z,
+                    state.shapeRotX, state.shapeRotY, state.shapeRotZ, state.params);
+    EndGuestEntrance();
+    if (actor == nullptr || actor->update == nullptr) {
+        MMO_DEBUG_LOG("[MMOnline] Guest: id {} of client {} did not start", state.id, clientId);
+        return;
+    }
+    actor->home.pos = state.home;
+    sEnemyHome[actor] = EnemyHome{ actor->id, actor->params, state.home };
+    MMO_DEBUG_LOG("[MMOnline] Guest: id {} params 0x{:04X} of client {} comes", state.id, (u16)state.params, clientId);
+
+    if (StaysWithEverybody(state.id)) {
+        // From here it is an NPC like the others.
+        MMOnlineEnemyState first = state;
+        first.fresh = true;
+        ApplyNpcState(actor, first, first.pos);
+        return;
+    }
+    Guest guest;
+    guest.id = state.id;
+    guest.clientId = clientId;
+    guest.entrance = arrivals.entrance;
+    guest.state = state;
+    guest.started = ActorSync::HasSkeleton(actor);
+    actor->flags |= ACTOR_FLAG_UPDATE_CULLING_DISABLED;
+    sGuests[actor] = guest;
+}
+
+// Shows it as it is in the game of the player it belongs to. Its own update does not run.
+static void ApplyGuest(Actor* actor, Guest& guest, RemoteArrival& arrival) {
+    MMOnlineEnemyState& state = arrival.state;
+    if (state.fresh) {
+        ActorFunc draw = actor->draw;
+        bool behavior = ActorSync::ApplyBehavior(actor, state.behavior, state.skeletons);
+        ActorSync::ApplySkeletons(actor, state.skeletons, behavior);
+        actor->scale = state.scale;
+        actor->shape.shadowScale = state.shadowScale;
+        actor->shape.shadowAlpha = state.shadowAlpha;
+        actor->shape.yOffset = state.shapeYOffset;
+        if (actor->draw == nullptr) {
+            actor->draw = draw;
+        }
+        if (!arrival.isVisible) {
+            actor->draw = nullptr;
+        } else if (actor->draw == nullptr && actor->id == ACTOR_EN_BOM_BOWL_MAN) {
+            actor->draw = EnBomBowlMan_Draw;
+        } else if (actor->draw == nullptr && actor->id == ACTOR_EN_INVADEPOH) {
+            actor->draw = EnInvadepoh_Romani_Draw;
+        }
+        if (actor->id == ACTOR_EN_PO_COMPOSER) {
+            Color_RGBA8 colors[2];
+            if (ActorSync::DecodeBytes(arrival.look, colors, sizeof(colors))) {
+                EnPoComposer* sharp = (EnPoComposer*)actor;
+                sharp->mainAlpha = colors[0];
+                sharp->lightColor = colors[1];
+            }
+        }
+        state.fresh = false;
+    }
+    MoveActorToward(actor, actor->world.pos, state);
+    actor->world.rot = { state.worldRotX, state.worldRotY, state.worldRotZ };
+    actor->shape.rot = { state.shapeRotX, state.shapeRotY, state.shapeRotZ };
+    // The talk is the other player's.
+    actor->flags &= ~(ACTOR_FLAG_ATTENTION_ENABLED | ACTOR_FLAG_TALK_OFFER_AUTO_ACCEPTED | ACTOR_FLAG_TALK);
+}
+
+void MMOnline::UpdateGuests() {
+    if (!isConnected || !IsSaveLoaded() || gPlayState == nullptr || ownClientId == 0) {
+        return;
+    }
+    UpdateArrivalTalks();
+    CheckPamelaFlag();
+
+    for (auto it = sRemoteArrivals.begin(); it != sRemoteArrivals.end();) {
+        auto client = clients.find(it->first);
+        bool here = client != clients.end() && client->second.online && client->second.isSaveLoaded &&
+                    client->second.sceneNum == gPlayState->sceneId;
+        it = here ? std::next(it) : sRemoteArrivals.erase(it);
+    }
+
+    // A new actor in the middle of a cutscene can break the scene change.
+    bool canSpawn = gPlayState->csCtx.state == CS_STATE_IDLE && gPlayState->numSetupActors <= 0 &&
+                    gPlayState->transitionTrigger == TRANS_TRIGGER_OFF;
+    std::set<Actor*> seen;
+    Actor* shownBomber = nullptr;
+    for (auto& [clientId, arrivals] : sRemoteArrivals) {
+        for (RemoteArrival& arrival : arrivals.list) {
+            const MMOnlineEnemyState& state = arrival.state;
+            // The leader of the Bombers is invisible until a player comes near him.
+            if (state.id == ACTOR_EN_BOM_BOWL_MAN && arrival.isVisible) {
+                Actor* own = FindOwnArrival(state);
+                shownBomber = own != nullptr && !IsBusyWithLocalPlayer(own) ? own : shownBomber;
+            }
+            if (state.id == ACTOR_EN_TRU && !arrival.isVisible) {
+                HideSavedKoume(FindOwnArrival(state));
+            }
+            constexpr f32 MAX_COORD = 20000.0f;
+            if (!(fabsf(state.pos.x) <= MAX_COORD && fabsf(state.pos.y) <= MAX_COORD &&
+                  fabsf(state.pos.z) <= MAX_COORD) ||
+                FindOwnArrival(state) != nullptr) {
+                continue;
+            }
+            auto guest = std::find_if(sGuests.begin(), sGuests.end(), [&](const auto& entry) {
+                return entry.second.id == state.id && entry.second.state.params == state.params &&
+                       DistSqXZ(entry.second.state.home, state.home) < 1.0f;
+            });
+            if (guest != sGuests.end()) {
+                if (seen.insert(guest->first).second && IsInScene(guest->first, guest->second.id) &&
+                    guest->second.started) {
+                    ApplyGuest(guest->first, guest->second, arrival);
+                }
+                continue;
+            }
+            if (!canSpawn || arrivals.roomNum != (s8)gPlayState->roomCtx.curRoom.num) {
+                continue;
+            }
+            Actor sent{};
+            sent.id = state.id;
+            sent.params = state.params;
+            if (!IsArrival(&sent)) {
+                continue;
+            }
+            if (state.id == ACTOR_EN_AZ) {
+                // Not while this player races or talks with him.
+                Actor* own = FindOwnBeaver(BEAVER_GET_PARAM_F00(&sent));
+                if (own != nullptr && (IsArrival(own) || IsBusyWithLocalPlayer(own))) {
+                    continue;
+                }
+            }
+            SpawnGuest(clientId, arrivals, arrival);
+        }
+    }
+
+    if (sShownBomber != nullptr && sShownBomber != shownBomber &&
+        IsInScene(sShownBomber, ACTOR_EN_BOM_BOWL_MAN) && !IsBusyWithLocalPlayer(sShownBomber)) {
+        sShownBomber->draw = nullptr;
+        sShownBomber = nullptr;
+    }
+    if (shownBomber != nullptr && shownBomber->draw == nullptr) {
+        shownBomber->draw = EnBomBowlMan_Draw;
+        sShownBomber = shownBomber;
+    }
+
+    for (auto it = sGuests.begin(); it != sGuests.end();) {
+        auto& [actor, guest] = *it;
+        if (!IsInScene(actor, guest.id)) {
+            it = sGuests.erase(it);
+            continue;
+        }
+        // The one that was made in this pass is not in the set yet.
+        bool isWanted = seen.count(actor) != 0 || !guest.started;
+        if (!isWanted) {
+            auto arrivals = sRemoteArrivals.find(guest.clientId);
+            isWanted = arrivals != sRemoteArrivals.end() &&
+                       std::any_of(arrivals->second.list.begin(), arrivals->second.list.end(),
+                                   [&](const RemoteArrival& arrival) {
+                                       return arrival.state.id == guest.id &&
+                                              arrival.state.params == guest.state.params &&
+                                              DistSqXZ(arrival.state.home, guest.state.home) < 1.0f;
+                                   });
+        }
+        if (!isWanted || FindOwnArrival(guest.state) != nullptr) {
+            KillGuest(actor);
+            it = sGuests.erase(it);
+            continue;
+        }
+        ++it;
+    }
+    UpdateHiddenBeavers();
+}
+
 void MMOnline::HandlePacket_EnemyUpdate(nlohmann::json& payload) {
     uint32_t clientId = payload.value("clientId", 0u);
     if (clientId == 0 || clientId == ownClientId || gPlayState == nullptr) {
@@ -5147,6 +5834,9 @@ void MMOnline::HandlePacket_EnemyUpdate(nlohmann::json& payload) {
     // need no reset here.
     // A carried actor can be in another room of the scene.
     bool here = carried ? payload.value("sceneNum", -1) == (int)gPlayState->sceneId : SameRoom(payload);
+    if (carried) {
+        ReadArrivals(payload, clientId, here);
+    }
     if (!here) {
         lists.erase(clientId);
         return;
@@ -5625,6 +6315,16 @@ void MMOnline::WakeActorsNearRemotePlayers() {
     }
     if (!sRemoteTargets.empty() && AuthorityClientId() == ownClientId) {
         wake(ACTORCAT_NPC, false, NPC_SYNC_DIST_SQ);
+    } else if (!sRemoteTargets.empty()) {
+        // It starts at once and takes over what it does there. Later, when this player comes near,
+        // this machine may run the NPCs, and it would start again from the beginning for everybody.
+        for (Actor* actor = gPlayState->actorCtx.actorLists[ACTORCAT_NPC].first; actor != nullptr;
+             actor = actor->next) {
+            if (LeavesOnceSeen(actor->id) && actor->init == nullptr && actor->update != nullptr &&
+                !ActorSync::HasSkeleton(actor) && MMOnline_IsActiveForOthers(actor)) {
+                actor->flags |= ACTOR_FLAG_INSIDE_CULLING_VOLUME;
+            }
+        }
     }
 }
 
@@ -5964,6 +6664,7 @@ static bool BeforeGibdoUpdate(Actor* actor) {
 }
 
 bool MMOnline::BeforeActorUpdate(Actor* actor) {
+    EndGuestEntrance();
     RestoreGuardDraw();
     sUpdateTarget = nullptr;
     sUpdatingNpc = nullptr;
@@ -5984,6 +6685,18 @@ bool MMOnline::BeforeActorUpdate(Actor* actor) {
         return false;
     }
 
+    if (auto guest = sGuests.find(actor); guest != sGuests.end() && guest->second.id == actor->id) {
+        if (!guest->second.started) {
+            BeginGuestEntrance(guest->second.entrance);
+            return true;
+        }
+        ActorSync::SetNpcCollision(actor);
+        return false;
+    }
+    if (sHiddenBeavers.count(actor) != 0) {
+        return false;
+    }
+
     if (actor->category == ACTORCAT_NPC) {
         auto npc = sFollowedNpcs.find(actor);
         if (npc != sFollowedNpcs.end() && npc->second.id == actor->id &&
@@ -5994,6 +6707,10 @@ bool MMOnline::BeforeActorUpdate(Actor* actor) {
             npc->second.posed = npc->second.updated = true;
             return false;
         }
+        if (isConnected && WaitsForOthers(actor)) {
+            return false;
+        }
+        sStartingNpc = isConnected && LeavesOnceSeen(actor->id) && !ActorSync::HasSkeleton(actor) ? actor : nullptr;
         if (isConnected && !MMOnline_IsPuppetActor(actor)) {
             sUpdatingNpc = actor;
         }
@@ -6249,6 +6966,11 @@ bool MMOnline::BeforeActorUpdate(Actor* actor) {
 }
 
 void MMOnline::AfterActorUpdate(Actor* actor) {
+    EndGuestEntrance();
+    if (auto guest = sGuests.find(actor); guest != sGuests.end()) {
+        guest->second.started = guest->second.started || ActorSync::HasSkeleton(actor);
+        return;
+    }
     if (isConnected) {
         EnvironmentSync::After(actor);
         if (EnvironmentSync::GuardLocked(actor)) {
@@ -6280,6 +7002,15 @@ void MMOnline::AfterActorUpdate(Actor* actor) {
     }
 
     if (actor->category == ACTORCAT_NPC) {
+        // It just started, but for the others it is further. It goes on from there at once: Kotake
+        // would start her cutscene again, and the others would join it.
+        if (actor == sStartingNpc) {
+            sStartingNpc = nullptr;
+            MMOnlineEnemyState* state = ActorSync::HasSkeleton(actor) ? FindActiveForOthers(actor) : nullptr;
+            if (state != nullptr) {
+                ApplyNpcState(actor, *state, state->pos);
+            }
+        }
         auto it = sFollowedNpcs.find(actor);
         if (it != sFollowedNpcs.end() && it->second.id == actor->id) {
             // A guard can start to deal with this player in the update. From now on
@@ -6912,7 +7643,7 @@ void MMOnline::BeforeActorDraw(Actor* actor) {
     if (std::isfinite(look.shapeYOffset)) {
         actor->shape.yOffset = look.shapeYOffset;
     }
-    bool behavior = ActorSync::ApplyBehavior(actor, look.behavior);
+    bool behavior = ActorSync::ApplyBehavior(actor, look.behavior, look.skeletons);
     ActorSync::ApplySkeletons(actor, look.skeletons, behavior);
 
     // Actor_Draw set the matrix from the place of the guard here.
@@ -7878,6 +8609,7 @@ void MMOnline::DebugSongStep() {
 }
 
 void MMOnline::ResetEnemySyncState() {
+    ForgetGuests();
     sSpawnedCopies.clear();
     sGoneHeads.clear();
     sEnemyHome.clear();

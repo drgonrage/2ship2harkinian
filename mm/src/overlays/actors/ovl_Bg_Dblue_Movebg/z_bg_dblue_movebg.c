@@ -6,6 +6,7 @@
 
 #include "prevent_bss_reordering.h"
 #include "z_bg_dblue_movebg.h"
+#include "2s2h/Network/MMOnline/WorldSync.h"
 #include "objects/object_dblue_object/object_dblue_object.h"
 #include "overlays/actors/ovl_Obj_Hunsui/z_obj_hunsui.h"
 #include "2s2h/GameInteractor/GameInteractor.h"
@@ -579,6 +580,68 @@ void func_80A2AAB8(BgDblueMovebg* this, PlayState* play) {
     }
 }
 
+// 2S2H [MMOnline] Another player turns this valve. Only the valve moves here: the switch comes from the room, and the
+// camera and the player belong to the one who pushes.
+void BgDblueMovebg_RemoteTurn(BgDblueMovebg* this, PlayState* play) {
+    s32 isDone;
+    s16 turned;
+
+    if (this->dyna.pushForce != 0.0f) {
+        GET_PLAYER(play)->stateFlags2 &= ~PLAYER_STATE2_10;
+        this->dyna.pushForce = 0.0f;
+    }
+
+    this->unk_188++;
+    if (GameInteractor_Should(VB_GREAT_BAY_GEAR_CLAMP_PUSH_SPEED, true, this)) {
+        this->unk_188 = CLAMP_MAX(this->unk_188, 5);
+    }
+    isDone = Math_StepToS(&this->unk_18A, 900, this->unk_188);
+    turned = this->unk_18A * this->unk_17E;
+    this->dyna.actor.shape.rot.y =
+        (s32)DEG_TO_BINANG_ALT3((this->unk_18C + turned) * 0.1f) + this->dyna.actor.home.rot.y;
+    if (!isDone) {
+        Actor_PlaySfx_Flagged(&this->dyna.actor, NA_SE_EV_COCK_SWITCH_ROLL - SFX_FLAG);
+        return;
+    }
+
+    this->unk_18C = (this->unk_18C + turned + 3600) % 3600;
+    this->unk_188 = 0;
+    this->unk_18A = 0;
+    this->unk_17E = 0;
+    Actor_PlaySfx(&this->dyna.actor, NA_SE_EV_STONEDOOR_STOP);
+    if (this->unk_160 == 7) {
+        this->unk_180 = 0;
+        func_80A2A670(this, play);
+    } else {
+        this->actionFunc = func_80A2A714;
+    }
+}
+
+static s32 BgDblueMovebg_IsValveIdle(BgDblueMovebg* this) {
+    return (this->actionFunc == func_80A2A714) || (this->actionFunc == func_80A2A32C);
+}
+
+void BgDblueMovebg_StartRemoteTurn(BgDblueMovebg* this, s32 direction) {
+    if (BgDblueMovebg_IsValveIdle(this)) {
+        this->unk_188 = 0;
+        this->unk_18A = 0;
+        this->unk_17E = direction;
+        this->actionFunc = BgDblueMovebg_RemoteTurn;
+    }
+}
+
+// The direction in which the player of this machine turns the valve, or 0.
+s32 BgDblueMovebg_GetPushDirection(BgDblueMovebg* this) {
+    return ((this->actionFunc == func_80A2A7F8) || (this->actionFunc == func_80A2A444)) ? this->unk_17E : 0;
+}
+
+// The switch says that the valve was turned, and it was not turned here.
+s32 BgDblueMovebg_IsValveBehind(BgDblueMovebg* this, PlayState* play) {
+    s32 isTurned = (this->unk_160 == 1) && ((this->unk_18C % 1800) == 900);
+
+    return BgDblueMovebg_IsValveIdle(this) && (isTurned != (Flags_GetSwitch(play, this->switchFlag) != 0));
+}
+
 void func_80A2ABD0(BgDblueMovebg* this, PlayState* play) {
     Vec3f spAC;
     f32 temp_f0;
@@ -656,7 +719,10 @@ void func_80A2AED0(BgDblueMovebg* this, PlayState* play) {
                 this->unk_17E = 15;
                 break;
         }
-        this->unk_172 |= 8;
+        // 2S2H [MMOnline] Only the player who changed the water sees the camera.
+        if (!MMOnline_IsSwitchChangeRemote(this->switchFlag, 4)) {
+            this->unk_172 |= 8;
+        }
     }
     this->unk_178 = temp_v0_3;
 

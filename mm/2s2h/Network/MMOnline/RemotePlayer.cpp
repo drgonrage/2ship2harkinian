@@ -1,4 +1,5 @@
 #include "MMOnline.h"
+#include "EnvironmentSync.h"
 #include "BossSync.h"
 
 #include <cmath>
@@ -908,7 +909,9 @@ void Puppet_Update(Actor* actor, PlayState* play) {
 
     // Keep the last good position when the packet holds bad data.
     if (IsFinite(client.posRot.pos)) {
-        actor->world.pos = client.motion.Position(actor->world.pos, client.posRot.pos, RemoteMotion::Now());
+        actor->world.pos = EnvironmentSync::PlaceRider(
+            client, actor->world.pos,
+            client.motion.Position(actor->world.pos, client.posRot.pos, RemoteMotion::Now()));
         actor->prevPos = actor->world.pos;
         actor->focus.pos = actor->world.pos;
     }

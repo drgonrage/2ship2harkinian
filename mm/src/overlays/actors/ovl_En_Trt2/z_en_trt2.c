@@ -6,6 +6,7 @@
 
 #include "z_en_trt2.h"
 #include "objects/object_trt/object_trt.h"
+#include "2s2h/Network/MMOnline/WorldSync.h" // 2S2H [MMOnline]
 
 #define FLAGS (ACTOR_FLAG_ATTENTION_ENABLED | ACTOR_FLAG_FRIENDLY)
 
@@ -753,7 +754,8 @@ void func_80AD4DB4(EnTrt2* this, PlayState* play) {
 
     if ((play->sceneId == SCENE_20SICHITAI) || (play->sceneId == SCENE_20SICHITAI2)) {
         if (gSaveContext.save.day == 2) {
-            if (!CHECK_WEEKEVENTREG(WEEKEVENTREG_15_80)) {
+            // 2S2H [MMOnline] She stays while she is still there for another player
+            if (!CHECK_WEEKEVENTREG(WEEKEVENTREG_15_80) || MMOnline_IsActiveForOthers(&this->actor)) {
                 SET_WEEKEVENTREG(WEEKEVENTREG_15_80);
                 this->unk_3B2 = 3;
             } else {

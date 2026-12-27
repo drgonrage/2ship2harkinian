@@ -2016,6 +2016,376 @@ def bind_enter_to_start(home):
         json.dump(config, handle, indent=4)
 
 
+def run_temple(args):
+    """The moving parts, valves and seesaws of the Great Bay Temple look the same for two players."""
+    # Name, room, start, and the part that the first player stands on.
+    rooms = (("valves", 8, (150., 60., 1560.), None), ("elevators", 9, (2880., -380., -1240.), (0x60, 0)),
+             ("seesaws", 10, (3190., -430., 765.), (0x63, 1)), ("shaft", 0, (0., 420., 200.), (0xE336, 0)))
+    quick = argparse.Namespace(**vars(args))
+    quick.start_delay = 1
+    done = "Test temple done 700"
+
+    def seconds(match):
+        return int(match[1]) * 3600 + int(match[2]) * 60 + float(match[3])
+
+    def read(log):
+        parts, cameras = {}, []
+        stamp = r"\[(?:\d+-\d+-\d+ )?(\d+):(\d+):([\d.]+)\].*Test temple "
+        for row in re.finditer(stamp + r"part (\w+) (\w+) flag (\w+) value (-?[\d.]+) frame (\d+)", log):
+            parts.setdefault((int(row[4], 16), int(row[5], 16)), []).append(
+                (seconds(row), float(row[7]), row[6] == "true", int(row[8])))
+        for row in re.finditer(stamp + r"camera (-?\d+) frame (\d+)", log):
+            cameras.append((int(row[5]), int(row[4])))
+        rides = {who: [((int(row[4], 16), int(row[5])), float(row[6]), int(row[7])) for row in re.finditer(
+            stamp + r"%s \w+ (\w+) part (\d) above (-?[\d.]+).* frame (\d+)" % who, log)] for who in ("rides", "sees")}
+        return parts, cameras, rides
+
+    def play(number):
+        name, room, pos, ride = rooms[number]
+        port = args.server_port + 160 + number * 2
+        _, proxy = run_case(quick, args.repo, "temple " + name, None, 70, port, port + 1, 0x46 << 9, pos,
+                            {"DebugEnvironmentTest": 22}, {"DebugEnvironmentTest": 23}, room=room,
+                            ready=lambda a, b: done in a and done in b)
+        logs = proxy.alpha_text, proxy.beta_text
+        if args.keep:
+            for who, log in zip(("first", "second"), logs):
+                with open(os.path.join(tempfile.gettempdir(), "mmo_temple_%d_%s.log" % (number, who)), "w") as file:
+                    file.write(log)
+        results = [(all(done in log for log in logs), name + ": the test ran to its end for both players")]
+        (first, first_cameras, first_rides), (second, second_cameras, second_rides) = map(read, logs)
+        results.append((bool(first) and set(first) == set(second), "%s: both have the same parts (%s)" % (
+            name, ", ".join("%X/%X" % key for key in sorted(first)))))
+        for key in sorted(set(first) & set(second)):
+            is_angle = key[0] == 0x15F or key[1] >> 8 & 3 == 3
+            gaps, changes = [], 0
+            for (time_a, a, flag, frame), (_, before, _, _) in zip(first[key][1:], first[key]):
+                changes += a != before
+                if frame < 60:
+                    continue  # They find each other first.
+                near = min(second[key], key=lambda row: abs(row[0] - time_a))
+                if abs(near[0] - time_a) < 0.06:
+                    gap = abs(a - near[1])
+                    gaps.append(min(gap, 65536 - gap) if is_angle else gap)
+            gaps.sort()
+            usual = gaps[int(len(gaps) * 0.9)] if gaps else -1
+            # A wheel turns 364 of 65536 in a frame and the paddles 500, a seesaw up to 450. An
+            # elevator goes 6 units. The snapshot is one to three frames old.
+            limit = 20 if key[0] == 0x222 else 1500
+            # The fall of a seesaw is short, and starts later for the one who does not cause it.
+            fits = usual >= 0 and (usual <= limit or key[0] == 0x21B and not is_angle)
+            fits = fits and (not is_angle or gaps[-1] < 0x2000)
+            ends = [side[key][-1][1:3] for side in (first, second)]
+            if key[0] == 0x21B and not is_angle:
+                fits = fits and ends[0] == ends[1]
+            results.append((fits, "%s %X/%X: moved in %d of %d samples, apart: 90%% within %.0f, most %.0f" % (
+                name, key[0], key[1], changes, len(first[key]), usual, gaps[-1] if gaps else -1)))
+
+        if ride is not None:
+            # The second player steps on the seesaw, at frame 250. The first one is on the others from frame 40.
+            rides, sees, start = first_rides["rides"], second_rides["sees"], 60
+            if name == "seesaws":
+                rides, sees, start = second_rides["rides"], first_rides["sees"], 270
+            stood = {frame: above for key, above, frame in rides if key == ride and frame > start}
+            seen = sorted(above for key, above, frame in sees if key == ride and frame > start)
+            # The walls push the player off the shaft again and again, and a step on or off takes some frames.
+            seen_frames = len(seen)
+            seen = seen[len(seen) // 4:len(seen) - len(seen) // 4]
+            heights = sorted(stood.values())
+            results.append((min(len(stood), seen_frames) > (80 if name == "shaft" else 300),
+                            "%s: one player rides (%d frames) and the other sees it (%d)" % (name, len(stood), seen_frames)))
+            if stood and seen:
+                results.append((min(seen) > heights[0] - 5 and max(seen) < heights[-1] + 5,
+                                "%s: the rider stays on the part, %.0f to %.0f above it, seen at %.0f to %.0f" % (
+                                    name, heights[0], heights[-1], min(seen), max(seen))))
+        if name == "seesaws":
+            seesaw = [[(frame, value) for _, value, _, frame in side[(0x21B, 0x63)]] for side in (first, second)]
+            tilts = [[next(value for frame, value in side if frame >= at) for at in (30, 200, 400)] for side in seesaw]
+            results.append((tilts[0] == tilts[1] and tilts[0][0] > 0 > tilts[0][1] and tilts[0][2] > 0,
+                            "seesaws: each player's weight tips it for both (%s)" % (tilts,)))
+        if name == "valves":
+            valve = (0x174, 0x1331)
+            sides = first[valve], second[valve]
+            flags = [[next(flag for _, _, flag, frame in side if frame >= at) for at in (50, 380)] + [side[-1][2]]
+                     for side in sides]
+            results.append((all(row == [False, True, False] for row in flags),
+                            "valves: one push each changes the water, and changes it back (%s)" % flags))
+            turned = [[round(next(value for _, value, _, frame in side if frame >= at) / 16384) for at in (50, 380)]
+                      + [round(side[-1][1] / 16384)] for side in sides]
+            results.append((turned[0] == turned[1] and turned[0][0] != turned[0][1] != turned[0][2],
+                            "valves: the valve turns for both (%s)" % turned))
+            # The first player pushes at frame 60 and the second at frame 400.
+            seen = [sorted({frame for frame, camera in cameras if camera != -1}) for cameras in (first_cameras, second_cameras)]
+            results.append((any(60 < frame < 390 for frame in seen[0]) and not any(60 < frame < 390 for frame in seen[1]),
+                            "valves: only the player who pushes sees the camera (%s)" % (seen,)))
+            results.append((any(frame > 400 for frame in seen[1]) and not any(frame > 410 for frame in seen[0]),
+                            "valves: the same the other way round"))
+        return results
+
+    with ThreadPoolExecutor(2) as pool:
+        for results in pool.map(play, [i for i, room in enumerate(rooms) if not args.scene or args.scene.lower() in room[0]]):
+            yield from results
+
+
+def run_soaring(args):
+    """A player soars away from the inverted Stone Tower. It turns back only when nobody else is there."""
+    print("\n== soaring from the inverted tower ==", flush=True)
+    tower, inverted, temple, flag = 0x58, 0x59, 0x18, "0:20"
+    # Where the other player is, and whether that is a second game.
+    scenarios = (("on the tower", inverted, True), ("in the temple", temple, False),
+                 ("in Clock Town", SOUTH_CLOCK_TOWN, False))
+
+    def play(number):
+        where, scene, is_game = scenarios[number]
+        root = tempfile.mkdtemp(prefix="mmo_test_")
+        port = args.server_port + 140 + number
+        games, homes, results = [], [], []
+        with open(os.path.join(root, "server.log"), "wb") as out:
+            server = subprocess.Popen([args.server, "--port", str(port), "--state", os.path.join(root, "state.json")],
+                                      stdin=subprocess.PIPE, stdout=out)
+
+        def scenes(index):
+            return [int(row) for row in re.findall(r"Scene changed to (\d+):", read_game_log(homes[index]))]
+
+        def wait(ready, seconds):
+            deadline = time.monotonic() + seconds
+            while time.monotonic() < deadline and not ready():
+                other.send({"type": "HEARTBEAT"})
+                time.sleep(0.3)
+            return ready()
+
+        try:
+            time.sleep(0.5)
+            other = WorldClient(port, "Other", SOUTH_CLOCK_TOWN if is_game else scene)
+            other.load_world()
+            other.progress(tower, 0, 20, False)
+            for index in range(1 + is_game):
+                homes.append(os.path.join(root, "game%d" % index))
+                # The test mode soars; the second game only stands there.
+                prepare_home(args.repo, args.template, homes[index], "Game%d" % index, port, 0x56 << 9,
+                             (-20.0, 1460.0, -230.0), {"DebugEnvironmentTest": 0 if index else 21})
+                with open(os.path.join(root, "game%d.out" % index), "w", encoding="utf-8") as out:
+                    games.append(start_game(args, homes[index], os.environ, out, number * 2 + index))
+            soars = wait(lambda: "Test soars away" in read_game_log(homes[0]), 40)
+            before = scenes(1) if is_game else []
+            arrives = wait(lambda: scenes(0)[-1:] == [SOUTH_CLOCK_TOWN], 30)
+            results.append((soars and arrives, "%s: the player soars to Clock Town (%s)" % (where, scenes(0))))
+            wait(lambda: False, 6)  # a flip takes four seconds
+            is_inverted = other.load_world().get("scenes", {}).get(str(tower), {}).get(flag, {}).get("on")
+            is_used = scene != SOUTH_CLOCK_TOWN
+            results.append((is_inverted is is_used, "%s: the tower %s" % (
+                where, "stays inverted" if is_used else "turns back when nobody is there")))
+            if is_game:
+                after = scenes(1)
+                results.append((after == before and after[-1:] == [inverted],
+                                "%s: the other player stays on the inverted tower (%s)" % (where, after)))
+        finally:
+            if args.keep:
+                for index, home in enumerate(homes):
+                    with open(os.path.join(tempfile.gettempdir(), "mmo_soaring_%d_%d.log" % (number, index)), "w",
+                              encoding="utf-8") as handle:
+                        handle.write(read_game_log(home))
+            for game in games:
+                signal_game(game, signal.SIGTERM)
+            server.terminate()
+            time.sleep(1.5)
+            for game in games:
+                signal_game(game, signal.SIGKILL)
+            shutil.rmtree(root, ignore_errors=True)
+        return results
+
+    with ThreadPoolExecutor(len(scenarios)) as pool:
+        for results in pool.map(play, range(len(scenarios))):
+            yield from results
+
+
+class LobbyGame:
+    """A hidden game at the file select, with a keyboard."""
+
+    def __init__(self, args, root, port, name, index):
+        self.name = name
+        self.home = os.path.join(root, name.lower())
+        self.runtime = os.path.join(root, "wl-%d" % index)
+        self.keyboard = None
+        self.mark = 0
+        prepare_home(args.repo, args.template, self.home, name, port)
+        path = os.path.join(self.home, "2ship2harkinian.json")
+        with open(path, encoding="utf-8") as handle:
+            config = json.load(handle)
+        config["CVars"]["gEnhancements"]["Cutscenes"].update(SkipToFileSelect=1, SkipIntroSequence=0)
+        # The keys of the test: X is A, C is B and the space bar is Start.
+        controllers = config["CVars"]["gSettings"].setdefault("Controllers", {})
+        for mask, key in ((32768, 45), (16384, 46), (4096, 57)):
+            mapping = "P0-B%d-KB%d" % (mask, key)
+            controllers.setdefault("ButtonMappings", {})[mapping] = {
+                "Bitmask": mask, "ButtonMappingClass": "KeyboardKeyToButtonMapping", "KeyboardScancode": key}
+            controllers.setdefault("Port1", {}).setdefault("Buttons", {})["%dButtonMappingIds" % mask] = mapping + ","
+        with open(path, "w", encoding="utf-8") as handle:
+            json.dump(config, handle, indent=4)
+        with open(os.path.join(root, name + ".out"), "w", encoding="utf-8") as out:
+            self.process = start_game(args, self.home, os.environ, out, index)
+
+    def new_log(self):
+        return read_game_log(self.home)[self.mark:]
+
+    def forget(self):
+        """The next wait only looks at what comes after this."""
+        self.mark = len(read_game_log(self.home))
+
+    def wait(self, pattern, seconds=8.0):
+        """The first line of the log with this text, or None."""
+        deadline = time.monotonic() + seconds
+        while time.monotonic() < deadline:
+            found = re.search("^.*(?:%s).*$" % pattern, self.new_log(), re.M)
+            if found:
+                return found.group(0)
+            time.sleep(0.1)
+        return None
+
+    def press(self, *keys):
+        from virtual_keyboard import VirtualKeyboard
+
+        if self.keyboard is None:
+            self.keyboard = VirtualKeyboard(self.runtime)
+            time.sleep(0.5)
+        for index, key in enumerate(keys):
+            if index:
+                time.sleep(1.2)  # the file select moves its buttons
+            self.keyboard.tap(key)
+
+    def statuses(self):
+        """The last list of players that the game got: the host and the status by client id."""
+        found = re.findall(r"Lobby: host (\d+), players (\[.*\])", self.new_log())
+        if not found:
+            return 0, {}
+        return int(found[-1][0]), {entry["clientId"]: entry["status"] for entry in json.loads(found[-1][1])}
+
+    def sees(self, statuses, seconds=5.0):
+        deadline = time.monotonic() + seconds
+        while time.monotonic() < deadline:
+            if sorted(self.statuses()[1].values()) == sorted(statuses):
+                return True
+            time.sleep(0.1)
+        return False
+
+    def shot(self, path):
+        subprocess.run(["grim", path], check=False,
+                       env=dict(os.environ, XDG_RUNTIME_DIR=self.runtime, WAYLAND_DISPLAY="wayland-0"))
+
+
+def log_time(line):
+    """The time of a line in the log of a game, in seconds of the day."""
+    hours, minutes, seconds = re.match(r"\[(\d+):(\d+):([\d.]+)\]", line).groups()
+    return int(hours) * 3600 + int(minutes) * 60 + float(seconds)
+
+
+def run_lobby(args):
+    """Two hidden games make a new file with key presses and meet in the lobby."""
+    print("\n== lobby ==", flush=True)
+    if not args.headless:
+        yield None, "the lobby case types into hidden games, so it needs --headless"
+        return
+    root = tempfile.mkdtemp(prefix="mmo_test_")
+    port = args.server_port + 130
+    games, server = [], None
+
+    def start_server():
+        with open(os.path.join(root, "server.log"), "ab") as out:
+            return subprocess.Popen([args.server, "--port", str(port), "--state", os.path.join(root, "state.json")],
+                                    stdin=subprocess.PIPE, stdout=out)
+
+    def shots(name):
+        if args.keep and shutil.which("grim"):
+            for game in games:
+                game.shot(os.path.join(tempfile.gettempdir(), "mmo_lobby_%s_%s.png" % (name, game.name.lower())))
+
+    try:
+        server = start_server()
+        time.sleep(0.5)
+        for index, name in enumerate(("Alpha", "Beta")):
+            games.append(LobbyGame(args, root, port, name, index))
+        ready = [game.wait("reads the room's save slots", 40) for game in games]
+        yield all(ready), "both games show the slots of the room"
+        if not all(ready):
+            return
+        time.sleep(3)
+        # A new file with the name A, and open it.
+        with ThreadPoolExecutor(2) as pool:
+            list(pool.map(lambda game: game.press("x", "x", "x", " ", "x", "x", "x"), games))
+        yield all(game.wait("Lobby: joined") for game in games), "a new file opens the lobby"
+        yield all(game.sees(["waiting", "waiting"]) for game in games), "both see two players who are not ready"
+        hosts = {game.statuses()[0] for game in games}
+        yield hosts == {min(games[0].statuses()[1], default=0)}, "the first player is the host for both (%s)" % hosts
+        own = [re.findall(r"client (\d+) joined room '\w+' as %s" % game.name,
+                          open(os.path.join(root, "server.log"), encoding="utf-8").read()) for game in games]
+        host, guest = games if int(own[0][0]) in hosts else games[::-1]
+        shots("waiting")
+
+        host.press("x")
+        yield bool(host.wait("asks before a start")) and not guest.wait("Lobby: starts", 1.5), \
+            "the host is asked before a start without the other"
+        guest.press("x")
+        yield host.sees(["ready", "waiting"]), "the host sees that the guest is ready"
+        shots("ready")
+        guest.press("x")
+        yield host.sees(["waiting", "waiting"]), "the guest takes it back"
+
+        guest.forget()
+        guest.press("c")
+        yield bool(guest.wait("Lobby: left")) and host.sees(["choosing", "waiting"]), "B leaves to the file select"
+        time.sleep(2.5)
+        guest.press("x", "x")
+        yield bool(guest.wait("Lobby: joined")) and host.sees(["waiting", "waiting"]), "the same file opens the lobby again"
+
+        guest.press("x")
+        yield host.sees(["ready", "waiting"]), "the guest is ready"
+        for game in games:
+            game.forget()
+        server.terminate()
+        server.wait(10)
+        time.sleep(1)
+        shots("lost")
+        server = start_server()
+        back = [game.wait("Lobby: joined", 30) for game in games]
+        yield all(back) and all(game.sees(["ready", "waiting"]) for game in games), \
+            "after a restart of the server both are back, and the guest is still ready"
+
+        time.sleep(3)  # the pings
+        host.press("x")
+        starts = [game.wait("Lobby: goes into the game") for game in games]
+        yield all(starts), "the host starts the game for both"
+        runs = [game.wait("Lobby: the cutscene runs", 20) for game in games]
+        yield all(runs), "the opening cutscene runs in both games (%s)" % [line and line[-10:] for line in runs]
+        if not all(starts + runs):
+            return
+        gaps = [abs(log_time(lines[0]) - log_time(lines[1])) for lines in (starts, runs)]
+        yield max(gaps) < 0.25, "they start %.0f ms apart, and their cutscenes %.0f ms" % (
+            gaps[0] * 1000, gaps[1] * 1000)
+        time.sleep(3)
+        shots("cutscene")
+
+        late = WorldClient(port, "Late", -1)
+        late.send({"type": "LOBBY_JOIN"})
+        start = late.expect("LOBBY_START") or {}
+        yield start.get("late") is True, "a player who comes later goes into the running game at once"
+        yield all(game.process.poll() is None for game in games), "both games still run"
+        late.close()
+    finally:
+        for game in games:
+            if game.keyboard is not None:
+                game.keyboard.close()
+            if args.keep:
+                with open(os.path.join(tempfile.gettempdir(), "mmo_lobby_%s.log" % game.name.lower()), "w",
+                          encoding="utf-8") as handle:
+                    handle.write(read_game_log(game.home))
+            signal_game(game.process, signal.SIGTERM)
+        if server is not None and server.poll() is None:
+            server.terminate()
+        time.sleep(1.5)
+        for game in games:
+            signal_game(game.process, signal.SIGKILL)
+        shutil.rmtree(root, ignore_errors=True)
+
+
 def run_chat(args):
     """Two hidden games. Real key presses open the chat, write, cancel and send, while the
     same keys move the player otherwise. Then the terminal changes the clock of both."""
@@ -2718,7 +3088,7 @@ def main():
     parser.add_argument(
         "--case",
         choices=("all", "stable", "clock", "enemy", "death", "world", "songs", "spawn", "kill", "owner", "grass", "environment", "hearts",
-                 "takeover", "progress", "chat", "ranch", "obstacles", "things", "dawns"),
+                 "takeover", "progress", "chat", "lobby", "soaring", "temple", "ranch", "obstacles", "things", "dawns"),
         default="all",
     )
     args = parser.parse_args()
@@ -2803,6 +3173,21 @@ def main():
         for ok, message in run_chat(args):
             print("  %s %s" % ("SKIP" if ok is None else "PASS" if ok else "FAIL", message))
             passed = passed and ok is not False
+
+    if args.case in ("all", "lobby") and os.name != "nt":
+        for ok, message in run_lobby(args):
+            print("  %s %s" % ("SKIP" if ok is None else "PASS" if ok else "FAIL", message))
+            passed = passed and ok is not False
+
+    if args.case in ("all", "temple"):
+        for ok, message in run_temple(args):
+            print("  %s %s" % ("PASS" if ok else "FAIL", message))
+            passed = passed and ok
+
+    if args.case in ("all", "soaring") and os.name != "nt":
+        for ok, message in run_soaring(args):
+            print("  %s %s" % ("PASS" if ok else "FAIL", message))
+            passed = passed and ok
 
     if args.case in ("all", "hearts"):
         for ok, message in run_hearts(args):

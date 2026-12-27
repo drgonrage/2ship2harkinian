@@ -635,6 +635,7 @@ void Server::HandlePacket(Client& client, nlohmann::json& payload) {
         }
 
         BroadcastClientState(client);
+        BroadcastLobby(client.room);
         return;
     }
 
@@ -728,7 +729,11 @@ void Server::HandlePacket(Client& client, nlohmann::json& payload) {
         // advanced on the server.
         client.paused = payload.contains("paused") ? JsonFlag(payload["paused"], true) : true;
         if (payload.contains("isSaveLoaded")) {
+            const bool wasPlaying = IsPlaying(client);
             client.state["isSaveLoaded"] = JsonFlag(payload["isSaveLoaded"], false);
+            if (IsPlaying(client) != wasPlaying) {
+                BroadcastLobby(client.room);
+            }
         }
 
         bool loaded = client.state.contains("isSaveLoaded") ? JsonFlag(client.state["isSaveLoaded"], false) : false;
@@ -894,7 +899,7 @@ void Server::HandlePacket(Client& client, nlohmann::json& payload) {
         return;
     }
 
-    if (HandleWorldPacket(client, type, payload)) {
+    if (HandleLobbyPacket(client, type, payload) || HandleWorldPacket(client, type, payload)) {
         return;
     }
 
@@ -984,6 +989,7 @@ void Server::BroadcastState(const std::string& room) {
         out["state"] = array;
         Send(*viewer, out);
     }
+    BroadcastLobby(room);
 }
 
 void Server::BroadcastClientState(const Client& client) {
@@ -1001,6 +1007,7 @@ void Server::SetAway(Client& client, bool away) {
     client.backAtMs = 0;
     Log("MMOnlineServer: client %u is %s\n", client.id, away ? "silent" : "back");
     BroadcastClientState(client);
+    BroadcastLobby(client.room);
 }
 
 void Server::BroadcastToRoom(const std::string& room, const nlohmann::json& payload, uint32_t exceptId) {
@@ -1173,6 +1180,13 @@ void Server::LoadState() {
             }
             world.saveId = entry["world"].value("saveId", std::string());
             world.labEggs = JsonInt(entry["world"], "labEggs", -1);
+            if (entry["world"].contains("koumeSavers") && entry["world"]["koumeSavers"].is_array()) {
+                for (const auto& saver : entry["world"]["koumeSavers"]) {
+                    if (saver.is_object()) {
+                        world.koumeSavers.push_back(saver);
+                    }
+                }
+            }
             world.keepFrom = JsonInt(entry["world"], "keepFrom", world.cycle);
             if (entry["world"].contains("received") && entry["world"]["received"].is_array()) {
                 for (const auto& last : entry["world"]["received"]) {
@@ -1233,12 +1247,16 @@ nlohmann::json Server::StateSnapshot() const {
 
     for (auto& [room, world] : m_worlds) {
         if (!world.scenes.empty() || !world.items.empty() || !world.saved.empty() || !world.trades.empty() ||
-            !world.codes.empty() || !world.saveId.empty() || world.cycle > 1 || world.labEggs >= 0) {
+            !world.codes.empty() || !world.saveId.empty() || world.cycle > 1 || world.labEggs >= 0 ||
+            !world.koumeSavers.empty()) {
             rooms[room]["world"] = { { "scenes", world.scenes },    { "items", world.items },
                                      { "saved", world.saved },      { "trades", world.trades },
                                      { "codes", world.codes },      { "cycle", world.cycle },
                                      { "saveId", world.saveId },    { "labEggs", world.labEggs },
                                      { "keepFrom", world.keepFrom } };
+            if (!world.koumeSavers.empty()) {
+                rooms[room]["world"]["koumeSavers"] = world.koumeSavers;
+            }
             // Next to the world that it belongs to: after a restart both are as old.
             nlohmann::json received = nlohmann::json::array();
             for (const auto& [sender, seq] : world.received) {

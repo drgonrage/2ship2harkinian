@@ -4,6 +4,7 @@
 #include "../PlayerSave.h"
 #include "EnvironmentSync.h"
 #include "KeatonGrass.h"
+#include "Lobby.h"
 #include "PingMenu.h"
 #include "WorldSync.h"
 
@@ -110,11 +111,13 @@ void UpdateProfile(MMOnline& online) {
         if (!profile.autoSelect || menu->menuMode != FS_MENU_MODE_CONFIG || menu->configMode != CM_MAIN_MENU)
             return;
         const int slot = saved.at("slot");
+        bool isRestored = false;
         if (profile.creating) {
             Sram_UpdateWriteToFlashDefault(&menu->sramCtx);
             if (menu->sramCtx.status != 0)
                 return;
             profile.creating = false;
+            isRestored = true;
         } else if (!SLOT_OCCUPIED(menu, slot) && CreateProfileSlot(menu, slot, saved)) {
             return;
         }
@@ -124,6 +127,9 @@ void UpdateProfile(MMOnline& online) {
             return;
         }
         // Use the game's load path, including owl saves and all save-load hooks.
+        if (isRestored) {
+            Lobby::LetThrough();
+        }
         menu->buttonIndex = menu->selectedFileIndex = slot;
         menu->menuMode = FS_MENU_MODE_SELECT;
         menu->selectMode = SM_LOAD_GAME;
@@ -314,6 +320,7 @@ void MMOnline::OnDisconnected() {
     serverConfirmsWorld = false;
     serverRelaysPlayers = false;
     serverHasChat = false;
+    serverHasLobby = false;
     heartbeatSentMs = roundTripMs = 0;
     pingMs = -1;
     roomPings.clear();
@@ -326,6 +333,7 @@ void MMOnline::OnDisconnected() {
     KeatonGrass::Disconnect();
     MMOnline_ClearShotEvents();
     RemovePuppets();
+    RemoveGuests();
     clients.clear();
     RemoteAudio::EndFrame(false);
     RemoteAudio::StopAll();
@@ -533,6 +541,7 @@ void MMOnline::Tick() {
     UpdateTimeSong();
     UpdateRemoteCutscene();
     UpdateRemoteCutsceneExit();
+    Lobby::Tick();
 
     if (!isConnected) {
         WorldSync::UpdateOffline();
@@ -657,6 +666,7 @@ void MMOnline::Tick() {
     ApplyInvertedSongOfTimeState();
     ApplyKakasiDanceState();
     ApplyRemoteBoat();
+    UpdateGuests();
     ApplyRemoteNpcs();
     BossSync::Update();
     EnvironmentSync::Update();
@@ -666,7 +676,8 @@ void MMOnline::Tick() {
     WakeActorsNearRemotePlayers();
 
     static bool wasPingMenuOpen = false;
-    const bool isPingMenuOpen = PingMenu::IsOpen();
+    // The server starts everybody in the lobby at the same moment with the pings.
+    const bool isPingMenuOpen = PingMenu::IsOpen() || Lobby::IsOpen();
     if (now - m_lastHeartbeat >= (isPingMenuOpen ? 1 : 5) || (isPingMenuOpen && !wasPingMenuOpen)) {
         m_lastHeartbeat = now;
         heartbeatSentMs = RemoteMotion::Now();
@@ -753,7 +764,7 @@ void MMOnline::ProcessIncoming() {
         std::string type = payload["type"].get<std::string>();
 
         try {
-            if (WorldSync::HandlePacket(type, payload, bytes)) {
+            if (Lobby::HandlePacket(type, payload) || WorldSync::HandlePacket(type, payload, bytes)) {
                 continue;
             }
             if (type == HEARTBEAT) {
@@ -865,6 +876,7 @@ void MMOnline::ProcessIncoming() {
                 serverConfirmsWorld = has("worldAck");
                 serverRelaysPlayers = has("playerRelay");
                 serverHasChat = has("chat");
+                serverHasLobby = has("lobby");
                 const bool steamRelay =
                     std::getenv("MMO_SERVER") && std::getenv("MMO_NAME") && sConnectedAddress.first == "127.0.0.1";
                 serverProfiles = payload.value("profiles", false) && (IsSecure() || steamRelay);

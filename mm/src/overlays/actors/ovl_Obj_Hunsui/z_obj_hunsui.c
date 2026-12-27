@@ -5,6 +5,7 @@
  */
 
 #include "z_obj_hunsui.h"
+#include "2s2h/Network/MMOnline/WorldSync.h"
 #include "objects/object_hunsui/object_hunsui.h"
 
 #define FLAGS (ACTOR_FLAG_UPDATE_CULLING_DISABLED | ACTOR_FLAG_DRAW_CULLING_DISABLED)
@@ -359,7 +360,10 @@ void func_80B9CE64(ObjHunsui* this, PlayState* play) {
     if (!(this->unk_172 & 1)) {
         if (sp2C != this->unk_180) {
             this->csId = this->csIdList[0];
-            this->unk_172 |= 0x40;
+            // 2S2H [MMOnline] Only the player who changed the water sees the camera.
+            if (!MMOnline_IsSwitchChangeRemote(this->switchFlag, 4)) {
+                this->unk_172 |= 0x40;
+            }
         }
     }
 
@@ -451,7 +455,10 @@ void func_80B9D120(ObjHunsui* this, PlayState* play) {
 
     if (func_80B9C450(play, this->switchFlag, this->unk_164)) {
         this->csId = this->csIdList[0];
-        this->unk_172 |= 0x40;
+        // 2S2H [MMOnline] Only the player who changed the water sees the camera.
+        if (!MMOnline_IsSwitchChangeRemote(this->switchFlag, 4)) {
+            this->unk_172 |= 0x40;
+        }
         func_80B9D4D0(this, play);
     }
 }
@@ -564,7 +571,10 @@ void func_80B9D508(ObjHunsui* this, PlayState* play) {
 
     if (!(this->unk_172 & 1) && !func_80B9C450(play, this->switchFlag, this->unk_164)) {
         this->csId = this->csIdList[0];
-        this->unk_172 |= 0x40;
+        // 2S2H [MMOnline] Only the player who changed the water sees the camera.
+        if (!MMOnline_IsSwitchChangeRemote(this->switchFlag, 4)) {
+            this->unk_172 |= 0x40;
+        }
         func_80B9D0FC(this, play);
     }
 }

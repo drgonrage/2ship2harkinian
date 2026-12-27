@@ -15,6 +15,10 @@ extern "C" {
 
 // True while this machine shares its world with others.
 s32 MMOnline_SharesWorld(void);
+// Another player is on the Stone Tower or in its temple, and shares its inversion.
+s32 MMOnline_IsStoneTowerInUse(void);
+// The last one of these switches that changed was changed by another player, so its camera is not for this one.
+s32 MMOnline_IsSwitchChangeRemote(s32 firstFlag, s32 count);
 // The file select reads its slots after this: the room's slots while online.
 void MMOnline_ChooseSaveSlots(void);
 // Call these before the flag of the item is set. The others get the item too.
@@ -27,8 +31,19 @@ void MMOnline_OnStrayFairy(s32 flagKind, s32 flag);
 void MMOnline_OnZoraEggAdded(s32 count);
 // Call it before the switch flag of a door is set that takes a small key.
 void MMOnline_OnKeyUsed(void);
+// The player of this game gave Koume the potion. The server writes down who it was.
+void MMOnline_OnKoumeSaved(void);
 // `frames` is -1 for a torch that does not go out.
 void MMOnline_OnTorchLit(Actor* torch, s32 frames);
+// Another player in this scene still has this character. It leaves when it loads after somebody has seen
+// it, so it stays only for the players who were here. This keeps it for one who comes later.
+s32 MMOnline_IsActiveForOthers(Actor* actor);
+// True while a character starts here that the scene only placed for another player. The entrance is the one
+// of that player, but the event flags can have changed since then, so it must not leave because of them.
+s32 MMOnline_IsGuestStarting(void);
+// Pamela starts inside the house. True when somebody else is here already: she may be outside for them, so
+// the shared flag of that must not change yet.
+s32 MMOnline_LeavesPamelaFlag(void);
 // Another player keeps this switch down.
 s32 MMOnline_IsSwitchHeld(Actor* actor, s32 switchFlag, s32 isPressedWhenSet, s32 isHeavy);
 // The player opens this door. `animIndex` is the one of a door with a knob, else 0.
