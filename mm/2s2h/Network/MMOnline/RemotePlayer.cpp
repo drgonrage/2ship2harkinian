@@ -930,6 +930,7 @@ void Puppet_Update(Actor* actor, PlayState* play) {
     actor->shape.rot = client.posRot.rot;
     actor->world.rot.y = client.posRot.rot.y;
     actor->focus.rot = actor->shape.rot;
+    CartSync::PlacePlayer(client, actor);
 
     // Form-specific draw state. The puppet has no game logic of its own, so it
     // takes the values that Player_Draw reads for the remote player:
@@ -1597,11 +1598,10 @@ void MMOnline::RefreshPuppets() {
 
     // The show-players toggle also hides the other players in a cutscene, so
     // the cutscene camera never shows a puppet.
-    // On the ride with Cremia (WEEKEVENTREG_31_80, set only for the ride) each player
-    // has their own cart. Another player would stand in this one, and a player
-    // on a cart would stand in the air in another game.
-    bool showOthers = CVarGetInteger(MMOnlineCVar::ShowOtherPlayers, 1) != 0 &&
-                      gPlayState->csCtx.state == CS_STATE_IDLE && !CHECK_WEEKEVENTREG(WEEKEVENTREG_31_80);
+    // The players on the ride with Cremia see each other on the cart, and nobody else
+    // does (CartSync::ShowsPlayer).
+    bool showOthers =
+        CVarGetInteger(MMOnlineCVar::ShowOtherPlayers, 1) != 0 && gPlayState->csCtx.state == CS_STATE_IDLE;
     s16 localScene = gPlayState->sceneId;
 
     size_t puppetCount = 0;
@@ -1616,7 +1616,7 @@ void MMOnline::RefreshPuppets() {
         // wrong. Otherwise a reconnect can spawn a puppet of yourself.
         bool isSelf = client.self || clientId == ownClientId;
         bool shouldBeVisible = showOthers && client.online && !isSelf && client.isSaveLoaded &&
-                               client.sceneNum == localScene && !client.isInCart;
+                               client.sceneNum == localScene && CartSync::ShowsPlayer(client);
 
         if (!shouldBeVisible) {
             if (FindLivePuppet(client.puppet) != nullptr) {

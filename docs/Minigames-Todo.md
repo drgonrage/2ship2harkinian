@@ -83,9 +83,6 @@ Most entries need the same three things, so build them once with the first minig
   - Today: the owner runs the game separately for each player.
   - Needs one start and one timer. The sisters already sync like other enemies.
   - Code: `z_en_gb2.c`.
-- [ ] **Cremia's milk run** (large) — Ride on one cart and defend the milk together.
-  - Today: players nearby start the ride together, but each has their own cart and the others are hidden.
-  - Needs seats for several archers, the same attackers on every screen and shared damage to the milk.
 - [ ] **Dampé's digging** (medium) — Help Dampé find the flames, then fight the Big Poe together.
   - Today: the fires that Dampé digs up stay with each player. The Big Poe fight is synced.
   - Decide who Dampé follows, and share the places that he has dug.
@@ -99,6 +96,7 @@ These need playtests rather than new work.
 - **Romani Ranch invasion** — Both players fight the same aliens on one clock.
 - **Bombers' hide and seek** — The room shares the caught Bombers.
 - **Captain Keeta's race** — Players nearby join it.
+- **Cremia's milk run** — Players nearby ride on one cart, defend the same pots and win or lose together.
 
 ## Suggested order
 

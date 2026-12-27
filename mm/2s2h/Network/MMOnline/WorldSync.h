@@ -76,6 +76,8 @@ bool RemoteSwitchOn(int flag);
 void RegisterHooks();
 void Update();
 void OnDisconnect();
+// This player is away with Cremia. The others hear it, also when they come later.
+void SendCartOut();
 void UpdateOffline();
 // A save was loaded: it asks the room for its state again.
 void OnSaveLoad();

@@ -18,6 +18,7 @@
 #include "RemoteAudio.h"
 #include "RemoteText.h"
 #include "RemoteMotion.h"
+#include "CartSync.h"
 
 extern "C" {
 #include "z64.h"
@@ -94,6 +95,9 @@ inline constexpr const char* DebugTalkTest = "gMMOnline.DebugTalkTest";
 // 512: 5 s after another player is there, the player picks up a Piece of Heart (the
 //    collectible 10 of the scene), then resets the game as Ctrl+R does and logs its
 //    hearts after the save loads again.
+// 2048: with 32 the ride starts at the track. Its intro is skipped for this player.
+// 4096: on the ride, this player hits each bandit that attacks while the game of
+//    another player runs the chase.
 inline constexpr const char* DebugStoryTest = "gMMOnline.DebugStoryTest";
 // Test aid for the songs of time, a sum of these bits. The steps start 8 s after
 // another player is in the scene.
@@ -342,8 +346,9 @@ struct MMOnlineClientState {
     bool online = false;
     bool self = false;
     bool isSaveLoaded = false;
-    // On the ride with Cremia. Its cart is only in this player's game.
+    // On the ride with Cremia. Only the players on the ride have its cart in their game.
     bool isInCart = false;
+    MMOnlineCartState cart;
     // The swamp tour boat that carries this player, or waits for them at its stop.
     // It only moves in their game (ApplyRemoteBoat).
     bool hasBoat = false;

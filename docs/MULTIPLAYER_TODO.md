@@ -18,10 +18,13 @@ The [roadmap](MULTIPLAYER_ROADMAP.md) records implementation and local test resu
 - [ ] **Visual check** — Compare both screens during fast Zora swimming and when stepping onto sand, dirt and snow. Check that effects follow each player and stop when they stop.
 - [ ] **Lobby** — Open new files on two or more machines over the internet, start from the host and compare when the opening cutscene begins. Try the mouse buttons with Mouse Look on. See [the notes](../server/README.md#the-lobby).
 - [ ] **Great Bay Temple** — Play it with two or more players. Turn the valves in the water wheel room while somebody else is there, ride the wheel platforms and elevators together, and use the seesaws from both ends. The hidden games cover one valve, one elevator, one seesaw and the shaft; nobody has ridden the wheel behind the frozen waterfall yet.
+- [ ] **Cremia's ride** — Ride with two or more players and shoot the bandits with real arrows; the tests only make the hit itself. Look at the other riders on the cart, also with three or more, and let one player read Cremia's explanation much longer than the others.
 
 The [sync exceptions](../server/README.md#sync-exceptions) describe which interactions have their own rules.
 
 ## Known issues
+
+- [x] **Cremia's ride** — The second player to finish never left the Gorman track, and of two who arrived together one stood at the start while the other rode. All riders now share one cart, the bandits, the pots and the result, and leave together. `--case ride` plays a won ride, a lost one, one where the game that runs the chase freezes, and one with the Circus Leader's Mask. See [the notes](../server/README.md#cremias-ride).
 
 - [x] **Gibdo bean trade** — The player making the trade finishes the disappearance locally. The door switch removes the other copies. A trading Gibdo only sends its pose, because its actions froze the others. In a chase, a grab or a fight, the game of the player it goes after runs it and the others follow, with or without the Gibdo Mask. Players nearby see the conversation. The tests make the whole trade with button presses as host, as guest and as both at once.
 

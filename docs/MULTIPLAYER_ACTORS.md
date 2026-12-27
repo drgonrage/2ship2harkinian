@@ -151,7 +151,7 @@ Every NPC within 2,000 units of a player is shared, up to 48 in a scene. An NPC 
 | Counting Game Postman | `EN_MM3` | Position, animation and behaviour |
 | Cow | `EN_COW` | Position, animation and behaviour |
 | Cremia | `EN_MA_YTO` | Position, animation and behaviour |
-| Cremia's Cart | `OBJ_UM` | Position, animation and behaviour |
+| Cremia's Cart | `OBJ_UM` | Position, animation and behaviour. On the milk run one cart for all riders, with the pots and the result |
 | Curiosity Shop Man | `EN_FSN` | Position, animation and behaviour |
 | Cursed Man (Swamp Spider House) | `EN_SSH` | Position, animation and behaviour |
 | Cutscene character (unused) | `EN_ENDING_HERO6` | Position, animation and behaviour |
@@ -372,7 +372,7 @@ Drawn in the other games as copies.
 | Bomb / Powder Keg | `EN_BOM` | Bombs and Powder Kegs |
 | Bomb Flower | `EN_BOMBF` | Bomb flowers that a player took |
 | Bombchu | `EN_BOM_CHU` | Bombchus |
-| Epona | `EN_HORSE` | Epona, after her player got on her in the scene |
+| Epona | `EN_HORSE` | Epona, after her player got on her in the scene. The two bandits of Cremia's milk run, for the riders |
 | Fairy | `EN_ELF` | Tatl next to another player |
 | Hookshot Tip | `ARMS_HOOK` | Hookshot |
 | Player | `PLAYER` | The other players |

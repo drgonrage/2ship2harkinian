@@ -331,6 +331,7 @@ void MMOnline::OnDisconnected() {
     isAccepted = false;
     EnvironmentSync::Disconnect();
     KeatonGrass::Disconnect();
+    CartSync::OnDisconnect();
     MMOnline_ClearShotEvents();
     RemovePuppets();
     RemoveGuests();
@@ -545,6 +546,7 @@ void MMOnline::Tick() {
 
     if (!isConnected) {
         WorldSync::UpdateOffline();
+        CartSync::Update();
         // Test aid: progress without a connection.
         if (CVarGetInteger(MMOnlineCVar::DebugStoryTest, 0) & 1024) {
             DebugStoryStep();
@@ -610,6 +612,7 @@ void MMOnline::Tick() {
     UpdateOwnCutscene();
     UpdateOwnCutsceneExit();
     UpdateActorAuthority();
+    CartSync::Update();
     SendPacket_PlayerUpdate();
     MMOnline_ClearShotEvents();
     RemoteAudio::EndFrame(IsSaveLoaded() && HasOtherPlayerInScene());

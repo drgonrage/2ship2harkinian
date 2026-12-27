@@ -456,8 +456,8 @@ def signal_game(process, number):
 
 
 def run_case(args, repo, name, make_rewriter, beta_wait, server_port, proxy_port, entrance, pos=(0.0, 0.0, 0.0),
-             alpha_cvars=None, beta_cvars=None, beta_pos=None, ready=None, room=0):
-    """Runs one case and returns (beta log text, proxy)."""
+             alpha_cvars=None, beta_cvars=None, beta_pos=None, ready=None, room=0, clock=None):
+    """Runs one case and returns (beta log text, proxy). `clock` is the day and the time of the room."""
     print("\n== %s ==" % name, flush=True)
     home_root = tempfile.mkdtemp(prefix="mmo_test_")
     home_a = os.path.join(home_root, "alpha")
@@ -491,6 +491,10 @@ def run_case(args, repo, name, make_rewriter, beta_wait, server_port, proxy_port
         # A fresh state file per case, so a clock from an earlier case cannot
         # change the result.
         state_path = os.path.join(home_root, "server_state.json")
+        if clock is not None:
+            with open(state_path, "w", encoding="utf-8") as handle:
+                json.dump({"version": 1, "rooms": {"default": {"visited": True, "day": clock[0], "time": clock[1]}}},
+                          handle)
         processes.append(
             subprocess.Popen(
                 [args.server, "--port", str(server_port), "--state", state_path],
@@ -2859,6 +2863,115 @@ def run_ranch(args):
             "both clients swing a sword in Twinmold's Lair, including the guest with a cleared B slot")
 
 
+def run_ride(args):
+    """Cremia's milk run with two players on one cart: one game runs the chase, and both get the same end."""
+    start, skip, hits = 32, 2048, 4096
+    won, lost = 0x3E60 >> 9, 0x6480 >> 9
+    circus_leader = 8
+    scenarios = (("Won ride", hits, True), ("Lost ride", 0, False), ("Frozen game", 0, False), ("Mask", 0, True))
+
+    def rides(log):
+        rows = []
+        # Nobody runs the chase once the result is there.
+        for line in log.split("Cart: the ride ")[0].splitlines():
+            row = re.search(r"Cart: type (\d) stage (\d) run by (\d+) \(this is (\d+)\), pots (\d) (\d) (\d), at (.*), "
+                            r"bandits (.*) and (.*), player (.*), others (\d+)", line)
+            if row:
+                numbers = tuple(map(int, row.groups()[:7]))
+                places = [tuple(map(float, text.split())) for text in row.groups()[7:11]]
+                rows.append((log_time(line), *numbers[:4], numbers[4:7], places, int(row[12])))
+        return [row for row in rows if row[1] == 3 and row[2] == 3]
+
+    def scenes(log):
+        return [int(row) for row in re.findall(r"Scene changed to (\d+):", log)]
+
+    def play(number):
+        name, bits, is_won = scenarios[number]
+        port = args.server_port + 440 + number * 2
+        proxies, frozen = [], []
+
+        def rewriter(proxy):
+            proxies.append(proxy)
+
+            def rewrite(packet):
+                if name == "Mask" and packet.get("type") == "PLAYER_UPDATE" and "cart" in packet:
+                    packet["mask"] = circus_leader
+                return packet
+            return rewrite
+
+        def ready(*logs):
+            if name == "Frozen game" and not frozen:
+                for index, log in enumerate(logs):
+                    rows = rides(log)
+                    if len(rows) > 12 and rows[-1][3] == rows[-1][4]:
+                        frozen.append(index)
+                        signal_game(proxies[0].processes[1 + index], signal.SIGSTOP)
+            left = [log for index, log in enumerate(logs) if index not in frozen]
+            return all(re.search("Cart: the ride .*(won|lost)", log) and scenes(log)[-1:] != [0x6A] for log in left)
+
+        run_case(quick, args.repo, name, rewriter, 140, port, port + 1, SOUTH_CLOCK_TOWN_ENTRANCE,
+                 (0., 0., 0.),
+                 {"DebugStoryTest": start | skip | bits}, {"DebugStoryTest": skip | bits}, ready=ready,
+                 clock=(2, 0xC400))  # Cremia leaves in the second evening
+        logs = proxies[0].alpha_text, proxies[0].beta_text
+        if args.keep:
+            for who, log in zip(("first", "second"), logs):
+                with open(os.path.join(tempfile.gettempdir(), "mmo_ride_%d_%s.log" % (number, who)), "w") as file:
+                    file.write(log)
+        rows = [rides(log) for log in logs]
+        if not all(rows):
+            yield False, name + ": both players are in the chase"
+            return
+        yield abs(rows[0][0][0] - rows[1][0][0]) < 3, name + ": the chase starts at the same time for both"
+        owners = [{row[3] for row in side} for side in rows]
+        if name == "Frozen game":
+            yield len(frozen) == 1, name + ": the game that runs the chase stops"
+            if not frozen:
+                return
+            side, before = rows[1 - frozen[0]], rows[frozen[0]][-1]
+            yield side[-1][3] == side[-1][4] != before[4], name + ": the other game takes the chase over"
+            after = [row for row in side if row[0] > before[0] + 4]
+            gaps = [math.dist(a[6][0], b[6][0]) for a, b in zip(after, after[1:])]
+            yield len(gaps) > 20 and min(gaps) > 60, "%s: the cart goes on (%d s)" % (name, len(gaps))
+            yield all(new <= old for new, old in zip(side[-1][5], before[5])), (
+                "%s: no pot is whole again (%s, %s)" % (name, before[5], side[-1][5]))
+        else:
+            yield owners[0] == owners[1] and len(owners[0]) == 1, name + ": one game runs the chase"
+            yield all(row[7] == 1 for side in rows for row in side[2:]), name + ": each player has the other on the cart"
+
+            def gap(which):
+                """The largest distance between the two games, at the same moment."""
+                worst = 0.0
+                for row in rows[0][3:]:
+                    for old, new in zip(rows[1], rows[1][1:]):
+                        if old[0] <= row[0] <= new[0] < old[0] + 2:
+                            part = (row[0] - old[0]) / (new[0] - old[0])
+                            place = [a + (b - a) * part for a, b in zip(old[6][which], new[6][which])]
+                            worst = max(worst, math.dist(place, row[6][which]))
+                return worst
+            yield gap(0) < 60, "%s: the cart is at the same place (%.0f apart at most)" % (name, gap(0))
+            yield rows[0][-1][5] == rows[1][-1][5], "%s: the same pots %s" % (name, rows[0][-1][5])
+        if name == "Won ride" or name == "Mask":
+            yield rows[0][-1][5] == (4, 4, 4), name + ": no pot is damaged"
+        for index, log in enumerate(logs):
+            if index in frozen:
+                continue
+            ends = set(re.findall("Cart: the ride .*(won|lost)", log))
+            yield ends == {"won" if is_won else "lost"}, "%s: player %d %s (%s)" % (
+                name, index + 1, "wins" if is_won else "loses", ends)
+            after = scenes(log)[-1]
+            yield after == ENTRANCE_SCENES[won if is_won else lost], "%s: player %d leaves the track (%d)" % (
+                name, index + 1, after)
+
+    # The scenes of Milk Road and Romani Ranch, by the scene part of the entrance.
+    ENTRANCE_SCENES = {won: 0x22, lost: 0x35}
+    quick = argparse.Namespace(**{**vars(args), "start_delay": 2, "keep": False})
+    chosen = [i for i, row in enumerate(scenarios) if not args.scene or args.scene.lower() in row[0].lower()]
+    with ThreadPoolExecutor(len(scenarios)) as pool:
+        for results in pool.map(lambda number: list(play(number)), chosen):
+            yield from results
+
+
 def run_things(args):
     """One player breaks, kills, cuts and takes things. The other one must see the same."""
     done, frames = "Test frame 300", range(20, 301, 20)
@@ -3082,13 +3195,13 @@ def main():
     parser.add_argument("--keep", action="store_true", help="copy the client logs to the temp folder")
     parser.add_argument("--headless", action="store_true",
                         help="draw the games on invisible screens (needs cage)")
-    parser.add_argument("--scene", help="only the scenes with this text in their name, for obstacles, things, dawns and ranch (effects, zora, form, distance, timeout, practice or sword)")
+    parser.add_argument("--scene", help="only the scenes with this text in their name, for obstacles, things, dawns, ride (won, lost, frozen or mask) and ranch (effects, zora, form, distance, timeout, practice or sword)")
     parser.add_argument("--display", default=os.environ.get("DISPLAY", ":0"))
     parser.add_argument("--wayland-display", default=os.environ.get("WAYLAND_DISPLAY", "wayland-0"))
     parser.add_argument(
         "--case",
         choices=("all", "stable", "clock", "enemy", "death", "world", "songs", "spawn", "kill", "owner", "grass", "environment", "hearts",
-                 "takeover", "progress", "chat", "lobby", "soaring", "temple", "ranch", "obstacles", "things", "dawns"),
+                 "takeover", "progress", "chat", "lobby", "soaring", "temple", "ranch", "ride", "obstacles", "things", "dawns"),
         default="all",
     )
     args = parser.parse_args()
@@ -3211,6 +3324,11 @@ def main():
 
     if args.case in ("all", "ranch"):
         for ok, message in run_ranch(args):
+            print("  %s %s" % ("PASS" if ok else "FAIL", message))
+            passed = passed and ok
+
+    if args.case in ("all", "ride"):
+        for ok, message in run_ride(args):
             print("  %s %s" % ("PASS" if ok else "FAIL", message))
             passed = passed and ok
 

@@ -91,7 +91,7 @@ The player who walks up gets the talk. The others see the NPC's pose and get the
 | Encounter | Actor | Where | Rules |
 | --- | --- | --- | --- |
 | Romani's practice | `EN_MA4` | Romani Ranch | [Romani Ranch](../server/README.md#romani-ranch) |
-| Cremia's cart ride | `EN_MA_YTO` | Romani Ranch, Milk Road | [Romani Ranch](../server/README.md#romani-ranch) |
+| Cremia's cart ride | `OBJ_UM` | Romani Ranch, Milk Road, Gorman Track | [Cremia's ride](../server/README.md#cremias-ride) |
 | Bombers' hide-and-seek | `EN_BOMBERS` | Clock Town | [The room is the save](../server/README.md#the-room-is-the-save) |
 
 ## Where the code is

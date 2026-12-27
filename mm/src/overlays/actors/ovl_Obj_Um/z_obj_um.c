@@ -9,6 +9,7 @@
 #include "overlays/actors/ovl_En_In/z_en_in.h"
 #include "overlays/effects/ovl_Effect_Ss_Hitmark/z_eff_ss_hitmark.h"
 #include "objects/gameplay_keep/gameplay_keep.h"
+#include "2s2h/Network/MMOnline/CartSync.h" // 2S2H [MMOnline]
 
 #define FLAGS                                                                                  \
     (ACTOR_FLAG_ATTENTION_ENABLED | ACTOR_FLAG_FRIENDLY | ACTOR_FLAG_UPDATE_CULLING_DISABLED | \
@@ -126,6 +127,7 @@ void func_80B7A614(ObjUm* this, PlayState* play);
 void func_80B7AB78(ObjUm* this, PlayState* play);
 void func_80B7ABE4(ObjUm* this, PlayState* play);
 void ObjUm_PostMilkRunWaitPathFinished(ObjUm* this, PlayState* play);
+void ObjUm_WaitForRiders(ObjUm* this, PlayState* play);
 
 // Maybe it is updating the bandits positions?
 void func_80B77770(ObjUm* this, PlayState* play) {
@@ -291,6 +293,20 @@ struct_80B7C254 D_80B7C164[] = {
     { 13, 10, 0, 1.0f, 40 }, { 14, 8, 0, 1.0f, 40 }, { 8, 5, 0, 1.0f, 30 },   { 10, 7, 0, 1.0f, 30 },
 };
 
+// 2S2H [Port] In multiplayer the mask of one rider is enough for the cart.
+static s32 ObjUm_IsCircusLeaderMaskWorn(PlayState* play) {
+    return (Player_GetMask(play) == PLAYER_MASK_CIRCUS_LEADER) || MMOnline_IsCartMaskWorn(PLAYER_MASK_CIRCUS_LEADER);
+}
+
+// 2S2H [Port] A hit that another rider made, or that this rider made on a bandit of another game.
+void ObjUm_ShowBanditHit(EnHorse* bandit) {
+    if (bandit->rider != NULL) {
+        bandit->rider->actor.colorFilterTimer = 20;
+        Actor_SetColorFilter(&bandit->rider->actor, COLORFILTER_COLORFLAG_RED, 255, COLORFILTER_BUFFLAG_OPA, 40);
+    }
+    Audio_PlaySfx_AtPos(&bandit->actor.projectedPos, NA_SE_EN_CUTBODY);
+}
+
 // BanditAttack?
 s32 func_80B781DC(ObjUm* this, EnHorse* bandit1, EnHorse* bandit2, PlayState* play) {
     s32 temp_v0;
@@ -304,7 +320,7 @@ s32 func_80B781DC(ObjUm* this, EnHorse* bandit1, EnHorse* bandit2, PlayState* pl
         if (bandit1->unk_550 == D_80B7C164[i].unk_00) {
             if (bandit2->unk_550 != D_80B7C164[i].unk_04) {
                 if (D_80B7C164[i].unk_00 != 3) {
-                    if ((D_80B7C164[i].unk_04 != 3) || (Player_GetMask(play) != PLAYER_MASK_CIRCUS_LEADER)) {
+                    if ((D_80B7C164[i].unk_04 != 3) || !ObjUm_IsCircusLeaderMaskWorn(play)) {
                         phi_s3 = D_80B7C164[i].unk_04;
                         phi_s4 = D_80B7C164[i].unk_08;
                         phi_f20 = D_80B7C164[i].unk_0C;
@@ -509,7 +525,8 @@ s32 func_80B78764(ObjUm* this, PlayState* play, EnHorse* bandit1, EnHorse* bandi
 
 // ObjUm_UpdateBanditsDamage?
 s32 func_80B78A54(ObjUm* this, PlayState* play, s32 arg2, EnHorse* arg3, EnHorse* arg4) {
-    if (this->banditsCollisions[arg2].base.acFlags & AC_HIT) {
+    if ((this->banditsCollisions[arg2].base.acFlags & AC_HIT) || MMOnline_TakeBanditHit(arg2)) {
+        MMOnline_OnBanditHit(arg2);
         if (arg3->unk_550 == 3) {
             s16 sp36 =
                 Math_Vec3f_Yaw(&this->dyna.actor.world.pos, &arg3->actor.world.pos) - this->dyna.actor.shape.rot.y;
@@ -589,6 +606,21 @@ s32 func_80B78DF0(ObjUm* this, PlayState* play) {
     func_80B78C18(this, play);
     ObjUm_UpdateBanditsCollisions(this, play);
     return 0;
+}
+
+// 2S2H [Port] The bandits of another game. It hears about the hits of this rider.
+static void ObjUm_UpdateFollowedBandits(ObjUm* this, PlayState* play) {
+    EnHorse* bandits[] = { this->bandit1, this->bandit2 };
+    s32 i;
+
+    for (i = 0; i < ARRAY_COUNT(bandits); i++) {
+        if (this->banditsCollisions[i].base.acFlags & AC_HIT) {
+            this->banditsCollisions[i].base.acFlags &= ~AC_HIT;
+            MMOnline_SendBanditHit(i);
+            ObjUm_ShowBanditHit(bandits[i]);
+        }
+    }
+    ObjUm_UpdateBanditsCollisions(this, play);
 }
 
 void ObjUm_SetupAction(ObjUm* this, ObjUmActionFunc actionFunc) {
@@ -701,7 +733,7 @@ void ObjUm_Init(Actor* thisx, PlayState* play) {
 
             if (CHECK_WEEKEVENTREG(WEEKEVENTREG_34_80) || (CURRENT_TIME >= CLOCK_TIME(19, 0)) ||
                 (CURRENT_TIME <= CLOCK_TIME(6, 0)) || CHECK_WEEKEVENTREG(WEEKEVENTREG_ESCORTED_CREMIA) ||
-                CHECK_WEEKEVENTREG(WEEKEVENTREG_52_02)) {
+                CHECK_WEEKEVENTREG(WEEKEVENTREG_52_02) || MMOnline_IsCartOut()) {
                 Actor_Kill(&this->dyna.actor);
                 return;
             }
@@ -711,12 +743,14 @@ void ObjUm_Init(Actor* thisx, PlayState* play) {
             ObjUm_SetupAction(this, ObjUm_RanchWait);
         }
     } else if (this->type == OBJ_UM_TYPE_PRE_MILK_RUN) {
-        if (!CHECK_WEEKEVENTREG(WEEKEVENTREG_31_80) || CHECK_WEEKEVENTREG(WEEKEVENTREG_ESCORTED_CREMIA)) {
+        // 2S2H [Port] In multiplayer the others on the cart can be at the end already.
+        if (!CHECK_WEEKEVENTREG(WEEKEVENTREG_31_80) ||
+            (CHECK_WEEKEVENTREG(WEEKEVENTREG_ESCORTED_CREMIA) && !MMOnline_RidesCart())) {
             Actor_Kill(&this->dyna.actor);
             return;
         }
 
-        if (!CHECK_WEEKEVENTREG(WEEKEVENTREG_52_02)) {
+        if (!CHECK_WEEKEVENTREG(WEEKEVENTREG_52_02) || MMOnline_RidesCart()) {
             this->pathIndex = this->initialPathIndex;
             sp54 = false;
             Environment_StopTime();
@@ -737,7 +771,8 @@ void ObjUm_Init(Actor* thisx, PlayState* play) {
         this->unk_354 = 0;
         ObjUm_RotatePlayer(this, play, 0);
     } else if (this->type == OBJ_UM_TYPE_POST_MILK_RUN) {
-        if (!CHECK_WEEKEVENTREG(WEEKEVENTREG_ESCORTED_CREMIA) || CHECK_WEEKEVENTREG(WEEKEVENTREG_59_02)) {
+        if (!CHECK_WEEKEVENTREG(WEEKEVENTREG_ESCORTED_CREMIA) ||
+            (CHECK_WEEKEVENTREG(WEEKEVENTREG_59_02) && !MMOnline_RidesCart())) {
             Actor_Kill(&this->dyna.actor);
             return;
         }
@@ -997,6 +1032,11 @@ void ObjUm_RanchWait(ObjUm* this, PlayState* play) {
     SkelAnime_Update(&this->skelAnime);
     ObjUm_ChangeAnim(this, play, OBJ_UM_ANIM_IDLE);
     this->flags |= OBJ_UM_FLAG_WAITING;
+    // 2S2H [Port] She left with another player.
+    if (MMOnline_IsCartOut() && !func_80B79A24(this->unk_2B4)) {
+        func_80B79524(this);
+        return;
+    }
     if ((CURRENT_TIME > CLOCK_TIME(18, 0)) && (CURRENT_TIME <= CLOCK_TIME(19, 0))) {
         if (!(player->stateFlags1 & PLAYER_STATE1_800000)) {
             func_80B7984C(play, this, 0, &this->unk_2B4);
@@ -1286,6 +1326,38 @@ void ObjUm_PreMilkRunStartCs(ObjUm* this, PlayState* play) {
     }
 }
 
+// 2S2H [Port] Taken out of ObjUm_RunMinigame. In multiplayer every rider leaves with the result of their cart. The
+// flags of it are shared, so another rider can have set them already.
+static void ObjUm_LeaveTrack(ObjUm* this, PlayState* play) {
+    if (MMOnline_RidesCart() &&
+        ((play->transitionTrigger != TRANS_TRIGGER_OFF) || (play->transitionMode != TRANS_MODE_OFF))) {
+        return;
+    }
+
+    gSaveContext.seqId = NA_BGM_DISABLED;
+    CLEAR_WEEKEVENTREG(WEEKEVENTREG_31_80);
+    gSaveContext.ambienceId = AMBIENCE_ID_DISABLED;
+
+    if (MMOnline_RidesCart() ||
+        (!CHECK_WEEKEVENTREG(WEEKEVENTREG_ESCORTED_CREMIA) && !CHECK_WEEKEVENTREG(WEEKEVENTREG_52_02))) {
+        if (!this->areAllPotsBroken) {
+            play->nextEntrance = ENTRANCE(MILK_ROAD, 6);
+            play->transitionType = TRANS_TYPE_64;
+            gSaveContext.nextTransitionType = TRANS_TYPE_FADE_WHITE;
+            play->transitionTrigger = TRANS_TRIGGER_START;
+            SET_WEEKEVENTREG(WEEKEVENTREG_ESCORTED_CREMIA);
+            CLEAR_WEEKEVENTREG(WEEKEVENTREG_52_02);
+        } else {
+            play->nextEntrance = ENTRANCE(ROMANI_RANCH, 8);
+            play->transitionType = TRANS_TYPE_64;
+            gSaveContext.nextTransitionType = TRANS_TYPE_FADE_WHITE;
+            play->transitionTrigger = TRANS_TRIGGER_START;
+            SET_WEEKEVENTREG(WEEKEVENTREG_52_02);
+            CLEAR_WEEKEVENTREG(WEEKEVENTREG_ESCORTED_CREMIA);
+        }
+    }
+}
+
 void ObjUm_RunMinigame(ObjUm* this, PlayState* play) {
     ObjUm_SetPlayerPosition(this, play);
     ObjUm_RotatePlayer(this, play, 0x7FFF);
@@ -1296,27 +1368,7 @@ void ObjUm_RunMinigame(ObjUm* this, PlayState* play) {
     switch (ObjUm_UpdatePath(this, play)) {
         case OBJUM_PATH_STATE_1:
         case OBJUM_PATH_STATE_FINISH:
-            gSaveContext.seqId = NA_BGM_DISABLED;
-            CLEAR_WEEKEVENTREG(WEEKEVENTREG_31_80);
-            gSaveContext.ambienceId = AMBIENCE_ID_DISABLED;
-
-            if (!CHECK_WEEKEVENTREG(WEEKEVENTREG_ESCORTED_CREMIA) && !CHECK_WEEKEVENTREG(WEEKEVENTREG_52_02)) {
-                if (!this->areAllPotsBroken) {
-                    play->nextEntrance = ENTRANCE(MILK_ROAD, 6);
-                    play->transitionType = TRANS_TYPE_64;
-                    gSaveContext.nextTransitionType = TRANS_TYPE_FADE_WHITE;
-                    play->transitionTrigger = TRANS_TRIGGER_START;
-                    SET_WEEKEVENTREG(WEEKEVENTREG_ESCORTED_CREMIA);
-                    CLEAR_WEEKEVENTREG(WEEKEVENTREG_52_02);
-                } else {
-                    play->nextEntrance = ENTRANCE(ROMANI_RANCH, 8);
-                    play->transitionType = TRANS_TYPE_64;
-                    gSaveContext.nextTransitionType = TRANS_TYPE_FADE_WHITE;
-                    play->transitionTrigger = TRANS_TRIGGER_START;
-                    SET_WEEKEVENTREG(WEEKEVENTREG_52_02);
-                    CLEAR_WEEKEVENTREG(WEEKEVENTREG_ESCORTED_CREMIA);
-                }
-            }
+            ObjUm_LeaveTrack(this, play);
             break;
 
         default:
@@ -1328,6 +1380,8 @@ void ObjUm_RunMinigame(ObjUm* this, PlayState* play) {
 
 void func_80B7A614(ObjUm* this, PlayState* play) {
     s32 pad;
+    s32 isFollowing = MMOnline_FollowsCart();
+    s32 result = MMOnline_GetCartResult();
 
     ObjUm_SetPlayerPosition(this, play);
     ObjUm_RotatePlayer(this, play, 0x7FFF);
@@ -1336,7 +1390,22 @@ void func_80B7A614(ObjUm* this, PlayState* play) {
     this->flags |= OBJ_UM_FLAG_PLAYING_MINIGAME;
     ObjUm_ChangeAnim(this, play, OBJ_UM_ANIM_GALLOP);
 
-    if ((ObjUm_UpdatePath(this, play) == OBJUM_PATH_STATE_3) && (this->unk_4DC == 0)) {
+    if (isFollowing) {
+        // 2S2H [Port] The game of another rider moves the cart and the bandits.
+        s16 yaw = this->dyna.actor.shape.rot.y;
+
+        MMOnline_FollowCart(this, play);
+        ObjUm_RotatePlayerView(this, play, this->dyna.actor.shape.rot.y - yaw);
+    }
+
+    if ((result != CART_RESULT_NONE) && !(this->flags & OBJ_UM_FLAG_MINIGAME_FINISHED)) {
+        // 2S2H [Port] It ended in the game of another rider.
+        this->areAllPotsBroken = (result == CART_RESULT_LOST);
+        this->unk_4DC = 2;
+        this->flags |= OBJ_UM_FLAG_MINIGAME_FINISHED;
+    } else if (isFollowing) {
+        // The end comes from the other game too.
+    } else if ((ObjUm_UpdatePath(this, play) == OBJUM_PATH_STATE_3) && (this->unk_4DC == 0)) {
         this->unk_4DC = 1;
     } else if (this->unk_4DC > 0) {
         if (this->unk_4DC == 1) {
@@ -1372,6 +1441,10 @@ void func_80B7A614(ObjUm* this, PlayState* play) {
         }
     }
 
+    if (isFollowing) {
+        ObjUm_UpdateFollowedBandits(this, play);
+        return;
+    }
     Actor_MoveWithGravity(&this->dyna.actor);
     func_80B78DF0(this, play);
 }
@@ -1392,7 +1465,34 @@ void func_80B7A7AC(ObjUm* this, PlayState* play) {
     ObjUm_SetupAction(this, func_80B7A614);
 }
 
+// 2S2H [Port] In multiplayer the chase starts when everybody on the cart has seen the intro.
+void ObjUm_WaitForRiders(ObjUm* this, PlayState* play) {
+    ObjUm_SetPlayerPosition(this, play);
+    ObjUm_RotatePlayer(this, play, 0);
+    this->flags |= OBJ_UM_FLAG_0004;
+    this->flags &= ~OBJ_UM_FLAG_LOOK_BACK;
+    ObjUm_ChangeAnim(this, play, OBJ_UM_ANIM_IDLE);
+
+    if (this->bandit1 == NULL) {
+        // The end of the intro was skipped.
+        ObjUm_InitBandits(this, play);
+    }
+
+    if (MMOnline_GetCartResult() != CART_RESULT_NONE) {
+        this->areAllPotsBroken = (MMOnline_GetCartResult() == CART_RESULT_LOST);
+        ObjUm_LeaveTrack(this, play);
+    } else if (MMOnline_MayCartStart()) {
+        ObjUm_SetupAction(this, func_80B7A7AC);
+    }
+}
+
 void func_80B7A860(ObjUm* this, PlayState* play) {
+    // 2S2H [Port] The others do not wait any longer.
+    if ((play->csCtx.state != CS_STATE_IDLE) && (play->csCtx.state != CS_STATE_STOP) && MMOnline_HasCartStarted()) {
+        Message_CloseTextbox(play);
+        play->csCtx.state = CS_STATE_STOP;
+    }
+
     ObjUm_SetPlayerPosition(this, play);
     ObjUm_RotatePlayer(this, play, 0);
     this->flags |= OBJ_UM_FLAG_0004;
@@ -1405,7 +1505,7 @@ void func_80B7A860(ObjUm* this, PlayState* play) {
 
     if (play->csCtx.state == CS_STATE_IDLE) {
         CutsceneManager_Stop(this->dyna.actor.csId);
-        ObjUm_SetupAction(this, func_80B7A7AC);
+        ObjUm_SetupAction(this, MMOnline_RidesCart() ? ObjUm_WaitForRiders : func_80B7A7AC);
     }
 
     switch (play->msgCtx.currentTextId) {
@@ -1546,7 +1646,10 @@ void ObjUm_PostMilkRunWaitPathFinished(ObjUm* this, PlayState* play) {
     this->wheelRot += 0x3E8;
     ObjUm_ChangeAnim(this, play, OBJ_UM_ANIM_TROT);
 
-    if ((ObjUm_UpdatePath(this, play) == OBJUM_PATH_STATE_4) && !CHECK_WEEKEVENTREG(WEEKEVENTREG_59_02)) {
+    if ((ObjUm_UpdatePath(this, play) == OBJUM_PATH_STATE_4) &&
+        // 2S2H [Port] Another rider can be here first.
+        (!CHECK_WEEKEVENTREG(WEEKEVENTREG_59_02) ||
+         (MMOnline_RidesCart() && (play->transitionTrigger == TRANS_TRIGGER_OFF)))) {
         CutsceneManager_Stop(this->dyna.actor.csId);
         Audio_SetCutsceneFlag(false);
         SET_WEEKEVENTREG(WEEKEVENTREG_59_02);
@@ -1896,6 +1999,7 @@ void ObjUm_PostLimbDraw(PlayState* play2, s32 limbIndex, Gfx** dList, Vec3s* rot
         Vec3f spA4 = { 2000.0f, 1070.0f, 0.0f };
 
         Matrix_MultVec3f(&spA4, &this->unk_308);
+        MMOnline_PlaceCartSeats(this);
         this->flags |= OBJ_UM_FLAG_DRAWN_FLOOR;
     }
 

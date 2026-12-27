@@ -1268,6 +1268,10 @@ void UpdateOwnCarried() {
                 continue;
             }
             if (category == ACTORCAT_NPC) {
+                if (CartSync::Owns(actor)) {
+                    sOwnCarried.erase(actor);
+                    continue;
+                }
                 if (sGuests.count(actor) != 0) {
                     continue; // the player who has the real one sends it
                 }
@@ -1889,7 +1893,7 @@ nlohmann::json BuildSyncListJson(u8 category, const std::vector<Vec3f>& origins,
         if (actor->update == nullptr || MMOnline_IsPuppetActor(actor) || sGuests.count(actor) != 0 ||
             (category == ACTORCAT_PROP && !IsEnemyOrCucco(actor)) || BossSync::IsLocalOnly(actor) ||
             // After its fight it talks to every player on their own machine.
-            (category == ACTORCAT_NPC && BossSync::IsMiniboss(actor)) ||
+            (category == ACTORCAT_NPC && (BossSync::IsMiniboss(actor) || CartSync::Owns(actor))) ||
             (category == ACTORCAT_BOSS && !BossSync::IsSynced(actor))) {
             continue;
         }
@@ -2936,7 +2940,9 @@ void MMOnline::UpdateOwnCutscene() {
         return;
     }
     // The players near play the start of the Bombers' game in their own game (WorldSync).
-    if (MMOnline_IsBombersCutscene(csId) || (target != nullptr && IsWaterCamera(target->id))) {
+    // So do the players on Cremia's cart.
+    if (MMOnline_IsBombersCutscene(csId) ||
+        (target != nullptr && (IsWaterCamera(target->id) || target->id == ACTOR_OBJ_UM))) {
         return;
     }
 
@@ -3603,9 +3609,10 @@ void MMOnline::SendPacket_PlayerUpdate() {
     payload["shield"] = (int)player->currentShield;
     payload["prevTransl"] = Vec3sToJson(player->skelAnime.prevTransl);
     payload["frozen"] = (int)sOwnFrozenActors;
-    if (CHECK_WEEKEVENTREG(WEEKEVENTREG_31_80)) {
+    if (CHECK_WEEKEVENTREG(WEEKEVENTREG_31_80) || CartSync::IsRiding()) {
         payload["inCart"] = true;
     }
+    CartSync::AddToPayload(payload);
     if (Actor* boat = FindSwampBoat(); boat != nullptr && BgIngate_MMOnlineIsActive(boat)) {
         payload["boat"] = nlohmann::json::array(
             { boat->world.pos.x, boat->world.pos.y, boat->world.pos.z, (int)boat->shape.rot.y });
@@ -4826,6 +4833,7 @@ void MMOnline::HandlePacket_PlayerUpdate(nlohmann::json& payload) {
     client.currentMask = (u8)payload.value("mask", 0);
     client.frozenActors = (u8)payload.value("frozen", 0);
     client.isInCart = payload.value("inCart", false);
+    CartSync::ReadPayload(payload, client);
     client.hasBoat = payload.contains("boat") && payload["boat"].is_array() && payload["boat"].size() >= 4;
     if (client.hasBoat) {
         const auto& boat = payload["boat"];
@@ -5356,7 +5364,7 @@ void MMOnline::ApplyRemoteNpcs() {
         // Pick the actor by its spawn point, like an enemy. Its position is not
         // a name: two NPCs can pass each other.
         Actor* best = FindByHome(npc.id, npc.params, npc.home, ACTORCAT_NPC, SAME_HOME_DIST);
-        if (best == nullptr || !taken.insert(best).second) {
+        if (best == nullptr || CartSync::Owns(best) || !taken.insert(best).second) {
             skippedHome++;
             continue;
         }
@@ -5960,7 +5968,7 @@ void MMOnline::ApplyRemoteCarried() {
                     actor->colChkInfo.health = state.health;
                 }
             }
-            if (actor == nullptr || YieldsToOwnPlayer(actor, state)) {
+            if (actor == nullptr || CartSync::Owns(actor) || YieldsToOwnPlayer(actor, state)) {
                 continue;
             }
 
@@ -8427,12 +8435,14 @@ void MMOnline::DebugStoryStep() {
                           gPlayState->msgCtx.msgMode != MSGMODE_NONE);
         }
     }
+    CartSync::DebugStep((bits & 2048) != 0, (bits & 4096) != 0);
     static bool sStartedRide = false;
     if ((bits & 32) && !sStartedRide && sTogetherMs != 0 && now - sTogetherMs > TOGETHER_AFTER_MS) {
         sStartedRide = true;
         // As Cremia's cart does it when the player says yes (z_obj_um.c).
+        SET_WEEKEVENTREG(WEEKEVENTREG_DEFENDED_AGAINST_ALIENS);
         SET_WEEKEVENTREG(WEEKEVENTREG_31_80);
-        gPlayState->nextEntrance = ENTRANCE(ROMANI_RANCH, 11);
+        gPlayState->nextEntrance = (bits & 2048) ? ENTRANCE(GORMAN_TRACK, 4) : ENTRANCE(ROMANI_RANCH, 11);
         gPlayState->transitionType = TRANS_TYPE_64;
         gSaveContext.nextTransitionType = TRANS_TYPE_FADE_WHITE;
         gPlayState->transitionTrigger = TRANS_TRIGGER_START;

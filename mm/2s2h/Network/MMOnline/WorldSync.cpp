@@ -556,8 +556,9 @@ int EventBit(int event) {
 
 // A quest that a player starts takes the players near them along, as the cutscenes
 // do: Cremia's cart, Lulu's way to the band, Aveil throwing the player out, and
-// Captain Keeta's race. Each game then runs it to its own end, and what it leads to
-// is shared (ESCORTED_CREMIA). A player who was not near only gets that end.
+// Captain Keeta's race. Each game then runs it to its own end, except for the cart
+// (CartSync). What it leads to is shared (ESCORTED_CREMIA). A player who was not near
+// only gets that end.
 constexpr int ACTIVITY_EVENTS[] = { WEEKEVENTREG_31_80, WEEKEVENTREG_78_01, WEEKEVENTREG_80_08, WEEKEVENTREG_85_40 };
 std::vector<int> sOwnActivities;
 
@@ -577,6 +578,9 @@ bool IsNearPlayer(int scene, int layer, int room, const Vec3f& pos) {
 // goes to.
 void SendOwnActivities() {
     for (int event : sOwnActivities) {
+        if (event == WEEKEVENTREG_31_80) {
+            CartSync::OnStart(MMOnline::Instance->ownClientId);
+        }
         const Vec3f& pos = GET_PLAYER(gPlayState)->actor.world.pos;
         nlohmann::json payload{ { "type", "WORLD_ACTIVITY" },
                                 { "event", event },
@@ -600,6 +604,9 @@ void SendOwnActivities() {
 
 void ReceiveActivity(const nlohmann::json& payload) {
     int event = Int(payload, "event", 0);
+    if (event == WEEKEVENTREG_31_80) {
+        CartSync::OnCartOut();
+    }
     Vec3f pos = { (f32)payload.value("x", 0.0), (f32)payload.value("y", 0.0), (f32)payload.value("z", 0.0) };
     if (!IsActivityEvent(event) || CHECK_WEEKEVENTREG(event) ||
         !IsNearPlayer(Int(payload, "scene", -1), Int(payload, "layer", -1), Int(payload, "room", -1), pos)) {
@@ -620,6 +627,9 @@ void ReceiveActivity(const nlohmann::json& payload) {
     }
     // Without the hook: this game does not start it for others again.
     WEEKEVENTREG(event >> 8) |= event & 0xFF;
+    if (event == WEEKEVENTREG_31_80) {
+        CartSync::OnStart((uint32_t)Int(payload, "clientId", 0));
+    }
     SPDLOG_INFO("[MMOnline] Joined the quest of a player near: flag {:#06x}{}", event,
                 hasExit ? fmt::format(", to entrance {:#x}", Int(payload, "entrance", 0)) : std::string());
 }
@@ -2481,6 +2491,7 @@ void OnSceneInit(s16 scene) {
         MMOnline::Instance->ResetEnemySyncState();
     }
     BossSync::OnSceneInit();
+    CartSync::OnSceneInit();
     if (!SharesWorld()) {
         return;
     }
@@ -2555,6 +2566,13 @@ bool RemoteSwitchOn(int flag) {
 
 int CurrentCycle() {
     return sCycle;
+}
+
+// Tells everybody that Cremia is not at the ranch. It is in no scene, so nobody joins the ride.
+void SendCartOut() {
+    if (IsReady() && IsStoryOn()) {
+        sOutPackets.push_back({ { "type", "WORLD_ACTIVITY" }, { "event", WEEKEVENTREG_31_80 }, { "scene", -1 } });
+    }
 }
 
 static void Reset() {

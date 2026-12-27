@@ -193,6 +193,9 @@ python3 server/test/mmo_proxy_test.py --case clock   # one case
   mask and an egg: while they are on their way, before they are made, and after they
   arrived but before the answer. The room must have each of them once.
 - `--case ranch --headless` runs two clients through the entrance checks, scoring, Romani’s retry dialogue, Great Bay movement effects and the Twinmold sword test. Use `--case things --scene Ranch --headless` for balloons, invaders and chicks, and `--case obstacles --scene Milk --headless` for the Milk Road boulder.
+- `--case ride --headless` plays Cremia's milk run four times with two games: won with the hits of the
+  player who does not run the chase, lost, with the game that runs it frozen on the way, and with the
+  Circus Leader's Mask on one rider. The intro is skipped.
 - `--case chat` (needs `--headless`, Linux) presses real keys in two hidden games
   (`virtual_keyboard.py`). It checks that typing does not move the player, that
   Escape cancels without opening the menu, that a message reaches both games, and
@@ -538,10 +541,7 @@ connection, takes the room as it is (`ClearWhatRoomLacks` in `WorldSync.cpp`):
   Keeta's race. A player who was near gets the flag, and goes to the same entrance
   when the quest changes the scene. The server passes this on and does not keep
   it. Each game ends the quest itself, and what it leads to (Cremia escorted) is
-  shared with everyone.
-- on the ride with Cremia each player has their own cart, so the others are not
-  shown: a rider sees nobody, and nobody sees a rider (`inCart` in the player
-  update).
+  shared with everyone. The ride with Cremia has [its own rules](#cremias-ride).
 - a hit on the balloon of the Bombers or on a rock that a bomb or a Powder Keg
   breaks, such as the boulder on Milk Road, is repeated on the other players in
   the scene, like the hits on pots and grass.
@@ -921,7 +921,7 @@ client and is not synced during the fight.
 | --- | --- |
 | Scene transitions | Goron Racetrack, personal item and mask scenes, doors, shop and dialogue camera angles, and repeat viewings of remembered scenes. Time songs, the moon crash, carnival midnight and the Bombers’ game use their own triggers. |
 | Conversations | Players within 500 units of both the speaker and the NPC see the text when free. Only the initiator advances the interaction. Active scripts and automatic talk prompts stay with their owner. The Bombers and mayor’s meeting share poses. After a miniboss fight each player can speak to the character. |
-| Rides | Remote players are hidden during Cremia’s ride. The swamp tour boat runs for its own passenger. Great Bay’s cutscene boat follows scene cues. |
+| Rides | Only the riders see [Cremia’s ride](#cremias-ride), and each one has their own cutscenes and texts. Other players at the track see neither the cart nor the riders. The swamp tour boat runs for its own passenger. Great Bay’s cutscene boat follows scene cues. |
 | World and inventory | Great Fairy Fountain scene flags, first visits and transformations, the scarecrow song, race data, purchases, non-chest rupees and ammunition, and temporary shop and minigame flags. Temporary switches only reach players in the scene. See [Story](#story) and [Shared world](#shared-world) for the differences between progress, purchases and pickups. |
 | Combat | Each client handles its own camera, arrests, Giant’s Mask transformation, Garo fire ring and Ghost Hut operator. Wart shares stages and popped bubbles. Majora’s projectiles, Bio Deku Baba fragments and Dampé’s fires run locally. The room master handles Twinmold ruin damage, including forwarded guest hits. |
 | Spawns and effects | Actors that require a local parent, including Deep Pythons and Bio Deku Baba heads, are created by the native scene or parent. Wizrobe fire and Gyorg’s fish come from the attack or cutscene. Puppet visuals and copied Cucco swarms cause no damage. Cucco movement is shared, but each client keeps its own damage counter. |
@@ -934,6 +934,31 @@ These rules are in `RemoteAudio.cpp`, `Packets.cpp` (`IsSharedExit`, `IsSceneCut
 For daytime Epona practice, each player in the same room and scene layer within 1,000 units must be human. The initiator asks for fresh confirmation through player updates. A missing answer cancels after five seconds. Each participant checks their own form again before following the entrance. Only the initiator receives Romani’s interactive retry prompt. The others can see the conversation nearby, as with Pierre.
 
 Either rider can pop a balloon. The actor key includes the scene layer so daytime targets and practice targets stay separate. A pop advances Romani’s own counter once, even if two shots arrive together. The room master also shares the balloon’s movement phase, alien spawn times and the order and growth of Grog’s chicks. The lowest client ID among active marchers leads the flock.
+
+### Cremia's ride
+
+The players who start the milk run together ride on one cart, and win or lose together
+(`CartSync.cpp`). Every game has its own copy of the cart, with its own cutscenes and texts.
+The cart leaves the usual sync of the NPCs for that time.
+
+- Each rider sends `cart` in `PLAYER_UPDATE`: how far they are, their hits and the way they face.
+- One game runs the chase: the one of the player who started the ride, else the one with the lowest
+  id that is ready. It also sends the place of the cart and both bandits, and the pots. The others show
+  that. When it leaves, pauses or sends nothing for 1.5 seconds, another rider's game goes on from there
+  and keeps the chase.
+- The chase starts when all riders have seen the intro. It waits up to 10 seconds for a player whose game
+  still loads the track, and up to 30 seconds for one who still reads what Cremia says. Whoever comes
+  later skips the intro and joins the chase.
+- An arrow hits in the game of the player who shot it. That game sends how many hits its player made, and
+  the game that runs the chase counts each one once.
+- The bandits leave the pots alone while any rider wears the Circus Leader's Mask.
+- The result goes to all riders, and each game leaves the track with it. The shared flags of the result
+  (`ESCORTED_CREMIA`, `52_02`) do not hold up a rider who comes after the first one.
+- Riders see each other on their seats, at the place of the seat on their own cart. Nobody else sees
+  them or the cart (`inCart`).
+- While they are away, their games tell the room so every 5 seconds (`WORLD_ACTIVITY` without a scene).
+  Cremia is then not at the ranch, and nobody can start a second ride. Without that news she is back
+  after 15 seconds, when the ranch loads again.
 
 ## Cutscenes
 
