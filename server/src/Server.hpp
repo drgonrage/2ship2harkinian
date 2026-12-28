@@ -352,6 +352,8 @@ class Server {
     std::unordered_map<uint32_t, std::unique_ptr<Client>> m_clients;
     std::unordered_map<std::string, RoomClock> m_roomClocks;
     std::unordered_map<std::string, TimeVote> m_timeVotes;
+    // When Pierre last danced in a room.
+    std::unordered_map<std::string, uint64_t> m_lastDanceMs;
     std::unordered_map<std::string, RoomWorld> m_worlds;
 
     std::string m_statePath;

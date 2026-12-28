@@ -282,7 +282,9 @@ other loaded clients of the room, and each answers `KAKASI_VOTE` by itself: yes
 when its player stands within 400 units of Pierre in the same scene. Nobody
 gets a prompt. When everybody is near, the server moves the clock as for the
 Song of Double Time and sends `KAKASI_APPLY`: the Pierre of each client dances.
-Otherwise it sends `KAKASI_CANCEL`. On the third night Pierre digs away and the
+Otherwise it sends `KAKASI_CANCEL`. When two players near the same Pierre ask
+at once, the second request is a yes to the first dance, so the clock moves once.
+On the third night Pierre digs away and the
 clock stays. The client sends `KAKASI_DIG`, and the server passes it to the
 others, so the Pierre near them digs away too. Each client plays the
 cutscene of the song first and the dawn or night transition after it, as the base

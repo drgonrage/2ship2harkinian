@@ -4455,7 +4455,8 @@ void MMOnline::HandleKakasiCancel() {
 }
 
 void MMOnline::HandleKakasiApply(const nlohmann::json& payload) {
-    bool own = payload.value("clientId", 0u) == ownClientId && kakasiDance == KakasiDance::Waiting;
+    // Two players who asked at once both wait for this. Each has its own talk with Pierre.
+    bool own = kakasiDance == KakasiDance::Waiting;
     bool agreed = m_kakasiAgreed;
     m_kakasiAgreed = false;
 

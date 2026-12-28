@@ -1103,6 +1103,59 @@ class AdminTest(ChatCase):
         self.assertIn("only for admins", alpha.expect("CHAT")["text"])
 
 
+class PierreTest(ServerCase):
+    """Players who ask Pierre the scarecrow to dance at the same time."""
+
+    def ask(self, *clients, scene=10):
+        for client in clients:
+            client.send(dict(type="KAKASI_REQUEST", sceneNum=scene, pos=[10.0, 0.0, -20.0]))
+
+    def dances(self, viewer, seconds=0.6):
+        """The times of the dances that this player sees until it is quiet, and if a dance was cancelled."""
+        times, cancelled, end = [], False, time.monotonic() + seconds
+        while time.monotonic() < end:
+            packet = viewer.expect(("KAKASI_APPLY", "KAKASI_CANCEL"), max(0.01, end - time.monotonic()))
+            if packet and packet["type"] == "KAKASI_APPLY":
+                times.append(packet["time"])
+            cancelled = cancelled or bool(packet and packet["type"] == "KAKASI_CANCEL")
+        return times, cancelled
+
+    def test_two_ask_at_once(self):
+        alpha, beta = self.join("Alpha"), self.join("Beta")
+        self.ask(alpha, beta)
+        for viewer in (alpha, beta):
+            self.assertEqual(self.dances(viewer), ([0xC000], False))
+
+    def test_a_third_player_still_decides(self):
+        alpha, beta, gamma = (self.join(name) for name in ("Alpha", "Beta", "Gamma"))
+        self.ask(alpha, beta)
+        self.assertTrue(gamma.expect("KAKASI_PROMPT"))
+        self.assertIsNone(gamma.expect("KAKASI_PROMPT", 0.3))
+        self.assertIsNone(alpha.expect("KAKASI_APPLY", 0.3))
+        gamma.send(dict(type="KAKASI_VOTE", agree=True))
+        for viewer in (alpha, beta, gamma):
+            self.assertEqual(self.dances(viewer), ([0xC000], False))
+
+    def test_a_late_request_is_the_same_dance(self):
+        alpha, beta = self.join("Alpha"), self.join("Beta")
+        self.ask(alpha)
+        self.assertTrue(beta.expect("KAKASI_PROMPT"))
+        beta.send(dict(type="KAKASI_VOTE", agree=True))
+        self.ask(beta)
+        self.assertEqual(self.dances(beta), ([0xC000], False))
+        # Later it is a new dance, to the next dawn.
+        time.sleep(2)
+        self.ask(alpha, beta)
+        self.assertEqual(self.dances(alpha), ([0xC000, 0x4000], False))
+
+    def test_two_different_scarecrows(self):
+        alpha, beta = self.join("Alpha"), self.join("Beta")
+        self.ask(alpha)
+        self.ask(beta, scene=20)
+        for viewer in (alpha, beta):
+            self.assertEqual(self.dances(viewer), ([], True))
+
+
 class HostTest(ChatCase):
     arguments = ("--one-room",)
     room_key = "0123456789abcdef"

@@ -683,7 +683,8 @@ class WorldClient:
         self.send(dict(packet, cycle=self.cycle))
 
     def expect(self, kind, wait=3.0):
-        """Returns the next packet of this type, or None."""
+        """Returns the next packet of this type, or of one of these types, or None."""
+        kinds = (kind,) if isinstance(kind, str) else kind
         deadline = time.time() + wait
         while time.time() < deadline:
             self.sock.settimeout(max(0.05, deadline - time.time()))
@@ -694,7 +695,7 @@ class WorldClient:
             except (socket.timeout, OSError):
                 return None
             packet = json.loads(body)
-            if packet.get("type") == kind:
+            if packet.get("type") in kinds:
                 return packet
         return None
 

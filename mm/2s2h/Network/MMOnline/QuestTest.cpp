@@ -21,6 +21,7 @@ extern "C" {
 #include "macros.h"
 #include "functions.h"
 #include "variables.h"
+#include "overlays/actors/ovl_En_Kakasi/z_en_kakasi.h"
 #include "overlays/actors/ovl_En_Test3/z_en_test3.h"
 #include "overlays/actors/ovl_Obj_Nozoki/z_obj_nozoki.h"
 
@@ -195,6 +196,9 @@ void Run(const std::string& line) {
         // The ocarina reads the controller itself.
         sNote = (u16)number();
         sNoteFrames = std::max(1, (int)number());
+    } else if (command == "ocarina") {
+        // As if the player had just played this song.
+        gPlayState->msgCtx.ocarinaMode = (u16)number();
     } else if (command == "stick") {
         sStickX = (s8)number();
         sStickY = (s8)number();
@@ -310,6 +314,9 @@ void LogState() {
                                       : std::string(),
                                   (int)kafei->player.currentMask, (int)kafei->csId, sSakonHideoutPhase,
                                   sKafeiCoupleCsPhase });
+            } else if (actor->id == ACTOR_EN_KAKASI) {
+                EnKakasi* pierre = (EnKakasi*)actor;
+                entry.push_back({ (int)pierre->unkState196, (int)actor->shape.yOffset, (int)actor->textId });
             } else if (actor->id == ACTOR_OBJ_NOZOKI) {
                 ObjNozoki* object = (ObjNozoki*)actor;
                 entry.push_back({ (int)object->unk_15C, (int)object->unk_15D, (int)object->unk_15E });

@@ -21,6 +21,8 @@ constexpr uint64_t BACK_DELAY_MS = 500;
 constexpr uint64_t REFUSED_CLOSE_MS = 1000;
 // Everybody agreed to a song of time, but somebody is busy again. The song waits this long for them.
 constexpr uint64_t BUSY_WAIT_MS = 4000;
+// A dance with Pierre that somebody asks for this soon after another one is the same dance.
+constexpr uint64_t DANCE_AGAIN_MS = 2000;
 constexpr int POLL_TIMEOUT_US = 20000;
 constexpr int RECV_CHUNK = 8192;
 constexpr int MAX_READS_PER_POLL = 8;
@@ -1365,6 +1367,24 @@ void Server::StartTimeVote(const std::string& room, uint32_t requesterId, TimeVo
         }
     }
 
+    // Two players can ask Pierre almost at once. Both want the same dance, so the second one joins it: a
+    // vote of its own would cancel the first, and the clock could move twice.
+    if (kind == TimeVoteKind::ScarecrowDance) {
+        auto last = m_lastDanceMs.find(room);
+        if (last != m_lastDanceMs.end() && SteadyMs() - last->second < DANCE_AGAIN_MS) {
+            // The dance was on its way to this player when it asked.
+            return;
+        }
+        auto open = m_timeVotes.find(room);
+        if (open != m_timeVotes.end() && open->second.active && open->second.kind == kind) {
+            const nlohmann::json& asked = open->second.prompt;
+            bool isSameScene = extra.contains("sceneNum") && asked.contains("sceneNum") &&
+                               extra["sceneNum"] == asked["sceneNum"];
+            HandleTimeVote(room, requesterId, kind, isSameScene);
+            return;
+        }
+    }
+
     auto& vote = m_timeVotes[room];
     bool hadPending = vote.active;
     std::string cancelType = TimeVoteCancelType(vote.kind);
@@ -1518,6 +1538,7 @@ void Server::CheckTimeVote(const std::string& room) {
             ApplyInvertedSongOfTime(room, requesterId);
             break;
         case TimeVoteKind::ScarecrowDance:
+            m_lastDanceMs[room] = SteadyMs();
             ApplySongOfDoubleTime(room, requesterId, "KAKASI_APPLY");
             break;
         default:
