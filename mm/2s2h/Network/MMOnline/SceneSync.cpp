@@ -56,6 +56,7 @@ u32 sOpened = 0;
 u32 sSeenOpened = 0;
 std::map<u16, int> sCounts;
 std::set<u16> sTestTexts;
+bool sSharesNothing = false; // for a test
 std::vector<MMOnlineTextStep> sSteps;
 int64_t sEnteredMs = 0;
 int64_t sLastTextMs = 0;
@@ -68,6 +69,9 @@ u32 sPressedFrame = 0;
 bool sIsPressed = false;
 
 const SharedScene* FindScene(s16 sceneId, u16 textId) {
+    if (sSharesNothing) {
+        return nullptr;
+    }
     for (const SharedScene& scene : SCENES) {
         if (scene.sceneId == sceneId &&
             std::find(scene.texts.begin(), scene.texts.end(), textId) != scene.texts.end()) {
@@ -82,7 +86,8 @@ bool IsShared(u16 textId) {
 }
 
 bool IsSceneActor(const Actor* actor) {
-    return gPlayState != nullptr && std::any_of(SCENES.begin(), SCENES.end(), [actor](const SharedScene& scene) {
+    return gPlayState != nullptr && !sSharesNothing &&
+           std::any_of(SCENES.begin(), SCENES.end(), [actor](const SharedScene& scene) {
                return scene.sceneId == gPlayState->sceneId &&
                       std::find(scene.actors.begin(), scene.actors.end(), actor->id) != scene.actors.end();
            });
@@ -330,6 +335,10 @@ uint32_t LeaderId() {
 
 void ShareForTest(u16 textId) {
     sTestTexts.insert(textId);
+}
+
+void StopSharingForTest() {
+    sSharesNothing = true;
 }
 
 void AddToPayload(nlohmann::json& payload) {

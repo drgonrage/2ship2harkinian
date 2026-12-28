@@ -68,6 +68,8 @@ bool StartsHere(const Actor* actor);
 uint32_t LeaderId();
 // Shares a text that is in no scene, for tests.
 void ShareForTest(u16 textId);
+// From now on every player turns their own texts here.
+void StopSharingForTest();
 void AddToPayload(nlohmann::json& payload);
 void ReadPayload(const nlohmann::json& payload, MMOnlineClientState& client);
 } // namespace SceneSync

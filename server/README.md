@@ -209,6 +209,10 @@ python3 server/test/mmo_proxy_test.py --case clock   # one case
 - `--case texts --headless` (Linux and macOS) checks the rules of a [shared scene](#shared-scenes) with a text of
   three pages and a question: who turns it, the answer, the same text twice, a player who hangs, and a player
   with another text.
+- `--case scenes --headless` (Linux and macOS) plays whole scenes in two games and reports where they drift apart:
+  a page that opens more than 1.5 seconds later, a character more than 100 units away for 3 seconds, a flag or an
+  item that only one player gets, or a scene that does not end. `--scene robbery` plays one of them. A new scene is
+  one row in `SCENES` of `scene_drift.py`. `scene_drift_test.py` tests the comparison without a game.
 - `--case busy --headless` (Linux and macOS) has one player play the songs of time while the other rides
   Epona or reads a text, and then when both are free. The way the busy player is found is in
   [Busy players](#busy-players).
@@ -1173,7 +1177,7 @@ who reads it.
 - Without a server every player turns their own texts.
 - The hook is in `Message_ShouldAdvance`, which every actor asks, so an actor needs no code of its own. One
   that starts its scene before the first text calls `MMOnline_EnterSharedScene` until then.
-- To add a scene, put it in `SCENES`, and test it with two games while the second player presses A all the time.
+- To add a scene, put it in `SCENES`, and test it with `--case scenes`.
   Never add a talk that a player starts. The others could not turn their own texts.
 
 The plan for the other scenes is in [cutscenesyncplan.md](../cutscenesyncplan.md).

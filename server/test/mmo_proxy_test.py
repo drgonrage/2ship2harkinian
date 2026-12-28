@@ -47,6 +47,7 @@ import tempfile
 import threading
 import time
 import zlib
+import scene_drift
 from concurrent.futures import ThreadPoolExecutor
 
 SYNC_RE = re.compile(
@@ -4268,7 +4269,7 @@ def main():
     parser.add_argument(
         "--case",
         choices=("all", "stable", "clock", "enemy", "death", "world", "songs", "spawn", "kill", "owner", "grass", "environment", "hearts",
-                 "takeover", "progress", "chat", "lobby", "soaring", "temple", "ranch", "ride", "kafei", "leaving", "robbery", "texts", "busy", "cycle", "obstacles", "things", "dawns"),
+                 "takeover", "progress", "chat", "lobby", "soaring", "temple", "ranch", "ride", "kafei", "leaving", "robbery", "texts", "scenes", "busy", "cycle", "obstacles", "things", "dawns"),
         default="all",
     )
     args = parser.parse_args()
@@ -4417,6 +4418,11 @@ def main():
     if args.case in ("all", "texts") and os.name != "nt":
         for ok, message in run_texts(args):
             print("  %s a shared text: %s" % ("PASS" if ok else "FAIL", message))
+            passed = passed and ok
+
+    if args.case in ("all", "scenes") and os.name != "nt":
+        for ok, message in scene_drift.run_scenes(args, sys.modules[__name__]):
+            print("  %s %s" % ("PASS" if ok else "FAIL", message))
             passed = passed and ok
 
     if args.case in ("all", "busy") and os.name != "nt":

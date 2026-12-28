@@ -78,8 +78,10 @@ Shops, signs, and talks that a player starts. Only scenes that start for the who
 
 - [x] **1. The shared scene.** The robbery uses it, and the lady of the Bomb Shop has no code of her own for it any
       more. The hits on Sakon and the end of the chase stay in `RobberySync.cpp`. `--case robbery` and `--case texts` test it.
-- [ ] **2. A test for any scene.** Two games play a scene while one of them presses A all the time. It reports
-      where the texts, the characters or the flags drift apart.
+- [x] **2. A test for any scene.** `--case scenes` plays a scene in two games. One player turns every text at once,
+      the other one reads slowly. It reports where the texts, the characters or the flags drift apart, and who does
+      not get free. The scenes are in the table `SCENES` of `server/test/scene_drift.py`. It also plays the robbery
+      without the shared scene, and has to find the drift there.
 - [ ] **3. Anju and Kafei.** Run that test on the whole quest. See [KafeiQuest.md](KafeiQuest.md).
 - [ ] **4. The rest of Clock Town.** Kamaro, the mayor, the Bombers, Madame Aroma, the priority mail, the stray
       fairy and the business scrub.

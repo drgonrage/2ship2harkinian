@@ -4,6 +4,8 @@
 #include "MMOnline.h"
 #include "WorldSync.h"
 
+#include <array>
+#include <chrono>
 #include <cstring>
 #include <fstream>
 #include <sstream>
@@ -58,6 +60,8 @@ s8 sStickX = 0;
 s8 sStickY = 0;
 int sStickFrames = 0;
 bool sAsks = false;
+// Turns each text by itself, with so many frames between two presses.
+int sReadFrames = 0;
 
 std::string CommandPath() {
     return Ship::Context::GetPathRelativeToAppDirectory("mmonline_test_commands.txt", appShortName);
@@ -262,6 +266,11 @@ void Run(const std::string& line) {
         Message_StartTextbox(gPlayState, (u16)number(), nullptr);
     } else if (command == "share") {
         SceneSync::ShareForTest((u16)number());
+    } else if (command == "unshare") {
+        // Every player turns their own texts, as before there were shared scenes.
+        SceneSync::StopSharingForTest();
+    } else if (command == "read") {
+        sReadFrames = (int)number();
     } else if (command == "ask") {
         // As a character that asks something and closes the text after the answer.
         sAsks = true;
@@ -362,9 +371,31 @@ nlohmann::json Place(const Actor* actor) {
     return { (int)actor->world.pos.x, (int)actor->world.pos.y, (int)actor->world.pos.z, (int)actor->shape.rot.y };
 }
 
+int64_t ClockMs() {
+    return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch())
+        .count();
+}
+
+// Each page and each cutscene at the moment it starts. The state comes too rarely for that.
+void LogMark() {
+    static std::array<int, 3> sLast = { 0, -1, CS_ID_NONE };
+    const MessageContext& msgCtx = gPlayState->msgCtx;
+    bool isOpen = msgCtx.msgMode != MSGMODE_NONE && msgCtx.msgMode != MSGMODE_TEXT_CLOSING;
+    bool waits = msgCtx.msgMode == MSGMODE_TEXT_AWAIT_NEXT || msgCtx.msgMode == MSGMODE_TEXT_DONE;
+    int text = isOpen ? msgCtx.currentTextId : 0;
+    // -1 while a page appears, then its place in the message.
+    int page = waits ? msgCtx.msgBufPos : -1;
+    std::array<int, 3> mark = { text, page, CutsceneManager_GetCurrentCsId() };
+    if (mark != sLast) {
+        sLast = mark;
+        SPDLOG_INFO("[MMOnline] Quest mark {}", nlohmann::json({ ClockMs(), mark[0], mark[1], mark[2] }).dump());
+    }
+}
+
 void LogState() {
     Player* player = GET_PLAYER(gPlayState);
     nlohmann::json state;
+    state["ms"] = ClockMs();
     state["scene"] = (int)gPlayState->sceneId;
     state["layer"] = (int)gSaveContext.sceneLayer;
     state["room"] = (int)gPlayState->roomCtx.curRoom.num;
@@ -427,6 +458,11 @@ void RegisterQuestTest() {
             return;
         }
         Input* input = CONTROLLER1(&gPlayState->state);
+        if (sReadFrames > 0 && sButtonFrames == 0 && gPlayState->msgCtx.msgMode != MSGMODE_NONE &&
+            gPlayState->state.frames % sReadFrames == 0) {
+            sButtons = BTN_A;
+            sButtonFrames = 1;
+        }
         if (sButtonFrames > 0) {
             if ((input->cur.button & sButtons) == 0) {
                 input->press.button |= sButtons;
@@ -457,6 +493,7 @@ void RegisterQuestTest() {
             return;
         }
         ReadCommands();
+        LogMark();
         int64_t now =
             std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch())
                 .count();

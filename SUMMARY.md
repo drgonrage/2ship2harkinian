@@ -177,7 +177,7 @@ cmake --build server/build                               # server/build/MMOnline
 
 | Test | Covers |
 |---|---|
-| `python3 server/test/mmo_proxy_test.py --headless --case <name>` | Two games through a proxy. Cases include `world`, `enemy`, `lobby`, `temple`, `ride`, `ranch`, `kafei`, `busy`, `cycle`. |
+| `python3 server/test/mmo_proxy_test.py --headless --case <name>` | Two games through a proxy. Cases include `world`, `enemy`, `lobby`, `temple`, `ride`, `ranch`, `kafei`, `busy`, `cycle`, and `scenes`, which finds where a cutscene drifts apart (`scene_drift.py`). |
 | `python3 debug_scripts/boss_test.py <place> --auto` | Boss fights, grabs, quests, songs |
 | `python3 server/test/server_relay_test.py` | Server rules, without a game |
 | `python3 -B server/test/profiles_test.py` | TLS, accounts, player saves |
