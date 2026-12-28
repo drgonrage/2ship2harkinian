@@ -7,6 +7,7 @@
 #include "z_bg_iknv_obj.h"
 #include "objects/object_iknv_obj/object_iknv_obj.h"
 #include "2s2h/GameInteractor/GameInteractor.h"
+#include "2s2h/Network/MMOnline/HideoutSync.h"
 
 #define FLAGS (ACTOR_FLAG_UPDATE_CULLING_DISABLED)
 
@@ -16,6 +17,7 @@ void BgIknvObj_Update(Actor* thisx, PlayState* play);
 void BgIknvObj_Draw(Actor* thisx, PlayState* play);
 
 void BgIknvObj_DoNothing(BgIknvObj* this, PlayState* play);
+void func_80BD7F4C(BgIknvObj* this, PlayState* play);
 void BgIknvObj_UpdateWaterwheel(BgIknvObj* this, PlayState* play);
 void BgIknvObj_UpdateRaisedDoor(BgIknvObj* this, PlayState* play);
 void BgIknvObj_UpdateSakonDoor(BgIknvObj* this, PlayState* play);
@@ -83,7 +85,14 @@ void BgIknvObj_Init(Actor* thisx, PlayState* play) {
             Collider_InitAndSetCylinder(play, &this->collider, &this->dyna.actor, &sCylinderInit);
             Collider_UpdateCylinder(&this->dyna.actor, &this->collider);
             this->dyna.actor.colChkInfo.mass = MASS_IMMOVABLE;
-            CLEAR_WEEKEVENTREG(WEEKEVENTREG_51_10);
+            // 2S2H [MMOnline] The door stands open for the others, so it is open here too.
+            if (MMOnline_IsHideoutInUse() && CHECK_WEEKEVENTREG(WEEKEVENTREG_51_10) &&
+                (CURRENT_TIME > CLOCK_TIME(19, 0)) && (CURRENT_TIME <= CLOCK_TIME(19, 30))) {
+                this->dyna.actor.shape.rot.y = this->dyna.actor.world.rot.y = this->dyna.actor.home.rot.y + 0x4000;
+                this->actionFunc = func_80BD7F4C;
+            } else {
+                CLEAR_WEEKEVENTREG(WEEKEVENTREG_51_10);
+            }
             Actor_SetFocus(&this->dyna.actor, IREG(88));
             break;
         default:
@@ -97,7 +106,10 @@ void BgIknvObj_Destroy(Actor* thisx, PlayState* play) {
     if (IKNV_OBJ_TYPE(this) != IKNV_OBJ_RAISED_DOOR) {
         if (IKNV_OBJ_TYPE(this) == IKNV_OBJ_SAKON_DOOR) {
             Collider_DestroyCylinder(play, &this->collider);
-            CLEAR_WEEKEVENTREG(WEEKEVENTREG_51_10);
+            // 2S2H [MMOnline] The flag is shared. The others still need the door.
+            if (!MMOnline_IsHideoutInUse()) {
+                CLEAR_WEEKEVENTREG(WEEKEVENTREG_51_10);
+            }
         } else {
             return;
         }

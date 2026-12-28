@@ -10,6 +10,7 @@
 #include "z64malloc.h"
 #include "2s2h/GameInteractor/GameInteractor.h"
 #include "2s2h/BenPort.h"
+#include "2s2h/Network/MMOnline/HideoutSync.h"
 
 #include "objects/object_test3/object_test3.h"
 #include "overlays/actors/ovl_En_Door/z_en_door.h"
@@ -747,6 +748,7 @@ void EnTest3_ReturnControlToLink(EnTest3* this, PlayState* play) {
     Actor_ChangeCategory(play, &play->actorCtx, &this->link->actor, ACTORCAT_PLAYER);
     Actor_ChangeCategory(play, &play->actorCtx, &this->player.actor, ACTORCAT_NPC);
     this->link->stateFlags1 &= ~PLAYER_STATE1_20;
+    MMOnline_CatchUpInHideout(&this->link->actor); // 2S2H [MMOnline]
 }
 
 void EnTest3_EndCsAction(EnTest3* this, PlayState* play) {
@@ -904,6 +906,7 @@ s32 EnTest3_HandleSchedule_CanTalk(EnTest3* this, PlayState* play) {
             Actor_ChangeCategory(play, &play->actorCtx, &this->player.actor, ACTORCAT_PLAYER);
             CutsceneManager_SetReturnCamera(this->subCamId);
             play->tryPlayerCsAction(play, &this->player, PLAYER_CSACTION_WAIT);
+            MMOnline_CatchUpInHideout(&this->player.actor); // 2S2H [MMOnline]
         }
         Actor_OfferTalkNearColChkInfoCylinder(&this->player.actor, play);
         if (this->scheduleResult == KAFEI_SCH_MEETING_LINK_IN_CURIOSITY_SHOP) {
@@ -993,7 +996,16 @@ s32 EnTest3_ProcessSchedule_SakonHideout(EnTest3* this, PlayState* play, EnTest3
 
 s32 EnTest3_HandleSchedule_SakonHideout(EnTest3* this, PlayState* play) {
     if (sSakonHideoutPhase == 0) {
-        if (!Play_InCsMode(play)) {
+        // 2S2H [MMOnline] A player who comes in later goes along with the others, without the opening.
+        HideoutJoin join = MMOnline_JoinHideout();
+
+        if (join == HIDEOUT_JOIN_NOW) {
+            sSakonHideoutPhase = 1;
+            this->speakData = &sSpeakData[20];
+            this->csId = CS_ID_NONE;
+            this->player.actor.textId = this->speakData->textId;
+            Environment_StopTime();
+        } else if ((join == HIDEOUT_JOIN_NONE) && !Play_InCsMode(play)) {
             sSakonHideoutPhase = 1;
             this->speakData = &sSpeakData[20];
             this->csId = this->player.actor.csId;
@@ -1004,6 +1016,7 @@ s32 EnTest3_HandleSchedule_SakonHideout(EnTest3* this, PlayState* play) {
             if (EnTest3_StartCutscene(this, play)) {
                 this->csId = CS_ID_NONE;
                 Environment_StopTime();
+                MMOnline_OnHideoutOpening(); // 2S2H [MMOnline]
             }
         } else if ((play->actorCtx.flags & ACTORCTX_FLAG_6) || (play->actorCtx.flags & ACTORCTX_FLAG_5)) {
             this->csId = CutsceneManager_GetAdditionalCsId(this->player.actor.csId);
@@ -1127,6 +1140,8 @@ s32 EnTest3_ProcessSchedule_ComputeWaypoint(EnTest3* this, PlayState* play, EnTe
     this->schPathElapsedTime = now - startTime;
     numWaypoints = startTime = this->currentPath->count - (SUBS_TIME_PATHING_ORDER - 1);
     this->waypointRemainingTime = this->schPathRemainingTime / numWaypoints;
+    // 2S2H [MMOnline] A copied schedule can start a path again at its end. The time must not be 0, it is a divisor.
+    this->waypointRemainingTime = CLAMP_MIN(this->waypointRemainingTime, 1);
     this->waypointIndex = (this->schPathElapsedTime / this->waypointRemainingTime) + (SUBS_TIME_PATHING_ORDER - 1);
     this->isTimePathStarted &= ~1;
     this->waypointProgress = 1.0f;
@@ -1307,6 +1322,10 @@ void EnTest3_Update(Actor* thisx, PlayState* play2) {
     sKafeiControlInput.rel.stick_y = 0;
 
     play->actorCtx.flags &= ~ACTORCTX_FLAG_7;
+    // 2S2H [MMOnline]
+    if ((sSakonHideoutPhase == 1) && MMOnline_IsHideoutControlWrong()) {
+        play->actorCtx.flags |= ACTORCTX_FLAG_4;
+    }
     this->player.actor.draw = EnTest3_Draw;
     sKafeiIsFollowingPath = false;
     this->player.actor.flags &= ~(ACTOR_FLAG_ATTENTION_ENABLED | ACTOR_FLAG_FRIENDLY);

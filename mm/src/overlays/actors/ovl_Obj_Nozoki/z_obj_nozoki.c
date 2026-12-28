@@ -7,6 +7,7 @@
 #include "z_obj_nozoki.h"
 #include "objects/object_secom_obj/object_secom_obj.h"
 #include "objects/object_gi_mssa/object_gi_mssa.h"
+#include "2s2h/Network/MMOnline/HideoutSync.h"
 
 #define FLAGS (ACTOR_FLAG_UPDATE_CULLING_DISABLED)
 
@@ -78,6 +79,11 @@ void ObjNozoki_Init(Actor* thisx, PlayState* play) {
         this->unk_15C = OBJNOZOKI_GET_180(&this->dyna.actor);
         if (this->unk_15C == 0) {
             DynaPolyActor_Init(&this->dyna, 0);
+        } else if (this->unk_15C == 1) {
+            // 2S2H [Port] On the console these start at 0 with every load of the overlay.
+            D_80BA36B0 = 0;
+            D_80BA36B4 = 0;
+            D_80BA36B8 = 0.0f;
         }
         ObjNozoki_SetupAction(this, func_80BA2514);
     }
@@ -163,9 +169,19 @@ void func_80BA2790(ObjNozoki* this) {
 }
 
 void func_80BA27C4(ObjNozoki* this, PlayState* play) {
+    // 2S2H [MMOnline] Doors that the others have opened hand over no control here.
+    if (MMOnline_IsBehindInHideout()) {
+        return;
+    }
+    if (MMOnline_IsHideoutDoorOpen(this->dyna.actor.params)) {
+        func_80BA2790(this);
+        MMOnline_SetHideoutDoor(this->dyna.actor.params, true);
+        return;
+    }
+
     if (!(play->actorCtx.flags & ACTORCTX_FLAG_5)) {
         if (OBJNOZOKI_GET_200(&this->dyna.actor)) {
-            if (!func_80BA2708(this, play)) {
+            if (!MMOnline_MayOpenHideoutDoor(this->dyna.actor.params, func_80BA2708(this, play))) { // 2S2H [MMOnline]
                 return;
             }
         } else {
@@ -180,6 +196,7 @@ void func_80BA27C4(ObjNozoki* this, PlayState* play) {
 
         if ((D_80BA36B0 == 0) || func_80BA26A8(this)) {
             func_80BA2790(this);
+            MMOnline_SetHideoutDoor(this->dyna.actor.params, true); // 2S2H [MMOnline]
             if (D_80BA36B0 == 0) {
                 this->unk_15E = 25;
                 Audio_PlaySfx(NA_SE_SY_SECOM_WARNING);
@@ -237,6 +254,7 @@ void func_80BA28DC(ObjNozoki* this, PlayState* play) {
     }
 
     ObjNozoki_SetupAction(this, func_80BA2AB4);
+    MMOnline_SetHideoutDoor(this->dyna.actor.params, false); // 2S2H [MMOnline]
     this->dyna.actor.velocity.y = 0.0f;
     Actor_PlaySfx(&this->dyna.actor, NA_SE_EV_SLIDE_DOOR_CLOSE);
 }
@@ -253,6 +271,7 @@ void func_80BA2AB4(ObjNozoki* this, PlayState* play) {
         if (!(OBJNOZOKI_GET_200(&this->dyna.actor)) &&
             Flags_GetSwitch(play, OBJNOZOKI_GET_SWITCH_FLAG1(&this->dyna.actor))) {
             func_80BA2790(this);
+            MMOnline_SetHideoutDoor(this->dyna.actor.params, true); // 2S2H [MMOnline]
         }
     }
 }
@@ -264,6 +283,13 @@ void func_80BA2B64(ObjNozoki* this, PlayState* play, s32 arg2, s32 switchFlag) {
 }
 
 void func_80BA2BA4(ObjNozoki* this, PlayState* play) {
+    // 2S2H [MMOnline] The belt runs already.
+    if (MMOnline_HasJoinedHideout()) {
+        this->dyna.actor.shape.rot.x = -0x1F40;
+        ObjNozoki_SetupAction(this, func_80BA2C94);
+        return;
+    }
+
     if (!Flags_GetSwitch(play, OBJNOZOKI_GET_SWITCH_FLAG1(&this->dyna.actor))) {
         this->dyna.actor.shape.rot.x = -0x1F40;
         this->unk_15E = 80;
@@ -286,6 +312,62 @@ s32 func_80BA2C28(ObjNozoki* this) {
     return -1;
 }
 
+// 2S2H [MMOnline]
+static void ObjNozoki_ShareBelt(ObjNozoki* this) {
+    HideoutBelt belt;
+
+    belt.distance = D_80BA36B8;
+    belt.speed = this->dyna.actor.speed;
+    belt.mask = this->dyna.actor.world.pos;
+    belt.stage = D_80BA36B4;
+    belt.mode = this->unk_15D;
+    belt.timer = this->unk_15E;
+    belt.result = 0;
+    MMOnline_SetHideoutBelt(&belt);
+}
+
+// 2S2H [MMOnline] Once the mask is lost or saved, every game shows the rest by itself.
+static s32 ObjNozoki_FollowBelt(ObjNozoki* this, PlayState* play) {
+    static Vec3f sSavedOffset = { 0.0f, 0.0f, 50.0f };
+    HideoutBelt belt;
+
+    if ((play->actorCtx.flags & (ACTORCTX_FLAG_5 | ACTORCTX_FLAG_6)) || !MMOnline_FollowsHideoutBelt(&belt)) {
+        return false;
+    }
+
+    D_80BA36B8 = belt.distance;
+    this->dyna.actor.speed = belt.speed;
+    this->unk_15D = belt.mode;
+    this->unk_15E = belt.timer;
+
+    if (belt.result & ACTORCTX_FLAG_6) {
+        play->actorCtx.flags |= ACTORCTX_FLAG_6;
+        Lib_Vec3f_TranslateAndRotateY(&this->dyna.actor.home.pos, this->dyna.actor.shape.rot.y, &sSavedOffset,
+                                      &this->dyna.actor.world.pos);
+        this->dyna.actor.shape.rot.x = -0x1F40;
+    } else {
+        // The mask glides between two updates, and jumps after a long gap.
+        if (Math_Vec3f_DistXZ(&this->dyna.actor.world.pos, &belt.mask) > 40.0f) {
+            this->dyna.actor.world.pos = belt.mask;
+        } else {
+            this->dyna.actor.world.pos.x += (belt.mask.x - this->dyna.actor.world.pos.x) * 0.3f;
+            this->dyna.actor.world.pos.z += (belt.mask.z - this->dyna.actor.world.pos.z) * 0.3f;
+        }
+        if (belt.result & ACTORCTX_FLAG_5) {
+            play->actorCtx.flags |= ACTORCTX_FLAG_5;
+        }
+    }
+
+    this->dyna.actor.velocity.x += this->dyna.actor.speed * 0.66f;
+    if (this->dyna.actor.velocity.x >= 0x10000) {
+        this->dyna.actor.velocity.x -= 0x10000;
+    }
+    play->roomCtx.unk7A[0] = this->dyna.actor.velocity.x;
+    ObjNozoki_ShareBelt(this);
+    Audio_PlaySfx_AtPosWithFreq(&gSfxDefaultPos, NA_SE_EV_SECOM_CONVEYOR - SFX_FLAG, this->dyna.actor.speed);
+    return true;
+}
+
 void func_80BA2C94(ObjNozoki* this, PlayState* play) {
     s32 temp_v0 = func_80BA2C28(this);
     f32 sp38;
@@ -297,6 +379,12 @@ void func_80BA2C94(ObjNozoki* this, PlayState* play) {
     }
 
     if ((temp_v0 < 0) && Play_InCsMode(play)) {
+        return;
+    }
+    D_80BA36B4 = MMOnline_GetHideoutStage(D_80BA36B4); // 2S2H [MMOnline]
+
+    // 2S2H [MMOnline] One game runs the belt and decides about the mask, the others follow it.
+    if (ObjNozoki_FollowBelt(this, play)) {
         return;
     }
 
@@ -360,6 +448,7 @@ void func_80BA2C94(ObjNozoki* this, PlayState* play) {
     }
 
     play->roomCtx.unk7A[0] = this->dyna.actor.velocity.x;
+    ObjNozoki_ShareBelt(this); // 2S2H [MMOnline]
 
     Audio_PlaySfx_AtPosWithFreq(&gSfxDefaultPos, NA_SE_EV_SECOM_CONVEYOR - SFX_FLAG, this->dyna.actor.speed);
 }

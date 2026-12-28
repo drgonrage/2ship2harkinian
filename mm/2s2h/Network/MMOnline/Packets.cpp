@@ -3620,6 +3620,7 @@ void MMOnline::SendPacket_PlayerUpdate() {
         payload["inCart"] = true;
     }
     CartSync::AddToPayload(payload);
+    HideoutSync::AddToPayload(payload);
     if (Actor* boat = FindSwampBoat(); boat != nullptr && BgIngate_MMOnlineIsActive(boat)) {
         payload["boat"] = nlohmann::json::array(
             { boat->world.pos.x, boat->world.pos.y, boat->world.pos.z, (int)boat->shape.rot.y });
@@ -3777,7 +3778,9 @@ void MMOnline::SendPacket_TimeState() {
         // The intro of a new save (day 0) does not run the room clock either. See
         // ApplyServerTime.
         paused = (gPlayState->pauseCtx.state != PAUSE_STATE_OFF) || (gPlayState->msgCtx.msgMode != MSGMODE_NONE) ||
-                 (gPlayState->csCtx.state != CS_STATE_IDLE) || gSaveContext.save.day == 0;
+                 (gPlayState->csCtx.state != CS_STATE_IDLE) || gSaveContext.save.day == 0 ||
+                 // Kafei stops the clock in Sakon's Hideout.
+                 (gPlayState->sceneId == SCENE_SECOM && Environment_IsTimeStopped());
     }
 
     nlohmann::json payload;
@@ -4854,6 +4857,7 @@ void MMOnline::HandlePacket_PlayerUpdate(nlohmann::json& payload) {
     client.defendsRanch = payload.value("defendsRanch", false);
     client.isInCart = payload.value("inCart", false);
     CartSync::ReadPayload(payload, client);
+    HideoutSync::ReadPayload(payload, client);
     client.hasBoat = payload.contains("boat") && payload["boat"].is_array() && payload["boat"].size() >= 4;
     if (client.hasBoat) {
         const auto& boat = payload["boat"];

@@ -19,6 +19,7 @@
 #include "RemoteText.h"
 #include "RemoteMotion.h"
 #include "CartSync.h"
+#include "HideoutSync.h"
 
 extern "C" {
 #include "z64.h"
@@ -113,6 +114,9 @@ inline constexpr const char* DebugStoryTest = "gMMOnline.DebugStoryTest";
 //    Song of Time too, before the prompt of that vote opens. On the roof of the
 //    Clock Tower at the end of the first cycle every player holds the ocarina.
 inline constexpr const char* DebugSongTest = "gMMOnline.DebugSongTest";
+// Test aid for whole quests: with 1 a script plays the game through a file, and the game logs
+// the characters, flags and items of the quest (QuestTest.cpp).
+inline constexpr const char* DebugQuestTest = "gMMOnline.DebugQuestTest";
 // Test aid for the enemies that grab the player. The actor id that the room master
 // spawns 8 s after another player came, in front of that player, with the params of
 // DebugEnemyParams. Every player logs what holds them every second.
@@ -350,6 +354,7 @@ struct MMOnlineClientState {
     // On the ride with Cremia. Only the players on the ride have its cart in their game.
     bool isInCart = false;
     MMOnlineCartState cart;
+    MMOnlineHideoutState hideout;
     // The swamp tour boat that carries this player, or waits for them at its stop.
     // It only moves in their game (ApplyRemoteBoat).
     bool hasBoat = false;

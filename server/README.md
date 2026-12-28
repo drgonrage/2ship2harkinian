@@ -188,6 +188,9 @@ python3 server/test/mmo_proxy_test.py --case clock   # one case
   player who does not run the chase, lost, with the game that runs it frozen on the way, with the
   Circus Leader's Mask on one rider, and with arrows of the player who does not run the chase that
   hit just before a bandit reaches the pots. The intro is skipped.
+- `--case kafei --headless` (Linux and macOS) plays Sakon's Hideout three times with two games: together
+  to the end, with a player who comes in later, and with a lost mask. It steers the games through
+  `mmonline_test_commands.txt` (`gMMOnline.DebugQuestTest`, see `QuestTest.cpp`).
 - `--case chat` (needs `--headless`, Linux) presses real keys in two hidden games
   (`virtual_keyboard.py`). It checks that typing does not move the player, that
   Escape cancels without opening the menu, that a message reaches both games, and
@@ -990,6 +993,23 @@ The cart leaves the usual sync of the NPCs for that time.
 - While they are away, their games tell the room so every 5 seconds (`WORLD_ACTIVITY` without a scene).
   Cremia is then not at the ranch, and nobody can start a second ride. Without that news she is back
   after 15 seconds, when the ranch loads again.
+
+### Sakon's Hideout
+
+Every player plays both Link and Kafei (`HideoutSync.cpp`). The switches, the blocks and the enemies
+are shared, so the control changes from one to the other for everybody at the same time. A player who
+plays Kafei looks like Kafei to the others.
+
+- Each player in the hideout sends `hideout` in `PLAYER_UPDATE`: whether the opening is over, who they
+  play, which doors are open, where their Link and Kafei stand, and the conveyor belt.
+- One game runs the belt with the Sun's Mask: the lowest id that is past the opening. The others follow
+  it, and take from it whether the mask is saved or lost. Any player can start the belt, by going
+  through the first door as Kafei. Doors that wait for the enemies open when they open in that game.
+- When a door shuts between the players, those behind it move up at the next change of control.
+- A player who comes in later skips the opening and goes on where the others are.
+- The clock counts as stopped for the players inside. It stands still when nobody else keeps it going.
+- The door in Ikana Canyon stays open until 19:30 while another player is in the canyon or inside, also
+  for a player who comes late. When Sakon sees one player, he does not open the door for anybody.
 
 ## Cutscenes
 

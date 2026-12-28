@@ -1589,7 +1589,9 @@ void Puppet_Draw(Actor* actor, PlayState* play) {
         *ears = it->second.pose.bunnyEars;
         // The draw moves it into the head, see PlaceNameTag.
         actor->focus.pos = actor->world.pos;
-        PlayerCall_Draw(actor, play);
+        if (!HideoutSync::DrawKafei(it->second, (Player*)actor, play)) {
+            PlayerCall_Draw(actor, play);
+        }
         *ears = localRotation;
     }
     PlaceNameTag((Player*)actor, it->second.nameTagHeight);

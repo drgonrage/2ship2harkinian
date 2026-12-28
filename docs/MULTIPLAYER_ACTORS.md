@@ -1,6 +1,6 @@
 # Actors in multiplayer
 
-329 of the 574 actors have some sync. This list was made from the code on 2026-12-27.
+331 of the 574 actors have some sync. This list was made from the code on 2026-12-28.
 It groups actors by the category they spawn with. An actor can have more than one variant,
 and the sync can cover only some of them.
 See the [sync exceptions](../server/README.md#sync-exceptions) for what stays with each player.
@@ -203,7 +203,7 @@ Every NPC within 2,000 units of a player is shared, up to 48 in a scene. An NPC 
 | Juggler | `EN_JA` | Position, animation and behaviour |
 | Jumping Game | `EN_JGAME_TSN` | Position, animation and behaviour |
 | Kaepora Gaebora | `EN_OWL` | Position, animation and behaviour |
-| Kafei | `EN_TEST3` | Position and animation |
+| Kafei | `EN_TEST3` | Position and animation. In Sakon's Hideout everybody plays him, with one conveyor belt and one result for all |
 | Kamaro | `EN_YB` | Position, animation and behaviour |
 | Keaton | `EN_KITAN` | Position, animation and behaviour |
 | King's Chamber Deku Guard (Deku Palace) | `EN_DNS` | Position, animation and behaviour |
@@ -271,7 +271,7 @@ Every NPC within 2,000 units of a player is shared, up to 48 in a scene. An NPC 
 | Zora with Directions/Pot Game Zora | `EN_ZOT` | Position, animation and behaviour |
 | Zubora | `EN_KBT` | Position, animation and behaviour |
 
-## Objects and scenery (65)
+## Objects and scenery (67)
 
 Only the actions in the last column are shared.
 
@@ -326,6 +326,7 @@ Only the actions in the last column are shared.
 | Puzzle Block | `OBJ_PZLBLOCK` | Pushes, by one or more players |
 | Rolling Boulder | `EN_GOROIWA` | Position and breaking |
 | Rotating Room Pushblock (Stone Tower Temple) | `BG_IKANA_BLOCK` | Pushes, by one or more players |
+| Sakon's Hideout Object | `OBJ_NOZOKI` | The doors, the conveyor belt with the Sun's Mask and whether it is saved |
 | Skullkid Painting (Ocean Spider House) | `BG_KIN2_PICTURE` | Hits and breaking |
 | Sleeping Deku Scrub | `EN_HIDDEN_NUTS` | Breaks or disappears for everybody |
 | Small grabbable crate | `OBJ_KIBAKO` | Hits, lifts, throws and breaking |
@@ -377,9 +378,10 @@ Drawn in the other games as copies.
 | Hookshot Tip | `ARMS_HOOK` | Hookshot |
 | Player | `PLAYER` | The other players |
 | Spin Attack/Sword Beam | `EN_M_THUNDER` | Spin attack light |
+| Waterwheel/Stone Tower Door/Sakon's Hideout Door | `BG_IKNV_OBJ` | Whether the door of the hideout is open |
 | Zora Boomerang | `EN_BOOM` | Zora fins |
 
-## May follow a shared flag (58)
+## May follow a shared flag (57)
 
 These have no sync of their own. They read a switch, chest or cleared room flag, and the flags of the scene are shared. So the result can be the same for everybody, but the movement on the way is not sent. This part comes from a search in the code and was not tested actor by actor.
 
@@ -416,7 +418,6 @@ These have no sync of their own. They read a switch, chest or cleared room flag,
 | Reflectable light ray | `MIR_RAY2` |
 | Ring of Fire | `OBJ_FIRESHIELD` |
 | Rotating Room (Stone Tower Temple) | `BG_IKANA_ROTARYROOM` |
-| Sakon's Hideout Object | `OBJ_NOZOKI` |
 | Sliding Doors (Deku Shrine) | `BG_CRACE_MOVEBG` |
 | Sliding grated shutters | `OBJ_Y2SHUTTER` |
 | Soft Soil w/Skulltula (Swamp Spider House) | `OBJ_MAKEKINSUTA` |
@@ -444,7 +445,7 @@ These have no sync of their own. They read a switch, chest or cleared room flag,
 | Wooden Door (copy) | `EN_DOOR_ETC` |
 | Wooden Ladder | `BG_LADDER` |
 
-## No sync (187)
+## No sync (186)
 
 Each game runs its own copy. Many are effects, cutscene actors, or move the same way in every game anyway.
 
@@ -632,7 +633,6 @@ Each game runs its own copy. Many are effects, cutscene actors, or move the same
 | Warp to Moon Trial Entrance | `EN_WARP_TAG` |
 | Water (Honey & Darling) | `BG_FU_MIZU` |
 | Water Vortex (OoT) | `EN_STREAM` |
-| Waterwheel/Stone Tower Door/Sakon's Hideout Door | `BG_IKNV_OBJ` |
 | Wedding Dress Mannequin | `EN_DRS` |
 | West Clock Town bank closing shutter | `OBJ_SHUTTER` |
 | Wizrobe Warp Platform | `EN_WIZ_BROCK` |

@@ -68,6 +68,8 @@ The game logic runs at 20 frames per second.
 | `EnvironmentSync` | Interactive scenery: temple machinery, signs, mines, beans, the ranch. Alien positions are not sent: each game computes them from the spawn times and `MMOnline_InvasionTime` (a smooth copy of the server clock, not `CURRENT_TIME`). |
 | `WorldSync` | Shared progress: flags, chests, items, trades, story. |
 | `CartSync`, `KeatonGrass` | Cremia's ride, and Keaton grass. |
+| `HideoutSync` | Kafei's part in Sakon's Hideout: one conveyor belt and result, late players, drawing a player as Kafei. |
+| `QuestTest` | Test aid: a script plays a quest through a file (`gMMOnline.DebugQuestTest`). |
 | `MenuPause`, `Lobby`, `Chat`, `PingMenu`, `Menu` | Pause behaviour, and the user interface. |
 | `RemoteAudio`, `RemoteMotion.h`, `RemoteText.h` | Sounds of other players, smoothing of positions, visible conversations. |
 | `EnemyStateTable.c` | By hand: which fields of each enemy are synced, and the list of props (`sProps`). |
@@ -173,7 +175,7 @@ cmake --build server/build                               # server/build/MMOnline
 
 | Test | Covers |
 |---|---|
-| `python3 server/test/mmo_proxy_test.py --headless --case <name>` | Two games through a proxy. Cases include `world`, `enemy`, `lobby`, `temple`, `ride`, `ranch`. |
+| `python3 server/test/mmo_proxy_test.py --headless --case <name>` | Two games through a proxy. Cases include `world`, `enemy`, `lobby`, `temple`, `ride`, `ranch`, `kafei`. |
 | `python3 debug_scripts/boss_test.py <place> --auto` | Boss fights, grabs, quests, songs |
 | `python3 server/test/server_relay_test.py` | Server rules, without a game |
 | `python3 -B server/test/profiles_test.py` | TLS, accounts, player saves |
@@ -220,6 +222,7 @@ The step-by-step guide is "How To: Add and Sync New Things" in [docs/index.html]
 | [docs/MULTIPLAYER_ROADMAP.md](docs/MULTIPLAYER_ROADMAP.md) | The phases and their results |
 | [docs/MULTIPLAYER_ACTORS.md](docs/MULTIPLAYER_ACTORS.md) | Which actors are synced, and how far |
 | [docs/NPC-Encounters.md](docs/NPC-Encounters.md) | NPCs with special multiplayer rules |
+| [KafeiQuest.md](KafeiQuest.md) | The Anju and Kafei quest: what works, what is untested, where to look |
 | [docs/Minigames-Todo.md](docs/Minigames-Todo.md) | Ideas for shared minigames |
 | [docs/Bugs.md](docs/Bugs.md) | Bug notes |
 | [docs/BUILDING.md](docs/BUILDING.md) | Building on each platform |

@@ -3122,6 +3122,142 @@ def run_ride(args):
             yield from results
 
 
+def run_kafei(args):
+    """Sakon's Hideout with two players: together from the start, a player who comes in late, and a lost mask."""
+    kafei, belt_object, baba, wolf = 345, 563, 51, 236
+    ikana, hideout, hideout_entrance = 0x13, 0x4F, 0x4C << 9
+    lost, saved = 0x20, 0x40
+    fast_switch = 0x46
+    scenarios = ("Hideout together", "Hideout late", "Hideout lost")
+
+    def play(number):
+        name = scenarios[number]
+        port = args.server_port + 480 + number
+        root = tempfile.mkdtemp(prefix="mmo_kafei_")
+        with open(os.path.join(root, "state.json"), "w") as file:
+            json.dump({"version": 1, "rooms": {"default": {"visited": True, "day": 3, "time": 0xCD00}}}, file)
+        server = subprocess.Popen([args.server, "tls=0", "profiles=0", "--port", str(port), "--state",
+                                   os.path.join(root, "state.json")], stdin=subprocess.PIPE,
+                                  stdout=subprocess.DEVNULL, stderr=subprocess.STDOUT)
+        homes = [os.path.join(root, who) for who in ("alpha", "beta")]
+        games = []
+
+        def state(index):
+            rows = [line for line in read_game_log(homes[index]).splitlines() if "Quest state {" in line]
+            return json.loads(rows[-1].split("Quest state ", 1)[1]) if rows else None
+
+        def tell(index, *lines):
+            with open(os.path.join(homes[index], "mmonline_test_commands.txt"), "a") as file:
+                file.write("".join(line + "\n" for line in lines))
+
+        def until(check, seconds):
+            end = time.time() + seconds
+            while time.time() < end:
+                try:
+                    if check():
+                        return True
+                except (TypeError, IndexError):
+                    pass  # no state yet
+                time.sleep(0.4)
+            return False
+
+        def belt(index):
+            """The place of the Sun's Mask, or None when it is gone."""
+            return next((row[3][2] for row in state(index)["actors"] if row[0] == belt_object and row[5][0] == 1), None)
+
+        def enter(who):
+            for index in who:
+                tell(index, "flag 0x3308 1", "warp %d" % hideout_entrance)
+            until(lambda: all(state(index)["scene"] == hideout for index in who), 20)
+            time.sleep(2)
+            for index in who:
+                tell(index, "pos 0 0 500", "yaw -32768")
+            time.sleep(1)
+            for index in who:
+                tell(index, "press 0x8000 3")
+            return until(lambda: all(state(index)["room"] == 1 for index in who), 10)
+
+        def settle(who, actor, seconds=32):
+            """Presses A through the texts until everybody is in control of Link (0) or of Kafei."""
+            def is_free():
+                free = True
+                for index in who:
+                    now = state(index)
+                    if now["cs"][0] != -1 or now["text"][0]:
+                        tell(index, "press 0x8000 2")
+                        free = False
+                    elif now["player"][0] != actor:
+                        free = False
+                return free
+            time.sleep(1.2)
+            return until(is_free, seconds)
+
+        try:
+            for home, who in zip(homes, ("Alpha", "Beta")):
+                prepare_home(args.repo, args.template, home, who, port, ikana_entrance, (0.0, 0.0, 0.0),
+                             {"DebugQuestTest": 1})
+                with open(home + ".out", "w") as log:
+                    games.append(start_game(args, home, os.environ, log, len(games)))
+                time.sleep(2)
+            if not until(lambda: all(state(index)["scene"] == ikana for index in (0, 1)), 60):
+                yield False, name + ": both games start"
+                return
+            both, first = (0, 1), (0,) if name == "Hideout late" else (0, 1)
+            yield enter(first) and settle(first, 0), name + ": the opening ends"
+            tell(0, "pos 0 0 182")
+            yield settle(first, kafei), name + ": the first switch gives everybody Kafei"
+            tell(first[-1], "pos 170 0 -98")
+            yield settle(first, 0), name + ": Kafei gives the control back to Link"
+
+            if name == "Hideout late":
+                yield enter((1,)) and settle((1,), 0, 8), name + ": the late player is in without the opening"
+            yield until(lambda: max(belt(0), belt(1)) < 0 and abs(belt(0) - belt(1)) < 25, 15), (
+                "%s: the mask is at the same place (%s, %s)" % (name, belt(0), belt(1)))
+
+            if name == "Hideout lost":
+                end = time.time() + 75
+                while time.time() < end and not all(state(index)["flags"] & lost for index in both):
+                    tell(1, "switch %d 1" % fast_switch)
+                    time.sleep(2)
+                yield all(state(index)["flags"] & lost for index in both), name + ": the mask is lost for both"
+                yield not any(state(index)["flags"] & saved for index in both), name + ": and saved for nobody"
+                return
+
+            steps = (("pos -170 0 -100", baba, 1, "pos 290 0 -546"), ("pos -170 0 -400", baba, 2, "pos 290 0 -754"),
+                     ("pos -170 0 -700", wolf, 1, "pos 165 0 -1083"))
+            for row, (link, enemy, count, switch) in enumerate(steps):
+                tell(0, link)
+                time.sleep(1)
+                tell(0, *["kill %d" % enemy] * count)
+                ok = settle(both, kafei, 12)
+                places = [next(r[3][2] for r in state(index)["actors"] if r[0] == kafei) for index in both]
+                yield ok and abs(places[0] - places[1]) < 330, "%s: both play Kafei in row %d (%s)" % (
+                    name, row + 1, places)
+                tell(1, switch)
+                yield settle(both, 0, 12), "%s: both play Link after row %d" % (name, row + 1)
+            tell(1, "pos -170 0 -1000")
+            time.sleep(1)
+            tell(1, "pos -130 0 -1083")
+            yield until(lambda: all(state(index)["flags"] & saved for index in both), 8), (
+                name + ": the mask is saved for both")
+            settle(both, 0, 25)
+            yield until(lambda: all(state(index)["scene"] == ikana for index in both), 25), name + ": both are back in Ikana"
+            events = [bytes.fromhex(state(index)["events"]) for index in both]
+            yield all(row[51] & 0x20 and not row[90] & 2 for row in events), name + ": Kafei goes back to town"
+        finally:
+            for number in (signal.SIGTERM, signal.SIGKILL if os.name != "nt" else signal.SIGTERM):
+                for game in games:
+                    signal_game(game, number)
+                time.sleep(1)
+            server.terminate()
+
+    ikana_entrance = (0x10 << 9) | (6 << 4)
+    chosen = [i for i, name in enumerate(scenarios) if not args.scene or args.scene.lower() in name.lower()]
+    with ThreadPoolExecutor(len(scenarios)) as pool:
+        for results in pool.map(lambda number: list(play(number)), chosen):
+            yield from results
+
+
 def run_things(args):
     """One player breaks, kills, cuts and takes things. The other one must see the same."""
     done, frames = "Test frame 300", range(20, 301, 20)
@@ -3351,7 +3487,7 @@ def main():
     parser.add_argument(
         "--case",
         choices=("all", "stable", "clock", "enemy", "death", "world", "songs", "spawn", "kill", "owner", "grass", "environment", "hearts",
-                 "takeover", "progress", "chat", "lobby", "soaring", "temple", "ranch", "ride", "obstacles", "things", "dawns"),
+                 "takeover", "progress", "chat", "lobby", "soaring", "temple", "ranch", "ride", "kafei", "obstacles", "things", "dawns"),
         default="all",
     )
     args = parser.parse_args()
@@ -3479,6 +3615,11 @@ def main():
 
     if args.case in ("all", "ride"):
         for ok, message in run_ride(args):
+            print("  %s %s" % ("PASS" if ok else "FAIL", message))
+            passed = passed and ok
+
+    if args.case in ("all", "kafei") and os.name != "nt":
+        for ok, message in run_kafei(args):
             print("  %s %s" % ("PASS" if ok else "FAIL", message))
             passed = passed and ok
 

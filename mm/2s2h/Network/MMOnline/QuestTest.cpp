@@ -1,0 +1,261 @@
+// Test aid (gMMOnline.DebugQuestTest): a script plays the game through a file. The game reads each
+// new line of mmonline_test_commands.txt in its folder, and logs the quest twice a second.
+// server/test/mmo_proxy_test.py --case kafei uses it.
+#include "MMOnline.h"
+
+#include <cstring>
+#include <fstream>
+#include <sstream>
+#include <string>
+
+#include <nlohmann/json.hpp>
+#include <ship/Context.h>
+#include <spdlog/spdlog.h>
+
+#include "2s2h/BenPort.h"
+#include "2s2h/GameInteractor/GameInteractor.h"
+#include "2s2h/ShipInit.hpp"
+
+extern "C" {
+#include "z64.h"
+#include "macros.h"
+#include "functions.h"
+#include "variables.h"
+#include "overlays/actors/ovl_En_Test3/z_en_test3.h"
+#include "overlays/actors/ovl_Obj_Nozoki/z_obj_nozoki.h"
+
+extern s32 sSakonHideoutPhase;
+extern s32 sKafeiCoupleCsPhase;
+}
+
+namespace {
+constexpr int64_t LOG_MS = 500;
+
+u16 sButtons = 0;
+int sButtonFrames = 0;
+s8 sStickX = 0;
+s8 sStickY = 0;
+int sStickFrames = 0;
+
+std::string CommandPath() {
+    return Ship::Context::GetPathRelativeToAppDirectory("mmonline_test_commands.txt", appShortName);
+}
+
+Actor* FindActor(s16 id) {
+    for (auto& list : gPlayState->actorCtx.actorLists) {
+        for (Actor* actor = list.first; actor != nullptr; actor = actor->next) {
+            if (actor->id == id && actor->update != nullptr && !MMOnline_IsPuppetActor(actor)) {
+                return actor;
+            }
+        }
+    }
+    return nullptr;
+}
+
+void MovePlayer(f32 x, f32 y, f32 z) {
+    Player* player = GET_PLAYER(gPlayState);
+    player->actor.world.pos = { x, y, z };
+    player->actor.prevPos = player->actor.world.pos;
+    player->actor.home.pos = player->actor.world.pos;
+}
+
+void Run(const std::string& line) {
+    std::istringstream in(line);
+    std::string command;
+    in >> command;
+    auto number = [&in]() {
+        std::string word;
+        in >> word;
+        return word.empty() ? 0L : std::strtol(word.c_str(), nullptr, 0);
+    };
+    if (command == "flag") {
+        int event = (int)number();
+        if (number() != 0) {
+            SET_WEEKEVENTREG(event);
+        } else {
+            CLEAR_WEEKEVENTREG(event);
+        }
+    } else if (command == "switch") {
+        int flag = (int)number();
+        if (number() != 0) {
+            Flags_SetSwitch(gPlayState, flag);
+        } else {
+            Flags_UnsetSwitch(gPlayState, flag);
+        }
+    } else if (command == "warp") {
+        gPlayState->nextEntrance = (u16)number();
+        gPlayState->transitionType = TRANS_TYPE_FADE_BLACK;
+        gSaveContext.nextTransitionType = TRANS_TYPE_FADE_BLACK;
+        gPlayState->transitionTrigger = TRANS_TRIGGER_START;
+    } else if (command == "pos") {
+        f32 x = (f32)number();
+        f32 y = (f32)number();
+        MovePlayer(x, y, (f32)number());
+    } else if (command == "yaw") {
+        Player* player = GET_PLAYER(gPlayState);
+        player->actor.shape.rot.y = player->actor.world.rot.y = player->yaw = (s16)number();
+    } else if (command == "to") {
+        // In front of an actor, and facing it.
+        if (Actor* actor = FindActor((s16)number()); actor != nullptr) {
+            f32 dist = (f32)number();
+            MovePlayer(actor->world.pos.x + Math_SinS(actor->shape.rot.y) * dist, actor->world.pos.y,
+                       actor->world.pos.z + Math_CosS(actor->shape.rot.y) * dist);
+            Player* player = GET_PLAYER(gPlayState);
+            player->actor.shape.rot.y = player->actor.world.rot.y = player->yaw = actor->shape.rot.y + 0x8000;
+        }
+    } else if (command == "press") {
+        sButtons = (u16)number();
+        sButtonFrames = std::max(1, (int)number());
+    } else if (command == "stick") {
+        sStickX = (s8)number();
+        sStickY = (s8)number();
+        sStickFrames = (int)number();
+    } else if (command == "mask") {
+        // On a C button, or the game takes it off again.
+        int mask = (int)number();
+        u8 item = mask != PLAYER_MASK_NONE ? ITEM_MASK_TRUTH + mask - PLAYER_MASK_TRUTH : ITEM_NONE;
+        gSaveContext.save.saveInfo.equips.buttonItems[0][EQUIP_SLOT_C_LEFT] = item;
+        GET_PLAYER(gPlayState)->currentMask = mask;
+    } else if (command == "item") {
+        Item_Give(gPlayState, (u8)number());
+    } else if (command == "day") {
+        // Offline only: online the server has the clock.
+        gSaveContext.save.day = (s32)number();
+        gSaveContext.save.time = (u16)number();
+    } else if (command == "hold") {
+        // Onto C-left, to show it to somebody.
+        gSaveContext.save.saveInfo.equips.buttonItems[0][EQUIP_SLOT_C_LEFT] = (u8)number();
+    } else if (command == "kill") {
+        // The nearest one, through the normal death of an enemy.
+        s16 id = (s16)number();
+        Actor* nearest = nullptr;
+        for (auto& list : gPlayState->actorCtx.actorLists) {
+            for (Actor* actor = list.first; actor != nullptr; actor = actor->next) {
+                if (actor->id == id && actor->update != nullptr &&
+                    (nearest == nullptr || actor->xzDistToPlayer < nearest->xzDistToPlayer)) {
+                    nearest = actor;
+                }
+            }
+        }
+        if (nearest != nullptr) {
+            nearest->colChkInfo.health = 0;
+            Actor_Kill(nearest);
+        }
+    }
+    SPDLOG_INFO("[MMOnline] Quest test: ran {}", line);
+}
+
+void ReadCommands() {
+    static size_t sDone = 0;
+    std::ifstream file(CommandPath());
+    std::string line;
+    for (size_t i = 0; std::getline(file, line) && !file.eof(); i++) {
+        if (i >= sDone) {
+            sDone++;
+            Run(line);
+        }
+    }
+}
+
+// Most animations are the name of an asset, but not all.
+bool IsAssetName(const void* animation) {
+    return animation != nullptr && strncmp((const char*)animation, "__OTR__", 7) == 0;
+}
+
+nlohmann::json Place(const Actor* actor) {
+    return { (int)actor->world.pos.x, (int)actor->world.pos.y, (int)actor->world.pos.z, (int)actor->shape.rot.y };
+}
+
+void LogState() {
+    Player* player = GET_PLAYER(gPlayState);
+    nlohmann::json state;
+    state["scene"] = (int)gPlayState->sceneId;
+    state["layer"] = (int)gSaveContext.sceneLayer;
+    state["room"] = (int)gPlayState->roomCtx.curRoom.num;
+    state["day"] = (int)gSaveContext.save.day;
+    state["time"] = (int)gSaveContext.save.time;
+    state["player"] = { (int)player->actor.id, Place(&player->actor), (int)player->csAction, (u32)player->stateFlags1 };
+    state["cs"] = { (int)CutsceneManager_GetCurrentCsId(), (int)gPlayState->csCtx.state,
+                    (int)gPlayState->csCtx.scriptIndex, (int)gPlayState->csCtx.curFrame };
+    state["text"] = { (int)gPlayState->msgCtx.msgMode, (int)gPlayState->msgCtx.currentTextId,
+                      (int)Message_GetState(&gPlayState->msgCtx) };
+    state["flags"] = (int)(gPlayState->actorCtx.flags & 0xF0);
+    state["stopped"] = (int)Environment_IsTimeStopped();
+    auto& sw = gPlayState->actorCtx.sceneFlags.switches;
+    state["switches"] = { sw[0], sw[1], sw[2], sw[3] };
+    std::string events;
+    for (int i = 0; i < (int)ARRAY_COUNT(gSaveContext.save.saveInfo.weekEventReg); i++) {
+        events += fmt::format("{:02x}", (u8)gSaveContext.save.saveInfo.weekEventReg[i]);
+    }
+    state["events"] = events;
+    auto& items = gSaveContext.save.saveInfo.inventory.items;
+    state["trade"] = { (int)items[SLOT_TRADE_DEED], (int)items[SLOT_TRADE_KEY_MAMA], (int)items[SLOT_TRADE_COUPLE],
+                       (int)items[SLOT_MASK_COUPLE], (int)items[SLOT_MASK_KEATON] };
+    nlohmann::json actors = nlohmann::json::array();
+    for (auto& list : gPlayState->actorCtx.actorLists) {
+        for (Actor* actor = list.first; actor != nullptr; actor = actor->next) {
+            if (actor->update == nullptr || actor->category == ACTORCAT_MISC) {
+                continue;
+            }
+            nlohmann::json entry{ (int)actor->id, (int)actor->params, (int)actor->category, Place(actor),
+                                  actor->draw != nullptr && actor->scale.x != 0.0f };
+            if (actor->id == ACTOR_EN_TEST3) {
+                EnTest3* kafei = (EnTest3*)actor;
+                entry.push_back({ (int)kafei->scheduleResult, (int)kafei->player.csAction,
+                                  IsAssetName(kafei->player.skelAnime.animation)
+                                      ? std::string((const char*)kafei->player.skelAnime.animation)
+                                      : std::string(),
+                                  (int)kafei->player.currentMask, (int)kafei->csId, sSakonHideoutPhase,
+                                  sKafeiCoupleCsPhase });
+            } else if (actor->id == ACTOR_OBJ_NOZOKI) {
+                ObjNozoki* object = (ObjNozoki*)actor;
+                entry.push_back({ (int)object->unk_15C, (int)object->unk_15D, (int)object->unk_15E });
+            } else if (actor->id == ACTOR_PLAYER) {
+                entry.push_back({ (bool)MMOnline_IsPuppetActor(actor) });
+            }
+            actors.push_back(std::move(entry));
+        }
+    }
+    state["actors"] = std::move(actors);
+    SPDLOG_INFO("[MMOnline] Quest state {}", state.dump());
+}
+
+void RegisterQuestTest() {
+    COND_HOOK(OnGameStateMainStart, CVarGetInteger(MMOnlineCVar::DebugQuestTest, 0), []() {
+        if (gPlayState == nullptr) {
+            return;
+        }
+        Input* input = CONTROLLER1(&gPlayState->state);
+        if (sButtonFrames > 0) {
+            if ((input->cur.button & sButtons) == 0) {
+                input->press.button |= sButtons;
+            }
+            input->cur.button |= sButtons;
+            sButtonFrames--;
+        }
+        if (sStickFrames > 0) {
+            input->cur.stick_x = sStickX;
+            input->cur.stick_y = sStickY;
+            input->rel.stick_x = sStickX;
+            input->rel.stick_y = sStickY;
+            sStickFrames--;
+        }
+    });
+    COND_HOOK(OnGameStateMainFinish, CVarGetInteger(MMOnlineCVar::DebugQuestTest, 0), []() {
+        static int64_t sNextLogMs = 0;
+        if (gPlayState == nullptr || MMOnline::Instance == nullptr || !MMOnline::Instance->IsSaveLoaded()) {
+            return;
+        }
+        ReadCommands();
+        int64_t now =
+            std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch())
+                .count();
+        if (now >= sNextLogMs) {
+            sNextLogMs = now + LOG_MS;
+            LogState();
+        }
+    });
+}
+
+RegisterShipInitFunc sInit(RegisterQuestTest, { MMOnlineCVar::DebugQuestTest });
+} // namespace

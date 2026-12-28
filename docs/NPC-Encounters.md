@@ -92,6 +92,7 @@ The player who walks up gets the talk. The others see the NPC's pose and get the
 | --- | --- | --- | --- |
 | Romani's practice | `EN_MA4` | Romani Ranch | [Romani Ranch](../server/README.md#romani-ranch) |
 | Cremia's cart ride | `OBJ_UM` | Romani Ranch, Milk Road, Gorman Track | [Cremia's ride](../server/README.md#cremias-ride) |
+| Sakon's Hideout | `EN_TEST3`, `OBJ_NOZOKI`, `BG_IKNV_OBJ` | Ikana Canyon, third night | [Sakon's Hideout](../server/README.md#sakons-hideout) |
 | Bombers' hide-and-seek | `EN_BOMBERS` | Clock Town | [The room is the save](../server/README.md#the-room-is-the-save) |
 
 ## Where the code is
