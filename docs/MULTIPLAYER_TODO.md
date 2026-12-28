@@ -109,3 +109,13 @@ The [chat and command notes](../server/README.md#chat-and-commands) list the key
 - [x] Check a copy of an existing save, reconnects, simultaneous logins, interrupted writes and backup recovery.
 - [x] **Per-player inventory saves** — Restore inventory slots, bottle contents, equipment, upgrades, ammunition and C-button assignments. An empty client creates the linked slot. Shared progress comes from the room. Two profiles kept separate equipment across a song and a simulated moon crash.
 - [ ] Play through a Song of Time and a moon crash with linked profiles on two machines. Reconnect both players and compare retained and reset items. The automated test uses a vote and a server restart on day four.
+
+## Ideas for later
+
+Not started. The normal quests and scenes come first.
+
+- [ ] **One player as Kafei in Sakon's Hideout** — Now everybody plays both and changes at the same moment, as in the original. Instead, one player is Kafei and the others are Link for the whole hideout.
+  - The first player on the first switch becomes Kafei. With three or more players there is still one Kafei.
+  - A player who is alone, or left alone, goes back to the original way, so that nobody gets stuck.
+  - A setting chooses between the two ways, because the rooms take turns and each player has to wait for the other.
+  - The hard parts: the doors hand over the control and play short cutscenes (`z_obj_nozoki.c`, `z_en_test3.c`), and Kafei must pass to another player when his player disconnects. `HideoutSync.cpp` already shares the switches, the belt and the look of Kafei. See [KafeiQuest.md](../KafeiQuest.md).
