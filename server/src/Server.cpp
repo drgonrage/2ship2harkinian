@@ -943,9 +943,12 @@ void Server::HandlePacket(Client& client, nlohmann::json& payload) {
         if (payload.contains("pingMs") && payload["pingMs"].is_number_integer()) {
             client.pingMs = (int)std::clamp<int64_t>(payload["pingMs"].get<int64_t>(), -1, 60000);
             reply["pings"] = nlohmann::json::object();
+            reply["admins"] = nlohmann::json::array();
             for (const Client* player : PlayersIn(client.room)) {
                 if (player->pingMs >= 0)
                     reply["pings"][std::to_string(player->id)] = player->pingMs;
+                if (IsHost(*player) || IsAdmin(*player))
+                    reply["admins"].push_back(player->id);
             }
         }
         Send(client, reply);

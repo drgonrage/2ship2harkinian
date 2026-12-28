@@ -24,6 +24,8 @@ void MMOnline_OnTextTurned(PlayState* play);
 s32 MMOnline_IsTextBehind(PlayState* play);
 // Whether another player answers this question. The cursor is then where theirs is.
 s32 MMOnline_FollowsChoice(PlayState* play);
+// Whether another player turns the text that is open here. Unlike MMOnline_GetTextTurn it changes nothing.
+s32 MMOnline_IsTextOfOthers(PlayState* play);
 // An actor calls this in each frame of a shared scene that comes before its first text.
 void MMOnline_EnterSharedScene(PlayState* play);
 
@@ -62,6 +64,8 @@ bool RunsHere(const Actor* actor);
 // True while this actor starts a scene in another game, before its first text. The clocks of two games are
 // not quite the same, so the one here starts it by itself a moment later, or has done so already.
 bool StartsHere(const Actor* actor);
+// Who turns the shared text that is open here, or 0 without one.
+uint32_t LeaderId();
 // Shares a text that is in no scene, for tests.
 void ShareForTest(u16 textId);
 void AddToPayload(nlohmann::json& payload);

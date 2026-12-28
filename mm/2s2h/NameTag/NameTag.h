@@ -16,6 +16,12 @@ typedef struct {
     uint8_t noZBuffer;     // Allow rendering over geometry
 } NameTagOptions;
 
+// Symbols before the text of a name tag. More than one can be on.
+typedef enum NameTagIcon {
+    NAME_TAG_ICON_CROWN = 1 << 0,
+    NAME_TAG_ICON_STAR = 1 << 1,
+} NameTagIcon;
+
 // Register required hooks for nametags on startup
 void NameTag_RegisterHooks();
 
@@ -31,6 +37,8 @@ void NameTag_RegisterForActorWithOptions(Actor* actor, const char* text, NameTag
 void NameTag_RegisterForActor(Actor* actor, const char* text);
 // Changes the text color of all name tags of an actor
 void NameTag_SetTextColorForActor(Actor* actor, Color_RGBA8 textColor);
+// Shows only these symbols (NameTagIcon) before the text of all name tags of an actor
+void NameTag_SetIconsForActor(Actor* actor, uint8_t icons);
 // Puts all name tags of an actor at a height above its position, for example the top of its head
 void NameTag_SetHeightForActor(Actor* actor, float height);
 // Remove all name tags registered to a specific actor
@@ -40,6 +48,12 @@ void NameTag_RemoveAllByTag(const char* tag);
 
 #ifdef __cplusplus
 }
+
+#include <array>
+#include <vector>
+
+// The outline of a symbol, in a square with a side of 1 and y down. For other places that show it, too.
+const std::vector<std::array<float, 2>>& NameTag_GetIconShape(NameTagIcon icon);
 #endif
 
 #endif // NAMETAG_H

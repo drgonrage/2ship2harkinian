@@ -274,6 +274,14 @@ extern "C" s32 MMOnline_FollowsChoice(PlayState* play) {
     return true;
 }
 
+extern "C" s32 MMOnline_IsTextOfOthers(PlayState* play) {
+    if (!IsOnline()) {
+        return false;
+    }
+    Track();
+    return sText.textId != 0 && FindLeader() != 0;
+}
+
 extern "C" void MMOnline_EnterSharedScene(PlayState* play) {
     sEnteredMs = RemoteMotion::Now();
 }
@@ -306,6 +314,18 @@ bool RunsHere(const Actor* actor) {
     int64_t now = RemoteMotion::Now();
     bool isEntered = sEnteredMs != 0 && now - sEnteredMs < ENTER_MS;
     return (IsSceneActor(actor) && (isEntered || now - sLastTextMs <= GAP_MS)) || StartsHere(actor);
+}
+
+uint32_t LeaderId() {
+    if (!IsOnline()) {
+        return 0;
+    }
+    Track();
+    if (sText.textId == 0) {
+        return 0;
+    }
+    uint32_t leader = FindLeader();
+    return leader != 0 ? leader : MMOnline::Instance->ownClientId;
 }
 
 void ShareForTest(u16 textId) {

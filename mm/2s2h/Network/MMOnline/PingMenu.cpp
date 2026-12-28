@@ -3,12 +3,14 @@
 
 #include <algorithm>
 #include <string>
+#include <vector>
 
 #include <imgui.h>
 #include <imgui_internal.h>
 #include <libultraship/libultraship.h>
 
 #include "2s2h/BenGui/UIWidgets.hpp"
+#include "2s2h/NameTag/NameTag.h"
 
 namespace PingMenu {
 namespace {
@@ -61,6 +63,18 @@ void DrawPing(const MMOnlineClientState& client, int pingMs) {
     ImGui::TextColored(color, "%s", text.c_str());
 }
 
+// The same as on the name tags.
+void DrawIcon(NameTagIcon icon) {
+    const float size = ImGui::GetTextLineHeight();
+    const ImVec2 corner = ImGui::GetCursorScreenPos();
+    std::vector<ImVec2> points;
+    for (const auto& [x, y] : NameTag_GetIconShape(icon)) {
+        points.emplace_back(corner.x + x * size, corner.y + y * size);
+    }
+    ImGui::GetWindowDrawList()->AddConcavePolyFilled(points.data(), (int)points.size(), IM_COL32(255, 215, 60, 255));
+    ImGui::Dummy(ImVec2(size, size));
+}
+
 void DrawPlayers(const MMOnline& online, float scale) {
     const auto self = online.clients.find(online.ownClientId);
     const std::string room = self != online.clients.end() ? self->second.room : "";
@@ -76,6 +90,13 @@ void DrawPlayers(const MMOnline& online, float scale) {
     for (const auto& [id, client] : online.clients) {
         ImGui::TableNextRow();
         ImGui::TableNextColumn();
+        const uint8_t icons = online.NameTagIcons(id);
+        for (NameTagIcon icon : { NAME_TAG_ICON_CROWN, NAME_TAG_ICON_STAR }) {
+            if (icons & icon) {
+                DrawIcon(icon);
+                ImGui::SameLine();
+            }
+        }
         ImGui::TextUnformatted(client.name.c_str());
         if (id == online.ownClientId) {
             ImGui::SameLine();

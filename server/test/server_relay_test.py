@@ -1024,6 +1024,9 @@ class AdminTest(ChatCase):
         self.assertIn("You are an admin now", alpha.expect("CHAT")["text"])
         self.assertEqual(self.command("/admin Alpha"), ["Alpha is an admin already."])
         self.assertEqual(self.command("/players"), ["Alpha (admin)", "Beta"])
+        # The games show who it is.
+        beta.send(dict(type="HEARTBEAT", sentMs=1, pingMs=-1))
+        self.assertEqual(beta.expect("HEARTBEAT")["admins"], [alpha.client_id])
         self.say(alpha, "/help")
         text = "\n".join(self.texts(alpha))
         for name in ("/settime", "/speed", "/say"):

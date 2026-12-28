@@ -379,6 +379,8 @@ void LogState() {
     state["stopped"] = (int)Environment_IsTimeStopped();
     auto& sw = gPlayState->actorCtx.sceneFlags.switches;
     state["switches"] = { sw[0], sw[1], sw[2], sw[3] };
+    state["leader"] = MMOnline::Instance->LeaderClientId();
+    state["admins"] = MMOnline::Instance->roomAdmins;
     std::string events;
     for (int i = 0; i < (int)ARRAY_COUNT(gSaveContext.save.saveInfo.weekEventReg); i++) {
         events += fmt::format("{:02x}", (u8)gSaveContext.save.saveInfo.weekEventReg[i]);

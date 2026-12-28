@@ -62,7 +62,7 @@ The game logic runs at 20 frames per second.
 |---|---|
 | `MMOnline.h` / `.cpp` | The main class, all client state, `Tick()`, packet dispatch and hook registration. |
 | `Packets.cpp` | The largest file. Builds and reads most packets. Also authority, NPCs, enemies, guards, blocks, cutscenes, time songs and the debug aids. Search for `// MARK:`. |
-| `RemotePlayer.cpp` | Puppets and everything drawn on them: Tatl, Epona, arrows, bombs. Also the name tag: above the drawn head (`PlaceNameTag`), blue while that player is in the pause menu (`NameTagColor`). |
+| `RemotePlayer.cpp` | Puppets and everything drawn on them: Tatl, Epona, arrows, bombs. Also the name tag: above the drawn head (`PlaceNameTag`), blue while that player is in the pause menu (`NameTagColor`), with a crown for the leader and a star for an admin (`NameTagIcons`, drawn in `NameTag.cpp`, also in the list of `PingMenu.cpp`). |
 | `ActorSync` | Reads and writes the skeletons and AI state of an actor. |
 | `BossSync` | Boss and miniboss stages: intro, fight, death. |
 | `EnvironmentSync` | Interactive scenery: temple machinery, signs, mines, beans, the ranch. Alien positions are not sent: each game computes them from the spawn times and `MMOnline_InvasionTime` (a smooth copy of the server clock, not `CURRENT_TIME`). |

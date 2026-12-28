@@ -401,6 +401,9 @@ void Message_CloseTextbox(PlayState* play) {
     }
 }
 
+// 2S2H [MMOnline] While the textbox of another player is drawn, see Message_DrawCapturedText
+static bool sIsCapturedText = false;
+
 void Message_DrawTextboxIcon(PlayState* play, Gfx** gfxP, s16 x, s16 y) {
     static Color_RGB16 sIconPrimColors[] = {
         { 0, 80, 200 },
@@ -491,8 +494,16 @@ void Message_DrawTextboxIcon(PlayState* play, Gfx** gfxP, s16 x, s16 y) {
         gDPPipeSync(gfx++);
         gDPSetCombineLERP(gfx++, PRIMITIVE, ENVIRONMENT, TEXEL0, ENVIRONMENT, TEXEL0, 0, PRIMITIVE, 0, PRIMITIVE,
                           ENVIRONMENT, TEXEL0, ENVIRONMENT, TEXEL0, 0, PRIMITIVE, 0);
-        gDPSetPrimColor(gfx++, 0, 0, sIconPrimR, sIconPrimG, sIconPrimB, 255);
-        gDPSetEnvColor(gfx++, sIconEnvR, sIconEnvG, sIconEnvB, 255);
+        // 2S2H [MMOnline] Grey while another player turns the text, also in their own talk
+        if (sIsCapturedText || MMOnline_IsTextOfOthers(play)) {
+            primR = sIconPrimG + 30;
+            envR = sIconEnvG;
+            gDPSetPrimColor(gfx++, 0, 0, primR, primR, primR, 255);
+            gDPSetEnvColor(gfx++, envR, envR, envR, 255);
+        } else {
+            gDPSetPrimColor(gfx++, 0, 0, sIconPrimR, sIconPrimG, sIconPrimB, 255);
+            gDPSetEnvColor(gfx++, sIconEnvR, sIconEnvG, sIconEnvB, 255);
+        }
 
         if (!play->pauseCtx.bombersNotebookOpen) {
             gDPLoadTextureBlock_4b(gfx++, iconTexture, G_IM_FMT_I, 16, 16, 0, G_TX_NOMIRROR | G_TX_CLAMP,
@@ -5726,6 +5737,7 @@ void Message_DrawCapturedText(PlayState* play, Gfx** gfxP, const MMOnlineTextSta
     gDPSetEnvColor(gfx++, 0, 0, 0, 255);
 
     if (text->hasText && !growing) {
+        sIsCapturedText = true;
         Message_DrawTextNES(play, &gfx, 0);
         if (text->showIcon) {
             if (text->endType == TEXTBOX_ENDTYPE_TWO_CHOICE) {
@@ -5737,6 +5749,7 @@ void Message_DrawCapturedText(PlayState* play, Gfx** gfxP, const MMOnlineTextSta
                     play, &gfx, 158, (s16)(gTextBoxNextIconYOffsets[msgCtx->textBoxType] + msgCtx->textboxYTarget));
             }
         }
+        sIsCapturedText = false;
     }
 
     for (i = 0; i < TEXTBOX_SEG_MAX; i++) {

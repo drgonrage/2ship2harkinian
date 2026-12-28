@@ -379,6 +379,7 @@ void MMOnline::OnDisconnected() {
     heartbeatSentMs = roundTripMs = 0;
     pingMs = -1;
     roomPings.clear();
+    roomAdmins.clear();
     // Only a previously signed-in connection can resume without a fresh login.
     profile = {};
     profile.requested = profileLinked;
@@ -849,6 +850,9 @@ void MMOnline::ProcessIncoming() {
                 const int64_t receivedMs = payload.value("receivedMs", int64_t{ 0 });
                 if (sentMs > 0 && receivedMs >= sentMs) {
                     pingMs = (int)std::min<int64_t>(receivedMs - sentMs, 60000);
+                }
+                if (payload.contains("admins")) {
+                    roomAdmins = payload["admins"].get<std::set<uint32_t>>();
                 }
                 if (payload.contains("pings")) {
                     std::map<uint32_t, int> pings;

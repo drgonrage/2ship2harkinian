@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <ctime>
 #include <map>
+#include <set>
 #include <string>
 #include <tuple>
 #include <vector>
@@ -672,6 +673,12 @@ class MMOnline : public Network {
     // next game tick. roomPings is what the other players of the room measured.
     int pingMs = -1;
     std::map<uint32_t, int> roomPings;
+    // The host and the admins of the room.
+    std::set<uint32_t> roomAdmins;
+    // Who turns the texts of a shared scene, else the room master.
+    uint32_t LeaderClientId() const;
+    // The crown of the leader and the star of an admin (NameTagIcon).
+    uint8_t NameTagIcons(uint32_t clientId) const;
     bool serverProfiles = false;
     // The server has accounts with a password. Over Steam it knows the players by itself.
     bool serverHasLogin = false;

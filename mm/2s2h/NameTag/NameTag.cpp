@@ -1,7 +1,9 @@
 #include "NameTag.h"
 #include <libultraship/bridge/consolevariablebridge.h>
-#include <vector>
 #include <algorithm>
+#include <array>
+#include <cmath>
+#include <vector>
 #include "2s2h/Enhancements/FrameInterpolation/FrameInterpolation.h"
 #include "2s2h/GameInteractor/GameInteractor.h"
 #include "2s2h/ShipUtils.h"
@@ -25,12 +27,19 @@ typedef struct {
     int16_t width;             // Textbox width
     float yOffset;             // Addition Y offset
     uint8_t noZBuffer;         // Allow rendering over geometry
+    uint8_t icons;             // NameTagIcon, before the text
     Mtx* mtx;                  // Allocated Mtx for rendering
     Vtx* vtx;                  // Allocated Vtx for rendering
 } NameTag;
 
 // Height of a name tag without an offset
 static constexpr float NAME_TAG_HEIGHT = 16.0f;
+
+static constexpr int ICON_SIZE = 16;
+// With the space after it
+static constexpr int16_t ICON_WIDTH = ICON_SIZE + 2;
+static constexpr NameTagIcon ICONS[] = { NAME_TAG_ICON_CROWN, NAME_TAG_ICON_STAR };
+static constexpr size_t MAX_ICONS = ARRAY_COUNT(ICONS);
 
 static std::vector<NameTag> nameTags;
 static std::vector<Gfx> nameTagDl;
@@ -47,6 +56,54 @@ void FreeNameTag(NameTag* nameTag) {
         free(nameTag->mtx);
         nameTag->mtx = nullptr;
     }
+}
+
+const std::vector<std::array<float, 2>>& NameTag_GetIconShape(NameTagIcon icon) {
+    static const std::vector<std::array<float, 2>> sCrown = {
+        { 0.12f, 0.90f }, { 0.04f, 0.28f }, { 0.31f, 0.52f }, { 0.50f, 0.10f },
+        { 0.69f, 0.52f }, { 0.96f, 0.28f }, { 0.88f, 0.90f },
+    };
+    static const std::vector<std::array<float, 2>> sStar = [] {
+        std::vector<std::array<float, 2>> shape;
+        for (int i = 0; i < 10; i++) {
+            float radius = i % 2 == 0 ? 0.49f : 0.21f;
+            float angle = i * 3.14159265f / 5;
+            shape.push_back({ 0.5f + radius * std::sin(angle), 0.53f - radius * std::cos(angle) });
+        }
+        return shape;
+    }();
+    return icon == NAME_TAG_ICON_CROWN ? sCrown : sStar;
+}
+
+// The font has no such symbols. This makes a texture with 4 bits of brightness for each pixel.
+static std::array<uint8_t, ICON_SIZE * ICON_SIZE / 2> MakeIconTexture(NameTagIcon icon) {
+    constexpr int SAMPLES = 4;
+    const auto& shape = NameTag_GetIconShape(icon);
+    std::array<uint8_t, ICON_SIZE * ICON_SIZE / 2> texture{};
+    for (int pixel = 0; pixel < ICON_SIZE * ICON_SIZE; pixel++) {
+        int covered = 0;
+        for (int sample = 0; sample < SAMPLES * SAMPLES; sample++) {
+            float x = (pixel % ICON_SIZE + (sample % SAMPLES + 0.5f) / SAMPLES) / ICON_SIZE;
+            float y = (pixel / ICON_SIZE + (sample / SAMPLES + 0.5f) / SAMPLES) / ICON_SIZE;
+            // Inside, when a line to the side crosses the outline an odd number of times
+            bool isInside = false;
+            for (size_t i = 0, j = shape.size() - 1; i < shape.size(); j = i++) {
+                if ((shape[i][1] > y) != (shape[j][1] > y) &&
+                    x < shape[i][0] + (shape[j][0] - shape[i][0]) * (y - shape[i][1]) / (shape[j][1] - shape[i][1])) {
+                    isInside = !isInside;
+                }
+            }
+            covered += isInside;
+        }
+        texture[pixel / 2] |= std::min(covered, 15) << (pixel % 2 == 0 ? 4 : 0);
+    }
+    return texture;
+}
+
+static const uint8_t* IconTexture(NameTagIcon icon) {
+    alignas(8) static const auto sCrown = MakeIconTexture(NAME_TAG_ICON_CROWN);
+    alignas(8) static const auto sStar = MakeIconTexture(NAME_TAG_ICON_STAR);
+    return icon == NAME_TAG_ICON_CROWN ? sCrown.data() : sStar.data();
 }
 
 void DrawNameTag(PlayState* play, const NameTag* nameTag) {
@@ -99,13 +156,18 @@ void DrawNameTag(PlayState* play, const NameTag* nameTag) {
     Matrix_Translate(nameTag->actor->world.pos.x, posY, nameTag->actor->world.pos.z, MTXMODE_NEW);
     Matrix_ReplaceRotation(&play->billboardMtxF);
     Matrix_Scale(scale * (sMirrorWorldActive ? -1.0f : 1.0f), -scale, 1.0f, MTXMODE_APPLY);
-    Matrix_Translate(-(float)nameTag->width / 2, -nameTag->height, 0, MTXMODE_APPLY);
+    // The icons are to the left of the text
+    size_t numIcons = std::count_if(std::begin(ICONS), std::end(ICONS),
+                                    [nameTag](NameTagIcon icon) { return (nameTag->icons & icon) != 0; });
+    Matrix_Translate(((float)(ICON_WIDTH * numIcons) - nameTag->width) / 2, -nameTag->height, 0, MTXMODE_APPLY);
     Matrix_ToMtx(nameTag->mtx);
 
     nameTagDl.push_back(gsSPMatrix(nameTag->mtx, G_MTX_PUSH | G_MTX_LOAD | G_MTX_MODELVIEW));
 
     // textbox
-    nameTagDl.push_back(gsSPVertex(nameTag->vtx, 4, 0));
+    size_t iconVtx = 4 * (numChar + 1);
+    size_t textboxVtx = numIcons == 0 ? 0 : iconVtx + 4 * (MAX_ICONS + numIcons - 1);
+    nameTagDl.push_back(gsSPVertex(&(nameTag->vtx)[textboxVtx], 4, 0));
     nameTagDl.push_back(gsDPSetPrimColor(0, 0, textboxColor.r, textboxColor.g, textboxColor.b, textboxColor.a * alpha));
 
     // Multi-instruction macro, need to insert all to the dl buffer
@@ -114,6 +176,24 @@ void DrawNameTag(PlayState* play, const NameTag* nameTag) {
     nameTagDl.insert(nameTagDl.end(), std::begin(textboxTexture), std::end(textboxTexture));
 
     nameTagDl.push_back(gsSP1Quadrangle(0, 2, 3, 1, 0));
+
+    if (numIcons != 0) {
+        nameTagDl.push_back(gsDPSetPrimColor(0, 0, 255, 215, 60, 255 * alpha));
+    }
+    // The last one is next to the text
+    size_t place = numIcons;
+    for (NameTagIcon icon : ICONS) {
+        if (!(nameTag->icons & icon)) {
+            continue;
+        }
+        place--;
+        nameTagDl.push_back(gsSPVertex(&(nameTag->vtx)[iconVtx + 4 * place], 4, 0));
+        Gfx iconTexture[] = { gsDPLoadTextureBlock_4b(IconTexture(icon), G_IM_FMT_I, ICON_SIZE, ICON_SIZE, 0,
+                                                      G_TX_NOMIRROR | G_TX_CLAMP, G_TX_NOMIRROR | G_TX_CLAMP,
+                                                      G_TX_NOMASK, G_TX_NOMASK, G_TX_NOLOD, G_TX_NOLOD) };
+        nameTagDl.insert(nameTagDl.end(), std::begin(iconTexture), std::end(iconTexture));
+        nameTagDl.push_back(gsSP1Quadrangle(0, 2, 3, 1, 0));
+    }
 
     // text
     if (nameTag->textColor.a == 0) {
@@ -228,8 +308,9 @@ extern "C" void NameTag_RegisterForActorWithOptions(Actor* actor, const char* te
     int16_t offsetX = 0;
     int16_t maxOffsetX = 0;
 
-    // 4 vertex per character plus one extra group of 4 for the textbox
-    Vtx* vertices = (Vtx*)calloc(sizeof(Vtx[4]), numChar + 1);
+    // 4 vertex per character plus one extra group of 4 for the textbox. After them one for each place of an
+    // icon, and the textbox for each number of icons.
+    Vtx* vertices = (Vtx*)calloc(sizeof(Vtx[4]), numChar + 1 + 2 * MAX_ICONS);
 
     // Set all the char vtx first to get the total size for the textbox
     for (size_t i = 0; i < numChar; i++) {
@@ -251,13 +332,22 @@ extern "C" void NameTag_RegisterForActorWithOptions(Actor* actor, const char* te
     // Vtx for textbox, add +/- 4 in all directions
     int16_t height = (numLines * 16) + 8;
     int16_t width = maxOffsetX + 8;
-    Ship_CreateQuadVertexGroup(vertices, -4, -4, width, height, 0);
+    for (size_t numIcons = 0; numIcons <= MAX_ICONS; numIcons++) {
+        int16_t iconsWidth = ICON_WIDTH * numIcons;
+        Vtx* textbox = vertices;
+        if (numIcons != 0) {
+            Vtx* icon = &vertices[4 * (numChar + numIcons)];
+            Ship_CreateQuadVertexGroup(icon, -iconsWidth, 0, ICON_SIZE, ICON_SIZE, 0);
+            textbox = icon + 4 * MAX_ICONS;
+        }
+        Ship_CreateQuadVertexGroup(textbox, -4 - iconsWidth, -4, width + iconsWidth, height, 0);
 
-    // Update the texture coordinates to consume the full textbox texture size (including mirror region)
-    vertices[1].v.tc[0] = 256 << 5;
-    vertices[2].v.tc[1] = 64 << 5;
-    vertices[3].v.tc[0] = 256 << 5;
-    vertices[3].v.tc[1] = 64 << 5;
+        // Update the texture coordinates to consume the full textbox texture size (including mirror region)
+        textbox[1].v.tc[0] = 256 << 5;
+        textbox[2].v.tc[1] = 64 << 5;
+        textbox[3].v.tc[0] = 256 << 5;
+        textbox[3].v.tc[1] = 64 << 5;
+    }
 
     NameTag nameTag;
     nameTag.actor = actor;
@@ -269,6 +359,7 @@ extern "C" void NameTag_RegisterForActorWithOptions(Actor* actor, const char* te
     nameTag.width = width;
     nameTag.yOffset = options.yOffset;
     nameTag.noZBuffer = options.noZBuffer;
+    nameTag.icons = 0;
     nameTag.mtx = new Mtx();
     nameTag.vtx = vertices;
 
@@ -285,6 +376,14 @@ extern "C" void NameTag_SetTextColorForActor(Actor* actor, Color_RGBA8 textColor
     for (auto& nameTag : nameTags) {
         if (nameTag.actor == actor) {
             nameTag.textColor = textColor;
+        }
+    }
+}
+
+extern "C" void NameTag_SetIconsForActor(Actor* actor, uint8_t icons) {
+    for (auto& nameTag : nameTags) {
+        if (nameTag.actor == actor) {
+            nameTag.icons = icons;
         }
     }
 }

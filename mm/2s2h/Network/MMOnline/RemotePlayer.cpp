@@ -1595,6 +1595,7 @@ void Puppet_Draw(Actor* actor, PlayState* play) {
         *ears = localRotation;
     }
     PlaceNameTag((Player*)actor, it->second.nameTagHeight);
+    NameTag_SetIconsForActor(actor, MMOnline::Instance->NameTagIcons(it->first));
 
     DrawPuppetHorse((Player*)actor, play);
     DrawPuppetFairy((Player*)actor, play);

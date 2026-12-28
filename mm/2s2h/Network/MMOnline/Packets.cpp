@@ -5332,6 +5332,16 @@ uint32_t MMOnline::RoomAuthorityClientId() const {
     return LowestActiveClientId(true, MMONLINE_FROZEN_ENEMIES);
 }
 
+uint32_t MMOnline::LeaderClientId() const {
+    uint32_t leader = SceneSync::LeaderId();
+    return leader != 0 ? leader : RoomAuthorityClientId();
+}
+
+uint8_t MMOnline::NameTagIcons(uint32_t clientId) const {
+    return (clientId == LeaderClientId() ? NAME_TAG_ICON_CROWN : 0) |
+           (roomAdmins.contains(clientId) ? NAME_TAG_ICON_STAR : 0);
+}
+
 static void ForgetGuests();
 
 void MMOnline::FollowAfterSilence() {

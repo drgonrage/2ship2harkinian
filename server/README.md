@@ -150,7 +150,7 @@ Each JSON object has a `type` field:
 | `TIME_STATE` | client → server | The pause state, `sceneNum`, `day` and `time` of one client, once a second. The server uses it to start the room clock when the client is in Clock Town, and to stop the clock only when every loaded client is paused. `menu` says that the player is in a menu, and is also sent at once when that changes. `busy` says why the player cannot be asked about a song of time, or is empty. |
 | `ROOM_PAUSED` | server → client | `paused`: every player of the room is in a menu, so the world stops. Sent when a client joins and on every change. See [The pause menu](#the-pause-menu). |
 | `WORLD_TIME` | server → client | The clock of the room: `time`, `day` and the client id that reported it. The server owns it and advances it. Sent when a client joins, four times a second, and when the clock starts or stops. |
-| `HEARTBEAT` | both | Keeps an idle client connected. The server echoes an optional `sentMs` to the sender so the game can estimate transit time for rolling boulders. With `pingMs`, the last ping that this game measured (-1 for none), the answer also has `pings`: the client id and ping of each player in the room. |
+| `HEARTBEAT` | both | Keeps an idle client connected. The server echoes an optional `sentMs` to the sender so the game can estimate transit time for rolling boulders. With `pingMs`, the last ping that this game measured (-1 for none), the answer also has `pings`: the client id and ping of each player in the room, and `admins`: the ids of the host and the admins there. |
 | `CHAT` | both | One line of the chat. The client sends `text`. The server sends `text`, `name` and `clientId` to the whole room, the sender included. With `system` set it is a notice without a name, for one player or the room. See [Chat and commands](#chat-and-commands). |
 | `LOBBY_JOIN`, `LOBBY_READY` and `LOBBY_LEAVE` | client → server | The player waits in the lobby, is ready or not (`ready`, also in `LOBBY_JOIN`), or goes back to the file select. See [The lobby](#the-lobby). |
 | `LOBBY` | server → client | To the players in the lobby, on every change: `host`, the client id with the start button, and `players`, the `clientId` and `status` of everybody in the room (`waiting`, `ready`, `choosing` a file, `playing` or `away`). |
@@ -428,6 +428,12 @@ changes the room. The server knows an admin by the `session` of `ROOM_INFO` and 
 the name, which anybody can copy. So it stays after a lost connection, and is gone when
 the game or the server starts again. When two players have the same name, the chat and
 `/players` show their numbers, and `/admin #3` picks one.
+
+The name tags and the list of the players (P) show a star before the name of the host and
+of each admin (`admins` in `HEARTBEAT`, so after up to 5 seconds, or one while the list is open). A crown is before the
+player whose game leads where you are: who turns the texts of a shared scene, else the
+room master, who runs the enemies (`LeaderClientId`). Without a server that sends
+`admins` there is only the crown.
 
 A day goes from 6:00 to 6:00: `/settime 1 2:00` is late in the first night.
 The clock must have started, and it cannot change while the moon falls. A change goes
@@ -781,6 +787,8 @@ A conversation is visible to players nearby. While a player talks to an NPC, its
 same scene draws that textbox when its player is within 500 units of both the NPC
 and the player who talks, and has no text, menu or cutscene of its own. It is only
 a picture: it takes no input and starts no event. Both clients need the same version.
+Its arrow for the next page is grey, also for the player who leads. Only the one who
+talks has a blue arrow.
 
 A client can control a single actor in place of the authority. It then sends the
 actor in an `ENEMY_UPDATE` with `carried` set, and everybody follows that, the
@@ -1154,7 +1162,8 @@ player turns the texts and answers the questions for all (`SceneSync.cpp`). `SCE
 their texts and the actors that must not follow another game meanwhile. Each other text belongs to the player
 who reads it.
 
-- The lowest id of those who have the same text open turns it. The buttons of the others do nothing there.
+- The lowest id of those who have the same text open turns it. The buttons of the others do nothing there,
+  and their arrow for the next page is grey instead of blue (`MMOnline_IsTextOfOthers`).
 - `sharedScene` in `PLAYER_UPDATE` has the text that is open, and the steps of the last 10 seconds. A step is
   one page or the end of one text, with the answer. A game goes on when somebody else has made the step. So a
   player who was away for a moment catches up, and gives the same answer.
