@@ -82,6 +82,9 @@ void EnInvadepoh_Alien_Damaged(EnInvadepoh*, PlayState*);
 void EnInvadepoh_Alien_Dead(EnInvadepoh*, PlayState*);
 void EnInvadepoh_Alien_WaitToRespawn(EnInvadepoh*, PlayState*);
 void EnInvadepoh_Alien_SetupWaitToRespawn(EnInvadepoh*);
+void EnInvadepoh_Alien_SetRespawnTime(s32);
+s32 EnInvadepoh_Alien_AddKill(void);
+s32 EnInvadepoh_IsInvasionActive(void);
 void EnNwc_LoadNiwSkeleton(EnNwc*, PlayState*);
 void EnNwc_ApplyFlock(EnNwc*, PlayState*, int, int, int, int);
 
@@ -421,6 +424,7 @@ enum class Kind {
     SnowPost,
     Balloon,
     Alien,
+    RanchInvasion,
     Chick,
     Valve,
     Wheel,
@@ -433,7 +437,14 @@ Kind Classify(Actor* a) {
         case ACTOR_EN_PO_FUSEN:
             return POE_BALLOON_IS_FUSE_TYPE(a) ? Kind::None : Kind::Balloon;
         case ACTOR_EN_INVADEPOH:
-            return EN_INVADEPOH_GET_TYPE(a) == EN_INVADEPOH_TYPE_ALIEN ? Kind::Alien : Kind::None;
+            switch (EN_INVADEPOH_GET_TYPE(a)) {
+                case EN_INVADEPOH_TYPE_ALIEN:
+                    return Kind::Alien;
+                case EN_INVADEPOH_TYPE_INVASION_HANDLER:
+                    return Kind::RanchInvasion;
+                default:
+                    return Kind::None;
+            }
         case ACTOR_EN_NWC:
             return Kind::Chick;
         case ACTOR_BG_DBLUE_WATERFALL:
@@ -521,6 +532,8 @@ struct Entry {
     Key key;
     bool broken = false;
     int before = 0;
+    int alienDeathSpawn = -1;
+    int ranchResult = 0;
     // Allow already in-flight patrol, ride and sign snapshots to drain.
     int grace = 0;
     bool ridePending = false;
@@ -1351,27 +1364,72 @@ int AlienPhase(EnInvadepoh* alien) {
     return fn == EnInvadepoh_Alien_WaitToRespawn ? 3 : 0;
 }
 
-void ReceiveAlien(EnInvadepoh* alien, const Json& row, bool snapshot) {
-    const int phase = AlienPhase(alien);
-    if (!phase)
-        return;
-    const int index = EN_INVADEPOH_GET_INDEX(&alien->actor);
-    if (snapshot) {
-        if (row.size() != 5 || !Integer(row[2], 1, 3) || !Integer(row[3], 0, CLOCK_TIME(3, 0)) ||
-            !Integer(row[4], 0, 12) || phase == 2)
-            return;
+bool RunsAlienRespawns() {
+    auto* online = MMOnline::Instance;
+    if (online == nullptr || !online->isConnected)
+        return true;
+    return !online->clients.contains(online->ownClientId) || online->IsEnemyRoomMaster();
+}
+
+// The wait of a player who came to the ranch when, by their own save, it was lost already.
+struct InvasionWait {
+    bool waits = false;
+    bool learned = false;
+    int64_t until = 0;
+};
+InvasionWait invasionWait;
+constexpr int64_t INVASION_WAIT_MS = 3000;
+
+bool IsAlienState(const Json& row) {
+    return row.size() == 5 && Integer(row[2], 1, 3) && Integer(row[3], 0, CLOCK_TIME(3, 0)) && Integer(row[4], 0, 12);
+}
+
+// There are no aliens here yet, so the rows cannot go to an actor. Only the room master
+// sends them, and only while the aliens attack in its game.
+void LearnInvasion(const Json& rows) {
+    for (const auto& row : rows) {
+        if (!row.is_array() || row.size() != 5 || row[1] != "alien" || !row[0].is_array() || row[0].size() != 6 ||
+            row[0][0] != ACTOR_EN_INVADEPOH || !Integer(row[0][2], 0, 7) || !IsAlienState(row))
+            continue;
+        const int index = row[0][2].get<int>();
         const int delay = row[3].get<int>();
         ALIEN_SET_SPAWN_TIME_OFFSET(index, delay);
         ALIEN_SET_KILL_COUNT(row[4].get<int>());
-        if (row[2] == 3 && phase == 1)
-            EnInvadepoh_Alien_SetupWaitToRespawn(alien);
+        invasionWait.learned = true;
+    }
+}
+
+void ReceiveAlien(EnInvadepoh* alien, Entry& entry, const Json& row, bool snapshot) {
+    const int phase = AlienPhase(alien);
+    if (!phase || !EnInvadepoh_IsInvasionActive())
+        return;
+    const int index = EN_INVADEPOH_GET_INDEX(&alien->actor);
+    const int spawn = ALIEN_GET_SPAWN_TIME_OFFSET(index);
+    if (snapshot) {
+        if (!IsAlienState(row))
+            return;
+        const int delay = row[3].get<int>();
+        // A snapshot in flight must not bring a killed alien back into its previous spawn.
+        if (delay < spawn)
+            return;
+        ALIEN_SET_KILL_COUNT(std::max<int>(ALIEN_GET_KILL_COUNT(), row[4].get<int>()));
+        if (phase == 2)
+            return; // Let the current death finish playing first.
+        if (delay > spawn) {
+            ALIEN_SET_SPAWN_TIME_OFFSET(index, delay);
+            // It did not reach the barn after all. Else the ranch falls when this player runs the room later.
+            alien->pathCompleted = false;
+            if (phase == 1)
+                EnInvadepoh_Alien_SetupWaitToRespawn(alien);
+            return;
+        }
         if (row[2] != 2)
             return;
-    } else if (row.size() != 3 || !Integer(row[2], 0, CLOCK_TIME(3, 0)) ||
-               row[2] != ALIEN_GET_SPAWN_TIME_OFFSET(index)) {
+    } else if (row.size() != 3 || !Integer(row[2], 0, CLOCK_TIME(3, 0)) || row[2] != spawn) {
         return;
     }
-    if (phase == 1) {
+    if (phase == 1 && entry.alienDeathSpawn != spawn) {
+        entry.alienDeathSpawn = spawn;
         auto& a = alien->actor;
         a.speed = a.velocity.y = a.gravity = 0;
         alien->collider.base.acFlags &= ~AC_HIT;
@@ -1402,8 +1460,11 @@ void Receive(Actor* a, Entry& e, const Json& row, unsigned sender, bool snapshot
         balloon->randScaleChange = row[2].get<s16>();
         balloon->randYRotChange = row[3].get<s16>();
         a->shape.rot.y = row[4].get<s16>();
+    } else if (e.kind == Kind::RanchInvasion && op == "ranchResult") {
+        if (row.size() == 3 && Integer(row[2], 1, 2) && e.ranchResult == 0)
+            e.ranchResult = row[2].get<int>();
     } else if (e.kind == Kind::Alien && op == "alien") {
-        ReceiveAlien((EnInvadepoh*)a, row, snapshot);
+        ReceiveAlien((EnInvadepoh*)a, e, row, snapshot);
     } else if (e.kind == Kind::Chick && snapshot && op == "flock" && row.size() == 8) {
         Vec3f p;
         if (ReadPosition(row[2], p) && Integer(row[3], -32768, 32767) && Integer(row[4], 0, 19) &&
@@ -1966,9 +2027,20 @@ void TestRanch(int mode) {
     }
     if (play->sceneId != SCENE_F01)
         return;
-    if (mode == 10 || mode == 11) {
+    if (mode == 10 || mode == 11 || mode == 24 || mode == 25) {
         static bool reloaded = false;
-        gSaveContext.save.time = CLOCK_TIME(2, 45);
+        const bool testsFinish = mode >= 24;
+        if (testsFinish && gSaveContext.save.entrance == ENTRANCE(ROMANI_RANCH, 6)) {
+            if (testFrame % 10 == 0 && play->msgCtx.msgMode != MSGMODE_NONE && play->msgCtx.currentTextId == 0x3331)
+                SPDLOG_INFO("[MMOnline] Test Romani reward dialogue");
+            return;
+        }
+        if (testsFinish && gSaveContext.save.entrance == ENTRANCE(ROMANI_RANCH, 7)) {
+            if (testFrame == 20 && CHECK_WEEKEVENTREG(WEEKEVENTREG_RECEIVED_ALIENS_BOTTLE))
+                SPDLOG_INFO("[MMOnline] Test Romani reward finished");
+            return;
+        }
+        gSaveContext.save.time = mode == 24 && testFrame >= 160 ? CLOCK_TIME(5, 16) : CLOCK_TIME(2, 45);
         gSaveContext.save.isNight = true;
         if (!reloaded && testFrame == 20) {
             reloaded = true;
@@ -1977,7 +2049,9 @@ void TestRanch(int mode) {
             play->transitionType = TRANS_TYPE_FADE_BLACK;
         }
         if (reloaded)
-            TestThings(mode == 10 ? 4 : 5);
+            TestThings(mode == 10 || mode == 24 ? 4 : 5);
+        if (testsFinish && testFrame == 140)
+            SPDLOG_INFO("[MMOnline] Test Ranch kills {}", (int)ALIEN_GET_KILL_COUNT());
         return;
     }
     for (Actor* a = play->actorCtx.actorLists[ACTORCAT_NPC].first; a; a = a->next) {
@@ -2155,9 +2229,75 @@ void TestSoaring() {
                 player->actor.world.pos.z, 0, 0, 0, OCARINA_MODE_WARP_TO_SOUTH_CLOCK_TOWN);
 }
 
+// The invasion with the clock of the server. 26: both players are there from the start. 28 leaves the
+// ranch and comes back when the first aliens would have reached the barn. 29 stays and shoots them.
+void TestInvasion(int mode) {
+    static bool left = false, returned = false, over = false;
+    auto* play = gPlayState;
+    const auto& clients = MMOnline::Instance->clients;
+    const bool together =
+        std::any_of(clients.begin(), clients.end(), [](const auto& entry) { return Here(entry.first); });
+    const int now = MMOnline_InvasionTime();
+    auto travel = [&](u16 entrance) {
+        play->nextEntrance = entrance;
+        play->transitionTrigger = TRANS_TRIGGER_START;
+        play->transitionType = TRANS_TYPE_FADE_BLACK;
+    };
+    testFrame++;
+    if (play->transitionMode != TRANS_MODE_OFF || play->transitionTrigger != TRANS_TRIGGER_OFF)
+        return;
+    if (play->sceneId != SCENE_F01) {
+        if (mode == 28 && left && !returned && now >= CLOCK_TIME(3, 55)) {
+            returned = true;
+            travel(ENTRANCE(ROMANI_RANCH, 0));
+        }
+        return;
+    }
+    if (gSaveContext.save.entrance == ENTRANCE(ROMANI_RANCH, 6)) {
+        if (testFrame % 20 == 0)
+            SPDLOG_INFO("[MMOnline] Test invasion defended {}",
+                        !!CHECK_WEEKEVENTREG(WEEKEVENTREG_DEFENDED_AGAINST_ALIENS));
+        return;
+    }
+    if (mode == 28 && !left && together && now < CLOCK_TIME(3, 50)) {
+        left = true;
+        return travel(ENTRANCE(TERMINA_FIELD, 0));
+    }
+    if (mode == 29 && !together && now >= CLOCK_TIME(3, 43) && now < CLOCK_TIME(3, 50)) {
+        // Each of them once.
+        for (auto& [a, e] : entries)
+            if (e.kind == Kind::Alien && AlienPhase((EnInvadepoh*)a) == 1 &&
+                ALIEN_GET_SPAWN_TIME_OFFSET(EN_INVADEPOH_GET_INDEX(a)) == 0)
+                EnInvadepoh_Alien_SetupDamaged((EnInvadepoh*)a);
+    }
+    if (!together)
+        return;
+    if (mode >= 28 && now >= CLOCK_TIME(4, 22))
+        over = true;
+    if (over) {
+        gSaveContext.save.time = CLOCK_TIME(5, 16);
+        return;
+    }
+    std::array<std::string, 8> aliens;
+    for (auto& [a, e] : entries) {
+        const auto* alien = (EnInvadepoh*)a;
+        if (e.kind == Kind::Alien && Active(a))
+            aliens[EN_INVADEPOH_GET_INDEX(a)] = fmt::format("{}:{}:{:.1f}:{:.1f}", AlienPhase((EnInvadepoh*)a),
+                                                            (int)ALIEN_GET_SPAWN_TIME_OFFSET(EN_INVADEPOH_GET_INDEX(a)),
+                                                            alien->currentPos.x, alien->currentPos.z);
+    }
+    std::string all;
+    for (const auto& alien : aliens)
+        all += " " + (alien.empty() ? "-" : alien);
+    SPDLOG_INFO("[MMOnline] Test invasion clock {} local {} active {} kills {} aliens{}", now,
+                (int)gSaveContext.save.time, DefendsRanch(), (int)ALIEN_GET_KILL_COUNT(), all);
+}
+
 void TestStep(int mode) {
     if (mode == 21)
         return TestSoaring();
+    if (mode >= 26 && mode <= 29)
+        return TestInvasion(mode);
     auto& online = *MMOnline::Instance;
     if (std::none_of(online.clients.begin(), online.clients.end(), [](const auto& c) { return Here(c.first); }))
         return;
@@ -2332,6 +2472,13 @@ void TestInput(Actor* a, Entry& e) {
 void RegisterHooks() {
     CVarRegisterInteger(DebugTest, 0);
     COND_HOOK(OnGameStateMainStart, true, []() {
+        if (gPlayState && gSaveContext.fileNum >= 0xFE && gSaveContext.save.entrance == ENTRANCE(ROMANI_RANCH, 6)) {
+            const int mode = CVarGetInteger(DebugTest, 0);
+            if ((mode == 24 || mode == 25) && gPlayState->state.frames % 5 == 0 &&
+                (gPlayState->msgCtx.currentTextId != 0x3331 || testFrame > 50)) {
+                CONTROLLER1(&gPlayState->state)->press.button |= BTN_A;
+            }
+        }
         if (gPlayState && gPlayState->sceneId == SCENE_30GYOSON && gSaveContext.fileNum >= 0xFE &&
             CVarGetInteger(DebugTest, 0) == 14 && testFrame > 10 && testFrame < 85) {
             Input* input = CONTROLLER1(&gPlayState->state);
@@ -2366,10 +2513,24 @@ void RegisterHooks() {
                         gSaveContext.buttonStatus[EQUIP_SLOT_B], gSaveContext.bButtonStatus, p->transformation,
                         p->currentMask, p->stateFlags1, (int)p->csAction, p->heldItemAction, p->meleeWeaponState);
     });
+    COND_ID_HOOK(OnActorEntryHalfDaysBits, ACTOR_EN_INVADEPOH, true, [](ActorEntry* entry, s32* halfDaysBits) {
+        if (!MMOnline::Instance || !MMOnline::Instance->isConnected ||
+            gSaveContext.save.entrance != ENTRANCE(ROMANI_RANCH, 6) ||
+            !CHECK_WEEKEVENTREG(WEEKEVENTREG_DEFENDED_AGAINST_ALIENS)) {
+            return;
+        }
+        const int type = EN_INVADEPOH_GET_TYPE(entry);
+        if (type == EN_INVADEPOH_TYPE_ROMANI_REWARD || type == EN_INVADEPOH_TYPE_INVASION_HANDLER) {
+            // The room clock can cross dawn before a player finishes the reward scene.
+            *halfDaysBits = HALFDAYBIT_ALL;
+        }
+    });
     COND_HOOK(OnActorInit, true, [](Actor* a) { Track(a); });
     COND_HOOK(OnActorDestroy, true, [](Actor* a) {
         if (testFrame && entries.contains(a) && entries.at(a).broken)
             SPDLOG_INFO("[MMOnline] Test removed {}", Json(entries.at(a).key).dump());
+        if (entries.contains(a) && entries.at(a).kind == Kind::RanchInvasion)
+            invasionWait = {};
         entries.erase(a);
     });
     COND_HOOK(OnSceneInit, true, [](s8, s8) {
@@ -2406,8 +2567,22 @@ void ReadSnapshot(const Json& rows, unsigned sender) {
     if (!rows.is_array() || rows.size() > 256 || !MMOnline::Instance->IsSaveLoaded() || !Here(sender))
         return;
     CheckRoom();
+    if (invasionWait.waits)
+        LearnInvasion(rows);
     for (const auto& row : rows)
         Read(row, sender, true);
+}
+
+bool DefendsRanch() {
+    return gPlayState != nullptr && gPlayState->sceneId == SCENE_F01 && EnInvadepoh_IsInvasionActive();
+}
+
+bool FollowsInvasion() {
+    if (gPlayState == nullptr || gPlayState->sceneId != SCENE_F01 || EnInvadepoh_IsInvasionActive())
+        return false;
+    const auto& clients = MMOnline::Instance->clients;
+    return std::any_of(clients.begin(), clients.end(),
+                       [](const auto& entry) { return Here(entry.first) && entry.second.defendsRanch; });
 }
 
 void AddToPayload(Json& payload) {
@@ -2426,9 +2601,11 @@ void AddToPayload(Json& payload) {
         } else if (e.kind == Kind::Balloon) {
             auto* b = (EnPoFusen*)a;
             rows.push_back(Json::array({ e.key, "bob", b->randScaleChange, b->randYRotChange, a->shape.rot.y }));
+        } else if (e.kind == Kind::RanchInvasion && e.ranchResult != 0) {
+            rows.push_back(Json::array({ e.key, "ranchResult", e.ranchResult }));
         } else if (e.kind == Kind::Alien) {
             int phase = AlienPhase((EnInvadepoh*)a);
-            if (phase)
+            if (phase && EnInvadepoh_IsInvasionActive())
                 rows.push_back(
                     Json::array({ e.key, "alien", phase, ALIEN_GET_SPAWN_TIME_OFFSET(EN_INVADEPOH_GET_INDEX(a)),
                                   ALIEN_GET_KILL_COUNT() }));
@@ -2582,6 +2759,80 @@ Vec3f PlaceRider(MMOnlineClientState& client, const Vec3f& from, const Vec3f& po
     return place;
 }
 
+extern "C" s32 MMOnline_RanchResult(Actor* actor) {
+    const auto it = entries.find(actor);
+    if (it != entries.end() && it->second.ranchResult != 0)
+        return it->second.ranchResult;
+    return RunsAlienRespawns() ? 0 : -1;
+}
+
+extern "C" void MMOnline_SendRanchResult(Actor* actor, s32 result) {
+    auto it = entries.find(actor);
+    if (it == entries.end() || !MMOnline::Instance || !MMOnline::Instance->isConnected)
+        return;
+    it->second.ranchResult = result;
+    Send(Json::array({ it->second.key, "ranchResult", result }));
+}
+
+extern "C" s32 MMOnline_StartInvasionWait(void) {
+    invasionWait = {};
+    const auto* online = MMOnline::Instance;
+    if (online == nullptr || !online->isConnected || online->ownClientId == 0)
+        return false;
+    // The room is not checked: the scene is still loading here.
+    invasionWait.waits = std::any_of(online->clients.begin(), online->clients.end(), [&](const auto& entry) {
+        const auto& client = entry.second;
+        return entry.first != online->ownClientId && client.online && client.isSaveLoaded &&
+               client.sceneNum == SCENE_F01;
+    });
+    if (invasionWait.waits)
+        MMO_DEBUG_LOG("[MMOnline] Late for the invasion, waits for the spawn times of the others");
+    return invasionWait.waits;
+}
+
+extern "C" s32 MMOnline_WaitsForInvasion(void) {
+    return invasionWait.waits;
+}
+
+extern "C" s32 MMOnline_PollInvasionWait(void) {
+    const auto* online = MMOnline::Instance;
+    const int64_t now = RemoteMotion::Now();
+    if (invasionWait.learned) {
+        MMO_DEBUG_LOG("[MMOnline] Joins the invasion with {} kills", (int)ALIEN_GET_KILL_COUNT());
+        invasionWait = {};
+        return 1;
+    }
+    // Counted from the first frame, so a slow scene load does not use it up. As long as
+    // somebody defends the ranch there is something to wait for: they can be in a menu.
+    if (invasionWait.until == 0 || (online != nullptr && online->isConnected && FollowsInvasion()))
+        invasionWait.until = now + INVASION_WAIT_MS;
+    if (now < invasionWait.until)
+        return 0;
+    MMO_DEBUG_LOG("[MMOnline] Nobody defends the ranch any more");
+    invasionWait = {};
+    return -1;
+}
+
+extern "C" s32 MMOnline_AlienRecordsKill(void) {
+    return RunsAlienRespawns();
+}
+
+extern "C" s32 MMOnline_AlienCanRespawn(Actor* actor) {
+    auto it = entries.find(actor);
+    if (it == entries.end())
+        return true;
+    const int index = EN_INVADEPOH_GET_INDEX(actor);
+    if (it->second.alienDeathSpawn != (int)ALIEN_GET_SPAWN_TIME_OFFSET(index))
+        return true;
+    if (!RunsAlienRespawns())
+        return false;
+    // If the old room master left during this death, finish scheduling it here.
+    EnInvadepoh_Alien_SetRespawnTime(index);
+    EnInvadepoh_Alien_AddKill();
+    it->second.alienDeathSpawn = -1;
+    return false;
+}
+
 bool GuardLocked(Actor* a) {
     if (a->id != ACTOR_EN_GE2)
         return false;
@@ -2704,8 +2955,10 @@ void After(Actor* a) {
             }
             break;
         case Kind::Alien:
-            if (e.before && AlienPhase((EnInvadepoh*)a) == 2)
-                Send(Json::array({ e.key, "alien", ALIEN_GET_SPAWN_TIME_OFFSET(EN_INVADEPOH_GET_INDEX(a)) }));
+            if (e.before && AlienPhase((EnInvadepoh*)a) == 2 && EnInvadepoh_IsInvasionActive()) {
+                e.alienDeathSpawn = ALIEN_GET_SPAWN_TIME_OFFSET(EN_INVADEPOH_GET_INDEX(a));
+                Send(Json::array({ e.key, "alien", e.alienDeathSpawn }));
+            }
             break;
         case Kind::Chick:
             if (Following(e))

@@ -6,6 +6,7 @@
 
 #include "z_obj_usiyane.h"
 #include "objects/object_obj_usiyane/object_obj_usiyane.h"
+#include "2s2h/Network/MMOnline/EnvironmentSync.h"
 
 #define FLAGS (ACTOR_FLAG_DRAW_CULLING_DISABLED)
 
@@ -49,7 +50,7 @@ s32 func_80C07CD0(void) {
     }
 
     if (CURRENT_DAY == 1) {
-        s32 time = CURRENT_TIME;
+        s32 time = MMOnline_InvasionTime();
         s32 i;
 
         if ((time < CLOCK_TIME(2, 30)) || (time >= CLOCK_TIME(6, 0))) {
@@ -78,6 +79,10 @@ s32 func_80C07CD0(void) {
 }
 
 void func_80C07DC4(ObjUsiyane* this, PlayState* play) {
+    // Until then the spawn times can be old, and the roof would be gone during the invasion.
+    if (MMOnline_WaitsForInvasion()) {
+        return;
+    }
     if (func_80C07CD0()) {
         Actor_Kill(&this->dyna.actor);
     }

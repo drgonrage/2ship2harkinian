@@ -183,7 +183,7 @@ python3 server/test/mmo_proxy_test.py --case clock   # one case
   its connection around a story flag, an owl statue, a map, a floor, two powers, a
   mask and an egg: while they are on their way, before they are made, and after they
   arrived but before the answer. The room must have each of them once.
-- `--case ranch --headless` runs two clients through the entrance checks, scoring, Romani’s retry dialogue, Great Bay movement effects and the Twinmold sword test. Use `--case things --scene Ranch --headless` for balloons, invaders and chicks, and `--case obstacles --scene Milk --headless` for the Milk Road boulder.
+- `--case ranch --headless` runs two clients through the entrance checks, scoring, Romani’s retry dialogue, Great Bay movement effects, the Twinmold sword test and the alien invasion. `--scene clock` compares where both games show the aliens, and `--scene late` lets the host come back in the middle of the defense. Use `--case things --scene Ranch --headless` for balloons, invaders and chicks, and `--case obstacles --scene Milk --headless` for the Milk Road boulder.
 - `--case ride --headless` plays Cremia's milk run four times with two games: won with the hits of the
   player who does not run the chase, lost, with the game that runs it frozen on the way, and with the
   Circus Leader's Mask on one rider. The intro is skipped.
@@ -641,7 +641,7 @@ are there.
 
 The scene places some characters only for a player who came through one entrance: the
 beavers of a race, the Gorons at the racetrack during a race, the lady of the Bomb Shop
-after the robbery, Romani with her reward, Sharp after his song, the leader of the
+after the robbery, Sharp after his song, the leader of the
 Bombers at the hideout, and Pamela. The packet of the carried actors has them in
 `arrivals`, with the `entrance` of the player. A game in the same room that does not have
 one makes it with that entrance, shows it without its own update, and removes it when
@@ -940,7 +940,22 @@ These rules are in `RemoteAudio.cpp`, `Packets.cpp` (`IsSharedExit`, `IsSceneCut
 
 For daytime Epona practice, each player in the same room and scene layer within 1,000 units must be human. The initiator asks for fresh confirmation through player updates. A missing answer cancels after five seconds. Each participant checks their own form again before following the entrance. Only the initiator receives Romani’s interactive retry prompt. The others can see the conversation nearby, as with Pierre.
 
-Either rider can pop a balloon. The actor key includes the scene layer so daytime targets and practice targets stay separate. A pop advances Romani’s own counter once, even if two shots arrive together. The room master also shares the balloon’s movement phase, alien spawn times and the order and growth of Grog’s chicks. The lowest client ID among active marchers leads the flock.
+Either rider can pop a balloon. The actor key includes the scene layer so daytime targets and practice targets stay separate. A pop advances Romani’s own counter once, even if two shots arrive together. The room master also shares the balloon’s movement phase and the order and growth of Grog’s chicks. The lowest client ID among active marchers leads the flock.
+
+During the night defense, any player can shoot an alien. The room master counts
+the kill, sets its next spawn time and shares the outcome of the defense. Each
+player enters Romani’s reward scene and talks to her locally.
+
+The place of an alien is not sent. Every game works it out from the spawn time and the
+clock. The clock of a game can be 50 units away from the one of the server, and it stands
+still in a cutscene, so the invasion uses `MMOnline_InvasionTime` instead: the clock of the
+server, moved on every frame.
+
+A player who comes to the ranch after 3:50 only has the old spawn times, by which the aliens
+have reached the barn. If another player is there, the game waits for the spawn times of the
+room master and then joins the invasion. It gives up when nobody has sent `defendsRanch` in
+`PLAYER_UPDATE` for 3 seconds. A player without the aliens counts as frozen (`frozen`) while
+somebody else defends the ranch, so they never decide how it ends.
 
 ### Cremia's ride
 

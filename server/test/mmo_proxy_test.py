@@ -2801,24 +2801,140 @@ THINGS = (
 )
 
 
+def read_invasion(log):
+    """The lines of a game about the invasion: when, both clocks, and each alien as
+    (phase, spawn time, x, z) or None."""
+    lines = []
+    for hour, minute, second, clock, local, active, kills, aliens in re.findall(
+            r"\[(\d+):(\d+):([\d.]+)\].*Test invasion clock (\d+) local (\d+) active (\w+) kills (\d+) aliens (.*)", log):
+        aliens = [None if alien == "-" else tuple(map(float, alien.split(":"))) for alien in aliens.split()]
+        lines.append((int(hour) * 3600 + int(minute) * 60 + float(second), int(clock), int(local), active == "true",
+                      int(kills), aliens))
+    return lines
+
+
+def pair_invasion(logs):
+    """Lines that both games wrote at the same moment, at most half a frame apart."""
+    first, second = map(read_invasion, logs)
+    if not first or not second:
+        return []
+    pairs = [(line, min(second, key=lambda other: abs(other[0] - line[0]))) for line in first]
+    return [(a, b) for a, b in pairs if abs(a[0] - b[0]) <= 0.025]
+
+
+def alien_gaps(pairs):
+    """How far apart the two games show each alien that floats in both."""
+    return [math.dist(x[2:], y[2:]) for a, b in pairs for x, y in zip(a[5], b[5]) if x and y and x[0] == y[0] == 1]
+
+
 def run_ranch(args):
-    """Exercise the actual practice entrance, the return and the arena's B button."""
+    """Exercise ranch practice, the invasion, and the arena's B button."""
     quick = argparse.Namespace(**{**vars(args), "start_delay": 2, "keep": False})
-    def pair(name, mode, scene, pos, ready, rewrite=None, beta_pos=None, alpha_form=None):
+    def pair(name, mode, scene, pos, ready, rewrite=None, beta_pos=None, alpha_form=None, clock=None):
         port = args.server_port + 400 + mode * 2
         alpha = {"DebugEnvironmentTest": mode}
         if alpha_form is not None:
             # The guard test setting loads the debug save in the requested form.
             alpha["DebugGuardTest"] = alpha_form + 1
         _, proxy = run_case(quick, args.repo, name, rewrite, 90, port, port + 1, scene << 9, pos,
-                            alpha, {"DebugEnvironmentTest": mode + (mode in (8, 12))},
-                            beta_pos=beta_pos, ready=ready)
+                            alpha, {"DebugEnvironmentTest": mode + (mode in (8, 12, 24, 28))},
+                            beta_pos=beta_pos, ready=ready, clock=clock)
         logs = proxy.alpha_text, proxy.beta_text
         if args.keep:
             for who, log in zip(("first", "second"), logs):
                 with open(os.path.join(tempfile.gettempdir(), "mmo_ranch_%d_%s.log" % (mode, who)), "w") as file:
                     file.write(log)
         return logs
+    if not args.scene or "aliens" in args.scene.lower():
+        def delay_hit(proxy):
+            hit = None
+            send_at = 0.0
+
+            def rewrite(packet):
+                nonlocal hit, send_at
+                row = packet.get("environment")
+                if packet["type"] == "ENEMY_HIT" and row and row[1] == "alien":
+                    hit = packet
+                    send_at = time.monotonic() + 1.3
+                    proxy.note("holding the guest's alien hit past its local death animation")
+                    return []
+                if hit and packet["type"] == "PLAYER_UPDATE" and packet.get("clientId") == 2:
+                    if time.monotonic() >= send_at:
+                        delayed, hit = hit, None
+                        return [delayed, packet]
+                return packet
+
+            return rewrite
+
+        reward = "Test Romani reward dialogue"
+        finished = "Test Romani reward finished"
+        logs = pair("Ranch invasion", 24, 0x32, (-580., 265., -1280.),
+                    lambda a, b: finished in a and finished in b, delay_hit)
+        yield all("Test Ranch kills 1" in log for log in logs), "a delayed guest hit counts once on both clients"
+        # Once the first invader dies, no stale master snapshot should make it warp back in.
+        for who, log in zip(("host", "guest"), logs):
+            states = [int(state) for frame, state in re.findall(
+                r"Test thing 512 784 .*? frame (\d+) state (\d+)", log) if 100 <= int(frame) <= 140]
+            yield bool(states) and states[-1] == 3 and 1 not in states, f"the {who} sees one alien death ({states})"
+        yield all(reward in log for log in logs), "both clients reach Romani's reward dialogue after the defense"
+        yield all(finished in log for log in logs), "both clients finish the reward and return to the ranch"
+    def clock_time(hour, minute):
+        return (hour * 60 + minute) * 0x10000 // (24 * 60)
+    if not args.scene or "clock" in args.scene.lower():
+        # The start of the invasion stops the clock of each game for the cutscene, but not the one of the server.
+        end = clock_time(2, 52)
+        logs = pair("Invasion clock", 26, 0x32, (-580., 265., -1280.),
+                    lambda a, b: all(any(line[1] >= end for line in read_invasion(log)[-3:]) for log in (a, b)),
+                    clock=(1, clock_time(2, 27)))
+        pairs = [(a, b) for a, b in pair_invasion(logs) if a[3] and b[3]]
+        gaps = alien_gaps(pairs)
+        local = max((abs(a[2] - b[2]) for a, b in pairs), default=0)
+        # One frame is 3 units of the clock, and about as far on the path.
+        yield len(gaps) > 500 and max(gaps) <= 12, (
+            "both games show the aliens in the same place (at most %.0f apart in %d looks, game clocks %d apart)" %
+            (max(gaps, default=-1), len(gaps), local))
+        for who, log in zip(("host", "guest"), logs):
+            clocks = [line[1] for line in read_invasion(log)]
+            steps = [b - a for a, b in zip(clocks, clocks[1:])]
+            yield bool(steps) and min(steps) >= 0 and max(steps) <= 20, (
+                "the aliens of the %s move without jumps (steps of %d to %d)" %
+                (who, min(steps, default=-1), max(steps, default=-1)))
+    if not args.scene or "late" in args.scene.lower():
+        defended = "Test invasion defended true"
+        def hold_aliens(proxy):
+            """The host hears nothing about the aliens until 9 seconds after its return."""
+            seen = until = None
+
+            def rewrite(packet):
+                nonlocal seen, until
+                now = time.monotonic()
+                if packet["type"] == "PLAYER_UPDATE" and packet.get("clientId") == 1:
+                    # Nothing is sent while nobody else is in the scene.
+                    if seen is not None and now - seen > 3 and until is None:
+                        until = now + 9
+                        proxy.note("the host is back, holding the aliens for 9 s")
+                    seen = now
+                if packet["type"] == "ENEMY_UPDATE" and packet.get("clientId") == 2 and (until is None or now < until):
+                    packet.pop("environment", None)
+                return packet
+
+            return rewrite
+        logs = pair("Late for the invasion", 28, 0x32, (-580., 265., -1280.),
+                    lambda a, b: defended in a and defended in b, hold_aliens, clock=(1, clock_time(3, 34)))
+        # The host comes back after 3:50, when the aliens that it knows would have reached the barn.
+        late = [(a, b) for a, b in pair_invasion(logs) if a[1] >= clock_time(3, 55) and b[3]]
+        joined = [(a, b) for a, b in late if a[3]]
+        yield ("Late for the invasion, waits" in logs[0] and "Nobody defends" not in logs[0] and
+               bool(joined)), "the host joins the invasion after 3:50, however long the aliens take to arrive"
+        yield bool(joined) and all(a[4] == b[4] == 8 for a, b in joined), "both games count the same kills"
+        yield bool(joined) and all([x and x[1] for x in a[5]] == [y and y[1] for y in b[5]]
+                                   for a, b in joined[10:]), "both games have the same spawn times"
+        gaps = alien_gaps(joined)
+        yield len(gaps) > 100 and max(gaps) <= 12, (
+            "both games show the aliens in the same place (at most %.0f apart in %d looks)" %
+            (max(gaps, default=-1), len(gaps)))
+        yield bool(re.search(r'Environment send .*"ranchResult",1', logs[0])), "the host runs the end of the defense"
+        yield all(defended in log for log in logs), "the defense ends for both players"
     if not args.scene or "effects" in args.scene.lower():
         logs = pair("Great Bay movement", 14, 0x34, (-200., 83., 4100.),
                     lambda a, b: all("Test frame 200" in log for log in (a, b)))
@@ -3198,7 +3314,7 @@ def main():
     parser.add_argument("--keep", action="store_true", help="copy the client logs to the temp folder")
     parser.add_argument("--headless", action="store_true",
                         help="draw the games on invisible screens (needs cage)")
-    parser.add_argument("--scene", help="only the scenes with this text in their name, for obstacles, things, dawns, ride (won, lost, frozen or mask) and ranch (effects, zora, form, distance, timeout, practice or sword)")
+    parser.add_argument("--scene", help="only the scenes with this text in their name, for obstacles, things, dawns, ride (won, lost, frozen or mask) and ranch (aliens, clock, late, effects, zora, form, distance, timeout, practice or sword)")
     parser.add_argument("--display", default=os.environ.get("DISPLAY", ":0"))
     parser.add_argument("--wayland-display", default=os.environ.get("WAYLAND_DISPLAY", "wayland-0"))
     parser.add_argument(

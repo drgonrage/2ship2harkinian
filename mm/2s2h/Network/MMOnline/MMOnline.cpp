@@ -350,6 +350,7 @@ void MMOnline::OnDisconnected() {
     // A new server or room may have another clock, or none yet.
     hasServerTime = false;
     serverTimeMs = 0;
+    smoothTimeMs = 0;
     serverTime = 0;
     serverDay = 0;
     serverTimeSpeedOffset = 0;
@@ -669,6 +670,7 @@ void MMOnline::Tick() {
     }
 
     ApplyServerTime();
+    UpdateSmoothTime();
     ApplySongOfTimeState();
     ApplySongOfDoubleTimeState();
     ApplyInvertedSongOfTimeState();

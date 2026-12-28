@@ -1,6 +1,7 @@
 #include <libultraship/bridge/consolevariablebridge.h>
 #include "2s2h/GameInteractor/GameInteractor.h"
 #include "2s2h/ShipInit.hpp"
+#include "2s2h/Network/MMOnline/EnvironmentSync.h"
 
 extern "C" {
 #include "src/overlays/actors/ovl_En_Invadepoh/z_en_invadepoh.h"
@@ -56,7 +57,7 @@ static void AdvanceToEnd(s16 sceneId, s8 spawnNum) {
 }
 
 static void EnInvadepoh_Alien_AdjustSpawnTime(s32* spawnTime, s32 index, f32 speed) {
-    s32 currentTime = CURRENT_TIME;
+    s32 currentTime = MMOnline_InvasionTime();
     *spawnTime = currentTime + (*spawnTime - sSpawnTimeOffsets[index] - currentTime) * speed;
 }
 
@@ -79,7 +80,7 @@ static void EnInvadepoh_Alien_ResetOffset(Actor* actor) {
 // along the path because of the affected lerp, so we have to adjust their spawn times.
 static void AdjustAlienSpawnTimes() {
     s32 i, spawnTime;
-    s32 currentTime = CURRENT_TIME;
+    s32 currentTime = MMOnline_InvasionTime();
 
     // If invasion is skipped, we don't care; if it's the wrong time or day, do nothing
     if (CVAR_SKIP || (CURRENT_DAY != 1) || (currentTime >= CLOCK_TIME(5, 15)) || (currentTime < CLOCK_TIME(2, 30))) {
@@ -127,7 +128,6 @@ static void RegisterRanchInvasionSpeedHooks() {
     COND_VB_SHOULD(VB_SET_ALIEN_SPEED, !CVAR_SKIP && (CVAR_SPEED != CVAR_SPEED_DEFAULT), {
         s32* spawnTime = va_arg(args, s32*);
         s32 index = va_arg(args, s32);
-        s32 currentTime = CURRENT_TIME;
 
         EnInvadepoh_Alien_AdjustSpawnTime(spawnTime, index, CVAR_SPEED);
     });

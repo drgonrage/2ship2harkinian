@@ -67,7 +67,6 @@ extern ActorOverlay gActorOverlayTable[ACTOR_ID_MAX];
 #include "overlays/actors/ovl_En_Po_Composer/z_en_po_composer.h"
 #include "overlays/actors/ovl_En_Tru/z_en_tru.h"
 void EnBomBowlMan_Draw(Actor* thisx, PlayState* play);
-void EnInvadepoh_Romani_Draw(Actor* thisx, PlayState* play);
 s32 EnTalkGibud_IsTrading(EnTalkGibud* gibdo, PlayState* play);
 s32 EnTalkGibud_IsPrivate(EnTalkGibud* gibdo);
 s32 EnTalkGibud_IsActive(EnTalkGibud* gibdo);
@@ -1932,8 +1931,6 @@ bool IsArrival(const Actor* actor) {
             return gPlayState->sceneId == SCENE_BACKTOWN && BOMB_SHOP_LADY_GET_TYPE(actor) == BOMB_SHOP_LADY_TYPE_IDLE;
         case ACTOR_EN_BOM_BOWL_MAN:
             return ENBOMBOWLMAN_GET_F0(actor) != 0;
-        case ACTOR_EN_INVADEPOH:
-            return EN_INVADEPOH_GET_TYPE(actor) == EN_INVADEPOH_TYPE_ROMANI_REWARD;
         case ACTOR_EN_PO_COMPOSER:
             return !POE_COMPOSER_IS_FLAT(actor) && POE_COMPOSER_SHARP_HEALED(actor);
         default:
@@ -3616,6 +3613,9 @@ void MMOnline::SendPacket_PlayerUpdate() {
     if (MenuPause::IsPauseMenuOpen()) {
         payload["paused"] = true;
     }
+    if (EnvironmentSync::DefendsRanch()) {
+        payload["defendsRanch"] = true;
+    }
     if (CHECK_WEEKEVENTREG(WEEKEVENTREG_31_80) || CartSync::IsRiding()) {
         payload["inCart"] = true;
     }
@@ -4723,6 +4723,7 @@ void MMOnline::HandlePacket_AllClientState(nlohmann::json& payload) {
             client.frozenActors = existing->second.frozenActors;
             client.isPaused = existing->second.isPaused;
             client.nameTagHeight = existing->second.nameTagHeight;
+            client.defendsRanch = existing->second.defendsRanch;
             client.boss = existing->second.boss;
             client.shots = existing->second.shots;
             client.shotEvents = existing->second.shotEvents;
@@ -4850,6 +4851,7 @@ void MMOnline::HandlePacket_PlayerUpdate(nlohmann::json& payload) {
         }
         MMO_DEBUG_LOG("[MMOnline] Client {} {} the pause menu", clientId, isPaused ? "opened" : "closed");
     }
+    client.defendsRanch = payload.value("defendsRanch", false);
     client.isInCart = payload.value("inCart", false);
     CartSync::ReadPayload(payload, client);
     client.hasBoat = payload.contains("boat") && payload["boat"].is_array() && payload["boat"].size() >= 4;
@@ -5167,6 +5169,10 @@ void MMOnline::UpdateActorAuthority() {
         }
         if (all || (playerState & NPC_FREEZE)) {
             frozen |= MMONLINE_FROZEN_NPCS;
+        }
+        // Without the aliens this player cannot count the kills or tell how the defense ends.
+        if (EnvironmentSync::FollowsInvasion()) {
+            frozen |= MMONLINE_FROZEN_ENEMIES;
         }
     }
 
@@ -5714,8 +5720,6 @@ static void ApplyGuest(Actor* actor, Guest& guest, RemoteArrival& arrival) {
             actor->draw = nullptr;
         } else if (actor->draw == nullptr && actor->id == ACTOR_EN_BOM_BOWL_MAN) {
             actor->draw = EnBomBowlMan_Draw;
-        } else if (actor->draw == nullptr && actor->id == ACTOR_EN_INVADEPOH) {
-            actor->draw = EnInvadepoh_Romani_Draw;
         }
         if (actor->id == ACTOR_EN_PO_COMPOSER) {
             Color_RGBA8 colors[2];
@@ -8774,6 +8778,48 @@ void MMOnline::ApplyServerTime() {
     gSaveContext.save.time = serverTime;
     MMO_DEBUG_LOG("[MMOnline] Server clock applied: 0x{:04X} day {}", gSaveContext.save.time,
                   (int)gSaveContext.save.day);
+}
+
+void MMOnline::UpdateSmoothTime() {
+    // The server sends its clock every 250 ms. A clock that stands still for a pause sends nothing.
+    constexpr int64_t MAX_AHEAD_MS = 500;
+    // A song or a command changed the clock.
+    constexpr double JUMP = 100.0;
+    constexpr double CORRECTION = 0.1;
+    constexpr double DAY = 65536.0;
+
+    if (!hasServerTime) {
+        smoothTimeMs = 0;
+        return;
+    }
+    int64_t now = NowMs();
+    double unitsPerMs = (3 + serverTimeSpeedOffset) * 20 / 1000.0;
+    // The packet was on its way for half of the ping.
+    int64_t age = std::min(now - serverTimeMs, MAX_AHEAD_MS) + std::clamp(pingMs, 0, 400) / 2;
+    double target = serverTime + age * unitsPerMs;
+    double step = (now - smoothTimeMs) * unitsPerMs;
+    // The clock is a ring. Compare the short way around.
+    double diff = std::remainder(target - (smoothTime + step), DAY);
+    if (smoothTimeMs == 0 || std::abs(diff) > JUMP) {
+        smoothTime = target;
+    } else {
+        smoothTime += std::max(0.0, step + diff * CORRECTION);
+    }
+    smoothTime = std::fmod(smoothTime, DAY);
+    smoothTimeMs = now;
+}
+
+extern "C" int MMOnline_InvasionTime(void) {
+    // More than this and the game does not follow the server right now, for example during a song.
+    constexpr s32 MAX_DIFF = 300;
+    const s32 local = gSaveContext.save.time;
+    const MMOnline* mmo = MMOnline::Instance;
+    if (mmo == nullptr || !mmo->isConnected || !mmo->hasServerTime || mmo->smoothTimeMs == 0 ||
+        mmo->serverDay != gSaveContext.save.day || (NowMs() - mmo->serverTimeMs) > SERVER_TIME_MAX_AGE_MS) {
+        return local;
+    }
+    const s32 time = (s32)mmo->smoothTime;
+    return std::abs(time - local) > MAX_DIFF ? local : time;
 }
 
 void MMOnline::HandlePacket_Chat(nlohmann::json& payload) {

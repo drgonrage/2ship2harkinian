@@ -32,6 +32,7 @@
 #include "prevent_bss_reordering.h"
 #include "sys_cfb.h"
 #include "z_en_invadepoh.h"
+#include "2s2h/Network/MMOnline/EnvironmentSync.h"
 #include "z64horse.h"
 #include "overlays/actors/ovl_En_Door/z_en_door.h"
 #include "assets/objects/gameplay_keep/gameplay_keep.h"
@@ -161,6 +162,7 @@ void EnInvadepoh_InvasionHandler_SuccessEnd(EnInvadepoh* this, PlayState* play);
 void EnInvadepoh_InvasionHandler_SetupStartFailureCutscene(EnInvadepoh* this);
 void EnInvadepoh_InvasionHandler_StartFailureCutscene(EnInvadepoh* this, PlayState* play);
 void EnInvadepoh_InvasionHandler_SetupFailureEnd(EnInvadepoh* this);
+void EnInvadepoh_InvasionHandler_WaitForOthers(EnInvadepoh* this, PlayState* play);
 void EnInvadepoh_InvasionHandler_FailureEnd(EnInvadepoh* this, PlayState* play);
 void EnInvadepoh_Alien_WaitForInvasion(EnInvadepoh* this, PlayState* play);
 void EnInvadepoh_Alien_WaitToRespawn(EnInvadepoh* this, PlayState* play);
@@ -310,6 +312,10 @@ static ColliderCylinderInit sDogCylinderInit = {
 static Vec3f sUfoSpawnOffset = { 216.0f, -20.0f, 1395.0f };
 
 static s32 sInvasionState = INVASION_STATE_NONE;
+
+s32 EnInvadepoh_IsInvasionActive(void) {
+    return sInvasionState == INVASION_STATE_ACTIVE;
+}
 
 typedef enum RomaniEyeTexture {
     /* 0 */ ROMANI_EYE_OPEN,
@@ -469,7 +475,7 @@ s32 EnInvadepoh_Alien_AddKill(void) {
  * delay will become zero and aliens will instantly respawn after being defeated.
  */
 void EnInvadepoh_Alien_SetRespawnTime(s32 index) {
-    s32 currentTime = CURRENT_TIME;
+    s32 currentTime = MMOnline_InvasionTime();
 
     if ((CURRENT_DAY == 1) && (currentTime >= CLOCK_TIME(2, 30)) && (currentTime < CLOCK_TIME(5, 15))) {
         s32 spawnDelay = (MAX_KILL_COUNT - EnInvadepoh_Alien_GetKillCount()) * 25.0f;
@@ -730,7 +736,7 @@ s32 EnInvadepoh_Dog_FindClosestPointToTarget(EnInvadepoh* this, Vec3f* target) {
  */
 void EnInvadepoh_Alien_PathComputeProgress(EnInvadepoh* this) {
     s32 pad;
-    s32 currentTime = CURRENT_TIME;
+    s32 currentTime = MMOnline_InvasionTime();
     s32 warpInTime = EnInvadepoh_Alien_GetSpawnTime(EN_INVADEPOH_GET_INDEX(&this->actor));
 
     if (sInvasionState == INVASION_STATE_WAIT) {
@@ -1166,11 +1172,15 @@ s32 EnInvadepoh_SnapToFloor(EnInvadepoh* this) {
  */
 void EnInvadepoh_InvasionHandler_SetInitialInvasionState(EnInvadepoh* this, PlayState* play) {
     if (sInvasionState == INVASION_STATE_NONE) {
-        if (CURRENT_DAY < 1) {
+        if (gSaveContext.save.entrance == ENTRANCE(ROMANI_RANCH, 6) &&
+            CHECK_WEEKEVENTREG(WEEKEVENTREG_DEFENDED_AGAINST_ALIENS)) {
+            // The reward entrance follows the result even if this client's clock is still behind.
+            sInvasionState = INVASION_STATE_SUCCESS;
+        } else if (CURRENT_DAY < 1) {
             // It's before the first day, so the invasion hasn't started yet.
             sInvasionState = INVASION_STATE_WAIT;
         } else if (CURRENT_DAY == 1) {
-            s32 currentTime = CURRENT_TIME;
+            s32 currentTime = MMOnline_InvasionTime();
 
             if ((currentTime < CLOCK_TIME(2, 30)) || (currentTime >= CLOCK_TIME(6, 00))) {
                 // It's before 2:30 AM on the first day, so the invasion hasn't started yet.
@@ -1198,6 +1208,9 @@ void EnInvadepoh_InvasionHandler_SetInitialInvasionState(EnInvadepoh* this, Play
             // defended the ranch to determine the state of the invasion.
             if (CHECK_WEEKEVENTREG(WEEKEVENTREG_DEFENDED_AGAINST_ALIENS)) {
                 sInvasionState = INVASION_STATE_SUCCESS;
+            } else if (MMOnline_StartInvasionWait()) {
+                // The spawn times of this save can be old. The players at the ranch may still defend it.
+                sInvasionState = INVASION_STATE_WAIT;
             } else {
                 sInvasionState = INVASION_STATE_FAILURE;
             }
@@ -1945,6 +1958,17 @@ s32 EnInvadepoh_UpdateEffects(void) {
     return effectActive;
 }
 
+/**
+ * Starts in the middle of an invasion that is already going on.
+ */
+void EnInvadepoh_InvasionHandler_JoinInvasion(EnInvadepoh* this, PlayState* play) {
+    sInvasionState = INVASION_STATE_ACTIVE;
+    EnInvadepoh_InvasionHandler_SpawnUfo(this, play);
+    EnInvadepoh_InvasionHandler_SpawnAliens(this, play);
+    SEQCMD_PLAY_SEQUENCE(SEQ_PLAYER_BGM_MAIN, 0, NA_BGM_ALIEN_INVASION | SEQ_FLAG_ASYNC);
+    EnInvadepoh_InvasionHandler_SetupHandle(this);
+}
+
 void EnInvadepoh_InvasionHandler_Init(EnInvadepoh* this, PlayState* play) {
     s32 alienCount;
     s32 pathIndex;
@@ -1966,16 +1990,15 @@ void EnInvadepoh_InvasionHandler_Init(EnInvadepoh* this, PlayState* play) {
     EnInvadepoh_InvasionHandler_SetCutscenes(this);
     Actor_ChangeCategory(play, &play->actorCtx, &this->actor, ACTORCAT_SWITCH);
 
-    if (sInvasionState == INVASION_STATE_WAIT) {
+    if (MMOnline_WaitsForInvasion()) {
+        this->actionFunc = EnInvadepoh_InvasionHandler_WaitForOthers;
+    } else if (sInvasionState == INVASION_STATE_WAIT) {
         EnInvadepoh_InvasionHandler_SetupWaitForInvasion(this);
     } else if (sInvasionState == INVASION_STATE_ACTIVE) {
-        if (CURRENT_TIME < CLOCK_TIME(2, 31)) {
+        if (MMOnline_InvasionTime() < CLOCK_TIME(2, 31)) {
             EnInvadepoh_InvasionHandler_SetupWaitForInvasion(this);
         } else {
-            EnInvadepoh_InvasionHandler_SpawnUfo(this, play);
-            EnInvadepoh_InvasionHandler_SpawnAliens(this, play);
-            SEQCMD_PLAY_SEQUENCE(SEQ_PLAYER_BGM_MAIN, 0, NA_BGM_ALIEN_INVASION | SEQ_FLAG_ASYNC);
-            EnInvadepoh_InvasionHandler_SetupHandle(this);
+            EnInvadepoh_InvasionHandler_JoinInvasion(this, play);
         }
     } else if (sInvasionState == INVASION_STATE_SUCCESS) {
         if (gSaveContext.save.entrance == ENTRANCE(ROMANI_RANCH, 6)) {
@@ -2141,7 +2164,7 @@ void EnInvadepoh_Ufo_Init(EnInvadepoh* this, PlayState* play) {
     this->actor.draw = EnInvadepoh_Ufo_Draw;
     Actor_ChangeCategory(play, &play->actorCtx, &this->actor, ACTORCAT_NPC);
 
-    if ((sInvasionState == INVASION_STATE_WAIT) || (CURRENT_TIME < CLOCK_TIME(2, 31))) {
+    if ((sInvasionState == INVASION_STATE_WAIT) || (MMOnline_InvasionTime() < CLOCK_TIME(2, 31))) {
         this->actor.world.pos.x += sUfoSpawnOffset.x;
         this->actor.world.pos.y += sUfoSpawnOffset.y + 3000.0f;
         this->actor.world.pos.z += sUfoSpawnOffset.z;
@@ -2325,10 +2348,26 @@ void EnInvadepoh_InvasionHandler_SetupWaitForInvasion(EnInvadepoh* this) {
  * Waits until 2:30 AM, then spawns the UFO and Aliens and starts the invasion intro cutscene.
  */
 void EnInvadepoh_InvasionHandler_WaitForInvasion(EnInvadepoh* this, PlayState* play) {
-    if ((CURRENT_TIME < CLOCK_TIME(6, 00)) && (CURRENT_TIME >= CLOCK_TIME(2, 30))) {
+    s32 currentTime = MMOnline_InvasionTime();
+
+    if ((currentTime < CLOCK_TIME(6, 00)) && (currentTime >= CLOCK_TIME(2, 30))) {
         EnInvadepoh_InvasionHandler_SpawnUfo(this, play);
         EnInvadepoh_InvasionHandler_SpawnAliens(this, play);
         EnInvadepoh_InvasionHandler_SetupStartIntroCutscene(this);
+    }
+}
+
+/**
+ * This player came in late. Waits for the spawn times of the players who are at the ranch, then joins the invasion. If
+ * nobody defends the ranch any more, the invasion has failed.
+ */
+void EnInvadepoh_InvasionHandler_WaitForOthers(EnInvadepoh* this, PlayState* play) {
+    s32 result = MMOnline_PollInvasionWait();
+
+    if (result > 0) {
+        EnInvadepoh_InvasionHandler_JoinInvasion(this, play);
+    } else if (result < 0) {
+        EnInvadepoh_InvasionHandler_SetupFailureEnd(this);
     }
 }
 
@@ -2393,16 +2432,28 @@ void EnInvadepoh_InvasionHandler_SetupHandle(EnInvadepoh* this) {
  * barn). If this happens, then this function will start the failure cutscene.
  */
 void EnInvadepoh_InvasionHandler_Handle(EnInvadepoh* this, PlayState* play) {
-    if ((CURRENT_TIME < CLOCK_TIME(6, 00)) && (CURRENT_TIME >= CLOCK_TIME(5, 15))) {
+    s32 i;
+    s32 currentTime = MMOnline_InvasionTime();
+    s32 result = MMOnline_RanchResult(&this->actor);
+
+    if (result == 1 || (result == 0 && currentTime < CLOCK_TIME(6, 00) && currentTime >= CLOCK_TIME(5, 15))) {
+        if (result == 0) {
+            MMOnline_SendRanchResult(&this->actor, 1);
+        }
         SET_WEEKEVENTREG(WEEKEVENTREG_DEFENDED_AGAINST_ALIENS);
         EnInvadepoh_InvasionHandler_SetupStartSuccessCutscene(this);
-    } else {
-        s32 i;
+        return;
+    }
+    if (result == 2) {
+        EnInvadepoh_InvasionHandler_SetupStartFailureCutscene(this);
+        return;
+    }
 
-        EnInvadepoh_InvasionHandler_SetClosestAlienThreat(this);
-
+    EnInvadepoh_InvasionHandler_SetClosestAlienThreat(this);
+    if (result == 0) {
         for (i = 0; i < this->alienCount; i++) {
             if ((sAliens[i] != NULL) && (sAliens[i]->pathCompleted)) {
+                MMOnline_SendRanchResult(&this->actor, 2);
                 EnInvadepoh_InvasionHandler_SetupStartFailureCutscene(this);
                 break;
             }
@@ -2576,7 +2627,7 @@ void EnInvadepoh_Alien_WaitToRespawn(EnInvadepoh* this, PlayState* play) {
     EnInvadepoh_Alien_PathUpdate(this, play);
     EnInvadepoh_Alien_StepYawAlongPath(this, 0x320, 0);
 
-    if (this->pathProgress > 0.0f) {
+    if (MMOnline_AlienCanRespawn(&this->actor) && (this->pathProgress > 0.0f)) {
         Actor_SetScale(&this->actor, 0.01f);
         EnInvadepoh_SnapToFloor(this);
         EnInvadepoh_SpawnWarpEffect(&this->actor.world.pos);
@@ -2778,8 +2829,10 @@ void EnInvadepoh_Alien_Dead(EnInvadepoh* this, PlayState* play) {
 
     this->timer--;
     if (this->timer <= 0) {
-        EnInvadepoh_Alien_SetRespawnTime(EN_INVADEPOH_GET_INDEX(&this->actor));
-        EnInvadepoh_Alien_AddKill();
+        if (MMOnline_AlienRecordsKill()) {
+            EnInvadepoh_Alien_SetRespawnTime(EN_INVADEPOH_GET_INDEX(&this->actor));
+            EnInvadepoh_Alien_AddKill();
+        }
         Item_DropCollectible(play, &this->actor.world.pos, ITEM00_ARROWS_30);
         EnInvadepoh_Alien_SetupWaitToRespawn(this);
     }
@@ -2803,11 +2856,14 @@ void EnInvadepoh_Alien_WaitForObject(Actor* thisx, PlayState* play2) {
         EnInvadepoh_SetYawAlongPath(this);
         EnInvadepoh_SnapToFloor(this);
 
-        if ((sInvasionState == INVASION_STATE_WAIT) || (CURRENT_TIME < CLOCK_TIME(2, 31))) {
+        if ((sInvasionState == INVASION_STATE_WAIT) || (MMOnline_InvasionTime() < CLOCK_TIME(2, 31))) {
             EnInvadepoh_Alien_SetupWaitForInvasion(this);
         } else if (sInvasionState == INVASION_STATE_ACTIVE) {
             if (this->pathProgress >= 0.0001f) {
                 EnInvadepoh_Alien_SetupFloatForward(this);
+            } else if (!MMOnline_AlienRecordsKill()) {
+                // It is dead in the game of the room master. Here it must not stand at the start until it respawns.
+                EnInvadepoh_Alien_SetupWaitToRespawn(this);
             } else {
                 EnInvadepoh_Alien_SetupWarpIn(this);
             }

@@ -408,6 +408,8 @@ struct MMOnlineClientState {
     bool isPaused = false;
     // Of the name tag above the position of the puppet.
     float nameTagHeight = 0.0f;
+    // The aliens attack Romani Ranch in the game of that player.
+    bool defendsRanch = false;
 
     // The textbox of the NPC that the player talks to, and where that NPC stands.
     MMOnlineTextState text{};
@@ -684,6 +686,10 @@ class MMOnline : public Network {
     u8 serverDay = 0;
     s8 serverTimeSpeedOffset = 0;
     int64_t serverTimeMs = 0;
+    // The clock of the server, moved on every frame. Between two packets it runs by itself,
+    // and small differences go away slowly, so what moves with it never jumps.
+    double smoothTime = 0.0;
+    int64_t smoothTimeMs = 0;
     // The end of the third day. The local game keeps its own clock from Pending
     // until the new cycle starts.
     enum class MoonCrash { None, Pending, Falling };
@@ -879,6 +885,7 @@ class MMOnline : public Network {
     void HandlePacket_WorldTime(nlohmann::json& payload);
     // Sets the local clock to the clock of the server.
     void ApplyServerTime();
+    void UpdateSmoothTime();
     // Collects the arrows, nuts and bombs of the local player, for the next packet.
     void UpdateOwnShots();
     // Finds the cutscene that the local player started, for the next packet.
