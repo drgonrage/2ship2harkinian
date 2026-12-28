@@ -19,6 +19,8 @@ constexpr uint64_t AWAY_TIMEOUT_MS = 4000;
 // that it was away, and says itself that the others go first (FollowAfterSilence).
 constexpr uint64_t BACK_DELAY_MS = 500;
 constexpr uint64_t REFUSED_CLOSE_MS = 1000;
+// Everybody agreed to a song of time, but somebody is busy again. The song waits this long for them.
+constexpr uint64_t BUSY_WAIT_MS = 4000;
 constexpr int POLL_TIMEOUT_US = 20000;
 constexpr int RECV_CHUNK = 8192;
 constexpr int MAX_READS_PER_POLL = 8;
@@ -91,6 +93,12 @@ bool JsonFlag(const nlohmann::json& value, bool fallback) {
         return value.get<int>() != 0;
     }
     return fallback;
+}
+
+// Why a player cannot be asked about a song of time, from a packet of its game. Empty: they can.
+std::string BusyReason(const nlohmann::json& payload) {
+    auto it = payload.find("busy");
+    return it != payload.end() && it->is_string() ? MMOnline::CleanText(it->get<std::string>(), 16) : std::string();
 }
 
 // A whole number field. A wrong type counts as the fallback.
@@ -770,6 +778,7 @@ void Server::HandlePacket(Client& client, nlohmann::json& payload) {
         client.paused = payload.contains("paused") ? JsonFlag(payload["paused"], true) : true;
         // An older game does not say it, but its world does stop.
         client.inMenu = payload.contains("menu") ? JsonFlag(payload["menu"], false) : client.paused;
+        client.busy = BusyReason(payload);
         if (payload.contains("isSaveLoaded")) {
             const bool wasPlaying = IsPlaying(client);
             client.state["isSaveLoaded"] = JsonFlag(payload["isSaveLoaded"], false);
@@ -872,7 +881,7 @@ void Server::HandlePacket(Client& client, nlohmann::json& payload) {
         } else if (type == "KAKASI_VOTE") {
             kind = TimeVoteKind::ScarecrowDance;
         }
-        HandleTimeVote(client.room, client.id, kind, agree);
+        HandleTimeVote(client.room, client.id, kind, agree, BusyReason(payload));
         return;
     }
 
@@ -1341,6 +1350,21 @@ nlohmann::json Server::StateSnapshot() const {
 
 void Server::StartTimeVote(const std::string& room, uint32_t requesterId, TimeVoteKind kind,
                            const nlohmann::json& extra) {
+    // A song of time in the middle of a ride, a game or a cutscene breaks it. Then nobody is asked, and
+    // only the player of the song hears why. An open vote of somebody else goes on.
+    if (kind != TimeVoteKind::ScarecrowDance) {
+        nlohmann::json busy = BusyPlayers(room, requesterId);
+        auto requester = m_clients.find(requesterId);
+        if (!busy.empty() && requester != m_clients.end()) {
+            Log("MMOnlineServer: room '%s' no vote, %zu busy\n", room.c_str(), busy.size());
+            Send(*requester->second, nlohmann::json{ { "type", TimeVoteCancelType(kind) },
+                                                     { "reason", "busy" },
+                                                     { "requesterId", requesterId },
+                                                     { "busy", busy } });
+            return;
+        }
+    }
+
     auto& vote = m_timeVotes[room];
     bool hadPending = vote.active;
     std::string cancelType = TimeVoteCancelType(vote.kind);
@@ -1378,6 +1402,10 @@ void Server::AskVoters(const std::string& room, TimeVote& vote) {
             vote.asked.erase(id);
             continue;
         }
+        // Somebody who joined in the meantime and is busy is asked when they are free.
+        if (vote.kind != TimeVoteKind::ScarecrowDance && !client->busy.empty()) {
+            continue;
+        }
         if (!vote.votes.contains(id) && vote.asked.insert(id).second) {
             Send(*client, vote.prompt);
             // Somebody who was asked late gets time to answer too.
@@ -1388,6 +1416,7 @@ void Server::AskVoters(const std::string& room, TimeVote& vote) {
 
 void Server::UpdateTimeVotes() {
     std::vector<std::string> late;
+    std::vector<std::string> held;
     for (auto& [room, vote] : m_timeVotes) {
         if (!vote.active) {
             continue;
@@ -1396,7 +1425,13 @@ void Server::UpdateTimeVotes() {
             late.push_back(room);
         } else {
             AskVoters(room, vote);
+            if (vote.heldSinceMs != 0) {
+                held.push_back(room);
+            }
         }
+    }
+    for (const std::string& room : held) {
+        CheckTimeVote(room);
     }
     for (const std::string& room : late) {
         Log("MMOnlineServer: room '%s' vote ended, not everybody answered\n", room.c_str());
@@ -1404,7 +1439,21 @@ void Server::UpdateTimeVotes() {
     }
 }
 
-void Server::HandleTimeVote(const std::string& room, uint32_t clientId, TimeVoteKind kind, bool agree) {
+nlohmann::json Server::BusyPlayers(const std::string& room, uint32_t exceptId) const {
+    nlohmann::json players = nlohmann::json::array();
+    for (auto& [id, client] : m_clients) {
+        if (id == exceptId || client->busy.empty() || !client->Connected() || !client->handshaken ||
+            client->room != room || !client->state.contains("isSaveLoaded") ||
+            !JsonFlag(client->state["isSaveLoaded"], false)) {
+            continue;
+        }
+        players.push_back({ { "id", id }, { "name", ShownName(*client) }, { "reason", client->busy } });
+    }
+    return players;
+}
+
+void Server::HandleTimeVote(const std::string& room, uint32_t clientId, TimeVoteKind kind, bool agree,
+                            const std::string& busy) {
     auto it = m_timeVotes.find(room);
     if (it == m_timeVotes.end() || !it->second.active) {
         return;
@@ -1417,7 +1466,14 @@ void Server::HandleTimeVote(const std::string& room, uint32_t clientId, TimeVote
     it->second.votes[clientId] = agree;
 
     if (!agree) {
-        CancelTimeVote(room);
+        auto client = m_clients.find(clientId);
+        if (!busy.empty() && client != m_clients.end()) {
+            // It became busy just before the question came.
+            client->second->busy = busy;
+            CancelTimeVote(room, "busy", { { "busy", BusyPlayers(room, it->second.requesterId) } });
+        } else {
+            CancelTimeVote(room);
+        }
         return;
     }
 
@@ -1431,7 +1487,23 @@ void Server::CheckTimeVote(const std::string& room) {
     }
 
     if (!AllLoadedClientsAgree(room, it->second)) {
+        it->second.heldSinceMs = 0;
         return;
+    }
+
+    // Somebody got on a horse, or into a cutscene, after the yes. Give them a moment.
+    if (it->second.kind != TimeVoteKind::ScarecrowDance) {
+        nlohmann::json busy = BusyPlayers(room);
+        if (!busy.empty()) {
+            const uint64_t now = SteadyMs();
+            if (it->second.heldSinceMs == 0) {
+                it->second.heldSinceMs = now;
+            } else if (now - it->second.heldSinceMs >= BUSY_WAIT_MS) {
+                // Everybody said yes, so everybody hears why nothing happens.
+                CancelTimeVote(room, "busy", { { "busy", busy }, { "agreed", true } });
+            }
+            return;
+        }
     }
 
     uint32_t requesterId = it->second.requesterId;
@@ -1479,13 +1551,14 @@ bool Server::AllLoadedClientsAgree(const std::string& room, const TimeVote& vote
     return true;
 }
 
-void Server::CancelTimeVote(const std::string& room, const char* reason) {
+void Server::CancelTimeVote(const std::string& room, const char* reason, const nlohmann::json& extra) {
     auto it = m_timeVotes.find(room);
     if (it == m_timeVotes.end() || !it->second.active) {
         return;
     }
 
-    nlohmann::json out{ { "type", TimeVoteCancelType(it->second.kind) } };
+    nlohmann::json out{ { "type", TimeVoteCancelType(it->second.kind) }, { "requesterId", it->second.requesterId } };
+    out.update(extra);
     if (reason[0] != '\0') {
         out["reason"] = reason;
     }

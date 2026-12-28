@@ -192,6 +192,13 @@ void UpdateProfile(MMOnline& online) {
 }
 } // namespace
 
+bool MMOnline::IsProfileFromOtherCycle(int cycle) {
+    const auto& saved = profile.saved;
+    return profileLinked && profile.restore && !saved.is_null() && saved["cycle"] != cycle &&
+           saved["slot"] == gSaveContext.fileNum &&
+           saved["name"] == FileName(gSaveContext.save.saveInfo.playerData.playerName);
+}
+
 // Restore before the room applies its flags, shared items and trades. Replaying a
 // personal snapshot after that point could undo another player's progress.
 void MMOnline::RestoreProfileInventory(int cycle) {
@@ -603,9 +610,14 @@ void MMOnline::Tick() {
     // The server advances the clock. This report lets it stop the clock only
     // when every client in the room is paused.
     // A menu that opens or closes counts at once.
+    // So does a player who becomes busy, or free again.
     static bool sWasInMenu = false;
-    if (now - m_lastTimeState >= 1 || sWasInMenu != MenuPause::IsInMenu()) {
+    static std::string sWasBusy;
+    UpdateBusy();
+    std::string busy = BusyReason();
+    if (now - m_lastTimeState >= 1 || sWasInMenu != MenuPause::IsInMenu() || sWasBusy != busy) {
         sWasInMenu = MenuPause::IsInMenu();
+        sWasBusy = busy;
         m_lastTimeState = now;
         SendPacket_TimeState();
     }
@@ -923,6 +935,12 @@ void MMOnline_RegisterHooks() {
             profile.restore = true;
             profile.warned = false;
             profile.autoSelect = false;
+        }
+    });
+
+    COND_HOOK(BeforeEndOfCycleSave, true, []() {
+        if (MMOnline::Instance != nullptr) {
+            MMOnline::Instance->m_savedNewCycle = MMOnline::Instance->timeSong == MMOnline::TimeSong::Reset;
         }
     });
 

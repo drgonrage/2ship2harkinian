@@ -29,6 +29,7 @@
 extern "C" {
 #include "z64.h"
 extern PlayState* gPlayState;
+extern s32 gHorseIsMounted;
 // The pull of a block, in z_player.c.
 void Player_Action_47(Player* thisx, PlayState* play);
 void MMOnline_StartSongOfDoubleTimePrompt(PlayState* play);
@@ -3790,6 +3791,8 @@ void MMOnline::SendPacket_TimeState() {
     payload["paused"] = paused;
     // The world only stops when everybody is in a menu (MenuPause).
     payload["menu"] = loaded && MenuPause::IsInMenu();
+    // Nobody is asked about a song of time then.
+    payload["busy"] = BusyReason();
     payload["time"] = (int)gSaveContext.save.time;
     payload["day"] = (int)gSaveContext.save.day;
     // The server starts the room clock only when a client is in Clock Town.
@@ -3816,12 +3819,144 @@ void MMOnline::SendPacket_SongRequest(const std::string& type) {
     SendJsonToRemote(nlohmann::json{ { "type", type }, { "clientId", ownClientId } });
 }
 
-void MMOnline::SendPacket_SongVote(const std::string& type, bool agree) {
+void MMOnline::SendPacket_SongVote(const std::string& type, bool agree, const std::string& busy) {
     if (!isConnected) {
         return;
     }
 
-    SendJsonToRemote(nlohmann::json{ { "type", type }, { "clientId", ownClientId }, { "agree", agree } });
+    nlohmann::json payload{ { "type", type }, { "clientId", ownClientId }, { "agree", agree } };
+    if (!busy.empty()) {
+        payload["busy"] = busy;
+    }
+    SendJsonToRemote(payload);
+}
+
+// MARK: - Busy players
+
+// A timed game runs, and not only its result.
+static bool IsGameTimerRunning() {
+    for (int timer : { TIMER_ID_POSTMAN, TIMER_ID_MINIGAME_1, TIMER_ID_MINIGAME_2 }) {
+        switch (gSaveContext.timerStates[timer]) {
+            case TIMER_STATE_OFF:
+            case TIMER_STATE_STOP:
+            case TIMER_STATE_6:
+            case TIMER_STATE_7:
+            case TIMER_STATE_POSTMAN_STOP:
+            case TIMER_STATE_POSTMAN_END:
+                break;
+            default:
+                return true;
+        }
+    }
+    return false;
+}
+
+void MMOnline::UpdateBusy() {
+    if (gPlayState == nullptr || !IsSaveLoaded()) {
+        m_heldSinceMs = 0;
+        return;
+    }
+    Player* player = GET_PLAYER(gPlayState);
+    // The own song and its question hold the player too.
+    bool votes = false;
+    for (const MMOnlineTimeVoteState* vote : { &sotVote, &sdtVote, &istVote }) {
+        votes = votes || vote->localRequest || vote->promptOpen;
+    }
+    bool held = Play_InCsMode(gPlayState) || (player->stateFlags1 & PLAYER_STATE1_TALKING) ||
+                gPlayState->msgCtx.msgMode != MSGMODE_NONE;
+    // Between two scenes the player is held as well.
+    bool loads = gPlayState->transitionTrigger != TRANS_TRIGGER_OFF || gPlayState->transitionMode != TRANS_MODE_OFF;
+    if (!held || votes || loads || (player->stateFlags2 & PLAYER_STATE2_USING_OCARINA)) {
+        m_heldSinceMs = 0;
+    } else if (m_heldSinceMs == 0) {
+        m_heldSinceMs = NowMs();
+    }
+}
+
+std::string MMOnline::BusyReason() const {
+    // A door, an item or a short text ends by itself. The question waits for that.
+    constexpr int64_t HELD_MS = 2000;
+
+    if (gPlayState == nullptr || !IsSaveLoaded()) {
+        return "";
+    }
+    Player* player = GET_PLAYER(gPlayState);
+    if (CartSync::IsRiding()) {
+        return "cart";
+    }
+    if (gSaveContext.minigameStatus == MINIGAME_STATUS_ACTIVE || gPlayState->bButtonAmmoPlusOne > 0 ||
+        IsGameTimerRunning()) {
+        return "game";
+    }
+    if (player->stateFlags1 & PLAYER_STATE1_800000) {
+        return "horse";
+    }
+    if (EnvironmentSync::DefendsRanch()) {
+        return "ranch";
+    }
+    if (gPlayState->sceneId == SCENE_SECOM && Environment_IsTimeStopped()) {
+        return "hideout";
+    }
+    if (gPlayState->csCtx.state != CS_STATE_IDLE) {
+        return "cutscene";
+    }
+    if (m_heldSinceMs != 0 && NowMs() - m_heldSinceMs >= HELD_MS) {
+        bool talks = (player->stateFlags1 & PLAYER_STATE1_TALKING) || gPlayState->msgCtx.msgMode != MSGMODE_NONE;
+        return talks ? "talk" : "cutscene";
+    }
+    return "";
+}
+
+// What the player of the song reads when the others are busy.
+static void ShowBusyNotice(const nlohmann::json& payload, uint32_t ownId) {
+    std::vector<std::string> names;
+    std::string reason;
+    bool own = false;
+    if (auto busy = payload.find("busy"); busy != payload.end() && busy->is_array()) {
+        for (const nlohmann::json& player : *busy) {
+            if (!player.is_object()) {
+                continue;
+            }
+            own = own || player.value("id", 0u) == ownId;
+            names.push_back(player.value("name", std::string("Somebody")));
+            reason = player.value("reason", std::string());
+        }
+    }
+
+    Notification::Options notice;
+    notice.remainingTime = 8.0f;
+    if (names.size() == 1 && own) {
+        notice.message = "You were too busy for the song. Time went on without you.";
+    } else if (names.size() == 1) {
+        static const std::unordered_map<std::string, const char*> MESSAGES = {
+            { "horse", "is off riding. Not even time can catch that horse!" },
+            { "cart", "is guarding Cremia's milk. Time waits for the delivery!" },
+            { "game", "is in the middle of a game. Time wants to see the score first!" },
+            { "ranch", "is fighting off Them. Time is hiding in the barn!" },
+            { "hideout", "is sneaking around Sakon's Hideout. Time holds its breath!" },
+            { "cutscene", "is having a dramatic moment. Time would not dare interrupt!" },
+            { "talk", "is deep in conversation. Time is too polite to interrupt!" },
+        };
+        auto message = MESSAGES.find(reason);
+        notice.prefix = names[0];
+        notice.message = message != MESSAGES.end() ? message->second : "is busy. Time will have to wait!";
+    } else if (names.empty()) {
+        notice.message = "The others have their hands full. Time will have to wait!";
+    } else {
+        // The list can be long.
+        std::string all = names[0];
+        for (size_t i = 1; i < names.size() && i < 3; i++) {
+            all += (i + 1 == names.size() ? " and " : ", ") + names[i];
+        }
+        if (names.size() > 3) {
+            all += fmt::format(" and {} more", names.size() - 3);
+        }
+        notice.prefix = all;
+        notice.message = "have their hands full. Time will have to wait!";
+    }
+    SPDLOG_INFO("[MMOnline] Notice: song refused, {} busy ({}): {} {}", names.size(), reason, notice.prefix,
+                notice.message);
+    Notification::Emit(notice);
 }
 
 void MMOnline::OnLocalSongPlayed(MMOnlineTimeVoteState& state, const std::string& requestType) {
@@ -3868,6 +4003,20 @@ void MMOnline::HandleSongVotePrompt(MMOnlineTimeVoteState& state, const std::str
     state.promptQueued = true;
 }
 
+bool MMOnline::MayOpenVotePrompt(MMOnlineTimeVoteState& state, const std::string& voteType) {
+    if (!state.promptQueued) {
+        return false;
+    }
+    if (std::string busy = BusyReason(); !busy.empty()) {
+        state.promptQueued = false;
+        MMO_DEBUG_LOG("[MMOnline] No prompt for the song of another player, busy: {}", busy);
+        SendPacket_SongVote(voteType, false, busy);
+        return false;
+    }
+    return gPlayState->msgCtx.msgMode == MSGMODE_NONE && !Play_InCsMode(gPlayState) &&
+           gPlayState->transitionTrigger == TRANS_TRIGGER_OFF;
+}
+
 void MMOnline::CloseSongVoteTextbox(u8 promptMode, u8 remotePromptMode) {
     if (gPlayState == nullptr) {
         return;
@@ -3887,6 +4036,11 @@ void MMOnline::HandleSongVoteCancel(const nlohmann::json& payload, MMOnlineTimeV
         SPDLOG_INFO("[MMOnline] Notice: vote timed out");
         Notification::Emit(
             { .message = "The song was not played: not every player answered in time.", .remainingTime = 6.0f });
+    }
+
+    if (payload.value("reason", std::string()) == "busy" && IsSaveLoaded() &&
+        (payload.value("requesterId", 0u) == ownClientId || payload.value("agreed", false))) {
+        ShowBusyNotice(payload, ownClientId);
     }
 
     bool involved = state.localRequest || state.promptOpen || state.promptQueued;
@@ -3924,6 +4078,8 @@ void MMOnline::StartTimeSong(TimeSong song) {
     timeSong = song;
     m_timeSongStartMs = NowMs();
     m_sawNewCycle = false;
+    m_savedNewCycle = false;
+    m_newCycleIdleMs = 0;
 }
 
 void MMOnline::UpdateTimeSong() {
@@ -3956,12 +4112,40 @@ void MMOnline::UpdateTimeSong() {
     }
 }
 
+void MMOnline::RetryNewCycle() {
+    constexpr int64_t IDLE_MS = 1000;
+
+    MessageContext* msgCtx = &gPlayState->msgCtx;
+    if (timeSong != TimeSong::Reset || m_sawNewCycle || sotVote.applyPending || msgCtx->msgMode != MSGMODE_NONE ||
+        msgCtx->ocarinaMode == OCARINA_MODE_APPLY_SOT || gPlayState->transitionTrigger != TRANS_TRIGGER_OFF ||
+        gPlayState->transitionMode != TRANS_MODE_OFF) {
+        m_newCycleIdleMs = 0;
+        return;
+    }
+    if (m_newCycleIdleMs == 0) {
+        m_newCycleIdleMs = NowMs();
+        return;
+    }
+    if (NowMs() - m_newCycleIdleMs < IDLE_MS) {
+        return;
+    }
+    m_newCycleIdleMs = 0;
+    SPDLOG_INFO("[MMOnline] The new cycle got lost, saved {}. Starting it again", m_savedNewCycle);
+    if (m_savedNewCycle) {
+        // Not twice: it counts the cycles and empties the ammo.
+        msgCtx->ocarinaMode = OCARINA_MODE_APPLY_SOT;
+    } else {
+        sotVote.applyPending = true;
+    }
+}
+
 void MMOnline::ApplySongOfTimeState() {
     if (gPlayState == nullptr || !IsSaveLoaded()) {
         return;
     }
 
     MessageContext* msgCtx = &gPlayState->msgCtx;
+    RetryNewCycle();
 
     // The Song of Time new cycle sets ocarinaMode to APPLY_SOT. Run the
     // transition (cutscene and Clock Tower entrance) here, so it happens on
@@ -3974,13 +4158,15 @@ void MMOnline::ApplySongOfTimeState() {
         }
         gSaveContext.nextCutsceneIndex = 0xFFF7;
         gPlayState->transitionTrigger = TRANS_TRIGGER_START;
+        // Nobody plays the song on a horse, so the game does not expect it. The player would sit on Epona
+        // in Clock Town.
+        gHorseIsMounted = false;
         msgCtx->ocarinaMode = OCARINA_MODE_END;
         msgCtx->msgMode = MSGMODE_NONE;
         msgCtx->msgLength = 0;
     }
 
-    if (sotVote.promptQueued && msgCtx->msgMode == MSGMODE_NONE && gPlayState->csCtx.state == CS_STATE_IDLE &&
-        gPlayState->transitionTrigger == TRANS_TRIGGER_OFF) {
+    if (MayOpenVotePrompt(sotVote, SOT_VOTE)) {
         sotVote.promptQueued = false;
         sotVote.promptOpen = true;
         Message_StartTextbox(gPlayState, 0x1B8A, NULL);
@@ -4005,8 +4191,7 @@ void MMOnline::ApplySongOfDoubleTimeState() {
 
     MessageContext* msgCtx = &gPlayState->msgCtx;
 
-    if (sdtVote.promptQueued && msgCtx->msgMode == MSGMODE_NONE && gPlayState->csCtx.state == CS_STATE_IDLE &&
-        gPlayState->transitionTrigger == TRANS_TRIGGER_OFF) {
+    if (MayOpenVotePrompt(sdtVote, SDT_VOTE)) {
         sdtVote.promptQueued = false;
         sdtVote.promptOpen = true;
         MMOnline_StartSongOfDoubleTimePrompt(gPlayState);
@@ -4035,8 +4220,7 @@ void MMOnline::ApplyInvertedSongOfTimeState() {
 
     MessageContext* msgCtx = &gPlayState->msgCtx;
 
-    if (istVote.promptQueued && msgCtx->msgMode == MSGMODE_NONE && gPlayState->csCtx.state == CS_STATE_IDLE &&
-        gPlayState->transitionTrigger == TRANS_TRIGGER_OFF) {
+    if (MayOpenVotePrompt(istVote, IST_VOTE)) {
         istVote.promptQueued = false;
         istVote.promptOpen = true;
         MMOnline_StartInvertedSongOfTimePrompt(gPlayState);

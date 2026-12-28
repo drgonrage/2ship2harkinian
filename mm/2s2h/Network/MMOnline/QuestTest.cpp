@@ -26,6 +26,22 @@ extern "C" {
 
 extern s32 sSakonHideoutPhase;
 extern s32 sKafeiCoupleCsPhase;
+extern s32 gHorseIsMounted;
+
+extern u16 sPersistentCycleWeekEventRegs[ARRAY_COUNT(gSaveContext.save.saveInfo.weekEventReg)];
+typedef struct PersistentCycleSceneFlags {
+    u32 switch0;
+    u32 switch1;
+    u32 chest;
+    u32 collectible;
+} PersistentCycleSceneFlags;
+extern PersistentCycleSceneFlags sPersistentCycleSceneFlags[SCENE_MAX];
+
+void MMOnline_StartSongOfDoubleTimePrompt(PlayState* play);
+void MMOnline_StartInvertedSongOfTimePrompt(PlayState* play);
+void MMOnline_NotifySongOfTimePlayed(void);
+void MMOnline_NotifySongOfDoubleTimePlayed(void);
+void MMOnline_NotifyInvertedSongOfTimePlayed(void);
 }
 
 namespace {
@@ -33,6 +49,8 @@ constexpr int64_t LOG_MS = 500;
 
 u16 sButtons = 0;
 int sButtonFrames = 0;
+u16 sNote = 0;
+int sNoteFrames = 0;
 s8 sStickX = 0;
 s8 sStickY = 0;
 int sStickFrames = 0;
@@ -57,6 +75,73 @@ void MovePlayer(f32 x, f32 y, f32 z) {
     player->actor.world.pos = { x, y, z };
     player->actor.prevPos = player->actor.world.pos;
     player->actor.home.pos = player->actor.world.pos;
+}
+
+// Opens the prompt as the game does after the song: 0 is the Song of Time, 1 the Song of Double Time and
+// 2 the Inverted Song of Time.
+void PlayTimeSong(int song) {
+    MessageContext* msgCtx = &gPlayState->msgCtx;
+    if (song == 1) {
+        MMOnline_StartSongOfDoubleTimePrompt(gPlayState);
+        msgCtx->ocarinaMode = OCARINA_MODE_PROCESS_DOUBLE_TIME;
+        MMOnline_NotifySongOfDoubleTimePlayed();
+    } else if (song == 2) {
+        MMOnline_StartInvertedSongOfTimePrompt(gPlayState);
+        msgCtx->ocarinaMode = OCARINA_MODE_PROCESS_INVERTED_TIME;
+        MMOnline_NotifyInvertedSongOfTimePlayed();
+    } else {
+        Message_StartTextbox(gPlayState, 0x1B8A, nullptr);
+        msgCtx->ocarinaMode = OCARINA_MODE_PROCESS_SOT;
+        MMOnline_NotifySongOfTimePlayed();
+    }
+}
+
+// Turns on every flag of the story and of the scenes, as if the player had done all there is.
+void SetAllFlags() {
+    for (int byte = 0; byte < (int)ARRAY_COUNT(gSaveContext.save.saveInfo.weekEventReg); byte++) {
+        for (int bit = 0; bit < 8; bit++) {
+            SET_WEEKEVENTREG((byte << 8) | (1 << bit));
+        }
+    }
+    for (int scene = 0; scene < SCENE_MAX; scene++) {
+        CycleSceneFlags& flags = gSaveContext.cycleSceneFlags[scene];
+        flags.switch0 = flags.switch1 = flags.chest = flags.collectible = flags.clearedRoom = 0xFFFFFFFF;
+        for (int flag = 0; flag < 64; flag++) {
+            GameInteractor_ExecuteOnSceneFlagSet(scene, FLAG_CYCL_SCENE_SWITCH, flag);
+        }
+        for (int flag = 0; flag < 32; flag++) {
+            GameInteractor_ExecuteOnSceneFlagSet(scene, FLAG_CYCL_SCENE_CHEST, flag);
+            GameInteractor_ExecuteOnSceneFlagSet(scene, FLAG_CYCL_SCENE_CLEARED_ROOM, flag);
+        }
+    }
+}
+
+// The flags that the Song of Time turns off (z_sram_NES.c) and that are on now.
+nlohmann::json CycleFlags() {
+    nlohmann::json out = nlohmann::json::array();
+    for (int byte = 0; byte < (int)ARRAY_COUNT(gSaveContext.save.saveInfo.weekEventReg); byte++) {
+        for (int bit = 0; bit < 8; bit++) {
+            bool stays = ((sPersistentCycleWeekEventRegs[byte] >> (2 * bit)) & 3) != 0;
+            if (!stays && CHECK_WEEKEVENTREG((byte << 8) | (1 << bit))) {
+                out.push_back(fmt::format("event {}:{:02x}", byte, 1 << bit));
+            }
+        }
+    }
+    for (int scene = 0; scene < SCENE_MAX; scene++) {
+        const CycleSceneFlags& flags = gSaveContext.cycleSceneFlags[scene];
+        const PersistentCycleSceneFlags& stay = sPersistentCycleSceneFlags[scene];
+        const std::pair<const char*, u32> words[] = { { "switch0", flags.switch0 & ~stay.switch0 },
+                                                      { "switch1", flags.switch1 & ~stay.switch1 },
+                                                      { "chest", flags.chest & ~stay.chest },
+                                                      { "collectible", flags.collectible & ~stay.collectible },
+                                                      { "cleared", flags.clearedRoom } };
+        for (const auto& [name, word] : words) {
+            if (word != 0) {
+                out.push_back(fmt::format("scene {:#x} {} {:08x}", scene, name, word));
+            }
+        }
+    }
+    return out;
 }
 
 void Run(const std::string& line) {
@@ -106,6 +191,10 @@ void Run(const std::string& line) {
     } else if (command == "press") {
         sButtons = (u16)number();
         sButtonFrames = std::max(1, (int)number());
+    } else if (command == "note") {
+        // The ocarina reads the controller itself.
+        sNote = (u16)number();
+        sNoteFrames = std::max(1, (int)number());
     } else if (command == "stick") {
         sStickX = (s8)number();
         sStickY = (s8)number();
@@ -122,6 +211,20 @@ void Run(const std::string& line) {
         // Offline only: online the server has the clock.
         gSaveContext.save.day = (s32)number();
         gSaveContext.save.time = (u16)number();
+    } else if (command == "text") {
+        // A text that stays until it is read.
+        Message_StartTextbox(gPlayState, (u16)number(), nullptr);
+    } else if (command == "ride") {
+        // On Epona after the next warp, as when the player rides out of a scene.
+        Item_Give(gPlayState, ITEM_SONG_EPONA);
+        gHorseIsMounted = true;
+    } else if (command == "allflags") {
+        SetAllFlags();
+    } else if (command == "cycleflags") {
+        nlohmann::json flags = CycleFlags();
+        SPDLOG_INFO("[MMOnline] Quest test: {} flags of the cycle: {}", flags.size(), flags.dump());
+    } else if (command == "song") {
+        PlayTimeSong((int)number());
     } else if (command == "hold") {
         // Onto C-left, to show it to somebody.
         gSaveContext.save.saveInfo.equips.buttonItems[0][EQUIP_SLOT_C_LEFT] = (u8)number();
@@ -232,6 +335,10 @@ void RegisterQuestTest() {
             }
             input->cur.button |= sButtons;
             sButtonFrames--;
+        }
+        if (sNoteFrames > 0) {
+            gPadMgr.inputs[0].cur.button |= sNote;
+            sNoteFrames--;
         }
         if (sStickFrames > 0) {
             input->cur.stick_x = sStickX;

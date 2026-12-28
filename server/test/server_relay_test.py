@@ -386,6 +386,83 @@ class TimeVoteTest(ServerCase):
         beta.send(dict(type="SOT_VOTE", agree=False))
         self.assertNotIn("reason", alpha.expect("SOT_CANCEL", 1))
 
+    def set_busy(self, client, busy):
+        client.send(dict(type="TIME_STATE", isSaveLoaded=True, paused=False, day=1, time=0x5000, sceneNum=10, busy=busy))
+
+    def test_nobody_is_asked_while_somebody_is_busy(self):
+        alpha, beta, gamma = self.join("Alpha"), self.join("Beta"), self.join("Gamma")
+        self.set_busy(beta, "horse")
+        time.sleep(0.2)
+        for kind in ("SOT", "SDT", "IST"):
+            with self.subTest(kind):
+                self.start_vote(alpha, kind)
+                cancel = alpha.expect(kind + "_CANCEL", 1)
+                self.assertEqual((cancel["reason"], cancel["requesterId"]), ("busy", alpha.client_id))
+                self.assertEqual(cancel["busy"], [dict(id=beta.client_id, name="Beta", reason="horse")])
+                for client in (beta, gamma):
+                    self.assertIsNone(client.expect(kind + "_PROMPT", 0.2))
+                    self.assertIsNone(client.expect(kind + "_CANCEL", 0.1), "only Alpha hears of it")
+        # The one who is busy does not stop their own song.
+        self.start_vote(beta, "IST")
+        self.assertTrue(alpha.expect("IST_PROMPT", 1))
+        # A song that is refused leaves the open vote of another player alone.
+        self.set_busy(gamma, "talk")
+        time.sleep(0.2)
+        self.start_vote(alpha, "SDT")
+        self.assertEqual(len(alpha.expect("SDT_CANCEL", 1)["busy"]), 2)
+        self.assertIsNone(beta.expect("IST_CANCEL", 0.2))
+        self.set_busy(beta, "")
+        self.set_busy(gamma, "")
+        time.sleep(0.2)
+        self.start_vote(alpha)
+        self.assertTrue(beta.expect("SOT_PROMPT", 1))
+        self.assertTrue(gamma.expect("SOT_PROMPT", 1))
+
+    def test_becoming_busy_during_the_vote(self):
+        alpha, beta, gamma = self.join("Alpha"), self.join("Beta"), self.join("Gamma")
+        # Before the prompt opens: the game says no by itself.
+        self.start_vote(alpha)
+        self.assertTrue(beta.expect("SOT_PROMPT", 1))
+        beta.send(dict(type="SOT_VOTE", agree=False, busy="cutscene"))
+        cancel = alpha.expect("SOT_CANCEL", 1)
+        self.assertEqual((cancel["reason"], cancel["busy"][0]["reason"]), ("busy", "cutscene"))
+        self.assertNotIn("agreed", cancel)
+        # After the yes: the song waits a moment.
+        self.set_busy(beta, "")
+        time.sleep(0.2)
+        self.start_vote(alpha)
+        beta.send(dict(type="SOT_VOTE", agree=True))
+        self.set_busy(beta, "horse")
+        time.sleep(0.2)
+        gamma.send(dict(type="SOT_VOTE", agree=True))
+        self.assertIsNone(alpha.expect("SOT_RESET", 0.5))
+        self.set_busy(beta, "")
+        self.assertTrue(alpha.expect("SOT_RESET", 1))
+
+    def test_a_player_who_loads_a_save_busy_is_asked_later(self):
+        alpha, beta, gamma = self.join("Alpha"), self.join("Beta"), self.join("Gamma")
+        self.set_loaded(beta, False)
+        self.start_vote(alpha)
+        self.assertTrue(gamma.expect("SOT_PROMPT", 1))
+        self.set_busy(beta, "cutscene")
+        self.assertIsNone(beta.expect("SOT_PROMPT", 0.4))
+        self.set_busy(beta, "")
+        self.assertTrue(beta.expect("SOT_PROMPT", 1))
+
+
+class BusyAfterYesTest(ServerCase):
+    def test_the_song_gives_up(self):
+        alpha, beta = self.join("Alpha"), self.join("Beta")
+        alpha.send(dict(type="SDT_REQUEST"))
+        alpha.send(dict(type="SDT_VOTE", agree=True))
+        self.assertTrue(beta.expect("SDT_PROMPT", 1))
+        beta.send(dict(type="TIME_STATE", isSaveLoaded=True, paused=False, busy="horse"))
+        beta.send(dict(type="SDT_VOTE", agree=True))
+        for client in (alpha, beta):
+            cancel = client.expect("SDT_CANCEL", 6)
+            self.assertEqual((cancel["reason"], cancel["agreed"]), ("busy", True))
+        self.assertIsNone(alpha.expect("SDT_APPLY", 0.3))
+
 
 class WorldChangeTest(ServerCase):
     """Lasting changes with a number, as the game sends them."""

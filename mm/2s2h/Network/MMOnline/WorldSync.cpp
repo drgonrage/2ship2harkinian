@@ -319,6 +319,15 @@ bool StaysInNewCycle(const FlagId& flag) {
     return (word & (1u << flag.bit)) != 0;
 }
 
+// The same for the flags of the story.
+bool EventStaysInNewCycle(int event) {
+    int bit = 0;
+    while (bit < 7 && (event & (1 << bit)) == 0) {
+        bit++;
+    }
+    return ((sPersistentCycleWeekEventRegs[event >> 8] >> (2 * bit)) & 3) != 0;
+}
+
 // An actor that sets a flag here while the actor of another player clears it
 // would go on forever.
 bool IsFlickering(const FlagId& flag) {
@@ -655,8 +664,7 @@ void OnOwnEvent(int event, bool on) {
     if (IsFlickering(id)) {
         return;
     }
-    bool keep = ((sPersistentCycleWeekEventRegs[id.scene] >> (2 * bit)) & 3) != 0;
-    AddChange(id, on, keep);
+    AddChange(id, on, EventStaysInNewCycle(event));
 }
 
 // MARK: - The Bombers
@@ -1051,7 +1059,7 @@ extern "C" int MMOnline_ClaimBomber(int number) {
     }
     claim = { BomberClaim::Waiting, NowMs() };
     int bit = EventBit(event);
-    bool keep = ((sPersistentCycleWeekEventRegs[event >> 8] >> (2 * bit)) & 3) != 0;
+    bool keep = EventStaysInNewCycle(event);
     Send({ { "type", "WORLD_BOMBER_CATCH" }, { "number", number }, { "bit", bit }, { "keep", keep } });
     return 0;
 }
@@ -2105,6 +2113,39 @@ std::set<FlagId> RoomFlags(const nlohmann::json& payload) {
     return flags;
 }
 
+// The others began a new cycle while this player was away, so the Song of Time never ran on this save.
+// The room clears its own flags (ClearWhatRoomLacks). This one clears those that stay with the player, with
+// the rules of Sram_SaveEndOfCycle.
+void ClearMissedCycle() {
+    int cleared = 0;
+    for (int byte = 0; byte < (int)ARRAY_COUNT(gSaveContext.save.saveInfo.weekEventReg); byte++) {
+        for (int bit = 0; bit < 8; bit++) {
+            int event = (byte << 8) | (1 << bit);
+            if (CHECK_WEEKEVENTREG(event) && !EventStaysInNewCycle(event)) {
+                WEEKEVENTREG(byte) &= ~(1 << bit);
+                cleared++;
+            }
+        }
+    }
+    for (int scene = 0; scene < SCENE_MAX; scene++) {
+        CycleSceneFlags& flags = gSaveContext.cycleSceneFlags[scene];
+        const PersistentCycleSceneFlags& keep = sPersistentCycleSceneFlags[scene];
+        flags.switch0 &= keep.switch0;
+        flags.switch1 &= keep.switch1;
+        flags.chest &= keep.chest;
+        flags.collectible &= keep.collectible;
+        flags.clearedRoom = 0;
+    }
+    const PersistentCycleSceneFlags& keep = sPersistentCycleSceneFlags[Play_GetOriginalSceneId(gPlayState->sceneId)];
+    ActorContextSceneFlags& live = gPlayState->actorCtx.sceneFlags;
+    live.switches[0] &= keep.switch0;
+    live.switches[1] &= keep.switch1;
+    live.chest &= keep.chest;
+    live.collectible[0] &= keep.collectible;
+    live.clearedRoom = 0;
+    SPDLOG_INFO("[MMOnline] This player missed a new cycle: {} flags of the old one are off", cleared);
+}
+
 // The server keeps what was done in the room. What this player did elsewhere is
 // gone: each flag that the room shares and does not have goes off. The flags
 // that stay with each player are kept. The flags of the room come on after this.
@@ -2404,6 +2445,9 @@ void GivePendingShows() {
 void Handle(const std::string& type, const nlohmann::json& payload) {
     if (type == "WORLD_STATE") {
         sCycle = Int(payload, "cycle", 0);
+        if ((sSaveCycle != 0 && sSaveCycle != sCycle) || MMOnline::Instance->IsProfileFromOtherCycle(sCycle)) {
+            ClearMissedCycle();
+        }
         MMOnline::Instance->RestoreProfileInventory(sCycle);
         // The items first: their flags tell if this player has them already. Then
         // the save loses the items that the room does not have.

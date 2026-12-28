@@ -140,7 +140,7 @@ Each JSON object has a `type` field:
 | `WORLD_TORCH` | both | One torch was lit, and for how many milliseconds (`ms`, -1 for good). |
 | `WORLD_SCENE_ENTER` | client → server | The client entered a scene. When nobody else is in it, the scene starts over. |
 | `WORLD_SCENE_CLEAR` | server → client | The temporary flags and torches of a scene are gone. |
-| `TIME_STATE` | client → server | The pause state, `sceneNum`, `day` and `time` of one client, once a second. The server uses it to start the room clock when the client is in Clock Town, and to stop the clock only when every loaded client is paused. `menu` says that the player is in a menu, and is also sent at once when that changes. |
+| `TIME_STATE` | client → server | The pause state, `sceneNum`, `day` and `time` of one client, once a second. The server uses it to start the room clock when the client is in Clock Town, and to stop the clock only when every loaded client is paused. `menu` says that the player is in a menu, and is also sent at once when that changes. `busy` says why the player cannot be asked about a song of time, or is empty. |
 | `ROOM_PAUSED` | server → client | `paused`: every player of the room is in a menu, so the world stops. Sent when a client joins and on every change. See [The pause menu](#the-pause-menu). |
 | `WORLD_TIME` | server → client | The clock of the room: `time`, `day` and the client id that reported it. The server owns it and advances it. Sent when a client joins, four times a second, and when the clock starts or stops. |
 | `HEARTBEAT` | both | Keeps an idle client connected. The server echoes an optional `sentMs` to the sender so the game can estimate transit time for rolling boulders. With `pingMs`, the last ping that this game measured (-1 for none), the answer also has `pings`: the client id and ping of each player in the room. |
@@ -191,6 +191,13 @@ python3 server/test/mmo_proxy_test.py --case clock   # one case
 - `--case kafei --headless` (Linux and macOS) plays Sakon's Hideout three times with two games: together
   to the end, with a player who comes in later, and with a lost mask. It steers the games through
   `mmonline_test_commands.txt` (`gMMOnline.DebugQuestTest`, see `QuestTest.cpp`).
+- `--case busy --headless` (Linux and macOS) has one player play the songs of time while the other rides
+  Epona or reads a text, and then when both are free. The way the busy player is found is in
+  [Busy players](#busy-players).
+- `--case cycle --headless` (Linux and macOS) turns on every flag of the story and of the scenes, and checks
+  that a new cycle turns off all that the original game does not keep: for players who are there, for one whose
+  scene loads just as the vote passes, and for one without a connection (`--scene together`, `interrupted` or
+  `away`).
 - `--case chat` (needs `--headless`, Linux) presses real keys in two hidden games
   (`virtual_keyboard.py`). It checks that typing does not move the player, that
   Escape cancels without opening the menu, that a message reaches both games, and
@@ -261,7 +268,8 @@ morning of day 1.
 When a vote for the Song of Time or the Song of Double Time passes, the server
 sends `SOT_RESET` or `SDT_APPLY` and then the new clock.
 
-A vote waits for every player in the room with a loaded save. A player who joins
+A vote waits for every player in the room with a loaded save, and does not start while one of them is
+[busy](#busy-players). A player who joins
 or loads a save while the vote is open is asked too. The vote stays open for 60
 seconds (`--vote-seconds`), and a player who is asked late gets at least half of
 that. Then the server sends the cancel packet with `"reason": "timeout"`, and
@@ -303,6 +311,43 @@ Every client sends `TIME_STATE` once a second with its pause state. The clock
 stops only when all loaded clients in the room are paused, for example in the
 pause menu, a message or a cutscene. A clock with no loaded clients is also
 stopped. A client that is not paused keeps the room clock running.
+
+### What a new cycle resets
+
+Each game resets its own save with the code of the original (`Sram_SaveEndOfCycle`), and the server drops
+the flags and items of the room that do not have `keep`. Two cases need help:
+
+- A scene that loads just as the vote passes takes the new cycle away from that game. `MMOnline::RetryNewCycle`
+  starts it again, and does not reset the save twice.
+- A player without a connection misses it. When the state of the room comes with another cycle than the save
+  had, `WorldSync` turns off the flags of the old cycle (`ClearMissedCycle`).
+
+Some options turn a flag on again at once. *Skip Misc Interactions* makes Romani act as if she had met Link,
+opens the gates of Clock Town and moves the Deku salesman. These flags are shared, so one player with the option is enough.
+
+### Busy players
+
+A song of time in the middle of a ride, a minigame or a cutscene breaks it. So nobody is asked while a
+player with a loaded save is busy. The server answers the request with the cancel packet with
+`"reason": "busy"` and the players in `busy`. Only the player of the song gets it, and reads who is busy
+with what. An open vote of somebody else goes on.
+
+Each game reports `busy` in `TIME_STATE`, at once when it changes (`MMOnline::BusyReason`):
+
+| `busy` | The player |
+|---|---|
+| `horse` | rides Epona |
+| `cart` | is on Cremia's cart |
+| `game` | plays a minigame or a room with a timer |
+| `ranch` | defends the ranch from the aliens |
+| `hideout` | is in Sakon's Hideout |
+| `cutscene` | watches a cutscene, or cannot move for more than 2 seconds |
+| `talk` | has had a text open for more than 2 seconds |
+
+A door, a scene that loads and the pause menu do not count, the question waits for them. When the player becomes busy
+after the question was sent, the game answers no with `busy`. When it happens after the yes, the song
+waits up to 4 seconds and then ends with `"agreed": true`, and everybody reads why. A player who joins busy is
+asked when they are free. Pierre's dance has no such rule.
 
 ## The pause menu
 

@@ -3258,6 +3258,247 @@ def run_kafei(args):
             yield from results
 
 
+def run_busy(args):
+    """A song of time while the other player rides Epona, reads, and is free again."""
+    milk_road, clock_town, milk_road_entrance = 0x22, 0x6F, 0x1F << 9
+    riding = 1 << 23
+    port = args.server_port + 490
+    root = tempfile.mkdtemp(prefix="mmo_busy_")
+    with open(os.path.join(root, "state.json"), "w") as file:
+        json.dump({"version": 1, "rooms": {"default": {"visited": True, "day": 1, "time": 0x8000}}}, file)
+    server = subprocess.Popen([args.server, "tls=0", "profiles=0", "--port", str(port), "--state",
+                               os.path.join(root, "state.json")], stdin=subprocess.PIPE,
+                              stdout=subprocess.DEVNULL, stderr=subprocess.STDOUT)
+    homes = [os.path.join(root, who) for who in ("alpha", "beta")]
+    games = []
+
+    def states(index):
+        return [json.loads(line.split("Quest state ", 1)[1])
+                for line in read_game_log(homes[index]).splitlines() if "Quest state {" in line]
+
+    def tell(index, *lines):
+        with open(os.path.join(homes[index], "mmonline_test_commands.txt"), "a") as file:
+            file.write("".join(line + "\n" for line in lines))
+
+    def until(check, seconds):
+        end = time.time() + seconds
+        while time.time() < end:
+            try:
+                if check():
+                    return True
+            except IndexError:
+                pass  # no state yet
+            time.sleep(0.4)
+        return False
+
+    def refused(song, reason):
+        """Alpha plays the song. True when only Alpha hears why nothing happens."""
+        seen = len(states(1))
+        notices = [read_game_log(home).count("Notice: song refused") for home in homes]
+        tell(0, "song %d" % song)
+        ok = until(lambda: "song refused, 1 busy (%s): Beta" % reason in read_game_log(homes[0]), 5)
+        time.sleep(2)
+        now = [read_game_log(home).count("Notice: song refused") for home in homes]
+        asked = any(0x1B8A <= state["text"][1] <= 0x1B8D or 0x7050 <= state["text"][1] <= 0x7060
+                    for state in states(1)[seen:] if state["text"][0])
+        return ok and not asked and now == [notices[0] + 1, notices[1]] and states(0)[-1]["text"][0] == 0
+
+    try:
+        for home, who in zip(homes, ("Alpha", "Beta")):
+            prepare_home(args.repo, args.template, home, who, port, milk_road_entrance, (-2914.0, 1.0, 1276.0),
+                         {"DebugQuestTest": 1})
+            with open(home + ".out", "w") as log:
+                games.append(start_game(args, home, os.environ, log, len(games)))
+            time.sleep(2)
+        if not until(lambda: all(states(index)[-1]["scene"] == milk_road for index in (0, 1)), 60):
+            yield False, "both games start"
+            return
+        tell(1, "ride", "warp %d" % milk_road_entrance)
+        yield until(lambda: states(1)[-1]["player"][3] & riding, 20), "Beta rides Epona"
+        time.sleep(4)
+        for song, name in enumerate(("Song of Time", "Song of Double Time", "Inverted Song of Time")):
+            yield refused(song, "horse"), "the %s waits while Beta rides" % name
+
+        end = time.time() + 12
+        while time.time() < end and states(1)[-1]["player"][3] & riding:
+            tell(1, "press 0x8000 3")
+            time.sleep(1.5)
+        yield not states(1)[-1]["player"][3] & riding, "Beta gets off"
+        tell(1, "text 0x1b95")
+        time.sleep(3.5)
+        yield refused(0, "talk"), "the Song of Time waits while Beta reads"
+        tell(1, "press 0x8000 3")
+        time.sleep(2)
+
+        # As after a ride into this scene. The new cycle must not put Beta back on the horse.
+        tell(1, "ride")
+        tell(0, "song 0")
+        yield until(lambda: states(1)[-1]["text"][0] and states(1)[-1]["text"][1] == 0x1B8A, 8), "a free Beta is asked"
+
+        def back():
+            for index in (0, 1):
+                if states(index)[-1]["text"][0]:
+                    tell(index, "press 0x8000 2")
+            return all(states(index)[-1]["scene"] == clock_town and states(index)[-1]["day"] == 1 and
+                       not states(index)[-1]["text"][0] and states(index)[-1]["cs"][0] == -1 for index in (0, 1))
+
+        yield until(back, 45), "both start the new cycle"
+        time.sleep(1)
+        yield not any(states(index)[-1]["player"][3] & riding for index in (0, 1)), "both on foot in Clock Town"
+    finally:
+        for number in (signal.SIGTERM, signal.SIGKILL if os.name != "nt" else signal.SIGTERM):
+            for game in games:
+                signal_game(game, number)
+            time.sleep(1)
+        server.terminate()
+
+
+def run_cycle(args):
+    """Every flag of the story and of the scenes across a new cycle, for a player who is there, one whose scene
+    loads at the wrong moment, and one who has no connection."""
+    clock_town, clock_town_entrance = 0x6F, 0x6C << 9
+    # Without the first visit of Clock Town, which would keep the players busy. The option turns two flags on as
+    # soon as the town loads (SkipGateGuards.cpp, SkipDekuSalesman.cpp).
+    skips = {"SkipMiscInteractions": 1, "SkipStoryCutscenes": 1}
+    set_by_skips = {"event 12:20", "event 73:04"}
+
+    def play(name, offset, steps):
+        port = args.server_port + 520 + offset
+        root = tempfile.mkdtemp(prefix="mmo_cycle_")
+        with open(os.path.join(root, "state.json"), "w") as file:
+            json.dump({"version": 1, "rooms": {"default": {"visited": True, "day": 1, "time": 0x5555}}}, file)
+        server = subprocess.Popen([args.server, "tls=0", "profiles=0", "--port", str(port), "--state",
+                                   os.path.join(root, "state.json")], stdin=subprocess.PIPE,
+                                  stdout=subprocess.DEVNULL, stderr=subprocess.STDOUT)
+        homes = [os.path.join(root, who) for who in ("alpha", "beta")]
+        games = []
+
+        class Pair:
+            frozen = set()
+
+            @staticmethod
+            def log(index):
+                return read_game_log(homes[index])
+
+            def state(self, index):
+                lines = [line for line in self.log(index).splitlines() if "Quest state {" in line]
+                return json.loads(lines[-1].split("Quest state ", 1)[1])
+
+            @staticmethod
+            def tell(index, *lines):
+                with open(os.path.join(homes[index], "mmonline_test_commands.txt"), "a") as file:
+                    file.write("".join(line + "\n" for line in lines))
+
+            def until(self, check, seconds, answer=False):
+                end = time.time() + seconds
+                while time.time() < end:
+                    try:
+                        for index in {0, 1} - self.frozen if answer else ():
+                            if self.state(index)["text"][0]:
+                                self.tell(index, "press 0x8000 2")
+                        if check():
+                            return True
+                    except IndexError:
+                        pass  # no state yet
+                    time.sleep(0.4)
+                return False
+
+            def flags(self, index):
+                seen = self.log(index).count("flags of the cycle")
+                self.tell(index, "cycleflags")
+                self.until(lambda: self.log(index).count("flags of the cycle") > seen, 5)
+                flags = json.loads(re.findall(r"flags of the cycle: (\[.*\])", self.log(index))[-1])
+                return [flag for flag in flags if flag not in set_by_skips]
+
+            def sing(self):
+                """True when everybody who can is in the new cycle."""
+                self.tell(0, "song 0")
+                here = {0, 1} - self.frozen
+                return (self.until(lambda: all(self.state(i)["scene"] == 8 for i in here), 15, True) and
+                        self.until(lambda: all(self.state(i)["scene"] == clock_town and self.state(i)["day"] == 1 and
+                                               not self.state(i)["text"][0] and self.state(i)["cs"][0] == -1
+                                               for i in here), 45, True))
+
+            def freeze(self, index, on):
+                signal_game(games[index], signal.SIGSTOP if on else signal.SIGCONT)
+                (self.frozen.add if on else self.frozen.discard)(index)
+
+        pair = Pair()
+        try:
+            for home, who in zip(homes, ("Alpha", "Beta")):
+                prepare_home(args.repo, args.template, home, who, port, clock_town_entrance, (0.0, 0.0, 0.0),
+                             {"DebugQuestTest": 1})
+                path = os.path.join(home, "2ship2harkinian.json")
+                with open(path) as file:
+                    config = json.load(file)
+                config["CVars"].setdefault("gEnhancements", {}).setdefault("Cutscenes", {}).update(skips)
+                with open(path, "w") as file:
+                    json.dump(config, file)
+                with open(home + ".out", "w") as log:
+                    games.append(start_game(args, home, os.environ, log, len(games)))
+                time.sleep(2)
+            if not pair.until(lambda: all(pair.state(index)["scene"] == clock_town for index in (0, 1)), 60):
+                return [(False, "%s: both games start" % name)]
+            time.sleep(2)
+            return [(ok, "%s: %s" % (name, message)) for ok, message in steps(pair)]
+        finally:
+            for number in (signal.SIGCONT, signal.SIGTERM, signal.SIGKILL):
+                for game in games:
+                    signal_game(game, number)
+                time.sleep(0 if number == signal.SIGCONT else 1)
+            server.terminate()
+
+    def there(pair):
+        pair.tell(1, "allflags")
+        time.sleep(4)
+        yield all(len(pair.flags(index)) > 500 for index in (0, 1)), "every flag is on for both"
+        yield pair.sing(), "both start the new cycle"
+        time.sleep(2)
+        left = [pair.flags(index) for index in (0, 1)]
+        yield not any(left), "nothing of the old cycle is left (%s)" % str(left)[:200]
+
+    def interrupted(pair):
+        pair.tell(0, "allflags")
+        time.sleep(4)
+        pair.tell(0, "song 0")
+        pair.until(lambda: pair.state(1)["text"][0], 8)
+        time.sleep(1)
+        pair.tell(1, "press 0x8000 2")
+        time.sleep(0.6)
+        pair.tell(0, "press 0x8000 2")
+        # The scenes load as the vote passes, so the new cycle does not get to start.
+        for _ in range(3):
+            for index in (0, 1):
+                pair.tell(index, "warp %d" % clock_town_entrance)
+            time.sleep(0.15)
+        yield pair.until(lambda: any("The new cycle got lost" in pair.log(index) for index in (0, 1)), 15, True), (
+            "a scene that loads takes the new cycle away")
+        yield pair.until(lambda: all(pair.log(index).count("Time song done") for index in (0, 1)), 45, True), (
+            "both start it again")
+        time.sleep(3)
+        left = [pair.flags(index) for index in (0, 1)]
+        yield not any(left), "nothing of the old cycle is left (%s)" % str(left)[:200]
+
+    def away(pair):
+        pair.tell(1, "allflags")
+        time.sleep(4)
+        pair.freeze(1, True)
+        time.sleep(22)  # the server gives up after 20
+        yield pair.sing(), "the others start a new cycle without the player"
+        pair.freeze(1, False)
+        yield pair.until(lambda: "missed a new cycle" in pair.log(1), 25), "the player comes back and hears of it"
+        time.sleep(2)
+        left = [pair.flags(index) for index in (0, 1)]
+        yield not any(left), "nothing of the old cycle is left (%s)" % str(left)[:200]
+
+    cases = [("Together", 0, there), ("Interrupted", 5, interrupted), ("Away", 10, away)]
+    if args.scene:
+        cases = [case for case in cases if args.scene.lower() in case[0].lower()]
+    with ThreadPoolExecutor(len(cases) or 1) as pool:
+        for results in pool.map(lambda case: play(*case), cases):
+            yield from results
+
+
 def run_things(args):
     """One player breaks, kills, cuts and takes things. The other one must see the same."""
     done, frames = "Test frame 300", range(20, 301, 20)
@@ -3487,7 +3728,7 @@ def main():
     parser.add_argument(
         "--case",
         choices=("all", "stable", "clock", "enemy", "death", "world", "songs", "spawn", "kill", "owner", "grass", "environment", "hearts",
-                 "takeover", "progress", "chat", "lobby", "soaring", "temple", "ranch", "ride", "kafei", "obstacles", "things", "dawns"),
+                 "takeover", "progress", "chat", "lobby", "soaring", "temple", "ranch", "ride", "kafei", "busy", "cycle", "obstacles", "things", "dawns"),
         default="all",
     )
     args = parser.parse_args()
@@ -3620,6 +3861,16 @@ def main():
 
     if args.case in ("all", "kafei") and os.name != "nt":
         for ok, message in run_kafei(args):
+            print("  %s %s" % ("PASS" if ok else "FAIL", message))
+            passed = passed and ok
+
+    if args.case in ("all", "busy") and os.name != "nt":
+        for ok, message in run_busy(args):
+            print("  %s %s" % ("PASS" if ok else "FAIL", message))
+            passed = passed and ok
+
+    if args.case in ("all", "cycle") and os.name != "nt":
+        for ok, message in run_cycle(args):
             print("  %s %s" % ("PASS" if ok else "FAIL", message))
             passed = passed and ok
 

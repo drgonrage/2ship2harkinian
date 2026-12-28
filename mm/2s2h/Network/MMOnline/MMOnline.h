@@ -749,6 +749,8 @@ class MMOnline : public Network {
 
     bool IsSaveLoaded() const;
     void RestoreProfileInventory(int cycle);
+    // True when the server knows this save from another cycle of the room.
+    bool IsProfileFromOtherCycle(int cycle);
     // This machine was silent, so another client runs the enemies and NPCs. Follow it
     // for a moment before taking them back, or they would jump to an old state.
     void FollowAfterSilence();
@@ -786,7 +788,16 @@ class MMOnline : public Network {
     // plays the song asks the room. The other clients get the game prompt and
     // vote. When every client agrees the server changes the room clock.
     void SendPacket_SongRequest(const std::string& type);
-    void SendPacket_SongVote(const std::string& type, bool agree);
+    // busy: why this player cannot answer now. See BusyReason.
+    void SendPacket_SongVote(const std::string& type, bool agree, const std::string& busy = "");
+    // Why this player must not be asked about a song of time now: "horse", "cart", "game", "ranch",
+    // "hideout", "cutscene" or "talk". Empty when they can be asked.
+    std::string BusyReason() const;
+    // Every frame: how long the player is held already.
+    void UpdateBusy();
+    // The prompt of another player's song may open. When this player became busy, it answers no.
+    bool MayOpenVotePrompt(MMOnlineTimeVoteState& state, const std::string& voteType);
+    int64_t m_heldSinceMs = 0;
     void OnLocalSongPlayed(MMOnlineTimeVoteState& state, const std::string& requestType);
     void OnSongChoice(MMOnlineTimeVoteState& state, const std::string& voteType, bool agree);
     void HandleSongVotePrompt(MMOnlineTimeVoteState& state, const std::string& voteType);
@@ -808,6 +819,11 @@ class MMOnline : public Network {
     void UpdateTimeSong();
     int64_t m_timeSongStartMs = 0;
     bool m_sawNewCycle = false;
+    // The save already has the new cycle, and only the way to its cutscene is left.
+    bool m_savedNewCycle = false;
+    int64_t m_newCycleIdleMs = 0;
+    // A scene that loads at the wrong moment takes the new cycle away. Starts it again.
+    void RetryNewCycle();
     // Where the Song of Double Time goes: 6:00 or 18:00. -1 when the server did
     // not say.
     int m_timeSongTarget = -1;

@@ -69,6 +69,8 @@ struct Client {
     bool paused = true;
     // It is in the pause menu, from the same packet.
     bool inMenu = false;
+    // Why its player cannot be asked about a song of time now, from the same packet. Empty: free.
+    std::string busy;
     // What it was told about the menus of the room last. Nothing yet: empty.
     std::optional<bool> toldMenuPause;
     // The clock that its game shows, from the same packet. Day -1 without a save.
@@ -178,6 +180,8 @@ struct TimeVote {
     std::unordered_set<uint32_t> asked;
     // Then the vote ends without a change.
     uint64_t deadlineMs = 0;
+    // Since when everybody agrees, but somebody became busy after the yes. 0: not so.
+    uint64_t heldSinceMs = 0;
 };
 
 // Without control characters, spaces around it and more than maxCharacters.
@@ -290,10 +294,15 @@ class Server {
     // extra goes into the prompt, for example where Pierre stands.
     void StartTimeVote(const std::string& room, uint32_t requesterId, TimeVoteKind kind,
                        const nlohmann::json& extra = nlohmann::json::object());
-    void HandleTimeVote(const std::string& room, uint32_t clientId, TimeVoteKind kind, bool agree);
+    // busy: why the player cannot be asked. Such a no ends the vote as "busy".
+    void HandleTimeVote(const std::string& room, uint32_t clientId, TimeVoteKind kind, bool agree,
+                        const std::string& busy = "");
+    // The players with a loaded save who cannot take part in a song of time now: id, name and reason.
+    nlohmann::json BusyPlayers(const std::string& room, uint32_t exceptId = 0) const;
     void CheckTimeVote(const std::string& room);
-    // reason: goes to the clients, for example "timeout". Empty after a no.
-    void CancelTimeVote(const std::string& room, const char* reason = "");
+    // reason: goes to the clients, for example "timeout". Empty after a no. extra goes into the packet too.
+    void CancelTimeVote(const std::string& room, const char* reason = "",
+                        const nlohmann::json& extra = nlohmann::json::object());
     // Asks everybody with a loaded save who was not asked yet.
     void AskVoters(const std::string& room, TimeVote& vote);
     // Late players and votes that take too long.
