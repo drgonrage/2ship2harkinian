@@ -124,10 +124,10 @@ Each JSON object has a `type` field:
 | `ALL_CLIENT_STATE` | server → client | Full list of clients in the room. Each entry has `self` set for the receiving client. Sent on join, leave and disconnect. |
 | `UPDATE_CLIENT_STATE` | both | One client's slow state changed (scene, room, entrance, form, name). The server stores it and relays it to the room. |
 | `PLAYER_UPDATE` | both | Realtime player position, rotation, pose, form, Tatl, weapon effects, sounds, the note of the instrument, the tip of the hookshot while it is out and the textbox of the NPC that the player talks to. Sent once per frame, only when another client is in the same scene. The server gives it to every client with a loaded save in that scene. An older game sends one for each client, with `targetClientId`, and the server forwards it to that one only. |
-| `NPC_UPDATE` | both | NPC positions, angles, poses and AI state, twenty times a second. The server forwards it to the rest of the room. |
-| `ENEMY_UPDATE` | both | Enemy positions, angles, velocity, health and the colour filter of the last hit, twenty times a second. Each enemy also carries the spawn point that names it. The server forwards it to the rest of the room. |
+| `NPC_UPDATE` | both | NPC positions, angles, poses and AI state, twenty times a second. The server forwards it to the clients in the same scene. |
+| `ENEMY_UPDATE` | both | Enemy positions, angles, velocity, health and the colour filter of the last hit, twenty times a second. Each enemy also carries the spawn point that names it. The server forwards it to the clients in the same scene and in-game room, or in the whole scene when `carried` is set. |
 | `ENEMY_DEATH` | both | One enemy died: id, params and the spawn point that names it. Any client sends it for an enemy that it killed, and the other clients kill their copy. The server relays it to the rest of the room. |
-| `ENEMY_SPAWN` | both | One client made an enemy that the other clients may not have: id, params, home position, world position, rotation and health. The server sends it only to the clients that are in the same scene and within 4000 units of the spawn point. |
+| `ENEMY_SPAWN` | both | One client made an enemy that the other clients may not have: id, params, home position, world position, rotation and health. The server sends it only to the clients that are in the same scene and in-game room and within 4000 units of the spawn point. |
 | `ROOM_INFO` | server → client | `room`, `saveId`, the id of the room's save slots, `session`, a secret of this client, and `features`, what this server can do that an older one cannot (`worldAck`, `playerRelay`, `chat`, `lobby`). Sent after the handshake. |
 | `WORLD_STATE_REQUEST` | client → server | Asks for the shared world. Sent on join and after a new cycle. |
 | `WORLD_STATE` | server → client | The shared world of the room: `cycle`, the scene flags (`scenes`), the flags that only last while a player is in the scene (`temp`), the lit `torches`, the `items` and the `trades`. |
@@ -622,8 +622,9 @@ The room master is the lowest client id in the same scene and room. It runs the
 enemy AI and sends `ENEMY_UPDATE` every frame. The other clients follow it.
 
 The game only updates actors that its own camera can see. So the room master also
-wakes the enemies within 4000 units of every other player in the room, and the
-NPCs within 2000 units. An enemy goes after the nearest player. While it updates,
+wakes the enemies within 4000 units of every other player in the room. The client
+that runs the NPCs of the scene, which can be another one, wakes the NPCs within
+2000 units of every other player. An enemy goes after the nearest player. While it updates,
 the puppet of that player takes the place of the local player. Enemies that are
 not in `EnemyStateTable.c` still only notice the room master.
 
