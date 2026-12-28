@@ -67,8 +67,12 @@ Shops, signs, and talks that a player starts. Only scenes that start for the who
   list of tested scenes, and is not on everywhere at once.
 - **Options that skip parts of the story.** Two players can have different ones, so a step can be missing in one
   game. A later step also ends the earlier ones. Test every scene with "Skip Story Cutscenes" on and off.
-- **A different text in each game**, for example when only one player has the Bombers' Notebook. A step only
-  counts for the same text. If the texts differ, that player turns their own.
+  This goes away when the room sets these options, see "Room settings" in
+  [docs/MULTIPLAYER_TODO.md](docs/MULTIPLAYER_TODO.md).
+- **A different text in each game.** Story items and flags are shared, also the Bombers' Notebook, so these texts
+  are the same. But some characters say something else to a Goron or to somebody with a certain mask, and each
+  player has their own form and mask. A step only counts for the same text. If the texts differ, that player
+  turns their own.
 
 ## Steps
 

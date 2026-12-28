@@ -122,3 +122,8 @@ Not started. The normal quests and scenes come first.
   - A player who is alone, or left alone, goes back to the original way, so that nobody gets stuck.
   - A setting chooses between the two ways, because the rooms take turns and each player has to wait for the other.
   - The hard parts: the doors hand over the control and play short cutscenes (`z_obj_nozoki.c`, `z_en_test3.c`), and Kafei must pass to another player when his player disconnects. `HideoutSync.cpp` already shares the switches, the belt and the look of Kafei. See [KafeiQuest.md](../KafeiQuest.md).
+- [ ] **Room settings** — Options that change the game belong to the room, and only admins and the server can set them: the cutscene skips, what the Song of Time resets, difficulty, cheats, minigames, and time savers like the Dampé skip. Graphics, camera, controls, sound, fast text and autosave stay personal.
+  - The server keeps them with the room and sends them to everybody who joins.
+  - While connected, the menu shows them greyed out. The player's own values stay saved, and count again offline.
+  - A change in the middle of a cutscene waits until it is over.
+  - The cutscene skips come first, because they matter for [the shared cutscenes](../cutscenesyncplan.md).
