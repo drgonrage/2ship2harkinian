@@ -28,7 +28,8 @@ PLACE_APART_MS = 3000
 # clock:    the day and the time when both players arrive
 # setup:    commands for both games before they arrive
 # start:    the room and the position to start at, for a room that has no entrance
-# begin:    for a scene that somebody starts: commands, and seconds to wait. "both" is for both players
+# begin:    for a scene that somebody starts: commands, and seconds to wait. "both" is for both players,
+#           "only 0" and "only 1" for one of them, and a "/" command for the server
 # by:       the player who begins, 0 or 1. The first one runs the characters and reads slowly
 # talk:     only the player who begins has the texts, and the other one looks on
 # done:     one of these texts has to appear in both games. A scene that never gets there does not pass
@@ -36,12 +37,13 @@ PLACE_APART_MS = 3000
 # own:      texts that every player reads alone
 # bottles:  how many each player gets
 # passers:  characters who only walk by. They can stand still for one player for a while, so they are only a note
+# walks:    a character who has to go on in both games, more than 200 units
 # skips:    with the options that skip cutscenes. They replace some scenes with a text of their own
 # again:    play it once before, then the Song of Time, and look at it in the next cycle
 # shares:   False plays it without shared scenes. Then the test has to find something
 Scene = namedtuple("Scene", "name entrance clock setup start begin by talk done gives own bottles passers "
-                            "seconds skips again shares",
-                   defaults=((), None, (), 0, False, (), (), (), 0, (), 60, False, False, True))
+                            "seconds skips again shares walks",
+                   defaults=((), None, (), 0, False, (), (), (), 0, (), 60, False, False, True, 0))
 
 
 def by_both(scene):
@@ -59,6 +61,9 @@ def talk_to(actor, distance):
 
 
 ANJU, KAFEI, SHOPKEEPER = 0x202, 0x159, 0x1C4
+POSTMAN, SAKON, SCRUB, ROSA, MAYOR, BOMBER, DOG = 0x1D5, 0x237, 0x1BD, 0x27B, 0x26F, 0x280, 0x9C
+SOUTH_TOWN, WEST_TOWN, MAYORS_OFFICE, GREAT_FAIRY, MILK_BAR = 0x6C << 9, 0x6A << 9, 1 << 4, 0x23 << 9, 0x12 << 9
+SCRUB_IS_HERE, HAD_MAYORS_MEETING, TALKED_IN_BAR = 0x4904, 0x3C08, 0x5908
 INN, LAUNDRY_POOL, EAST_CLOCK_TOWN, CURIOSITY_SHOP = 0x5E << 9, 0x6D << 9, 0x69 << 9, 0x07 << 9 | 1 << 4
 ROMANIS_THANKS = 0x32 << 9 | 6 << 4
 PENDANT = 0x30
@@ -111,6 +116,34 @@ SCENES = (
     # Everything about them starts again in the next cycle, and so do the cutscenes.
     REVEAL._replace(name=REVEAL.name + ", in the next cycle", again=True),
     REUNION._replace(name="Kafei, the reunion, in the next cycle", again=True),
+    # The rest of Clock Town.
+    *by_both(Scene("the Rosa Sisters", WEST_TOWN, "1 20:00", setup=("item 67",),
+                   begin=("mask 14", "to 635 60", 1.5, "press 0x4000 300"), gives=(0x4B80, 0x4D04), own=(0x0C,),
+                   passers=(BOMBER,), seconds=80)),
+    Scene("the mayor, the meeting", MAYORS_OFFICE, "1 11:00", gives=(HAD_MAYORS_MEETING,), seconds=90),
+    Scene("Great Fairy, the mask, in the next cycle", GREAT_FAIRY, "1 10:00", setup=flags(0x0880) + ("item 50",),
+          begin=("both", "to 339 200"), seconds=110, again=True),
+    *(Scene("Great Fairy %d" % number, GREAT_FAIRY | number << 4, "1 10:00", setup=("fairies", "item 50"),
+            begin=("both", "to 339 200"), seconds=110) for number in (1, 2, 3, 4)),
+    *by_both(Scene("the scrub flies to his flower", SOUTH_TOWN, "1 10:00", begin=("to %d 60" % SCRUB,),
+                   gives=(SCRUB_IS_HERE,), passers=(DOG,), talk=True)),
+    # Both press A in the same moment. It is one talk, with the answer of the first player.
+    Scene("the mayor, asked by both", MAYORS_OFFICE, "1 11:00", setup=flags(HAD_MAYORS_MEETING),
+          begin=("both",) + talk_to(MAYOR, 80), done=(0x2ABC,)),
+    Scene("the postman, asked by both", MILK_BAR, "3 18:30", setup=("posted",),
+          begin=("/settime 3 19:27", 9, "both") + talk_to(POSTMAN, 60), done=(0x27AD,), gives=(TALKED_IN_BAR,)),
+    # The message of the Room Key is for each player, and she goes on after it.
+    Scene("Anju, one says no", INN, "1 14:30", done=(0x28A9,), own=(0xA0, 0x28AD),
+          begin=("both", "to %d 60" % ANJU, 4, "press 0x8000 3", 0.4, "only 1", "stick 0 -80 700", 3)),
+    Scene("Anju, the first one says no", INN, "1 14:30", done=(0x28A3,),
+          begin=("both", "to %d 60" % ANJU, 4, "press 0x8000 3", 0.4, "only 0", "stick 0 -80 700", 3)),
+    # The clock goes on while the first player talks, and so do the characters with a schedule.
+    *(Scene("%s walks during a talk" % name, entrance, before, setup=setup, talk=True, walks=walker, passers=(DOG,),
+            begin=("only 0", "read 0", "to %d 70" % partner, 4, "press 0x8000 3", 1.5, "/settime " + clock, 12, "read 6"))
+      for name, walker, entrance, before, clock, setup, partner in (
+          ("the postman", POSTMAN, SOUTH_TOWN, "1 9:00", "1 9:36", flags(SCRUB_IS_HERE), SCRUB),
+          ("Kafei", KAFEI, SOUTH_TOWN, "1 6:00", "1 6:03", flags(SCRUB_IS_HERE), SCRUB),
+          ("Sakon", SAKON, WEST_TOWN, "2 23:00", "2 0:02", (), ROSA))),
 )
 
 
@@ -121,6 +154,18 @@ def read_marks(log):
 
 def read_states(log):
     return [json.loads(line.split("Quest state ", 1)[1]) for line in log.splitlines() if "Quest state {" in line]
+
+
+def find_way(states_, actor, start, end):
+    """How far a character went while a text of a character was open for the first player."""
+    way, last = 0.0, None
+    for state in states_:
+        place = next((entry[3] for entry in state["actors"] if entry[0] == actor), None)
+        if start <= state["ms"] <= end and place and last:
+            step = math.dist(place[:3], last[:3])
+            way += step if step < 300 else 0  # not the jump of the clock
+        last = place
+    return way
 
 
 def find_pages(marks, start, end):
@@ -312,6 +357,11 @@ def play(args, tools, number, scene):
                 for step in scene.begin:
                     if step == "both":
                         who = (0, 1)
+                    elif step in ("only 0", "only 1"):
+                        who = (int(step[-1]),)
+                    elif isinstance(step, str) and step.startswith("/"):
+                        server.stdin.write((step + "\n").encode())
+                        server.stdin.flush()
                     elif isinstance(step, str):
                         for index in who:
                             tell(index, step)
@@ -354,6 +404,12 @@ def play(args, tools, number, scene):
         apart, notes = compare_characters(*rows, start, end, scene.passers)
         problems = (compare_texts(*pages, own=scene.own, talk=scene.talk) + apart +
                     compare_flags(*((old, new[-1]) for old, new in zip(before, rows))))
+        if scene.walks:
+            texts_open = [ms for ms, text, _, _ in read_marks(logs[0]) if text and start <= ms <= end]
+            for who, states_ in zip(("first", "second"), rows):
+                way = find_way(states_, scene.walks, min(texts_open, default=end), max(texts_open, default=end) + 11000)
+                if way < 200:
+                    problems.append("character %X only goes %d units for the %s player" % (scene.walks, way, who))
         wrong = []
         for who, old, new in zip(("first", "second"), before, rows):
             bottles = new[-1]["bottles"] - old["bottles"]

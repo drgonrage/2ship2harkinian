@@ -1226,6 +1226,8 @@ s32 EnTest3_HandleSchedule_MoveToWaypoint(EnTest3* this, PlayState* play) {
     return ret;
 }
 
+s32 MMOnline_KeepsSchedule(PlayState* play); // 2S2H [MMOnline]
+
 void EnTest3_Action_FollowSchedule(EnTest3* this, PlayState* play) {
     EnTest3ScheduleResultData* schResultData;
     ScheduleOutput scheduleOutput;
@@ -1234,8 +1236,10 @@ void EnTest3_Action_FollowSchedule(EnTest3* this, PlayState* play) {
         ((this->scheduleResult == KAFEI_SCH_ENTERING_SAKONS_HIDEOUT) ||
          (this->scheduleResult == KAFEI_SCH_HEARD_BELL_RING) || (this->scheduleResult == KAFEI_SCH_RUNNING_TO_TOWN))
             ? 3
-        : Play_InCsMode(play) ? 0
-                              : R_TIME_SPEED + ((void)0, gSaveContext.save.timeSpeedOffset);
+        : (Play_InCsMode(play) &&
+           (!MMOnline_KeepsSchedule(play) || (play->msgCtx.talkActor == &this->player.actor))) // 2S2H [MMOnline]
+            ? 0
+            : R_TIME_SPEED + ((void)0, gSaveContext.save.timeSpeedOffset);
 
     if (Schedule_RunScript(play, sScheduleScript, &scheduleOutput)) {
         if (this->scheduleResult != scheduleOutput.result) {

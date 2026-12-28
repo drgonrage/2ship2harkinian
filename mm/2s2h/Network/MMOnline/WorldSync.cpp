@@ -475,6 +475,7 @@ constexpr int LEAVING_EVENTS[] = {
     WEEKEVENTREG_33_02,
     WEEKEVENTREG_RESOLVED_MAYOR_MEETING, // the visitors leave the office of the mayor
     WEEKEVENTREG_ENTERED_BOMBERS_CODE,   // the guard of the hideout stands aside
+    WEEKEVENTREG_73_04,                  // the business scrub is in his flower, the one who flew there is gone
 };
 
 bool IsLeavingEvent(int event) {
@@ -1224,6 +1225,9 @@ bool LeaveLikeThere(Actor* actor, int event) {
             }
             return true;
         }
+        case WEEKEVENTREG_73_04:
+            Actor_Kill(actor);
+            return true;
         default:
             return true;
     }
@@ -1254,6 +1258,8 @@ bool IsLeavingActor(const Actor* actor, int event) {
             return actor->id == ACTOR_OBJ_MOON_STONE;
         case WEEKEVENTREG_RECEIVED_LAND_TITLE_DEED:
             return actor->id == ACTOR_EN_SELLNUTS;
+        case WEEKEVENTREG_73_04:
+            return actor->id == ACTOR_EN_SELLNUTS && (actor->params & 1);
         case WEEKEVENTREG_61_10:
         case WEEKEVENTREG_61_80:
         case WEEKEVENTREG_62_04:

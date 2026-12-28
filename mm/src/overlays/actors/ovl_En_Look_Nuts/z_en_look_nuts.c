@@ -147,12 +147,15 @@ void EnLookNuts_SetupPatrol(EnLookNuts* this) {
     this->actionFunc = EnLookNuts_Patrol;
 }
 
+s32 MMOnline_KeepsSchedule(PlayState* play); // 2S2H [MMOnline]
+
 void EnLookNuts_Patrol(EnLookNuts* this, PlayState* play) {
     f32 sp34 = 0.0f;
     f32 sp30;
 
     SkelAnime_Update(&this->skelAnime);
-    if (Play_InCsMode(play)) {
+    if (Play_InCsMode(play) &&
+        !MMOnline_KeepsSchedule(play)) { // 2S2H [MMOnline] A talk does not stop them for the others
         this->actor.speed = 0.0f;
         return;
     }
@@ -210,7 +213,8 @@ void EnLookNuts_StandAndWait(EnLookNuts* this, PlayState* play) {
 
     SkelAnime_Update(&this->skelAnime);
     Math_ApproachZeroF(&this->actor.speed, 0.3f, 1.0f);
-    if (!Play_InCsMode(play) && !D_80A6862C && (this->eventTimer == 0)) {
+    if ((!Play_InCsMode(play) || MMOnline_KeepsSchedule(play)) && !D_80A6862C &&
+        (this->eventTimer == 0)) { // 2S2H [MMOnline]
         this->eventTimer = 10;
         switch (this->waitTimer) {
             case 0:

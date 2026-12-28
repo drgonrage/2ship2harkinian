@@ -62,6 +62,13 @@ int sStickFrames = 0;
 bool sAsks = false;
 // Turns each text by itself, with so many frames between two presses.
 int sReadFrames = 0;
+// The player counts as in a talk, without a character who has to be there.
+int sTalkFrames = 0;
+
+// The name of the place, for everybody who comes in. It is not part of what happens there.
+bool IsSceneTitle(u16 textId) {
+    return textId >= 0x100 && textId < 0x150;
+}
 
 std::string CommandPath() {
     return Ship::Context::GetPathRelativeToAppDirectory("mmonline_test_commands.txt", appShortName);
@@ -250,7 +257,7 @@ void Run(const std::string& line) {
         // On a C button, or the game takes it off again.
         int mask = (int)number();
         u8 item = mask != PLAYER_MASK_NONE ? ITEM_MASK_TRUTH + mask - PLAYER_MASK_TRUTH : ITEM_NONE;
-        gSaveContext.save.saveInfo.equips.buttonItems[0][EQUIP_SLOT_C_LEFT] = item;
+        gSaveContext.save.saveInfo.equips.buttonItems[0][EQUIP_SLOT_C_DOWN] = item; // C-left is for "hold"
         GET_PLAYER(gPlayState)->currentMask = mask;
     } else if (command == "item") {
         Item_Give(gPlayState, (u8)number());
@@ -271,6 +278,8 @@ void Run(const std::string& line) {
         SceneSync::StopSharingForTest();
     } else if (command == "read") {
         sReadFrames = (int)number();
+    } else if (command == "talking") {
+        sTalkFrames = (int)number();
     } else if (command == "ask") {
         // As a character that asks something and closes the text after the answer.
         sAsks = true;
@@ -279,6 +288,13 @@ void Run(const std::string& line) {
         // On Epona after the next warp, as when the player rides out of a scene.
         Item_Give(gPlayState, ITEM_SONG_EPONA);
         gHorseIsMounted = true;
+    } else if (command == "posted") {
+        // The postman has the Priority Mail since now. His way to the Milk Bar goes by the time since then.
+        D_801F4E78 = CURRENT_TIME;
+        SET_WEEKEVENTREG(WEEKEVENTREG_86_01);
+    } else if (command == "fairies") {
+        // Every Great Fairy is whole again.
+        gSaveContext.save.saveInfo.permanentSceneFlags[SCENE_YOUSEI_IZUMI].unk_14 = 0x1FFFFF;
     } else if (command == "human") {
         // After the next warp. The first Song of Time makes a Deku of Link.
         gSaveContext.save.playerForm = PLAYER_FORM_HUMAN;
@@ -417,6 +433,7 @@ void LogState() {
     state["switches"] = { sw[0], sw[1], sw[2], sw[3] };
     state["leader"] = MMOnline::Instance->LeaderClientId();
     state["admins"] = MMOnline::Instance->roomAdmins;
+    state["busy"] = (bool)Play_InCsMode(gPlayState);
     std::string events;
     for (int i = 0; i < (int)ARRAY_COUNT(gSaveContext.save.saveInfo.weekEventReg); i++) {
         events += fmt::format("{:02x}", (u8)gSaveContext.save.saveInfo.weekEventReg[i]);
@@ -466,7 +483,7 @@ void RegisterQuestTest() {
         }
         Input* input = CONTROLLER1(&gPlayState->state);
         if (sReadFrames > 0 && sButtonFrames == 0 && gPlayState->msgCtx.msgMode != MSGMODE_NONE &&
-            gPlayState->state.frames % sReadFrames == 0) {
+            gPlayState->state.frames % (IsSceneTitle(gPlayState->msgCtx.currentTextId) ? 6 : sReadFrames) == 0) {
             // "Which item?" wants the one on C-left.
             sButtons = gPlayState->msgCtx.currentTextId == 0xFF ? BTN_CLEFT : BTN_A;
             sButtonFrames = 1;
@@ -477,6 +494,13 @@ void RegisterQuestTest() {
             }
             input->cur.button |= sButtons;
             sButtonFrames--;
+        }
+        if (sTalkFrames > 0) {
+            u32& flags = GET_PLAYER(gPlayState)->stateFlags1;
+            flags |= PLAYER_STATE1_TALKING | PLAYER_STATE1_20000000;
+            if (--sTalkFrames == 0) {
+                flags &= ~(PLAYER_STATE1_TALKING | PLAYER_STATE1_20000000);
+            }
         }
         if (sNoteFrames > 0) {
             gPadMgr.inputs[0].cur.button |= sNote;

@@ -50,9 +50,17 @@ struct MMOnlineTextStep {
     int64_t timeMs = 0;
 };
 
+// The character that a player talks to.
+struct MMOnlineTalk {
+    int actorId = -1; // -1: nobody
+    int homeX = 0;
+    int homeZ = 0;
+};
+
 struct MMOnlineSharedSceneState {
     int64_t timeMs = 0;
-    bool isActive = false;
+    bool isActive = false; // in a scene of SCENES
+    MMOnlineTalk talk;
     u16 textId = 0; // 0: none is open
     int count = 0;
     int choice = 0;

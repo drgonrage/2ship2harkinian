@@ -68,6 +68,7 @@ extern ActorOverlay gActorOverlayTable[ACTOR_ID_MAX];
 #include "overlays/actors/ovl_En_Po_Composer/z_en_po_composer.h"
 #include "overlays/actors/ovl_En_Tru/z_en_tru.h"
 void EnBomBowlMan_Draw(Actor* thisx, PlayState* play);
+void EnSellnuts_Draw(Actor* thisx, PlayState* play);
 s32 EnTalkGibud_IsTrading(EnTalkGibud* gibdo, PlayState* play);
 s32 EnTalkGibud_IsPrivate(EnTalkGibud* gibdo);
 s32 EnTalkGibud_IsActive(EnTalkGibud* gibdo);
@@ -82,6 +83,8 @@ s16 CutsceneManager_GetSceneCsCount(void);
 void CutsceneManager_SetTargetToPlayer(void);
 s32 CutsceneManager_HasNextSceneCs(void);
 }
+
+static bool FollowsInCutscene(const Actor* actor);
 
 namespace {
 // A player has one spin attack, or a few sword beams in the air.
@@ -1287,7 +1290,7 @@ void UpdateOwnCarried() {
                 } else if (busy != sBusyNpcs.end() && now >= busy->second) {
                     sBusyNpcs.erase(busy);
                 }
-                if (occupied) {
+                if (occupied && !FollowsInCutscene(actor)) {
                     Player* player = GET_PLAYER(gPlayState);
                     bool sameRoom = actor->room < 0 || actor->room == gPlayState->roomCtx.curRoom.num;
                     if (sameRoom && Actor_WorldDistXYZToActor(actor, &player->actor) < SCENE_NPC_DIST) {
@@ -1478,6 +1481,12 @@ void ApplyNpcState(Actor* actor, MMOnlineEnemyState& npc, const Vec3f& from) {
     }
     if (std::isfinite(npc.shapeYOffset)) {
         actor->shape.yOffset = npc.shapeYOffset;
+    }
+
+    // The business scrub hides in the air until a player startles him. Who talks to him has seen him.
+    if (actor->id == ACTOR_EN_SELLNUTS && (actor->params & 1) && actor->init == nullptr && actor->draw == nullptr &&
+        npc.carry == MMONLINE_CARRY_HELD) {
+        actor->draw = EnSellnuts_Draw;
     }
 
     // Between two packets an NPC with synced AI goes on by itself.
@@ -2789,6 +2798,11 @@ static int64_t sEndedMs = 0;
 // end of the cutscene.
 static Actor* sJoinedActor = nullptr;
 static s16 sJoinedActorCsId = CS_ID_NONE;
+
+// The camera follows this actor because another player started its cutscene. It moves as in the game of that one.
+static bool FollowsInCutscene(const Actor* actor) {
+    return sJoined.clientId != 0 && !sJoined.scripted && actor == sJoinedActor;
+}
 
 // Per client: the last cutscene that this player joined or let pass.
 struct CutsceneOffer {
@@ -4614,6 +4628,13 @@ extern "C" int MMOnline_KakasiDanceTalks(void) {
 
 extern "C" int MMOnline_KakasiDanceTime(void) {
     return MMOnline::Instance != nullptr ? MMOnline::Instance->TakeKakasiDanceTime() : -1;
+}
+
+// Offline a talk stops the clock, and with it the characters who walk by it. Here the clock goes on, so they have to
+// go on too: the others see them as they are in this game. A cutscene still stops them.
+extern "C" s32 MMOnline_KeepsSchedule(PlayState* play) {
+    return MMOnline::Instance != nullptr && MMOnline::Instance->isConnected && play->csCtx.state == CS_STATE_IDLE &&
+           GET_PLAYER(play)->csAction == PLAYER_CSACTION_NONE && !(GET_PLAYER(play)->stateFlags1 & PLAYER_STATE1_DEAD);
 }
 
 extern "C" int MMOnline_IsConnected(void) {

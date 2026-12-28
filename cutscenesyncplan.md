@@ -51,7 +51,8 @@ These are the ones of the robbery.
 
 ## What stays personal
 
-Shops, signs, and talks that a player starts. Only scenes that start for the whole group are shared.
+Shops, signs, the bank and games. A talk that a player starts is one talk, also when two players start it at the
+same time: the answer of the leader counts for both. See "Shared scenes" in [server/README.md](server/README.md).
 
 ## What it does not solve
 

@@ -733,7 +733,9 @@ not in `EnemyStateTable.c` still only notice the room master.
 In the pause menu, a cutscene or a conversation the game does not update its
 enemies. A client reports that in the `frozen` field of `PLAYER_UPDATE`, and the
 lowest id that is not frozen becomes the room master. The NPCs have their own
-bit, because a conversation does not stop them. After a pause the client follows
+bit, because a conversation does not stop them. Offline it stops the ones with a schedule, like Kafei, Sakon
+and the postman, because the clock stands still too. Online the clock goes on, and they go on with it
+(`MMOnline_KeepsSchedule`). After a pause the client follows
 for 0.4 seconds more, so it has the current state before it takes over again.
 A client that just came into a room also counts as frozen, for 1.5 seconds, so it
 takes over the state of the others and does not reset it.
@@ -1176,8 +1178,7 @@ Odolwa have their own sync, see [Bosses](#bosses).
 
 Some scenes have texts that every game shows itself, because everybody gets the flags and the rewards. There one
 player turns the texts and answers the questions for all (`SceneSync.cpp`). `SCENES` lists these scenes, with
-their texts and the actors that must not follow another game meanwhile. Each other text belongs to the player
-who reads it.
+their texts and the actors that must not follow another game meanwhile.
 
 - The lowest id of those who have the same text open turns it. The buttons of the others do nothing there,
   and their arrow for the next page is grey instead of blue (`MMOnline_IsTextOfOthers`).
@@ -1191,7 +1192,15 @@ who reads it.
 - The hook is in `Message_ShouldAdvance`, which every actor asks, so an actor needs no code of its own. One
   that starts its scene before the first text calls `MMOnline_EnterSharedScene` until then.
 - To add a scene, put it in `SCENES`, and test it with `--case scenes`.
-  Never add a talk that a player starts. The others could not turn their own texts.
+
+A talk that a player starts needs no entry. There is one talk with a character at a time:
+
+- While somebody talks to a character, the other games only show it (`MMONLINE_CARRY_HELD`), so A does nothing
+  there. The players nearby see the textbox.
+- Two players can still press A before one game hears of the other. Then it is one talk: `talk` in `sharedScene`
+  names the character, and all its texts are shared as in a scene, with the answer of the lowest id. Somebody
+  who is behind catches up with the pages and the answers of the whole talk.
+- Shops, the bank and games are left out (`OWN_TALKS`). Each player pays for themselves there.
 
 The plan for the other scenes is in [cutscenesyncplan.md](../cutscenesyncplan.md).
 

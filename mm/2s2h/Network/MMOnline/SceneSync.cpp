@@ -29,8 +29,35 @@ const std::vector<SharedScene> SCENES = {
     { SCENE_AYASHIISHOP, { 0x296C, 0x296D, 0x296E, 0x296F, 0x2970, 0x2971, 0x2972, 0x2973, 0x2974, 0x2975 }, {} },
     // Anju and Kafei meet again.
     { SCENE_YADOYA, { 0x2914, 0x2915, 0x2916, 0x2917, 0x2918, 0x2919, 0x291A }, {} },
+    // The Rosa Sisters learn Kamaro's dance. One player dances, and everybody nearby sees it.
+    { SCENE_ICHIBA, { 0x2927, 0x2928, 0x2929 }, {} },
+    // The meeting at the mayor's office, and its end with the Couple's Mask.
+    { SCENE_SONCHONOIE,
+      { 0x2ABD, 0x2ABE, 0x2ABF, 0x2AC0, 0x2AC1, 0x2AC2, 0x2AC3, 0x2AC4, 0x2AC6, 0x2AC7, 0x2AC8, 0x2AC9, 0x2ACA, 0x2ACB,
+        0x2ACC, 0x2ACD, 0x2ACE, 0x2ACF, 0x2AD0 },
+      {} },
+    // The Great Fairies, with the texts of what they give.
+    { SCENE_YOUSEI_IZUMI,
+      { 0x057A, 0x057B, 0x057E, 0x057F, 0x00C8, 0x058E, 0x058F, 0x0590, 0x0086, 0x0592, 0x059D, 0x059E, 0x05A1, 0x05A2,
+        0x05A5, 0x05A6, 0x05A9, 0x05AA },
+      {} },
+    // The postman brings the Priority Mail to Madame Aroma.
+    { SCENE_MILK_BAR, { 0x27A5, 0x27A6, 0x27A7, 0x27A8, 0x27A9, 0x27AA, 0x27AB, 0x27AC, 0x27AD }, {} },
+    // The business scrub calls everybody when he has taken the flower. His trade belongs to one player.
+    { SCENE_CLOCKTOWER, { 0x0626 }, {} },
     // Romani thanks everybody who defended the ranch. The text of the bottle is in the middle of it, so it counts too.
     { SCENE_F01, { 0x3331, 0x3332, 0x3333, 0x0060, 0x3334 }, {} },
+};
+
+// Each player pays for themselves here, or plays a game of their own. One answer must not count for the others.
+const std::set<s16> OWN_TALKS = {
+    ACTOR_EN_AKINDONUTS, ACTOR_EN_AOB_01, ACTOR_EN_AZ,          ACTOR_EN_BAL,       ACTOR_EN_DNH,
+    ACTOR_EN_DNO,        ACTOR_EN_DNS,    ACTOR_EN_FSN,         ACTOR_EN_FU,        ACTOR_EN_GB2,
+    ACTOR_EN_GINKO_MAN,  ACTOR_EN_GO,     ACTOR_EN_IN,          ACTOR_EN_KAKASI,    ACTOR_EN_JGAME_TSN,
+    ACTOR_EN_KENDO_JS,   ACTOR_EN_KGY,    ACTOR_EN_KUJIYA,      ACTOR_EN_LIFT_NUTS, ACTOR_EN_MA4,
+    ACTOR_EN_MM3,        ACTOR_EN_MS,     ACTOR_EN_OSSAN,       ACTOR_EN_SCOPENUTS, ACTOR_EN_S_GORO,
+    ACTOR_EN_SHN,        ACTOR_EN_SOB1,   ACTOR_EN_SYATEKI_MAN, ACTOR_EN_TAB,       ACTOR_EN_TAKARAYA,
+    ACTOR_EN_TRT,        ACTOR_EN_TRT2,   ACTOR_EN_TRU,         ACTOR_EN_ZOT,
 };
 
 // A player whose connection hangs does not hold up the others for longer.
@@ -39,6 +66,7 @@ constexpr int64_t STALE_MS = 3000;
 constexpr int64_t IDLE_MS = 15000;
 // Somebody in the scene who does not have this text yet can still get it. After this they have another one.
 constexpr int64_t OTHER_TEXT_MS = 2000;
+constexpr size_t MAX_STEPS = 64;
 // So long the others can catch up with a step.
 constexpr int64_t KEEP_MS = 10000;
 // From one text to the next, and from the last sign of a scene to its first text.
@@ -65,6 +93,12 @@ OpenText sText;
 u32 sOpened = 0;
 u32 sSeenOpened = 0;
 std::map<u16, int> sCounts;
+// The talk of this player. While somebody talks, the character does nothing in the other games, so the same talk is
+// only open in two games when both started it at almost the same time. Then it is one talk with one answer.
+MMOnlineTalk sTalk;
+bool sIsTalking = false;
+// How often each text was open in this talk. The others may have talked to the character before.
+std::map<u16, int> sTalkCounts;
 std::set<u16> sTestTexts;
 bool sSharesNothing = false; // for a test
 std::vector<MMOnlineTextStep> sSteps;
@@ -93,8 +127,22 @@ const SharedScene* FindScene(s16 sceneId, u16 textId) {
     return nullptr;
 }
 
-bool IsShared(u16 textId) {
+bool IsSceneText(u16 textId) {
     return textId != 0 && (FindScene(gPlayState->sceneId, textId) != nullptr || sTestTexts.contains(textId));
+}
+
+bool IsShared(u16 textId) {
+    return IsSceneText(textId) || (textId != 0 && sIsTalking && !sSharesNothing);
+}
+
+std::map<u16, int>& CountsOf(u16 textId) {
+    return IsSceneText(textId) ? sCounts : sTalkCounts;
+}
+
+bool IsSameTalk(const MMOnlineTalk& a, const MMOnlineTalk& b) {
+    constexpr int SAME_HOME_DIST = 80;
+    return a.actorId >= 0 && a.actorId == b.actorId && abs(a.homeX - b.homeX) < SAME_HOME_DIST &&
+           abs(a.homeZ - b.homeZ) < SAME_HOME_DIST;
 }
 
 bool IsSceneActor(const Actor* actor) {
@@ -112,26 +160,65 @@ bool IsOnline() {
 // Whether this player takes part in a shared scene now.
 bool IsActive() {
     int64_t now = RemoteMotion::Now();
-    return sText.textId != 0 || !sSteps.empty() || (sEnteredMs != 0 && now - sEnteredMs < ENTER_MS);
+    return IsSceneText(sText.textId) ||
+           std::any_of(sSteps.begin(), sSteps.end(),
+                       [](const MMOnlineTextStep& step) { return IsSceneText(step.textId); }) ||
+           (sEnteredMs != 0 && now - sEnteredMs < ENTER_MS);
 }
 
-// Calls it for each other player who takes part in a shared scene here.
+// Calls it for each other player who takes part in a shared scene here, or in the talk that is open here.
 template <typename Function> void ForOthers(Function function) {
     if (!IsOnline()) {
         return;
     }
     int64_t now = RemoteMotion::Now();
+    bool isTalk = sText.textId != 0 && !IsSceneText(sText.textId);
     for (const auto& [id, client] : MMOnline::Instance->clients) {
+        bool takesPart = isTalk ? IsSameTalk(sTalk, client.sharedScene.talk) : client.sharedScene.isActive;
         if (!client.self && client.online && client.isSaveLoaded && client.sceneNum == gPlayState->sceneId &&
-            client.sharedScene.isActive && now - client.sharedScene.timeMs < STALE_MS) {
+            takesPart && now - client.sharedScene.timeMs < STALE_MS) {
             function(id, client.sharedScene);
         }
+    }
+}
+
+// The character that this player talks to now, or nullptr.
+Actor* FindTalkActor() {
+    Player* player = GET_PLAYER(gPlayState);
+    Actor* actor = (player->stateFlags1 & PLAYER_STATE1_TALKING) ? player->talkActor : nullptr;
+    if (actor == nullptr || actor->update == nullptr || actor->category != ACTORCAT_NPC ||
+        OWN_TALKS.contains(actor->id) || MMOnline_IsPuppetActor(actor)) {
+        return nullptr;
+    }
+    return actor;
+}
+
+void TrackTalk(int64_t now) {
+    Actor* actor = FindTalkActor();
+    if (actor != nullptr && !sIsTalking) {
+        const Vec3f& home = MMOnline_HomeOf(actor);
+        sTalk = { actor->id, (int)home.x, (int)home.z };
+        sTalkCounts.clear();
+        // The steps of an earlier talk would answer the questions of this one.
+        std::erase_if(sSteps, [](const MMOnlineTextStep& step) { return !IsSceneText(step.textId); });
+    }
+    sIsTalking = actor != nullptr;
+    if (sIsTalking) {
+        // Somebody who started a little later still has to get there.
+        for (MMOnlineTextStep& step : sSteps) {
+            if (!IsSceneText(step.textId)) {
+                step.timeMs = now;
+            }
+        }
+    } else if (sSteps.empty()) {
+        sTalk = {};
     }
 }
 
 // Follows the message system. It is called before every use, because actors run before it in a frame.
 void Track() {
     int64_t now = RemoteMotion::Now();
+    TrackTalk(now);
     std::erase_if(sSteps, [now](const MMOnlineTextStep& step) { return now - step.timeMs > KEEP_MS; });
 
     const MessageContext& msgCtx = gPlayState->msgCtx;
@@ -148,7 +235,7 @@ void Track() {
         sSeenOpened = sOpened;
         sText = OpenText{};
         sText.textId = msgCtx.currentTextId;
-        sText.count = ++sCounts[sText.textId];
+        sText.count = ++CountsOf(sText.textId)[sText.textId];
         sText.openedMs = sText.waitsSinceMs = now;
         sEnteredMs = 0;
     }
@@ -156,7 +243,7 @@ void Track() {
         // Somebody who came later counts like the others.
         ForOthers([](uint32_t id, const MMOnlineSharedSceneState& other) {
             if (other.textId == sText.textId && other.count > sText.count) {
-                sText.count = sCounts[sText.textId] = other.count;
+                sText.count = CountsOf(sText.textId)[sText.textId] = other.count;
             }
         });
     }
@@ -210,6 +297,9 @@ uint32_t FindLeader() {
 
 void AddStep(int position) {
     int choice = HasChoice(gPlayState->msgCtx) ? gPlayState->msgCtx.choiceIndex : 0;
+    if (sSteps.size() >= MAX_STEPS) {
+        sSteps.erase(sSteps.begin());
+    }
     sSteps.push_back({ sText.textId, sText.count, position, choice, RemoteMotion::Now() });
     if (position >= END_OF_TEXT) {
         sText.ends++;
@@ -332,6 +422,9 @@ void Register() {
 
 void OnSceneInit() {
     sText = OpenText{};
+    sTalk = {};
+    sIsTalking = false;
+    sTalkCounts.clear();
     sCounts.clear();
     sSteps.clear();
     sEnteredMs = sLastTextMs = sReunionMs = 0;
@@ -344,7 +437,7 @@ bool StartsHere(const Actor* actor) {
     }
     bool isStarting = false;
     ForOthers([&](uint32_t id, const MMOnlineSharedSceneState& other) {
-        isStarting = isStarting || (other.textId == 0 && other.steps.empty());
+        isStarting = isStarting || (other.isActive && other.textId == 0 && other.steps.empty());
     });
     return isStarting;
 }
@@ -364,6 +457,11 @@ uint32_t LeaderId() {
         return 0;
     }
     uint32_t leader = FindLeader();
+    if (leader == 0 && !IsSceneText(sText.textId)) {
+        bool isAlone = true;
+        ForOthers([&](uint32_t id, const MMOnlineSharedSceneState& other) { isAlone = false; });
+        return isAlone ? 0 : MMOnline::Instance->ownClientId;
+    }
     return leader != 0 ? leader : MMOnline::Instance->ownClientId;
 }
 
@@ -380,7 +478,8 @@ void AddToPayload(nlohmann::json& payload) {
         return;
     }
     Track();
-    if (!IsActive()) {
+    bool isActive = IsActive();
+    if (!isActive && sTalk.actorId < 0) {
         return;
     }
     nlohmann::json steps = nlohmann::json::array();
@@ -390,11 +489,14 @@ void AddToPayload(nlohmann::json& payload) {
     bool hasChoice = sText.textId != 0 && HasChoice(gPlayState->msgCtx);
     payload["sharedScene"] = { { "text",
                                  { sText.textId, sText.count, hasChoice ? gPlayState->msgCtx.choiceIndex : 0 } },
-                               { "steps", std::move(steps) } };
+                               { "steps", std::move(steps) },
+                               { "active", isActive } };
+    if (sTalk.actorId >= 0) {
+        payload["sharedScene"]["talk"] = { sTalk.actorId, sTalk.homeX, sTalk.homeZ };
+    }
 }
 
 void ReadPayload(const nlohmann::json& payload, MMOnlineClientState& client) {
-    constexpr size_t MAX_STEPS = 64;
     MMOnlineSharedSceneState state;
     state.timeMs = RemoteMotion::Now();
     auto scene = payload.find("sharedScene");
@@ -411,7 +513,10 @@ void ReadPayload(const nlohmann::json& payload, MMOnlineClientState& client) {
                 state.steps.push_back({ entry.at(0).get<u16>(), entry.at(1).get<int>(), entry.at(2).get<int>(),
                                         std::clamp(entry.at(3).get<int>(), 0, 2), state.timeMs });
             }
-            state.isActive = true;
+            state.isActive = scene->value("active", true);
+            if (auto talk = scene->find("talk"); talk != scene->end()) {
+                state.talk = { talk->at(0).get<int>(), talk->at(1).get<int>(), talk->at(2).get<int>() };
+            }
         } catch (const nlohmann::json::exception&) { state = MMOnlineSharedSceneState{ state.timeMs }; }
     }
     client.sharedScene = std::move(state);

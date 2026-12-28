@@ -160,10 +160,13 @@ Gfx* SubS_DrawTransformFlex(PlayState* play, void** skeleton, Vec3s* jointTable,
     return gfx;
 }
 
+// 2S2H [MMOnline] Only characters with a schedule ask this
+s32 MMOnline_KeepsSchedule(PlayState* play);
+
 s32 SubS_InCsMode(PlayState* play) {
     s32 inCsMode = false;
 
-    if (Play_InCsMode(play)) {
+    if (Play_InCsMode(play) && !MMOnline_KeepsSchedule(play)) { // 2S2H [MMOnline]
         inCsMode = true;
     }
 

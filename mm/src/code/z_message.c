@@ -6129,7 +6129,9 @@ void Message_Update(PlayState* play) {
             break;
 
         case MSGMODE_TEXT_DISPLAYING:
-            if (!msgCtx->textUnskippable && MMOnline_IsTextBehind(play)) { // 2S2H [MMOnline]
+            // 2S2H [MMOnline] Only once: the drawing goes one further to the end of the page
+            if (!msgCtx->textUnskippable && (msgCtx->textDrawPos < msgCtx->decodedTextLen) &&
+                MMOnline_IsTextBehind(play)) {
                 msgCtx->textDrawPos = msgCtx->decodedTextLen;
             } else if (msgCtx->textBoxType != TEXTBOX_TYPE_4) {
                 if (CHECK_BTN_ALL(input->press.button, BTN_B) && !msgCtx->textUnskippable) {
