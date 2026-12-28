@@ -16,6 +16,9 @@ extern "C" {
 
 typedef enum { CART_RESULT_NONE, CART_RESULT_WON, CART_RESULT_LOST } CartResult;
 
+// How another player hit a bandit. Only one that rides at the pots is knocked back.
+typedef enum { BANDIT_HIT_NONE, BANDIT_HIT_HURT, BANDIT_HIT_ATTACKING } BanditHit;
+
 // MARK: - Called by the cart (z_obj_um.c)
 
 // This player is on a ride that is shared, also between two of its scenes.
@@ -31,9 +34,10 @@ s32 MMOnline_GetCartResult(void);
 // Another game runs the chase.
 s32 MMOnline_FollowsCart(void);
 void MMOnline_FollowCart(struct ObjUm* cart, PlayState* play);
-// The player of this game hit a bandit that another game runs.
-void MMOnline_SendBanditHit(s32 bandit);
-// Another player hit a bandit that this game runs. True once for each hit.
+// The player of this game hit a bandit that another game runs. The news takes a moment, so it says
+// whether the bandit was attacking when it was hit.
+void MMOnline_SendBanditHit(s32 bandit, s32 isAttacking);
+// Another player hit a bandit that this game runs (BanditHit). Once for each hit.
 s32 MMOnline_TakeBanditHit(s32 bandit);
 // A hit counted here, by any player. The others show it.
 void MMOnline_OnBanditHit(s32 bandit);
@@ -74,6 +78,8 @@ struct MMOnlineCartState {
     // Who started the ride.
     uint32_t starter = 0;
     int ownHits[2]{};
+    // Those of them that hit an attacking bandit.
+    int ownKnocks[2]{};
     s16 playerYaw = 0;
     int64_t timeMs = 0;
 
@@ -104,7 +110,7 @@ bool PlacePlayer(const MMOnlineClientState& client, Actor* puppet);
 void AddToPayload(nlohmann::json& payload);
 void ReadPayload(const nlohmann::json& payload, MMOnlineClientState& client);
 // See MMOnlineCVar::DebugStoryTest.
-void DebugStep(bool skipsIntro, bool hitsBandits);
+void DebugStep(bool skipsIntro, bool hitsBandits, bool shootsBandits);
 } // namespace CartSync
 #endif
 

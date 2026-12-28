@@ -18,6 +18,7 @@ extern "C" {
 #include "variables.h"
 #include "overlays/actors/ovl_Obj_Um/z_obj_um.h"
 #include "overlays/actors/ovl_En_In/z_en_in.h"
+#include "overlays/actors/ovl_En_Arrow/z_en_arrow.h"
 
 // z_obj_um.c
 void ObjUm_RanchWait(ObjUm* cart, PlayState* play);
@@ -27,6 +28,8 @@ void ObjUm_RunMinigame(ObjUm* cart, PlayState* play);
 void func_80B7A614(ObjUm* cart, PlayState* play);
 void func_80B7A7AC(ObjUm* cart, PlayState* play);
 void ObjUm_ShowBanditHit(EnHorse* bandit);
+// z_en_arrow.c
+void func_8088ACE0(EnArrow* arrow, PlayState* play);
 }
 
 namespace {
@@ -52,8 +55,9 @@ uint32_t sStarter = 0;
 int sResult = CART_RESULT_NONE;
 
 int sOwnHits[2]{};
+int sOwnKnocks[2]{};
 int64_t sOwnHitMs[2]{};
-bool sPendingHits[2]{};
+BanditHit sPendingHits[2]{};
 // Every hit that counted, in the numbers of the game that runs the chase.
 int sBanditHits[2]{};
 
@@ -61,6 +65,7 @@ struct Rider {
     int64_t seenMs = 0;
     bool counted = false;
     int hits[2]{};
+    int knocks[2]{};
 };
 std::map<uint32_t, Rider> sRiders;
 std::map<uint32_t, Vec3f> sSeats;
@@ -112,9 +117,9 @@ void ResetRide() {
     sOwner = sStarter = 0;
     sResult = CART_RESULT_NONE;
     for (int i = 0; i < 2; i++) {
-        sOwnHits[i] = sBanditHits[i] = 0;
+        sOwnHits[i] = sOwnKnocks[i] = sBanditHits[i] = 0;
         sOwnHitMs[i] = 0;
-        sPendingHits[i] = false;
+        sPendingHits[i] = BANDIT_HIT_NONE;
     }
     sRiders.clear();
     sSeats.clear();
@@ -167,7 +172,7 @@ void ChooseOwner() {
     }
     sOwner = best;
     if (sOwner != before) {
-        sPendingHits[0] = sPendingHits[1] = false;
+        sPendingHits[0] = sPendingHits[1] = BANDIT_HIT_NONE;
         SPDLOG_INFO("[MMOnline] Cart: client {} runs the chase (this is {})", sOwner, self);
     }
 }
@@ -183,9 +188,11 @@ void ReadRiders() {
             // The hits from before this game knew the rider are counted already.
             if (rider.counted && client.cart.ownHits[i] > rider.hits[i] && sStage == CartStage::Chase &&
                 sOwner == MMOnline::Instance->ownClientId) {
-                sPendingHits[i] = true;
+                const bool isKnock = client.cart.ownKnocks[i] > rider.knocks[i];
+                sPendingHits[i] = std::max(sPendingHits[i], isKnock ? BANDIT_HIT_ATTACKING : BANDIT_HIT_HURT);
             }
             rider.hits[i] = client.cart.ownHits[i];
+            rider.knocks[i] = client.cart.ownKnocks[i];
         }
         rider.counted = true;
         if (sResult == CART_RESULT_NONE && client.cart.result != CART_RESULT_NONE) {
@@ -283,6 +290,15 @@ void ShowBandit(EnHorse* horse, const MMOnlineBanditState& state, int index) {
         ObjUm_ShowBanditHit(horse);
     }
     sBanditHits[index] = state.hits;
+}
+
+void LogBanditHit(const char* what, int index) {
+    // Without other players there is no shared cart.
+    const EnHorse* horse = sCart == nullptr ? nullptr : index == 0 ? sCart->bandit1 : sCart->bandit2;
+    if (horse != nullptr) {
+        MMO_DEBUG_LOG("[MMOnline] Cart: {} bandit {} at place {} from {}, {} frames left", what, index, horse->unk_550,
+                      horse->unk_54C, horse->unk_55C);
+    }
 }
 } // namespace
 
@@ -396,17 +412,20 @@ extern "C" void MMOnline_FollowCart(ObjUm* cart, PlayState* play) {
     ShowBandit(cart->bandit2, state.bandits[1], 1);
 }
 
-extern "C" void MMOnline_SendBanditHit(s32 bandit) {
+extern "C" void MMOnline_SendBanditHit(s32 bandit, s32 isAttacking) {
     sOwnHits[bandit]++;
+    sOwnKnocks[bandit] += isAttacking ? 1 : 0;
     sOwnHitMs[bandit] = Now();
+    LogBanditHit("hit", bandit);
 }
 
 extern "C" s32 MMOnline_TakeBanditHit(s32 bandit) {
-    return std::exchange(sPendingHits[bandit], false);
+    return std::exchange(sPendingHits[bandit], BANDIT_HIT_NONE);
 }
 
 extern "C" void MMOnline_OnBanditHit(s32 bandit) {
     sBanditHits[bandit]++;
+    LogBanditHit("counted a hit on", bandit);
 }
 
 extern "C" s32 MMOnline_IsCartMaskWorn(s32 mask) {
@@ -518,6 +537,7 @@ void AddToPayload(nlohmann::json& payload) {
         { "result", sResult },
         { "starter", sStarter },
         { "hits", { sOwnHits[0], sOwnHits[1] } },
+        { "knocks", { sOwnKnocks[0], sOwnKnocks[1] } },
         { "yaw", (int)(s16)(GET_PLAYER(gPlayState)->actor.shape.rot.y - actor->shape.rot.y) },
     };
     if (runs && sCart->bandit1 != nullptr && sCart->bandit2 != nullptr) {
@@ -551,6 +571,11 @@ void ReadPayload(const nlohmann::json& payload, MMOnlineClientState& client) {
     if (hits != entry->end() && hits->is_array() && hits->size() >= 2) {
         state.ownHits[0] = (*hits)[0].get<int>();
         state.ownHits[1] = (*hits)[1].get<int>();
+    }
+    auto knocks = entry->find("knocks");
+    if (knocks != entry->end() && knocks->is_array() && knocks->size() >= 2) {
+        state.ownKnocks[0] = (*knocks)[0].get<int>();
+        state.ownKnocks[1] = (*knocks)[1].get<int>();
     }
 
     auto chase = entry->find("chase");
@@ -647,13 +672,46 @@ void Update() {
     }
 }
 
-void DebugStep(bool skipsIntro, bool hitsBandits) {
+// From the seat of the player to where the bandit is when the arrow gets there.
+void ShootAtBandit(const EnHorse* bandit) {
+    constexpr f32 SPEED = 150.0f;
+    Vec3f from = GET_PLAYER(gPlayState)->actor.world.pos;
+    from.y += 50.0f;
+    Vec3f to = bandit->actor.world.pos;
+    const f32 frames = Math_Vec3f_DistXYZ(&from, &to) / SPEED;
+    to.x += (to.x - bandit->actor.prevPos.x) * frames;
+    to.y += 100.0f; // the middle of its cylinder
+    to.z += (to.z - bandit->actor.prevPos.z) * frames;
+    auto* arrow = (EnArrow*)Actor_Spawn(&gPlayState->actorCtx, gPlayState, ACTOR_EN_ARROW, from.x, from.y, from.z,
+                                        Math_Vec3f_Pitch(&from, &to), Math_Vec3f_Yaw(&from, &to), 0, ARROW_TYPE_NORMAL);
+    if (arrow == nullptr) {
+        return;
+    }
+    arrow->actor.flags |= ACTOR_FLAG_DRAW_CULLING_DISABLED | ACTOR_FLAG_UPDATE_CULLING_DISABLED;
+    // As the bow does. On the cart arrows only fly as long as this counts down.
+    GET_PLAYER(gPlayState)->unk_D57 = 4;
+    arrow->actionFunc = func_8088ACE0;
+    arrow->unk_228 = arrow->actor.world.pos;
+    arrow->unk_260 = 16;
+    Actor_SetSpeeds(&arrow->actor, SPEED);
+}
+
+void DebugStep(bool skipsIntro, bool hitsBandits, bool shootsBandits) {
     if (sCart == nullptr || sCart->type != OBJ_UM_TYPE_MILK_RUN_MINIGAME) {
         return;
     }
     if (skipsIntro && sStage == CartStage::Intro && gPlayState->csCtx.state == CS_STATE_RUN) {
         Message_CloseTextbox(gPlayState);
         gPlayState->csCtx.state = CS_STATE_STOP;
+    }
+    // Just before the bandit reaches the pots, where the news of a hit may come too late.
+    constexpr s32 LATE_FRAMES = 8;
+    if (shootsBandits && sStage == CartStage::Chase && gPlayState->state.frames % 4 == 0) {
+        for (const EnHorse* bandit : { sCart->bandit1, sCart->bandit2 }) {
+            if (bandit != nullptr && bandit->unk_550 == 3 && bandit->unk_55C <= LATE_FRAMES) {
+                ShootAtBandit(bandit);
+            }
+        }
     }
     if (hitsBandits && sStage == CartStage::Chase && MMOnline_FollowsCart()) {
         const EnHorse* bandits[] = { sCart->bandit1, sCart->bandit2 };

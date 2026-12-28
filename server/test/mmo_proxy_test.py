@@ -2998,10 +2998,11 @@ def run_ranch(args):
 
 def run_ride(args):
     """Cremia's milk run with two players on one cart: one game runs the chase, and both get the same end."""
-    start, skip, hits = 32, 2048, 4096
+    start, skip, hits, late_shots = 32, 2048, 4096, 8192
     won, lost = 0x3E60 >> 9, 0x6480 >> 9
     circus_leader = 8
-    scenarios = (("Won ride", hits, True), ("Lost ride", 0, False), ("Frozen game", 0, False), ("Mask", 0, True))
+    scenarios = (("Won ride", hits, True), ("Lost ride", 0, False), ("Frozen game", 0, False), ("Mask", 0, True),
+                 ("Late shots", late_shots, True))
 
     def rides(log):
         rows = []
@@ -3044,7 +3045,8 @@ def run_ride(args):
 
         run_case(quick, args.repo, name, rewriter, 140, port, port + 1, SOUTH_CLOCK_TOWN_ENTRANCE,
                  (0., 0., 0.),
-                 {"DebugStoryTest": start | skip | bits}, {"DebugStoryTest": skip | bits}, ready=ready,
+                 # The player who starts the ride runs the chase. Only the other one shoots late.
+                 {"DebugStoryTest": start | skip | (bits & ~late_shots)}, {"DebugStoryTest": skip | bits}, ready=ready,
                  clock=(2, 0xC400))  # Cremia leaves in the second evening
         logs = proxies[0].alpha_text, proxies[0].beta_text
         if args.keep:
@@ -3084,7 +3086,12 @@ def run_ride(args):
                 return worst
             yield gap(0) < 60, "%s: the cart is at the same place (%.0f apart at most)" % (name, gap(0))
             yield rows[0][-1][5] == rows[1][-1][5], "%s: the same pots %s" % (name, rows[0][-1][5])
-        if name == "Won ride" or name == "Mask":
+        if name == "Late shots":
+            # The news of these hits comes when the bandit has already reached the pots.
+            shot = len(re.findall(r"Cart: hit bandit \d at place 3 ", logs[1]))
+            back = len(re.findall(r"Cart: counted a hit on bandit \d at place (?:8|10) from 15, 40 frames", logs[0]))
+            yield shot > 5 and back >= shot - 1, "%s: each hit knocks the bandit back (%d of %d)" % (name, back, shot)
+        if name in ("Won ride", "Mask", "Late shots"):
             yield rows[0][-1][5] == (4, 4, 4), name + ": no pot is damaged"
         for index, log in enumerate(logs):
             if index in frozen:
@@ -3328,7 +3335,7 @@ def main():
     parser.add_argument("--keep", action="store_true", help="copy the client logs to the temp folder")
     parser.add_argument("--headless", action="store_true",
                         help="draw the games on invisible screens (needs cage)")
-    parser.add_argument("--scene", help="only the scenes with this text in their name, for obstacles, things, dawns, ride (won, lost, frozen or mask) and ranch (aliens, clock, late, effects, zora, form, distance, timeout, practice or sword)")
+    parser.add_argument("--scene", help="only the scenes with this text in their name, for obstacles, things, dawns, ride (won, lost, frozen, mask or late) and ranch (aliens, clock, late, effects, zora, form, distance, timeout, practice or sword)")
     parser.add_argument("--display", default=os.environ.get("DISPLAY", ":0"))
     parser.add_argument("--wayland-display", default=os.environ.get("WAYLAND_DISPLAY", "wayland-0"))
     parser.add_argument(

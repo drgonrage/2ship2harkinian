@@ -184,9 +184,10 @@ python3 server/test/mmo_proxy_test.py --case clock   # one case
   mask and an egg: while they are on their way, before they are made, and after they
   arrived but before the answer. The room must have each of them once.
 - `--case ranch --headless` runs two clients through the entrance checks, scoring, Romani’s retry dialogue, Great Bay movement effects, the Twinmold sword test and the alien invasion. `--scene clock` compares where both games show the aliens, and `--scene late` lets the host come back in the middle of the defense. Use `--case things --scene Ranch --headless` for balloons, invaders and chicks, and `--case obstacles --scene Milk --headless` for the Milk Road boulder.
-- `--case ride --headless` plays Cremia's milk run four times with two games: won with the hits of the
-  player who does not run the chase, lost, with the game that runs it frozen on the way, and with the
-  Circus Leader's Mask on one rider. The intro is skipped.
+- `--case ride --headless` plays Cremia's milk run five times with two games: won with the hits of the
+  player who does not run the chase, lost, with the game that runs it frozen on the way, with the
+  Circus Leader's Mask on one rider, and with arrows of the player who does not run the chase that
+  hit just before a bandit reaches the pots. The intro is skipped.
 - `--case chat` (needs `--headless`, Linux) presses real keys in two hidden games
   (`virtual_keyboard.py`). It checks that typing does not move the player, that
   Escape cancels without opening the menu, that a message reaches both games, and
@@ -979,7 +980,9 @@ The cart leaves the usual sync of the NPCs for that time.
   still loads the track, and up to 30 seconds for one who still reads what Cremia says. Whoever comes
   later skips the intro and joins the chase.
 - An arrow hits in the game of the player who shot it. That game sends how many hits its player made, and
-  the game that runs the chase counts each one once.
+  the game that runs the chase counts each one once. A bandit is only knocked back while it rides at
+  the pots, and the game of the shooter decides that (`knocks`). When the bandit has broken into a pot
+  before the news of the hit came, the pot gets that damage back.
 - The bandits leave the pots alone while any rider wears the Circus Leader's Mask.
 - The result goes to all riders, and each game leaves the track with it. The shared flags of the result
   (`ESCORTED_CREMIA`, `52_02`) do not hold up a rider who comes after the first one.

@@ -298,6 +298,9 @@ static s32 ObjUm_IsCircusLeaderMaskWorn(PlayState* play) {
     return (Player_GetMask(play) == PLAYER_MASK_CIRCUS_LEADER) || MMOnline_IsCartMaskWorn(PLAYER_MASK_CIRCUS_LEADER);
 }
 
+// 2S2H [Port] The pot that each bandit damaged in its last attack, or -1 when none was left.
+static s32 sAttackedPots[2] = { -1, -1 };
+
 // 2S2H [Port] A hit that another rider made, or that this rider made on a bandit of another game.
 void ObjUm_ShowBanditHit(EnHorse* bandit) {
     if (bandit->rider != NULL) {
@@ -493,6 +496,8 @@ s32 func_80B78764(ObjUm* this, PlayState* play, EnHorse* bandit1, EnHorse* bandi
                     this->potsLife[potIndex] = 1;
                 }
             }
+            // 2S2H [Port]
+            sAttackedPots[bandit1 == this->bandit2] = potIndex;
         }
 
         func_80B781DC(this, bandit1, bandit2, play);
@@ -525,9 +530,17 @@ s32 func_80B78764(ObjUm* this, PlayState* play, EnHorse* bandit1, EnHorse* bandi
 
 // ObjUm_UpdateBanditsDamage?
 s32 func_80B78A54(ObjUm* this, PlayState* play, s32 arg2, EnHorse* arg3, EnHorse* arg4) {
-    if ((this->banditsCollisions[arg2].base.acFlags & AC_HIT) || MMOnline_TakeBanditHit(arg2)) {
-        MMOnline_OnBanditHit(arg2);
-        if (arg3->unk_550 == 3) {
+    s32 hit = (this->banditsCollisions[arg2].base.acFlags & AC_HIT) ? BANDIT_HIT_HURT : MMOnline_TakeBanditHit(arg2);
+
+    if (hit != BANDIT_HIT_NONE) {
+        // 2S2H [Port] Another rider hit it in time, but it has reached the pots before the news came.
+        s32 isLate = (hit == BANDIT_HIT_ATTACKING) && (arg3->unk_550 != 3) && (arg3->unk_54C == 3);
+
+        if (isLate && (sAttackedPots[arg2] >= 0) && !(this->flags & OBJ_UM_FLAG_MINIGAME_FINISHED)) {
+            this->potsLife[sAttackedPots[arg2]]++;
+            sAttackedPots[arg2] = -1;
+        }
+        if ((arg3->unk_550 == 3) || isLate) {
             s16 sp36 =
                 Math_Vec3f_Yaw(&this->dyna.actor.world.pos, &arg3->actor.world.pos) - this->dyna.actor.shape.rot.y;
 
@@ -558,6 +571,7 @@ s32 func_80B78A54(ObjUm* this, PlayState* play, s32 arg2, EnHorse* arg3, EnHorse
             }
             Audio_PlaySfx_AtPos(&arg3->actor.projectedPos, NA_SE_EN_CUTBODY);
         }
+        MMOnline_OnBanditHit(arg2);
     }
 
     return 0;
@@ -614,9 +628,10 @@ static void ObjUm_UpdateFollowedBandits(ObjUm* this, PlayState* play) {
     s32 i;
 
     for (i = 0; i < ARRAY_COUNT(bandits); i++) {
+        sAttackedPots[i] = -1;
         if (this->banditsCollisions[i].base.acFlags & AC_HIT) {
             this->banditsCollisions[i].base.acFlags &= ~AC_HIT;
-            MMOnline_SendBanditHit(i);
+            MMOnline_SendBanditHit(i, bandits[i]->unk_550 == 3);
             ObjUm_ShowBanditHit(bandits[i]);
         }
     }

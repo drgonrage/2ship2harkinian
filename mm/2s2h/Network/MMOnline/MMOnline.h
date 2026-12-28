@@ -98,6 +98,7 @@ inline constexpr const char* DebugTalkTest = "gMMOnline.DebugTalkTest";
 // 2048: with 32 the ride starts at the track. Its intro is skipped for this player.
 // 4096: on the ride, this player hits each bandit that attacks while the game of
 //    another player runs the chase.
+// 8192: on the ride, this player shoots an arrow at each bandit just before it reaches the pots.
 inline constexpr const char* DebugStoryTest = "gMMOnline.DebugStoryTest";
 // Test aid for the songs of time, a sum of these bits. The steps start 8 s after
 // another player is in the scene.

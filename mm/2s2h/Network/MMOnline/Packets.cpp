@@ -8457,7 +8457,7 @@ void MMOnline::DebugStoryStep() {
                           gPlayState->msgCtx.msgMode != MSGMODE_NONE);
         }
     }
-    CartSync::DebugStep((bits & 2048) != 0, (bits & 4096) != 0);
+    CartSync::DebugStep((bits & 2048) != 0, (bits & 4096) != 0, (bits & 8192) != 0);
     static bool sStartedRide = false;
     if ((bits & 32) && !sStartedRide && sTogetherMs != 0 && now - sTogetherMs > TOGETHER_AFTER_MS) {
         sStartedRide = true;
