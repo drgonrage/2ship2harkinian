@@ -23,6 +23,7 @@
 #include <spdlog/spdlog.h>
 
 #include "2s2h/BenGui/Notification.h"
+#include "2s2h/NameTag/NameTag.h"
 #include "2s2h/BenPort.h"
 
 extern "C" {
@@ -3612,6 +3613,9 @@ void MMOnline::SendPacket_PlayerUpdate() {
     payload["shield"] = (int)player->currentShield;
     payload["prevTransl"] = Vec3sToJson(player->skelAnime.prevTransl);
     payload["frozen"] = (int)sOwnFrozenActors;
+    if (MenuPause::IsPauseMenuOpen()) {
+        payload["paused"] = true;
+    }
     if (CHECK_WEEKEVENTREG(WEEKEVENTREG_31_80) || CartSync::IsRiding()) {
         payload["inCart"] = true;
     }
@@ -4717,6 +4721,8 @@ void MMOnline::HandlePacket_AllClientState(nlohmann::json& payload) {
             client.hookTip = existing->second.hookTip;
             client.hookActive = existing->second.hookActive;
             client.frozenActors = existing->second.frozenActors;
+            client.isPaused = existing->second.isPaused;
+            client.nameTagHeight = existing->second.nameTagHeight;
             client.boss = existing->second.boss;
             client.shots = existing->second.shots;
             client.shotEvents = existing->second.shotEvents;
@@ -4837,6 +4843,13 @@ void MMOnline::HandlePacket_PlayerUpdate(nlohmann::json& payload) {
     client.modelGroup = (u8)payload.value("modelGroup", 0);
     client.currentMask = (u8)payload.value("mask", 0);
     client.frozenActors = (u8)payload.value("frozen", 0);
+    if (const bool isPaused = payload.value("paused", false); isPaused != client.isPaused) {
+        client.isPaused = isPaused;
+        if (client.puppet != nullptr) {
+            NameTag_SetTextColorForActor(client.puppet, NameTagColor(client));
+        }
+        MMO_DEBUG_LOG("[MMOnline] Client {} {} the pause menu", clientId, isPaused ? "opened" : "closed");
+    }
     client.isInCart = payload.value("inCart", false);
     CartSync::ReadPayload(payload, client);
     client.hasBoat = payload.contains("boat") && payload["boat"].is_array() && payload["boat"].size() >= 4;

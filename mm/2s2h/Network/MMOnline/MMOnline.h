@@ -404,6 +404,10 @@ struct MMOnlineClientState {
 
     // Which actors stand still on that machine (MMOnlineFrozenActors).
     u8 frozenActors = 0;
+    // That player has the pause menu open. Their name tag shows it.
+    bool isPaused = false;
+    // Of the name tag above the position of the puppet.
+    float nameTagHeight = 0.0f;
 
     // The textbox of the NPC that the player talks to, and where that NPC stands.
     MMOnlineTextState text{};
@@ -496,6 +500,9 @@ struct MMOnlineTimeVoteState {
         applyPending = false;
     }
 };
+
+// Blue while the player has the pause menu open.
+Color_RGBA8 NameTagColor(const MMOnlineClientState& client);
 
 // The arrows, nuts and bombs of the local player (Packets.cpp).
 bool MMOnline_IsOwnShot(const Actor* actor);

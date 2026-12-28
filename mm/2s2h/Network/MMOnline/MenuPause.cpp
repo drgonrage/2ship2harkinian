@@ -154,6 +154,10 @@ bool IsInMenu() {
     return gPlayState != nullptr && (IS_PAUSED(&gPlayState->pauseCtx) || gPlayState->pauseCtx.bombersNotebookOpen);
 }
 
+bool IsPauseMenuOpen() {
+    return IsInMenu() && (sIsPauseMenu || gPlayState->pauseCtx.bombersNotebookOpen);
+}
+
 void OnDisconnect() {
     sRoomPaused.reset();
 }

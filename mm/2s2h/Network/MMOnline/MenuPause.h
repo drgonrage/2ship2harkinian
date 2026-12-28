@@ -36,6 +36,8 @@ s32 MMOnline_HasTextBehindMenu(void);
 
 namespace MenuPause {
 bool IsInMenu();
+// Only the pause menu and the Bombers' Notebook, not the game over screen or the map of the Song of Soaring.
+bool IsPauseMenuOpen();
 void OnDisconnect();
 bool HandlePacket(const std::string& type, const nlohmann::json& payload);
 } // namespace MenuPause

@@ -23,11 +23,14 @@ typedef struct {
     Color_RGBA8 textColor;     // Text color override. Global color is used if alpha is 0
     int16_t height;            // Textbox height
     int16_t width;             // Textbox width
-    int16_t yOffset;           // Addition Y offset
+    float yOffset;             // Addition Y offset
     uint8_t noZBuffer;         // Allow rendering over geometry
     Mtx* mtx;                  // Allocated Mtx for rendering
     Vtx* vtx;                  // Allocated Vtx for rendering
 } NameTag;
+
+// Height of a name tag without an offset
+static constexpr float NAME_TAG_HEIGHT = 16.0f;
 
 static std::vector<NameTag> nameTags;
 static std::vector<Gfx> nameTagDl;
@@ -90,7 +93,7 @@ void DrawNameTag(PlayState* play, const NameTag* nameTag) {
         posY = std::max(posY, nameTag->actor->focus.pos.y);
     }
 
-    posY += nameTag->yOffset + 16;
+    posY += nameTag->yOffset + NAME_TAG_HEIGHT;
 
     // Set position, billboard effect, scale (with mirror mode), then center nametag
     Matrix_Translate(nameTag->actor->world.pos.x, posY, nameTag->actor->world.pos.z, MTXMODE_NEW);
@@ -276,6 +279,22 @@ extern "C" void NameTag_RegisterForActorWithOptions(Actor* actor, const char* te
 
 extern "C" void NameTag_RegisterForActor(Actor* actor, const char* text) {
     NameTag_RegisterForActorWithOptions(actor, text, {});
+}
+
+extern "C" void NameTag_SetTextColorForActor(Actor* actor, Color_RGBA8 textColor) {
+    for (auto& nameTag : nameTags) {
+        if (nameTag.actor == actor) {
+            nameTag.textColor = textColor;
+        }
+    }
+}
+
+extern "C" void NameTag_SetHeightForActor(Actor* actor, float height) {
+    for (auto& nameTag : nameTags) {
+        if (nameTag.actor == actor) {
+            nameTag.yOffset = height - NAME_TAG_HEIGHT;
+        }
+    }
 }
 
 extern "C" void NameTag_RemoveAllForActor(Actor* actor) {

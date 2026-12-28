@@ -306,7 +306,8 @@ The world goes on behind the pause menu and the Bombers' Notebook while another
 player of the room plays (`MenuPause.cpp`). The player stands still, because the
 buttons only reach the menu. The picture behind the menu is live. When the player
 is hurt or grabbed, or a text, a cutscene or another scene starts, the menu closes
-as if the player had pressed start.
+as if the player had pressed start. The others see the name of the player in blue as
+long as the menu is open (`paused` in `PLAYER_UPDATE`).
 
 The world stops as in the game without other players when everybody is in a menu.
 The server finds that out from `menu` in `TIME_STATE` and sends `ROOM_PAUSED`.

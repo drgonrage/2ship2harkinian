@@ -102,6 +102,10 @@ s32 MMOnline_AddObjectForTest(PlayState* play, s16 objectId) {
     return slot;
 }
 
+Color_RGBA8 NameTagColor(const MMOnlineClientState& client) {
+    return client.isPaused ? Color_RGBA8{ 80, 160, 255, 255 } : Color_RGBA8{ 255, 255, 255, 255 };
+}
+
 namespace {
 
 // Do not fill the actor list or the arena with puppets.
@@ -440,7 +444,7 @@ Actor* SpawnPuppet(uint32_t clientId, MMOnlineClientState& client) {
     NameTagOptions options{};
     options.tag = "mmo_name";
     options.yOffset = 20;
-    options.textColor = Color_RGBA8{ 255, 255, 255, 255 };
+    options.textColor = NameTagColor(client);
     NameTag_RegisterForActorWithOptions(actor, client.name.c_str(), options);
 
     MMO_DEBUG_LOG("[MMOnline] Spawned puppet for {} (client {}) at scene {} local {}", client.name, clientId,
@@ -1526,6 +1530,32 @@ struct SaveSwordSwap {
     }
 };
 
+// The name is above the head that was just drawn, in every form and pose.
+void PlaceNameTag(Player* player, float& height) {
+    // From the point that Player_PostLimbDrawGameplay sets in the head to the top of the head.
+    constexpr float HEAD_TOP[PLAYER_FORM_MAX] = { 14.0f, 14.0f, 12.0f, 8.0f, 8.0f };
+    constexpr float BUNNY_EARS = 6.0f;
+    // A rolled up Goron and a Deku in a flower are drawn without a head.
+    constexpr float NO_HEAD_HEIGHT = 40.0f;
+
+    const Actor& actor = player->actor;
+    const float size = std::abs(actor.scale.y) / 0.01f;
+    const float neck = player->bodyPartsPos[PLAYER_BODYPART_HEAD].y;
+    float top = NO_HEAD_HEIGHT * size;
+    if (actor.focus.pos.y != actor.world.pos.y && player->transformation < PLAYER_FORM_MAX) {
+        top = std::max(actor.focus.pos.y, neck) + HEAD_TOP[player->transformation] * size - actor.world.pos.y;
+        if (player->currentMask == PLAYER_MASK_BUNNY) {
+            top += BUNNY_EARS * size;
+        }
+    }
+    if (!std::isfinite(top)) {
+        return;
+    }
+    // Up at once, but slowly down: the head bobs with every step.
+    height = top > height ? top : height + (top - height) * 0.2f;
+    NameTag_SetHeightForActor(&player->actor, height);
+}
+
 void Puppet_Draw(Actor* actor, PlayState* play) {
     if (actor == nullptr || play == nullptr || MMOnline::Instance == nullptr) {
         return;
@@ -1557,9 +1587,12 @@ void Puppet_Draw(Actor* actor, PlayState* play) {
         Vec3s* ears = MMOnline_BunnyEarRotation();
         Vec3s localRotation = *ears;
         *ears = it->second.pose.bunnyEars;
+        // The draw moves it into the head, see PlaceNameTag.
+        actor->focus.pos = actor->world.pos;
         PlayerCall_Draw(actor, play);
         *ears = localRotation;
     }
+    PlaceNameTag((Player*)actor, it->second.nameTagHeight);
 
     DrawPuppetHorse((Player*)actor, play);
     DrawPuppetFairy((Player*)actor, play);

@@ -2522,8 +2522,11 @@ def run_chat(args):
         keyboard.key("w", False)
         yield still < 5, "without the chat, Enter opens the pause menu (%.1f units)" % still
         shot("pause")
+        yield "Client %d opened the pause menu" % alpha in log(1), "the guest sees that the host is in the menu"
         keyboard.tap("enter")
         watcher.watch(2)
+        shot("unpause")
+        yield "Client %d closed the pause menu" % alpha in log(1), "and that they closed it"
 
         watcher.chat.clear()
         keyboard.tap("/")
