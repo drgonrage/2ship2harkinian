@@ -5563,7 +5563,7 @@ void Magic_Update(PlayState* play) {
 
         case MAGIC_STATE_CONSUME_LENS:
             // Slowly consume magic while Lens of Truth is active
-            if (!MMOnline_IsWorldStopped(play) && (msgCtx->msgMode == MSGMODE_NONE) &&
+            if (MMOnline_IsWorldFrame(play) && (msgCtx->msgMode == MSGMODE_NONE) &&
                 (play->gameOverCtx.state == GAMEOVER_INACTIVE) && (play->transitionTrigger == TRANS_TRIGGER_OFF) &&
                 (play->transitionMode == TRANS_MODE_OFF) && !Play_InCsMode(play)) {
 
@@ -5612,7 +5612,7 @@ void Magic_Update(PlayState* play) {
             gSaveContext.magicState = MAGIC_STATE_CONSUME_GORON_ZORA;
             // fallthrough
         case MAGIC_STATE_CONSUME_GORON_ZORA:
-            if (!MMOnline_IsWorldStopped(play) && (msgCtx->msgMode == MSGMODE_NONE) &&
+            if (MMOnline_IsWorldFrame(play) && (msgCtx->msgMode == MSGMODE_NONE) &&
                 (play->gameOverCtx.state == GAMEOVER_INACTIVE) && (play->transitionTrigger == TRANS_TRIGGER_OFF) &&
                 (play->transitionMode == TRANS_MODE_OFF)) {
                 if (!Play_InCsMode(play)) {
@@ -5634,7 +5634,7 @@ void Magic_Update(PlayState* play) {
             break;
 
         case MAGIC_STATE_CONSUME_GIANTS_MASK:
-            if (!MMOnline_IsWorldStopped(play) && (msgCtx->msgMode == MSGMODE_NONE) &&
+            if (MMOnline_IsWorldFrame(play) && (msgCtx->msgMode == MSGMODE_NONE) &&
                 (play->gameOverCtx.state == GAMEOVER_INACTIVE) && (play->transitionTrigger == TRANS_TRIGGER_OFF) &&
                 (play->transitionMode == TRANS_MODE_OFF)) {
                 if (!Play_InCsMode(play)) {
@@ -6707,6 +6707,28 @@ void Interface_DrawAButton(PlayState* play) {
     CLOSE_DISPS(play->state.gfxCtx);
 }
 
+// 2S2H [Port] Loads the quad of the item that flies to its button. The place and the size are in the matrix, so that
+// they are interpolated.
+static void Interface_LoadEquippingIconVertices(PlayState* play) {
+    static Vtx sQuadVtx[] = {
+        VTX(0, 0, 0, 0, 0, 255, 255, 255, 255),
+        VTX(32, 0, 0, 32 << 5, 0, 255, 255, 255, 255),
+        VTX(0, -32, 0, 0, 32 << 5, 255, 255, 255, 255),
+        VTX(32, -32, 0, 32 << 5, 32 << 5, 255, 255, 255, 255),
+    };
+    Vtx* vtx = &play->pauseCtx.cursorVtx[16];
+    f32 scale = (vtx[1].v.ob[0] - vtx[0].v.ob[0]) / 32.0f;
+
+    OPEN_DISPS(play->state.gfxCtx);
+
+    Matrix_Translate(vtx[0].v.ob[0], vtx[0].v.ob[1], 0.0f, MTXMODE_NEW);
+    Matrix_Scale(scale, scale, 1.0f, MTXMODE_APPLY);
+    MATRIX_FINALIZE_AND_LOAD(OVERLAY_DISP++, play->state.gfxCtx);
+    gSPVertex(OVERLAY_DISP++, sQuadVtx, 4, 0);
+
+    CLOSE_DISPS(play->state.gfxCtx);
+}
+
 void Interface_DrawPauseMenuEquippingIcons(PlayState* play) {
     static s16 sMagicArrowEffectsR[] = { 255, 100, 255 };
     static s16 sMagicArrowEffectsG[] = { 0, 100, 255 };
@@ -6745,7 +6767,7 @@ void Interface_DrawPauseMenuEquippingIcons(PlayState* play) {
             if (pauseCtx->equipTargetItem < 0xB5) {
                 // Normal Equip (icon goes from the inventory slot to the C button when equipping it)
                 gDPSetPrimColor(OVERLAY_DISP++, 0, 0, 255, 255, 255, pauseCtx->equipAnimAlpha);
-                gSPVertex(OVERLAY_DISP++, &pauseCtx->cursorVtx[16], 4, 0);
+                Interface_LoadEquippingIconVertices(play);
                 gDPLoadTextureBlock(OVERLAY_DISP++, gItemIcons[equipAnimDrawItem], G_IM_FMT_RGBA, G_IM_SIZ_32b,
                                     ICON_ITEM_TEX_WIDTH, ICON_ITEM_TEX_HEIGHT, 0, G_TX_NOMIRROR | G_TX_WRAP,
                                     G_TX_NOMIRROR | G_TX_WRAP, G_TX_NOMASK, G_TX_NOMASK, G_TX_NOLOD, G_TX_NOLOD);
@@ -6767,13 +6789,14 @@ void Interface_DrawPauseMenuEquippingIcons(PlayState* play) {
                         pauseCtx->cursorVtx[16].v.ob[1] - temp * 2 - 32;
                 }
 
-                gSPVertex(OVERLAY_DISP++, &pauseCtx->cursorVtx[16], 4, 0);
+                Interface_LoadEquippingIconVertices(play);
                 gDPLoadTextureBlock(OVERLAY_DISP++, gMagicArrowEquipEffectTex, G_IM_FMT_IA, G_IM_SIZ_8b, 32, 32, 0,
                                     G_TX_NOMIRROR | G_TX_WRAP, G_TX_NOMIRROR | G_TX_WRAP, G_TX_NOMASK, G_TX_NOMASK,
                                     G_TX_NOLOD, G_TX_NOLOD);
             }
 
             gSP1Quadrangle(OVERLAY_DISP++, 0, 2, 3, 1, 0);
+            gSPMatrix(OVERLAY_DISP++, &gIdentityMtx, G_MTX_NOPUSH | G_MTX_LOAD | G_MTX_MODELVIEW);
         }
     }
 
@@ -9768,7 +9791,7 @@ void Interface_Update(PlayState* play) {
     }
 
     // Update perfect letters
-    if (!MMOnline_IsWorldStopped(play)) {
+    if (MMOnline_IsWorldFrame(play)) {
         if (interfaceCtx->perfectLettersOn) {
             if (interfaceCtx->perfectLettersType == PERFECT_LETTERS_TYPE_1) {
                 Interface_UpdatePerfectLettersType1(play);
@@ -9781,7 +9804,7 @@ void Interface_Update(PlayState* play) {
     }
 
     // Update minigame State
-    if (!MMOnline_IsWorldStopped(play)) {
+    if (MMOnline_IsWorldFrame(play)) {
         if (interfaceCtx->minigameState != MINIGAME_STATE_NONE) {
             switch (interfaceCtx->minigameState) {
                 case MINIGAME_STATE_COUNTDOWN_SETUP_3:

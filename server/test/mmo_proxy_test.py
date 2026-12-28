@@ -2523,10 +2523,24 @@ def run_chat(args):
         yield still < 5, "without the chat, Enter opens the pause menu (%.1f units)" % still
         shot("pause")
         yield "Client %d opened the pause menu" % alpha in log(1), "the guest sees that the host is in the menu"
+        before = len(watcher.positions)
+        watcher.watch(3)
+        sent = sum(sender == alpha for sender, _ in watcher.positions[before:]) / 3
+        yield 17 < sent < 23, "the host sends every step of the world behind its menu (%.1f a second)" % sent
         keyboard.tap("enter")
         watcher.watch(2)
         shot("unpause")
+        watcher.watch(0.5)  # what came during the screenshot does not count below
         yield "Client %d closed the pause menu" % alpha in log(1), "and that they closed it"
+        ran = re.search(r"the world went on for (\d+) ms, (\d+) frames of the menu, (\d+) of the world", log())
+        menu, world = (int(ran[index]) * 1000 / int(ran[1]) for index in (2, 3)) if ran else (0, 0)
+        yield 27 < menu < 32 and 18 < world < 21.5, (
+            "the menu runs at its own speed and the world behind it at the usual one (%.1f and %.1f frames a second)"
+            % (menu, world))
+        before = len(watcher.positions)
+        watcher.watch(3)
+        sent = sum(sender == alpha for sender, _ in watcher.positions[before:]) / 3
+        yield 17 < sent < 23, "after the menu, the game runs at its usual speed again (%.1f a second)" % sent
 
         watcher.chat.clear()
         keyboard.tap("/")

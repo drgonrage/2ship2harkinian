@@ -2,6 +2,7 @@
 #include "MMOnline.h"
 
 #include <algorithm>
+#include <chrono>
 #include <optional>
 
 extern "C" {
@@ -21,6 +22,11 @@ bool sIsPauseMenu = false;
 bool sRuns = false;
 bool sWantsClosed = false;
 bool sHasText = false;
+// Frames of the menu since the world goes on behind it, and those of them with a step of the world.
+u32 sMenuFrames = 0;
+u32 sWorldFrames = 0;
+bool sSkips = false;
+std::chrono::steady_clock::time_point sRunsSince;
 
 // How it was before the world went on.
 bool sWasInCsMode = false;
@@ -49,12 +55,35 @@ void Remember(PlayState* play) {
     sWasGrabbed = IsGrabbed(play);
 }
 
+void SetRuns(bool runs) {
+    if (runs != sRuns) {
+        sRuns = runs;
+        if (runs) {
+            sMenuFrames = sWorldFrames = 0;
+            sRunsSince = std::chrono::steady_clock::now();
+            MMO_DEBUG_LOG("[MMOnline] Menu: the world goes on");
+        } else {
+            const auto ms =
+                std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - sRunsSince);
+            MMO_DEBUG_LOG("[MMOnline] Menu: the world went on for {} ms, {} frames of the menu, {} of the world",
+                          ms.count(), sMenuFrames, sWorldFrames);
+        }
+    }
+    sSkips = false;
+    if (runs) {
+        sSkips = sMenuFrames % 3 == 2;
+        sMenuFrames++;
+        sWorldFrames += !sSkips;
+    }
+}
+
 } // namespace
 
 extern "C" void MMOnline_UpdateMenuPause(PlayState* play) {
     const PauseContext& pause = play->pauseCtx;
     if (pause.state == PAUSE_STATE_OFF) {
-        sIsPauseMenu = sRuns = sWantsClosed = sHasText = false;
+        SetRuns(false);
+        sIsPauseMenu = sWantsClosed = sHasText = false;
         return;
     }
     if (pause.state <= PAUSE_STATE_SAVEPROMPT) {
@@ -68,16 +97,20 @@ extern "C" void MMOnline_UpdateMenuPause(PlayState* play) {
 
     const bool runs = sIsPauseMenu && pause.debugEditor == DEBUG_EDITOR_NONE && MMOnline::Instance != nullptr &&
                       MMOnline::Instance->isConnected && sRoomPaused == false && !IsAlone();
-    if (runs != sRuns) {
-        sRuns = runs;
-        // The menu runs at 30 frames a second, but the world only keeps its speed at 20.
-        GameState_SetFramerateDivisor(&play->state, runs ? 3 : 2);
-        MMO_DEBUG_LOG("[MMOnline] Menu: the world {}", runs ? "goes on" : "stops");
-    }
+    SetRuns(runs);
 }
 
 extern "C" s32 MMOnline_RunsBehindMenu(void) {
     return sRuns;
+}
+
+extern "C" s32 MMOnline_SkipsWorldFrame(void) {
+    // A scene that ends behind the menu does not update this anymore.
+    return sSkips && MenuPause::IsInMenu();
+}
+
+extern "C" s32 MMOnline_IsWorldFrame(PlayState* play) {
+    return !MMOnline_IsWorldStopped(play) && !MMOnline_SkipsWorldFrame();
 }
 
 extern "C" s32 MMOnline_IsWorldStopped(PlayState* play) {

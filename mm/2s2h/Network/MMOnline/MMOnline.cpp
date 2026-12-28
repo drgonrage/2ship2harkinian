@@ -625,7 +625,8 @@ void MMOnline::Tick() {
 
     // The game runs at 20 frames per second. The limit is a little below one
     // frame, so a short frame does not skip a packet.
-    constexpr int64_t ACTOR_UPDATE_MS = 40;
+    // Behind the menu two steps of the world are only 33 ms apart, and then none comes for 67 ms.
+    const int64_t ACTOR_UPDATE_MS = MMOnline_RunsBehindMenu() ? 20 : 40;
     int64_t nowMs =
         std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch())
             .count();
@@ -901,7 +902,8 @@ void MMOnline::ProcessIncoming() {
 
 void MMOnline_RegisterHooks() {
     COND_HOOK(OnGameStateMainFinish, true, []() {
-        if (MMOnline::Instance != nullptr) {
+        // Behind the menu once for each step of the world. The others expect one position for each.
+        if (MMOnline::Instance != nullptr && !MMOnline_SkipsWorldFrame()) {
             MMOnline::Instance->Tick();
         }
     });

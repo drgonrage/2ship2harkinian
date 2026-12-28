@@ -974,9 +974,23 @@ const char D_801DFA34[][4] = {
 };
 
 // #region 2S2H [MMOnline] Two parts of Play_UpdateMain, because online the world goes on behind the menu.
+// Movements and animations of the world are scaled for its 20 frames a second, not for the 30 of the menu.
+// Returns the divisor to set again afterwards: the menu may have closed in this frame, and then it is not its own.
+static s32 Play_SetWorldFramerate(PlayState* this, s32 divisor) {
+    s32 prevDivisor = this->state.framerateDivisor;
+
+    if (MMOnline_RunsBehindMenu()) {
+        GameState_SetFramerateDivisor(&this->state, divisor);
+        Actor_SetMovementScale(divisor);
+    }
+    return prevDivisor;
+}
+
 static void Play_UpdateWorld(PlayState* this) {
     u8 freezeFlashTimer;
+    s32 prevDivisor;
 
+    prevDivisor = Play_SetWorldFramerate(this, 3);
     MMOnline_BeginBehindMenu(this);
     this->gameplayFrames++;
     Rumble_SetUpdateEnabled(true);
@@ -1007,10 +1021,12 @@ static void Play_UpdateWorld(PlayState* this) {
         EffFootmark_Update(this);
     }
     MMOnline_EndBehindMenu(this);
+    Play_SetWorldFramerate(this, prevDivisor);
 }
 
 static void Play_UpdateCameras(PlayState* this) {
     s32 i;
+    s32 prevDivisor = Play_SetWorldFramerate(this, 3);
 
     MMOnline_HoldInput(this);
     this->nextCamera = this->activeCamId;
@@ -1021,6 +1037,7 @@ static void Play_UpdateCameras(PlayState* this) {
     }
     Camera_Update(this->cameraPtrs[this->nextCamera]);
     MMOnline_ReleaseInput(this);
+    Play_SetWorldFramerate(this, prevDivisor);
 }
 
 // The Bombers' Notebook covers the whole screen and replaces Play_UpdateMain.
@@ -1028,7 +1045,6 @@ static void Play_UpdateBehindNotebook(PlayState* this) {
     gSegments[4] = OS_K0_TO_PHYSICAL(this->objectCtx.slots[this->objectCtx.mainKeepSlot].segment);
     gSegments[5] = OS_K0_TO_PHYSICAL(this->objectCtx.slots[this->objectCtx.subKeepSlot].segment);
     gSegments[2] = OS_K0_TO_PHYSICAL(this->sceneSegment);
-    Actor_SetMovementScale(this->state.framerateDivisor);
     AnimTaskQueue_Reset(&this->animTaskQueue);
     Object_UpdateEntries(&this->objectCtx);
     Play_UpdateWorld(this);
@@ -1104,7 +1120,9 @@ void Play_UpdateMain(PlayState* this) {
             Object_UpdateEntries(&this->objectCtx);
 
             if (!sp5C && (IREG(72) == 0)) {
-                Play_UpdateWorld(this);
+                if (!MMOnline_SkipsWorldFrame()) {
+                    Play_UpdateWorld(this);
+                }
             } else {
                 Rumble_SetUpdateEnabled(false);
             }
@@ -1122,10 +1140,17 @@ void Play_UpdateMain(PlayState* this) {
             Message_Update(this);
             Interface_Update(this);
             AnimTaskQueue_Update(this, &this->animTaskQueue);
-            SoundSource_UpdateAll(this);
+            if (!MMOnline_SkipsWorldFrame()) {
+                SoundSource_UpdateAll(this);
+            }
             ShrinkWindow_Update(this->state.framerateDivisor);
             TransitionFade_Update(&this->unk_18E48, this->state.framerateDivisor);
         }
+    }
+
+    // 2S2H [MMOnline]
+    if (MMOnline_SkipsWorldFrame()) {
+        sp5C = true;
     }
 
     if (!sp5C || gDbgCamEnabled) {
@@ -1177,7 +1202,7 @@ void Play_Update(PlayState* this) {
         Message_Update(this);
         // 2S2H [MMOnline]
         MMOnline_UpdateMenuPause(this);
-        if (MMOnline_RunsBehindMenu()) {
+        if (MMOnline_RunsBehindMenu() && !MMOnline_SkipsWorldFrame()) {
             Play_UpdateBehindNotebook(this);
         }
     } else {
@@ -1701,6 +1726,12 @@ void Play_Main(GameState* thisx) {
         Play_Draw(this);
         FrameInterpolation_StopRecord();
         *CONTROLLER1(&this->state) = input;
+    }
+
+    // 2S2H [MMOnline] What counts frames of the world does not count one that it skips.
+    if (MMOnline_SkipsWorldFrame()) {
+        this->state.frames--;
+        return;
     }
 
     CutsceneManager_Update();

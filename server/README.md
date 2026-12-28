@@ -309,6 +309,12 @@ is hurt or grabbed, or a text, a cutscene or another scene starts, the menu clos
 as if the player had pressed start. The others see the name of the player in blue as
 long as the menu is open (`paused` in `PLAYER_UPDATE`).
 
+The menu keeps its own 30 frames a second and the world its 20, so the world skips
+every third frame of the menu (`MMOnline_SkipsWorldFrame`). In a skipped frame nothing
+of the world is updated and nothing is sent, so the others get one position for each
+step of the world, as always. `Play_SetWorldFramerate` sets the frame rate that
+movements and animations are scaled for.
+
 The world stops as in the game without other players when everybody is in a menu.
 The server finds that out from `menu` in `TIME_STATE` and sends `ROOM_PAUSED`.
 Players on the file select do not count. A text or a cutscene stops the clock, but

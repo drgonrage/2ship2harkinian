@@ -14,8 +14,13 @@ extern "C" {
 void MMOnline_UpdateMenuPause(PlayState* play);
 // True while this player is in the menu and the world goes on.
 s32 MMOnline_RunsBehindMenu(void);
+// The menu runs at 30 frames a second and the world at 20, so the world skips every third frame
+// behind the menu. True in such a frame.
+s32 MMOnline_SkipsWorldFrame(void);
 // True while the world stands still for the menu.
 s32 MMOnline_IsWorldStopped(PlayState* play);
+// For what counts frames of the world: it neither stands still nor skips this frame.
+s32 MMOnline_IsWorldFrame(PlayState* play);
 // Around the update of the world behind the menu. The buttons are for the menu, so the player lets
 // go of them. Afterwards it is known whether something happened that the player has to see.
 void MMOnline_BeginBehindMenu(PlayState* play);
