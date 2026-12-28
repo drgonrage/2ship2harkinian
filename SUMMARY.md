@@ -228,6 +228,7 @@ The step-by-step guide is "How To: Add and Sync New Things" in [docs/index.html]
 | [docs/MULTIPLAYER_ACTORS.md](docs/MULTIPLAYER_ACTORS.md) | Which actors are synced, and how far |
 | [docs/NPC-Encounters.md](docs/NPC-Encounters.md) | NPCs with special multiplayer rules |
 | [KafeiQuest.md](KafeiQuest.md) | The Anju and Kafei quest: what works, what is untested, where to look |
+| [cutscenesyncplan.md](cutscenesyncplan.md) | Plan for one system that keeps shared cutscenes in step, not built yet |
 | [docs/Minigames-Todo.md](docs/Minigames-Todo.md) | Ideas for shared minigames |
 | [docs/Bugs.md](docs/Bugs.md) | Bug notes |
 | [docs/BUILDING.md](docs/BUILDING.md) | Building on each platform |
