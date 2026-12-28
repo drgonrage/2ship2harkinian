@@ -3192,7 +3192,8 @@ def run_kafei(args):
                         free = False
                 return free
             time.sleep(1.2)
-            return until(is_free, seconds)
+            # Twice, because there is a moment between two parts of the opening.
+            return until(lambda: is_free() and (time.sleep(1) or is_free()), seconds)
 
         try:
             for home, who in zip(homes, ("Alpha", "Beta")):
@@ -3429,7 +3430,11 @@ def run_robbery(args):
              # Only one player hits Sakon, first with the sword and then with something that kills him.
              "the hit of the first player", "the hit of the second player",
              "the deadly hit of the first player", "the deadly hit of the second player",
-             "the hits of both players")
+             "the hits of both players",
+             # Both start it at the same moment, but the clocks of the games are never quite the same.
+             "the robbery, the first clock is behind", "the robbery, the second clock is behind",
+             # He is at the end of his way in one game, and just before it in the other.
+             "the escape in the first game", "the escape in the second game")
 
     def play(number, skips_story):
         name = names[number] + (", story skipped" if skips_story else "")
@@ -3545,6 +3550,11 @@ def run_robbery(args):
                 return
             for index in (0, 1):
                 tell(index, "warp %d" % north)
+            if number in (14, 15):
+                # He starts at 910.
+                until(lambda: state(0)["scene"] == state(1)["scene"] == 0x6E and state(0)["time"] >= 780, 45)
+                for index in (0, 1):
+                    tell(index, "clock %d" % (-40 if index == number - 14 else 40))
             yield until(lambda: text(0) == ouch and text(1) == ouch, 45), name + ": both see the first text"
 
             # Beta wants to skip it.
@@ -3591,7 +3601,7 @@ def run_robbery(args):
             yield (text(0), text(1)) == (thief, thief), "%s: the second one waits too (%X, %X)" % (
                 name, text(0), text(1))
             yield until(lambda: not text(0) and not text(1), 10, press=(0,)), name + ": the first player lets both go"
-            if number >= 9:
+            if 9 <= number <= 13:
                 bag, bomb_bag, dead = 0x264, (33, 0x08), (79, 0x40)
 
                 def saw(index, actor):
@@ -3644,6 +3654,11 @@ def run_robbery(args):
                     break
                 time.sleep(0.5)
             yield gaps and max(gaps) < 150, "%s: they chase the same Sakon (%s apart)" % (name, gaps)
+            if number >= 16:
+                tell(number - 16, "sakonend")
+                yield until(lambda: text(0) in thanks and text(1) in thanks, 6), (
+                    name + ": it ends for both, and the lady talks at once")
+                return
 
             yield until(lambda: text(0) in thanks and text(1) in thanks, 60), name + ": the lady talks to both"
             until(lambda: False, 3, press=(1,))
@@ -3659,9 +3674,128 @@ def run_robbery(args):
     chosen = [i for i, name in enumerate(names) if not args.scene or args.scene.lower() in name]
     with ThreadPoolExecutor(3) as pool:
         # The option only matters for a hit.
-        runs = [(number, False) for number in chosen] + [(number, True) for number in chosen if number >= 9 or not number]
+        runs = [(number, False) for number in chosen] + [(number, True) for number in chosen if 9 <= number <= 13 or not number]
         for results in pool.map(lambda run: list(play(*run)), runs):
             yield from results
+
+
+def run_texts(args):
+    """The rules of a shared scene with a text of three pages that ends with a question."""
+    question, other = 0x1205, 0x7D5
+    port = args.server_port + 560
+    root = tempfile.mkdtemp(prefix="mmo_texts_")
+    with open(os.path.join(root, "state.json"), "w") as file:
+        json.dump({"version": 1, "rooms": {"default": {"visited": True, "day": 1, "time": 0x8000}}}, file)
+    server = subprocess.Popen([args.server, "tls=0", "profiles=0", "--port", str(port), "--state",
+                               os.path.join(root, "state.json")], stdin=subprocess.PIPE,
+                              stdout=subprocess.DEVNULL, stderr=subprocess.STDOUT)
+    homes = [os.path.join(root, who) for who in ("alpha", "beta")]
+    games = []
+
+    def state(index):
+        rows = [line for line in read_game_log(homes[index]).splitlines() if "Quest state {" in line]
+        return json.loads(rows[-1].split("Quest state ", 1)[1]) if rows else None
+
+    def answers(index):
+        return [int(line.rsplit(" ", 1)[1]) for line in read_game_log(homes[index]).splitlines()
+                if "Quest answer " in line]
+
+    def turned(index):
+        """How many pages this player has turned with their own button."""
+        return sum("turned here" in line for line in read_game_log(homes[index]).splitlines())
+
+    def tell(index, *lines):
+        with open(os.path.join(homes[index], "mmonline_test_commands.txt"), "a") as file:
+            file.write("".join(line + "\n" for line in lines))
+
+    def until(check, seconds, press=()):
+        end = time.time() + seconds
+        while time.time() < end:
+            if check():
+                return True
+            for index in press:
+                tell(index, "press 0x8000 2")
+            time.sleep(0.4)
+        return False
+
+    def wait(seconds, press=()):
+        until(lambda: False, seconds, press)
+
+    def read_on(index):
+        """Turns the pages, but does not answer. The state in the log is up to half a second old."""
+        end = time.time() + 15
+        while time.time() < end and not is_asked(index):
+            tell(index, "press 0x8000 2")
+            wait(1.3)
+
+    def is_asked(index):
+        """The question is there, and waits for an answer."""
+        return state(index)["text"][:3] == [66, question, 4]
+
+    try:
+        for home, who in zip(homes, ("Alpha", "Beta")):
+            prepare_home(args.repo, args.template, home, who, port, 0xD800, (0.0, 0.0, 0.0), {"DebugQuestTest": 1})
+            with open(home + ".out", "w") as log:
+                games.append(start_game(args, home, os.environ, log, len(games)))
+            time.sleep(2)
+        if not until(lambda: state(0) and state(1), 60):
+            yield False, "both games start"
+            return
+        wait(4)
+        for index in (0, 1):
+            tell(index, "share %d" % question, "share %d" % other, "ask %d" % question)
+        wait(6, press=(1,))
+        yield turned(1) == 0, "the second player turns no page (%d)" % turned(1)
+        read_on(0)
+        yield until(lambda: is_asked(0) and is_asked(1), 3), "both come to the question"
+        tell(0, "stick 0 -60 3")
+        yield until(lambda: state(0)["text"][3] == state(1)["text"][3] == 1, 3), (
+            "both see the answer that the first player chooses")
+        tell(1, "stick 0 60 3", "press 0x8000 2")
+        wait(1.5)
+        yield not answers(1) and state(1)["text"][3] == 1, "the second player can not answer"
+        tell(0, "press 0x8000 2")
+        yield until(lambda: answers(0) == answers(1) == [1], 5), "both have the same answer %s %s" % (
+            answers(0), answers(1))
+
+        for index in (0, 1):
+            tell(index, "ask %d" % question)
+        wait(4, press=(1,))
+        yield (len(answers(0)), len(answers(1))) == (1, 1), "the same text again waits again %s %s" % (
+            answers(0), answers(1))
+        yield until(lambda: answers(0) == answers(1) == [1, 0], 10, press=(0,)), "and ends for both %s %s" % (
+            answers(0), answers(1))
+
+        for index in (0, 1):
+            tell(index, "ask %d" % question)
+        wait(1)
+        signal_game(games[1], signal.SIGSTOP)
+        read_on(0)
+        yield is_asked(0), "the first player reads on alone"
+        tell(0, "stick 0 -60 3")
+        wait(0.6)
+        tell(0, "press 0x8000 2")
+        yield until(lambda: len(answers(0)) == 3, 4), "and answers"
+        signal_game(games[1], signal.SIGCONT)
+        yield until(lambda: answers(1) == answers(0), 8), "the second one catches up, with the same answer %s %s" % (
+            answers(0), answers(1))
+
+        before = turned(1)
+        tell(1, "ask %d" % question)
+        yield until(lambda: len(answers(1)) == 4, 12, press=(1,)) and turned(1) > before, (
+            "a player who is alone in it turns it")
+
+        tell(0, "ask %d" % question)
+        tell(1, "ask %d" % other)
+        yield until(lambda: len(answers(1)) == 5, 12, press=(1,)) and len(answers(0)) == 3, (
+            "a player with another text does not wait")
+        yield until(lambda: len(answers(0)) == 4, 10, press=(0,)), "and neither does the first one"
+    finally:
+        for number in (signal.SIGTERM, signal.SIGKILL if os.name != "nt" else signal.SIGTERM):
+            for game in games:
+                signal_game(game, number)
+            time.sleep(1)
+        server.terminate()
 
 
 def run_busy(args):
@@ -4134,7 +4268,7 @@ def main():
     parser.add_argument(
         "--case",
         choices=("all", "stable", "clock", "enemy", "death", "world", "songs", "spawn", "kill", "owner", "grass", "environment", "hearts",
-                 "takeover", "progress", "chat", "lobby", "soaring", "temple", "ranch", "ride", "kafei", "leaving", "robbery", "busy", "cycle", "obstacles", "things", "dawns"),
+                 "takeover", "progress", "chat", "lobby", "soaring", "temple", "ranch", "ride", "kafei", "leaving", "robbery", "texts", "busy", "cycle", "obstacles", "things", "dawns"),
         default="all",
     )
     args = parser.parse_args()
@@ -4278,6 +4412,11 @@ def main():
     if args.case in ("all", "robbery") and os.name != "nt":
         for ok, message in run_robbery(args):
             print("  %s %s" % ("PASS" if ok else "FAIL", message))
+            passed = passed and ok
+
+    if args.case in ("all", "texts") and os.name != "nt":
+        for ok, message in run_texts(args):
+            print("  %s a shared text: %s" % ("PASS" if ok else "FAIL", message))
             passed = passed and ok
 
     if args.case in ("all", "busy") and os.name != "nt":

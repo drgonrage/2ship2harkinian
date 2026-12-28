@@ -1042,6 +1042,7 @@ void MMOnline_RegisterHooks() {
     });
 
     COND_HOOK(OnActorInit, true, [](Actor* actor) { MMOnline_OnIceFloeSpawned(actor); });
+    SceneSync::Register();
     COND_HOOK(OnActorDestroy, true, [](Actor* actor) {
         MMOnline::Instance->OnCutsceneActorDestroy(actor);
         MMOnline::Instance->ForgetGuardDraw(actor);

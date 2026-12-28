@@ -68,7 +68,8 @@ The game logic runs at 20 frames per second.
 | `EnvironmentSync` | Interactive scenery: temple machinery, signs, mines, beans, the ranch. Alien positions are not sent: each game computes them from the spawn times and `MMOnline_InvasionTime` (a smooth copy of the server clock, not `CURRENT_TIME`). |
 | `WorldSync` | Shared progress: flags, chests, items, trades, story. |
 | `CartSync`, `KeatonGrass` | Cremia's ride, and Keaton grass. |
-| `RobberySync` | Sakon robs the lady of the Bomb Shop: one player turns the texts for all, who takes over, and the hits on Sakon. |
+| `SceneSync` | Shared scenes: one player turns the texts for all, and who takes over. |
+| `RobberySync` | Sakon while he flees with the bag: the hits on him, and the end of the chase. |
 | `HideoutSync` | Kafei's part in Sakon's Hideout: one conveyor belt and result, late players, drawing a player as Kafei. |
 | `QuestTest` | Test aid: a script plays a quest through a file (`gMMOnline.DebugQuestTest`). |
 | `MenuPause`, `Lobby`, `Chat`, `PingMenu`, `Menu` | Pause behaviour, and the user interface. |
@@ -228,7 +229,7 @@ The step-by-step guide is "How To: Add and Sync New Things" in [docs/index.html]
 | [docs/MULTIPLAYER_ACTORS.md](docs/MULTIPLAYER_ACTORS.md) | Which actors are synced, and how far |
 | [docs/NPC-Encounters.md](docs/NPC-Encounters.md) | NPCs with special multiplayer rules |
 | [KafeiQuest.md](KafeiQuest.md) | The Anju and Kafei quest: what works, what is untested, where to look |
-| [cutscenesyncplan.md](cutscenesyncplan.md) | Plan for one system that keeps shared cutscenes in step, not built yet |
+| [cutscenesyncplan.md](cutscenesyncplan.md) | Plan for shared cutscenes: the system is built, the scenes come one by one |
 | [docs/Minigames-Todo.md](docs/Minigames-Todo.md) | Ideas for shared minigames |
 | [docs/Bugs.md](docs/Bugs.md) | Bug notes |
 | [docs/BUILDING.md](docs/BUILDING.md) | Building on each platform |

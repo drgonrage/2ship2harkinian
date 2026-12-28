@@ -1,7 +1,7 @@
 # Plan: one system for shared cutscenes
 
-Status: only a plan, nothing of it is built. The robbery in North Clock Town (`RobberySync.cpp`) already
-follows these rules for one scene, and is the model.
+Status: the system is built (`SceneSync.cpp`, see [Shared scenes](server/README.md#shared-scenes)). The robbery in
+North Clock Town is the first scene that uses it. The other scenes come one by one.
 
 ## The problem
 
@@ -58,7 +58,7 @@ Shops, signs, and talks that a player starts. Only scenes that start for the who
 - Boss intros and other scenes that an actor runs with its own code (`Cutscene_StartManual`)
 - Minigames
 - Scenes that hang on the exact time, like the start of the robbery at 0:20. The clocks of two games are a
-  little apart.
+  little apart, so each such scene needs its own start in both games. The robbery has one (`StartsHere`).
 - Rewards that a player reads alone, like the message of a new mask. They are not steps.
 
 ## Risks
@@ -76,8 +76,8 @@ Shops, signs, and talks that a player starts. Only scenes that start for the who
 
 ## Steps
 
-- [ ] **1. The shared scene.** Build it, and move the robbery onto it. `--case robbery` has 159 checks, and all
-      must still pass. The hits on Sakon stay in `RobberySync.cpp`.
+- [x] **1. The shared scene.** The robbery uses it, and the lady of the Bomb Shop has no code of her own for it any
+      more. The hits on Sakon and the end of the chase stay in `RobberySync.cpp`. `--case robbery` and `--case texts` test it.
 - [ ] **2. A test for any scene.** Two games play a scene while one of them presses A all the time. It reports
       where the texts, the characters or the flags drift apart.
 - [ ] **3. Anju and Kafei.** Run that test on the whole quest. See [KafeiQuest.md](KafeiQuest.md).

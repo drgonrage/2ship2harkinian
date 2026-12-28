@@ -203,8 +203,12 @@ python3 server/test/mmo_proxy_test.py --case clock   # one case
   same characters as after a reload.
 - `--case robbery --headless` (Linux and macOS) plays the robbery of the Bomb Shop's lady with two games.
   Only the first player may turn the texts. It also has that player leave, come late, hang and do nothing,
-  stops the server in the middle, plays her thanks with the Blast Mask (`--scene thanks`), and has each of
+  stops the server in the middle, sets the clocks a little apart (`--scene clock`), lets Sakon escape in one
+  game first (`--scene escape`), plays her thanks with the Blast Mask (`--scene thanks`), and has each of
   them hit Sakon (`--scene hit`), with and without the option that skips the story.
+- `--case texts --headless` (Linux and macOS) checks the rules of a [shared scene](#shared-scenes) with a text of
+  three pages and a question: who turns it, the answer, the same text twice, a player who hangs, and a player
+  with another text.
 - `--case busy --headless` (Linux and macOS) has one player play the songs of time while the other rides
   Epona or reads a text, and then when both are free. The way the busy player is found is in
   [Busy players](#busy-players).
@@ -726,7 +730,8 @@ machine only when both have the same number of skeletons, or it would skip that
 update and crash. The lady of the Bomb Shop, Sakon and Kotake also leave when they
 load after somebody has seen them. They stay for a late player while another one in
 the scene still has them (`MMOnline_IsActiveForOthers`), and go on from where they
-are there.
+are there. They wait up to 10 seconds to hear that, but not for a client that waits
+itself (4 in `frozen`), or two that come in together would wait for each other.
 
 The scene places some characters only for a player who came through one entrance: the
 beavers of a race, the Gorons at the racetrack during a race, the lady of the Bomb Shop
@@ -1075,21 +1080,17 @@ The cart leaves the usual sync of the NPCs for that time.
 
 ### The robbery in North Clock Town
 
-Every game plays the robbery and the thanks of the lady itself, but one player turns the texts for all
-(`RobberySync.cpp`): the lowest id of those who are in the same part of it.
+Every game plays the robbery and the thanks of the lady itself, as a [shared scene](#shared-scenes).
 
-- Each player sends in `PLAYER_UPDATE` how far they are (`robbery`, see `RobberyStep`). A game goes on
-  when somebody is further, so a player who was away for a moment catches up.
-- A player who leaves or loses the connection does not count. One who sends nothing does not count after
-  3 seconds. When a text stands for 15 seconds, everybody can turn it.
-- Without a server every player turns their own texts.
 - Sakon follows no other game from the start of the scene until the chase. The clocks of two games are a
-  little apart, and he would miss the start of the scene there.
-- The messages of the Blast Mask and of the Bombers' Notebook are read by each player alone.
-- A hit on Sakon counts for everybody (`sakonHit`): he drops the bag, or an arrow or a bomb kills him, in
-  every game. With both at the same moment he is dead. For a second after a hit he follows no other game,
-  or a game that does not know the hit yet would undo it.
+  little apart (up to 50 units), so one starts first. The other one does not join its cutscene, but starts
+  its own a moment later (`SceneSync::StartsHere`). A Sakon who only follows would never open the texts.
+- A hit on Sakon counts for everybody (`sakonHit`, `RobberySync.cpp`): he drops the bag, or an arrow or a bomb
+  kills him, in every game. With both at the same moment he is dead. For a second after a hit he follows no
+  other game, or a game that does not know the hit yet would undo it.
 - The original drops the bag while he is drawn. A player who looks elsewhere gets it 0.2 seconds later.
+- The chase ends for all when he is at the end of his way in one game (`sakonEscaped`, for 3 seconds). In
+  another one he can have missed the last corner by then, and would run on for ever.
 - With "Skip Story Cutscenes" the hit of any player leads to the lady at once.
 
 ### Sakon's Hideout
@@ -1145,6 +1146,28 @@ Goron Racetrack transitions.
 Cutscenes that an actor runs with its own code (`Cutscene_StartManual`), like the
 intro of a boss, can not be started from outside and are not shared. The ones of
 Odolwa have their own sync, see [Bosses](#bosses).
+
+### Shared scenes
+
+Some scenes have texts that every game shows itself, because everybody gets the flags and the rewards. There one
+player turns the texts and answers the questions for all (`SceneSync.cpp`). `SCENES` lists these scenes, with
+their texts and the actors that must not follow another game meanwhile. Each other text belongs to the player
+who reads it.
+
+- The lowest id of those who have the same text open turns it. The buttons of the others do nothing there.
+- `sharedScene` in `PLAYER_UPDATE` has the text that is open, and the steps of the last 10 seconds. A step is
+  one page or the end of one text, with the answer. A game goes on when somebody else has made the step. So a
+  player who was away for a moment catches up, and gives the same answer.
+- A player who leaves or loses the connection does not count. One who sends nothing does not count after
+  3 seconds. When a page stands for 15 seconds, everybody can turn it.
+- A player with another text does not wait: after 2 seconds they turn their own.
+- Without a server every player turns their own texts.
+- The hook is in `Message_ShouldAdvance`, which every actor asks, so an actor needs no code of its own. One
+  that starts its scene before the first text calls `MMOnline_EnterSharedScene` until then.
+- To add a scene, put it in `SCENES`, and test it with two games while the second player presses A all the time.
+  Never add a talk that a player starts. The others could not turn their own texts.
+
+The plan for the other scenes is in [cutscenesyncplan.md](../cutscenesyncplan.md).
 
 ## Player sounds
 

@@ -3296,6 +3296,9 @@ void MMOnline::UpdateRemoteCutscene() {
             offer.done = true;
             continue;
         }
+        if (Actor* actor = FindCutsceneActor(state); actor != nullptr && SceneSync::StartsHere(actor)) {
+            continue;
+        }
         if (CanJoinCutscene()) {
             offer.done = true;
             JoinCutscene(clientId, state);
@@ -3623,6 +3626,7 @@ void MMOnline::SendPacket_PlayerUpdate() {
     CartSync::AddToPayload(payload);
     HideoutSync::AddToPayload(payload);
     RobberySync::AddToPayload(payload);
+    SceneSync::AddToPayload(payload);
     if (Actor* boat = FindSwampBoat(); boat != nullptr && BgIngate_MMOnlineIsActive(boat)) {
         payload["boat"] = nlohmann::json::array(
             { boat->world.pos.x, boat->world.pos.y, boat->world.pos.z, (int)boat->shape.rot.y });
@@ -5045,6 +5049,7 @@ void MMOnline::HandlePacket_PlayerUpdate(nlohmann::json& payload) {
     CartSync::ReadPayload(payload, client);
     HideoutSync::ReadPayload(payload, client);
     RobberySync::ReadPayload(payload, client);
+    SceneSync::ReadPayload(payload, client);
     client.hasBoat = payload.contains("boat") && payload["boat"].is_array() && payload["boat"].size() >= 4;
     if (client.hasBoat) {
         const auto& boat = payload["boat"];
@@ -5410,6 +5415,9 @@ void MMOnline::UpdateActorAuthority() {
             sOwnFrozenActors |= bit;
         }
     }
+    if (!sWaitsForOthersMs.empty()) {
+        sOwnFrozenActors |= MMONLINE_WAITS_FOR_OTHERS;
+    }
 
     // A list that the new authority sent before its own pause is old. Applying
     // it would move the actors back.
@@ -5446,7 +5454,7 @@ void MMOnline::UpdateActorAuthority() {
 // player who holds the actor or talks to it keeps it. A player who only let go of
 // it or stands next to it gives way to one who holds it.
 static bool YieldsToOwnPlayer(Actor* actor, const MMOnlineEnemyState& state) {
-    if (RobberySync::RunsHere(actor)) {
+    if (RobberySync::RunsHere(actor) || SceneSync::RunsHere(actor)) {
         return true;
     }
     if ((actor->id == ACTOR_EN_MA4 && Cutscene_GetSceneLayer(gPlayState) != 0) ||
@@ -5516,8 +5524,9 @@ static bool WaitsForOthers(Actor* actor) {
         bool isAnybodyHere = false;
         bool canAnybodySend = false;
         for (const auto& [clientId, client] : MMOnline::Instance->clients) {
+            // Not for somebody who waits too, or all who come in together would wait for each other.
             if (clientId != MMOnline::Instance->ownClientId && client.online && client.isSaveLoaded &&
-                client.sceneNum == gPlayState->sceneId) {
+                client.sceneNum == gPlayState->sceneId && !(client.frozenActors & MMONLINE_WAITS_FOR_OTHERS)) {
                 isAnybodyHere = true;
                 canAnybodySend = canAnybodySend || !(client.frozenActors & MMONLINE_FROZEN_NPCS);
             }

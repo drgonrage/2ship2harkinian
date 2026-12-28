@@ -20,6 +20,7 @@
 #include "2s2h_assets.h"
 #include "message_data_fmt_nes.h"
 #include "2s2h/Network/MMOnline/RemoteText.h"
+#include "2s2h/Network/MMOnline/SceneSync.h"
 #include <libultraship/bridge/consolevariablebridge.h>
 
 // Multiplayer Song of Time vote. See mm/2s2h/Network/MMOnline.
@@ -324,6 +325,12 @@ bool Message_ShouldAdvance(PlayState* play) {
     MessageContext* msgCtx = &play->msgCtx;
     Input* controller = CONTROLLER1(&play->state);
     bool shouldAdvance;
+    // 2S2H [MMOnline] In a shared scene one player turns the texts for everybody
+    TextTurn turn = MMOnline_GetTextTurn(play);
+
+    if (turn != TEXT_TURN_OWN) {
+        return turn == TEXT_TURN_OVER;
+    }
 
     if ((msgCtx->textboxEndType == TEXTBOX_ENDTYPE_TWO_CHOICE) ||
         (msgCtx->textboxEndType == TEXTBOX_ENDTYPE_THREE_CHOICE)) {
@@ -344,13 +351,24 @@ bool Message_ShouldAdvance(PlayState* play) {
             CHECK_BTN_ALL(controller->press.button, BTN_CUP);
     }
 
-    return GameInteractor_Should(VB_MSG_ADVANCE, shouldAdvance);
+    shouldAdvance = GameInteractor_Should(VB_MSG_ADVANCE, shouldAdvance);
+    // 2S2H [MMOnline]
+    if (shouldAdvance) {
+        MMOnline_OnTextTurned(play);
+    }
+    return shouldAdvance;
 }
 
 bool Message_ShouldAdvanceSilent(PlayState* play) {
     MessageContext* msgCtx = &play->msgCtx;
     Input* controller = CONTROLLER1(&play->state);
     bool shouldAdvance;
+    // 2S2H [MMOnline] In a shared scene one player turns the texts for everybody
+    TextTurn turn = MMOnline_GetTextTurn(play);
+
+    if (turn != TEXT_TURN_OWN) {
+        return turn == TEXT_TURN_OVER;
+    }
 
     if ((msgCtx->textboxEndType == TEXTBOX_ENDTYPE_TWO_CHOICE) ||
         (msgCtx->textboxEndType == TEXTBOX_ENDTYPE_THREE_CHOICE)) {
@@ -364,7 +382,12 @@ bool Message_ShouldAdvanceSilent(PlayState* play) {
             CHECK_BTN_ALL(controller->press.button, BTN_CUP);
     }
 
-    return GameInteractor_Should(VB_MSG_ADVANCE, shouldAdvance);
+    shouldAdvance = GameInteractor_Should(VB_MSG_ADVANCE, shouldAdvance);
+    // 2S2H [MMOnline]
+    if (shouldAdvance) {
+        MMOnline_OnTextTurned(play);
+    }
+    return shouldAdvance;
 }
 
 void Message_CloseTextbox(PlayState* play) {
@@ -683,6 +706,11 @@ void Message_HandleChoiceSelection(PlayState* play, u8 numChoices) {
     static s16 sAnalogStickHeld = false;
     MessageContext* msgCtx = &play->msgCtx;
     Input* input = CONTROLLER1(&play->state);
+
+    // 2S2H [MMOnline]
+    if (MMOnline_FollowsChoice(play)) {
+        return;
+    }
 
     if ((input->rel.stick_y >= 30) && !sAnalogStickHeld) {
         sAnalogStickHeld = true;
@@ -6088,7 +6116,9 @@ void Message_Update(PlayState* play) {
             break;
 
         case MSGMODE_TEXT_DISPLAYING:
-            if (msgCtx->textBoxType != TEXTBOX_TYPE_4) {
+            if (!msgCtx->textUnskippable && MMOnline_IsTextBehind(play)) { // 2S2H [MMOnline]
+                msgCtx->textDrawPos = msgCtx->decodedTextLen;
+            } else if (msgCtx->textBoxType != TEXTBOX_TYPE_4) {
                 if (CHECK_BTN_ALL(input->press.button, BTN_B) && !msgCtx->textUnskippable) {
                     msgCtx->textboxSkipped = true;
                     msgCtx->textDrawPos = msgCtx->decodedTextLen;

@@ -57,6 +57,7 @@ int sNoteFrames = 0;
 s8 sStickX = 0;
 s8 sStickY = 0;
 int sStickFrames = 0;
+bool sAsks = false;
 
 std::string CommandPath() {
     return Ship::Context::GetPathRelativeToAppDirectory("mmonline_test_commands.txt", appShortName);
@@ -253,8 +254,17 @@ void Run(const std::string& line) {
         // Offline only: online the server has the clock.
         gSaveContext.save.day = (s32)number();
         gSaveContext.save.time = (u16)number();
+    } else if (command == "clock") {
+        // So far from the clock of the server. Up to 50 it stays like that.
+        gSaveContext.save.time = (u16)(MMOnline::Instance->serverTime + (int)number());
     } else if (command == "text") {
         // A text that stays until it is read.
+        Message_StartTextbox(gPlayState, (u16)number(), nullptr);
+    } else if (command == "share") {
+        SceneSync::ShareForTest((u16)number());
+    } else if (command == "ask") {
+        // As a character that asks something and closes the text after the answer.
+        sAsks = true;
         Message_StartTextbox(gPlayState, (u16)number(), nullptr);
     } else if (command == "ride") {
         // On Epona after the next warp, as when the player rides out of a scene.
@@ -295,6 +305,21 @@ void Run(const std::string& line) {
         if (Actor* actor = FindActor(ACTOR_EN_SUTTARI); actor != nullptr) {
             actor->colChkInfo.damageEffect = (u8)number();
             ((EnSuttari*)actor)->collider.base.acFlags |= AC_HIT;
+        }
+    } else if (command == "sakonend") {
+        // Puts him at the end of his way, in this game only.
+        EnSuttari* sakon = (EnSuttari*)FindActor(ACTOR_EN_SUTTARI);
+        if (sakon != nullptr && sakon->paths[1] != nullptr) {
+            const Path* path = sakon->paths[1];
+            const Vec3s* points = (const Vec3s*)SEGMENTED_TO_K0(path->points);
+            // Just behind the last point, which counts as reached.
+            const Vec3s& last = points[path->count - 1];
+            const Vec3s& before = points[path->count - 2];
+            f32 length = hypotf(last.x - before.x, last.z - before.z);
+            sakon->actor.world.pos.x = last.x + (last.x - before.x) / length * 10.0f;
+            sakon->actor.world.pos.y = last.y;
+            sakon->actor.world.pos.z = last.z + (last.z - before.z) / length * 10.0f;
+            sakon->unk1F4[1] = path->count - 1;
         }
     } else if (command == "kill") {
         // The nearest one, through the normal death of an enemy.
@@ -349,7 +374,7 @@ void LogState() {
     state["cs"] = { (int)CutsceneManager_GetCurrentCsId(), (int)gPlayState->csCtx.state,
                     (int)gPlayState->csCtx.scriptIndex, (int)gPlayState->csCtx.curFrame };
     state["text"] = { (int)gPlayState->msgCtx.msgMode, (int)gPlayState->msgCtx.currentTextId,
-                      (int)Message_GetState(&gPlayState->msgCtx) };
+                      (int)Message_GetState(&gPlayState->msgCtx), (int)gPlayState->msgCtx.choiceIndex };
     state["flags"] = (int)(gPlayState->actorCtx.flags & 0xF0);
     state["stopped"] = (int)Environment_IsTimeStopped();
     auto& sw = gPlayState->actorCtx.sceneFlags.switches;
@@ -417,6 +442,11 @@ void RegisterQuestTest() {
             input->rel.stick_x = sStickX;
             input->rel.stick_y = sStickY;
             sStickFrames--;
+        }
+        if (sAsks && Message_GetState(&gPlayState->msgCtx) == TEXT_STATE_CHOICE && Message_ShouldAdvance(gPlayState)) {
+            sAsks = false;
+            SPDLOG_INFO("[MMOnline] Quest answer {}", gPlayState->msgCtx.choiceIndex);
+            Message_CloseTextbox(gPlayState);
         }
     });
     COND_HOOK(OnGameStateMainFinish, CVarGetInteger(MMOnlineCVar::DebugQuestTest, 0), []() {

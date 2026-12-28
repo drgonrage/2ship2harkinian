@@ -21,6 +21,7 @@
 #include "CartSync.h"
 #include "HideoutSync.h"
 #include "RobberySync.h"
+#include "SceneSync.h"
 
 extern "C" {
 #include "z64.h"
@@ -342,6 +343,7 @@ struct MMOnlineMinibossState {
 enum MMOnlineFrozenActors : u8 {
     MMONLINE_FROZEN_ENEMIES = 1 << 0,
     MMONLINE_FROZEN_NPCS = 1 << 1,
+    MMONLINE_WAITS_FOR_OTHERS = 1 << 2, // has just come in, and knows nothing about the characters yet
 };
 
 struct MMOnlineClientState {
@@ -357,6 +359,7 @@ struct MMOnlineClientState {
     MMOnlineCartState cart;
     MMOnlineHideoutState hideout;
     MMOnlineRobberyState robbery;
+    MMOnlineSharedSceneState sharedScene;
     // The swamp tour boat that carries this player, or waits for them at its stop.
     // It only moves in their game (ApplyRemoteBoat).
     bool hasBoat = false;

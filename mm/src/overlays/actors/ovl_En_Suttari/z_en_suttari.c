@@ -11,6 +11,7 @@
 #include "overlays/effects/ovl_Effect_Ss_Solder_Srch_Ball/z_eff_ss_solder_srch_ball.h"
 #include "2s2h/GameInteractor/GameInteractor.h"
 #include "2s2h/Network/MMOnline/RobberySync.h" // 2S2H [MMOnline]
+#include "2s2h/Network/MMOnline/SceneSync.h"   // 2S2H [MMOnline]
 #include "2s2h/Network/MMOnline/WorldSync.h"   // 2S2H [MMOnline]
 
 #define FLAGS (ACTOR_FLAG_ATTENTION_ENABLED | ACTOR_FLAG_FRIENDLY | ACTOR_FLAG_UPDATE_CULLING_DISABLED)
@@ -920,7 +921,7 @@ void func_80BAC2FC(EnSuttari* this, PlayState* play) {
             break;
 
         case 15:
-            MMOnline_SetRobberyStep(ROBBERY_STEP_START); // 2S2H [MMOnline]
+            MMOnline_EnterSharedScene(play); // 2S2H [MMOnline]
             if ((this->animIndex == SUTTARI_ANIM_1) && (curFrame == endFrame)) {
                 this->animIndex = SUTTARI_ANIM_2;
                 Actor_ChangeAnimationByInfo(&this->skelAnime, sAnimationInfo, this->animIndex);
@@ -1267,8 +1268,7 @@ void func_80BAD230(EnSuttari* this, PlayState* play) {
 }
 
 void func_80BAD2B4(EnSuttari* this, PlayState* play) {
-    // 2S2H [MMOnline] One player turns the texts for everybody
-    if (MMOnline_IsRobberyTextOver(play, ROBBERY_STEP_OUCH)) {
+    if ((Message_GetState(&play->msgCtx) == TEXT_STATE_EVENT) && Message_ShouldAdvance(play)) {
         if (this->textId == 0x2A30) {
             CutsceneManager_Stop(this->csIdList[0]);
             CutsceneManager_Queue(this->csIdList[1]);
@@ -1313,6 +1313,7 @@ static void EnSuttari_ShareHit(EnSuttari* this, PlayState* play) {
 }
 
 void func_80BAD380(EnSuttari* this, PlayState* play) {
+    u8 talkState = Message_GetState(&play->msgCtx);
     Player* player = GET_PLAYER(play);
 
     if ((player->stateFlags1 & PLAYER_STATE1_TALKING) && (play->msgCtx.currentTextId != 0x2A31)) {
@@ -1321,8 +1322,7 @@ void func_80BAD380(EnSuttari* this, PlayState* play) {
     } else {
         this->flags1 &= ~0x8000;
         func_80BABA90(this, 1, 1);
-        // 2S2H [MMOnline] One player turns the texts for everybody
-        if ((this->flags1 & 0x4000) && MMOnline_IsRobberyTextOver(play, ROBBERY_STEP_THIEF)) {
+        if ((this->flags1 & 0x4000) && (talkState == TEXT_STATE_EVENT) && Message_ShouldAdvance(play)) {
             this->flags2 &= ~0x10;
             player->stateFlags1 &= ~PLAYER_STATE1_10000000;
             this->flags1 &= ~0x4000;
@@ -1345,7 +1345,8 @@ void func_80BAD380(EnSuttari* this, PlayState* play) {
             Actor_Kill(&this->actor);
             return;
         }
-        if (this->unk1F4[1] == -0x63) {
+        // 2S2H [MMOnline] The chase ends for everybody
+        if (!(this->flags1 & 0x4000) && MMOnline_ShareSakonsEscape(this->unk1F4[1] == -0x63)) {
             if (this->flags2 & 8) {
                 SET_WEEKEVENTREG(WEEKEVENTREG_RECOVERED_STOLEN_BOMB_BAG);
             }
