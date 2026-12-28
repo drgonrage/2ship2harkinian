@@ -72,6 +72,7 @@ s32 BgOpenShutter_OpenForOther(Actor* thisx, PlayState* play);
 
 #include <nlohmann/json.hpp>
 #include <string>
+#include <vector>
 
 namespace WorldSync {
 int CurrentCycle();
@@ -86,6 +87,12 @@ void SendCartOut();
 void UpdateOffline();
 // A save was loaded: it asks the room for its state again.
 void OnSaveLoad();
+// The part of the save that only this player has, for the player save on the server (PlayerSave.h).
+nlohmann::json CaptureOwn();
+// Puts it into the save. Returns the names of the parts that were different.
+std::vector<std::string> RestoreOwn(const nlohmann::json& own);
+// False while an item is on its way: its flag is on, but the save does not have it yet.
+bool IsSettled();
 // Consumes a world packet, or returns false and leaves other packets untouched.
 bool HandlePacket(const std::string& type, nlohmann::json& payload, size_t bytes);
 } // namespace WorldSync

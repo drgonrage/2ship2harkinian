@@ -38,9 +38,6 @@ class Window : public Ship::GuiWindow {
 };
 
 bool IsOpen();
-// The next file goes into the game without the lobby. For a player who has played before, and
-// whose file was made again on this machine.
-void LetThrough();
 // Every frame, also outside of the file select.
 void Tick();
 // Returns false for a packet that is not about the lobby.

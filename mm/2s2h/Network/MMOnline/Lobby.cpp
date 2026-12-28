@@ -227,11 +227,6 @@ bool IsOpen() {
     return sPhase == Phase::Waiting || sPhase == Phase::Starting;
 }
 
-void LetThrough() {
-    Close();
-    sPhase = Phase::Passed;
-}
-
 bool HandlePacket(const std::string& type, const nlohmann::json& payload) {
     if (type == "LOBBY") {
         if (sPhase != Phase::Waiting) {

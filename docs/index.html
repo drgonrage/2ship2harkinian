@@ -1665,7 +1665,7 @@
 
     <h3>Story Events (<code>weekEventReg</code>)</h3>
     <p>Story progress is tracked by week-event flags (<code>weekEventReg</code>). These cover cleared temples (Woodfall, Snowhead, Great Bay, Stone Tower), side-quests and what characters remember. In MM Online they are synced as <strong>word 6</strong> of <code>WORLD_FLAG</code>, where <code>scene</code> is the byte number.</p>
-    <div class="callout info"><p><strong>Local events</strong> (<code>LOCAL_EVENTS</code> in <code>mm/2s2h/Network/MMOnline/WorldSync.cpp</code>) are kept per-player. They hold a game or a scene in progress, not something that happened: the swordsman's school, the lottery, Honey &amp; Darling, the kick-out timers of the shops and galleries, Cremia's cart, Pierre's talk after the dance (<code>WEEKEVENTREG_83_01</code>), the Bombers' talk flag (<code>WEEKEVENTREG_83_04</code>), and also the first visit of each place, the first transformation into each form and the first talk of each Great Fairy. <code>mm/2s2h/Network/MMOnline/tools/find_local_events.py</code> lists the candidates. The scarecrow song is also per-player. The Bombers' hide-and-seek itself is shared (see <a href="#online-bombers">The Bombers' game</a>).</p></div>
+    <div class="callout info"><p><strong>Local events</strong> (<code>PROGRESS_EVENTS</code> and <code>LOCAL_EVENTS</code> in <code>mm/2s2h/Network/MMOnline/WorldSync.cpp</code>) are kept per-player. The first list holds a game or a scene in progress, not something that happened: the swordsman's school, the lottery, Honey &amp; Darling, the kick-out timers of the shops and galleries, Cremia's cart, Pierre's talk after the dance (<code>WEEKEVENTREG_83_01</code>), the Bombers' talk flag (<code>WEEKEVENTREG_83_04</code>), and more. The second list is what a player has seen, and it is also in the player save on the server: the first visit of each place, the first transformation into each form and the first talk of each Great Fairy. <code>mm/2s2h/Network/MMOnline/tools/find_local_events.py</code> lists the candidates. The scarecrow song is also per-player. The Bombers' hide-and-seek itself is shared (see <a href="#online-bombers">The Bombers' game</a>).</p></div>
 
     <h3>Draw Codes (per save)</h3>
     <p>The game draws three sets of codes for each save, and the MM Online server draws them once per room so they are identical for every player:</p>
@@ -1932,7 +1932,8 @@
       <li><strong>When it reads:</strong> <code>LoadState()</code> runs at startup. If the file is missing, it creates one with a <code>default</code> room (day 1, <code>0x4000</code>). Delete the file to start every room clock and every room id from scratch.</li>
       <li><strong>Per room, clock:</strong> <code>visited</code>, <code>time</code>, <code>day</code> and <code>timeSpeedOffset</code>. A room whose clock has not started has no time entry yet.</li>
       <li><strong>Per room, world (when Share World, Sync Quests or Sync Story is on):</strong> <code>saveId</code> (the id of the room's save slots, 32 random hex digits), <code>cycle</code> (cycle counter), <code>scenes</code> (shared scene flags), <code>saved</code> (the copy used after a moon crash), <code>items</code> (shared items and powers under their <code>key</code>), <code>trades</code> (the 3 trade slots), <code>codes</code> (the room's draw codes: lottery numbers, Oceanside mask colors, Bombers' code).</li>
-      <li><strong>Not on the server:</strong> save slots, inventory structure, <code>weekEventReg</code> bytes, player position, quest cursor, rupees, health, masks owned, owl saves, randomizer data, the scarecrow song, per-player flags and seen cutscenes. Only changes made while in the room go to the server; progress a save had before it joined never goes to the server.</li>
+      <li><strong>Player saves:</strong> for a player who signed in, the server also has the inventory, health, rupees, bank, hearts, keys, fairies, tokens, stolen items, scarecrow song, D-pad items and the player's own flags (<code>mm/2s2h/Network/PlayerSave.h</code>). They replace the local ones at sign-in.</li>
+      <li><strong>Not on the server:</strong> the save files, player position, quest cursor, owl saves, randomizer data, minigame records and the photo of the Pictograph Box. Without an account the inventory and the flags of a player are not there either. Only changes made while in the room go to the server; progress a save had before it joined never goes to the server.</li>
     </ul>
 
     <h4>What stays on the client</h4>
@@ -1957,7 +1958,7 @@
       <tr><td>Trade slots and draw codes</td><td>Yes, per room</td><td>Applied to the local save</td></tr>
       <tr><td>Room <code>saveId</code> (slot folder name)</td><td>Yes, per room</td><td>Chooses <code>saves/online/&lt;saveId&gt;/</code></td></tr>
       <tr><td>Save slots (<code>file*.json</code>)</td><td>No</td><td>Yes, on each player's machine</td></tr>
-      <tr><td>Player inventory, health, rupees, local flags</td><td>No</td><td>Yes</td></tr>
+      <tr><td>Player inventory, health, rupees, bank, hearts, keys, local flags</td><td>Only with an account, in <code>mmo_server_state.json.players/</code></td><td>Yes, the server corrects it at sign-in</td></tr>
       <tr><td>Seen cutscenes</td><td>No</td><td>Yes, <code>&lt;app dir&gt;/mmonline_seen_cutscenes.json</code></td></tr>
     </table>
   </div>
@@ -2048,7 +2049,7 @@
   <div class="card">
     <ul>
       <li>With Sync Story on, every <code>weekEventReg</code> flag is shared, as word 6 of <code>WORLD_FLAG</code> with the byte number as <code>scene</code>. Set it with <code>SET_WEEKEVENTREG</code> / <code>CLEAR_WEEKEVENTREG</code>: the <code>OnFlagSet</code> and <code>OnFlagUnset</code> hooks send it.</li>
-      <li>A flag that holds a game or a scene in progress goes in <code>LOCAL_EVENTS</code> in <code>WorldSync.cpp</code>, so each player keeps their own. <code>tools/find_local_events.py</code> lists the flags the game clears again.</li>
+      <li>A flag that holds a game or a scene in progress goes in <code>PROGRESS_EVENTS</code> in <code>WorldSync.cpp</code>, so each player keeps their own. One that says what a player has seen goes in <code>LOCAL_EVENTS</code>. <code>tools/find_local_events.py</code> lists the flags the game clears again.</li>
       <li>A flag of a handover to a character goes in <code>HANDOVER_EVENTS</code>: it goes with Sync Quests instead.</li>
       <li>To change a flag that came from the room, without sending it back out, set the byte directly (<code>WEEKEVENTREG(byte) |= bit</code>), as <code>ApplyEvent</code> does.</li>
       <li>A flag that the game clears at dawn (<code>Sram_IncrementDay</code>) must be cleared by the server at its dawn too: add it to <code>StartNewWorldDay</code> in <code>server/src/World.cpp</code>. The clients take the day from the server, so the game's own reset does not run there (<code>MMOnline_OnNewDay</code>).</li>

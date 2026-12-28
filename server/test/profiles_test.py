@@ -31,6 +31,14 @@ def inventory(bottle):
                 slots=[18, 255, 255], buttons=[bottle, 255, 255])
 
 
+def own(scenes=0):
+    """The flags and counts of a player. scenes: how many scenes have flags."""
+    return dict(bank=4999, hearts=0x80, quest=0x30000040, maps=[7] * 10, keys=[-1, 2] + [0] * 7, fairies=[15] * 10,
+                tokens=[30, 4], stolen=[0x12, 0x10], song=[5, 0, 18, 0, 80, 0, 0, 0] * 16, dpadItems=[255] * 4,
+                dpadSlots=[255] * 4, events=[255] * 100,
+                scenes={str(scene): [0xFFFFFFFF] * 5 for scene in range(scenes)})
+
+
 class Profiles(ServerCase):
     security = ()
 
@@ -82,13 +90,44 @@ class Profiles(ServerCase):
             player = self.sign_in(name=name)
             self.assertEqual(player.expect("PROFILE")["save"]["inventory"], inventory(bottle))
 
+    def test_own_flags_and_counts(self):
+        player = self.sign_in(True)
+        self.assertIsNone(player.expect("PROFILE")["save"])
+        player.clock(1)
+        good = own()
+        for wrong in (dict(bank=10000), dict(bank=-1), dict(bank=1.5), dict(hearts=0x81), dict(hearts=0x150),
+                      dict(quest=1 << 32), dict(keys=[100] + [0] * 8), dict(keys=[0] * 8), dict(maps=[8] * 10),
+                      dict(tokens=[1]), dict(stolen=[0, 0x50]), dict(song=[0] * 127), dict(song=[256] * 128),
+                      dict(song={}), dict(events=[0] * 99), dict(events="x"), dict(dpadItems=[0] * 5),
+                      dict(scenes=[]), dict(scenes={"-1": [0] * 5}), dict(scenes={"1": [0] * 4}),
+                      dict(scenes={"1000": [0] * 5}), dict(scenes={"1": [-1] * 5}), dict(more=1)):
+            # The server drops a save that comes within half a second of the last one.
+            player.send(dict(type="PROFILE_SAVE", save=dict(SAVE, inventory=inventory(0x13), own=dict(good, **wrong))))
+            self.assertIsNone(player.expect("PROFILE_SAVED", 0.55), wrong)
+        # It does not go without the inventory either.
+        player.send(dict(type="PROFILE_SAVE", save=dict(SAVE, own=good)))
+        self.assertIsNone(player.expect("PROFILE_SAVED", 1))
+        # The biggest one, and a save from an older game before it.
+        for save in (dict(SAVE, inventory=inventory(0x13)),
+                     dict(SAVE, inventory=inventory(0x13), own=own(113)),
+                     dict(SAVE, inventory=inventory(0x13), own=dict(own(113), song=[]))):
+            player.send(dict(type="PROFILE_SAVE", save=save))
+            self.assertEqual(player.expect("PROFILE_SAVED")["save"], save)
+            time.sleep(0.55)
+        player.close()
+        self.stop_server()
+        self.start_server()
+        player = self.sign_in()
+        profile = player.expect("PROFILE")
+        self.assertEqual((profile["save"], profile["missedCycle"]), (save, False))
+
     def test_song_then_moon(self):
         players = []
         for name, equipment in [("Alpha", 0x21), ("Beta", 0x13)]:
             c = self.sign_in(True, name=name)
             self.assertIsNone(c.expect("PROFILE")["save"])
             c.clock(1)
-            save = dict(SAVE, inventory=dict(inventory(0x13), equipment=equipment))
+            save = dict(SAVE, inventory=dict(inventory(0x13), equipment=equipment), own=own(3))
             c.send(dict(type="PROFILE_SAVE", save=save))
             self.assertEqual(c.expect("PROFILE_SAVED")["save"], save)
             players.append(c)
@@ -102,16 +141,22 @@ class Profiles(ServerCase):
         for cycle in [2, 3]:
             for name, equipment in [("Alpha", 0x21), ("Beta", 0x13)]:
                 c = self.sign_in(name=name)
-                save = c.expect("PROFILE")["save"]
+                profile = c.expect("PROFILE")
+                save = profile["save"]
                 self.assertEqual((save["cycle"], save["rupees"]), (cycle, 0))
+                # The game resets these, so the server tells it to.
+                self.assertEqual((profile["missedCycle"], save["own"]), (True, own(3)))
                 self.assertEqual(save["inventory"]["equipment"], equipment)
                 self.assertEqual(save["inventory"]["items"][18], 0x12)
                 self.assertEqual(save["inventory"]["buttons"][0], 0x12)
                 if cycle == 2:
                     # A new potion and a different sword should be lost in the crash.
-                    changed = dict(save, inventory=dict(inventory(0x14), equipment=0x12))
+                    changed = dict(save, inventory=dict(inventory(0x14), equipment=0x12), own=own(5))
                     c.send(dict(type="PROFILE_SAVE", save=changed))
                     self.assertEqual(c.expect("PROFILE_SAVED")["save"], changed)
+                    c.close()
+                    c = self.sign_in(name=name)
+                    self.assertFalse(c.expect("PROFILE")["missedCycle"])
                 c.close()
             if cycle == 2:
                 self.stop_server()
@@ -193,13 +238,13 @@ class Profiles(ServerCase):
                 shutil.copy(source, folder / filename)
         c.sock.close()
         prepare_home(repo, repo / "2ship2harkinian.json", home, "Alpha", self.port,
-                     extra_cvars={"Host": host, "FlagSync": 1, "QuestSync": 1, "Chat": 1})
+                     extra_cvars={"Host": host, "FlagSync": 1, "QuestSync": 1, "Chat": 1, "DebugQuestTest": 1})
         config = home / "2ship2harkinian.json"
         settings = json.loads(config.read_text())
         settings["WarpPoints"] = {}
         settings["CVars"]["gEnhancements"]["Cutscenes"]["SkipToFileSelect"] = 1
         config.write_text(json.dumps(settings))
-        args = SimpleNamespace(game=str(repo / "build/mm/2s2h.elf"), headless=True)
+        args = SimpleNamespace(game=os.environ.get("MMO_TEST_GAME", str(repo / "build/mm/2s2h.elf")), headless=True)
         with (root / "game.log").open("w") as log:
             game = start_game(args, str(home), dict(os.environ, **(dict(MMO_TLS_CA=str(self.cert)) if env is None else env)),
                               log, 0)
@@ -224,11 +269,15 @@ class Profiles(ServerCase):
             finally:
                 kb.close()
             path, = Path(str(self.state) + ".players").glob("*.json")
-            for _ in range(100):
+            deadline = time.monotonic() + 60
+            while time.monotonic() < deadline:
                 restored = json.loads(path.read_text())["save"]
                 if restored["rupees"] < 9999:
                     break
-                time.sleep(0.2)
+                # The game sends no save during the talk of the first visit, so read it.
+                with (home / "mmonline_test_commands.txt").open("a") as commands:
+                    commands.write("press 0x8000 2\n")
+                time.sleep(0.5)
             self.assertGreater(restored["rupees"], 0)
             self.assertLess(restored["rupees"], 9999)
             self.assertNotIn(PASSWORD, read_game_log(home) + self.log.read_text())

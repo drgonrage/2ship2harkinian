@@ -46,6 +46,7 @@ typedef struct PersistentCycleSceneFlags {
     u32 collectible;
 } PersistentCycleSceneFlags;
 extern PersistentCycleSceneFlags sPersistentCycleSceneFlags[SCENE_MAX];
+void Sram_ClearHighscores(void);
 // Two bits for each flag.
 extern u16 sPersistentCycleWeekEventRegs[ARRAY_COUNT(gSaveContext.save.saveInfo.weekEventReg)];
 }
@@ -462,12 +463,15 @@ bool IsHandoverEvent(int event) {
     return std::find(std::begin(HANDOVER_EVENTS), std::end(HANDOVER_EVENTS), event) != std::end(HANDOVER_EVENTS);
 }
 
-// The story flags that each player keeps for themselves. The game clears these
-// again (the Song of Time aside), so they hold the state of a game or of a scene in
-// progress, not what has happened. tools/ lists how they were found. The games in
-// the shops stay here, and the quests in progress (ACTIVITY_EVENTS) go to the
-// players near the one who starts them. What a quest leads to is shared.
-constexpr int LOCAL_EVENTS[] = {
+// The story flags that each player keeps for themselves, in two lists.
+//
+// The game clears these again (the Song of Time aside), so they hold the state of a
+// game or of a scene in progress, not what has happened. tools/ lists how they were
+// found. The games in the shops stay here, and the quests in progress
+// (ACTIVITY_EVENTS) go to the players near the one who starts them. What a quest leads
+// to is shared. They are not in the player save on the server either: a game that is
+// not running any more would hold the player.
+constexpr int PROGRESS_EVENTS[] = {
     WEEKEVENTREG_08_01,                      // En_Fu, En_Ma4, select
     WEEKEVENTREG_31_80,                      // Obj_Um
     WEEKEVENTREG_33_10,                      // En_Kujiya
@@ -491,6 +495,10 @@ constexpr int LOCAL_EVENTS[] = {
     WEEKEVENTREG_90_20,                      // En_Jgame_Tsn, select
     WEEKEVENTREG_90_40,                      // Bg_Ingate, En_Dnh, En_Shn
     WEEKEVENTREG_92_80,                      // z_play.c
+};
+
+// What this player has seen. The player save on the server has these (CaptureOwn).
+constexpr int LOCAL_EVENTS[] = {
     // The first transformation into each form shows a scene to that player.
     // Each Great Fairy has talked to this player once. Their rewards are for
     // each player too. The fairy writes these without the hook (z_en_elfgrp.c).
@@ -538,6 +546,16 @@ constexpr int LOCAL_EVENTS[] = {
     WEEKEVENTREG_ENTERED_WOODFALL_TEMPLE_PRISON,
 };
 
+bool IsProgressEvent(int event) {
+    return std::find(std::begin(PROGRESS_EVENTS), std::end(PROGRESS_EVENTS), event) != std::end(PROGRESS_EVENTS);
+}
+
+// Numbers, not flags: the texts of the dog race and the state of the horse race.
+bool IsNumberEvent(int event) {
+    int byte = event >> 8;
+    return (byte >= 42 && byte <= 48) || (byte == 92 && (event & WEEKEVENTREG_HORSE_RACE_STATE_MASK) != 0);
+}
+
 // What the story has done: the cleared temples, the side quests and what the
 // characters remember. The scarecrow song is not a flag, so it stays with each player.
 bool IsStoryEvent(int event) {
@@ -546,8 +564,7 @@ bool IsStoryEvent(int event) {
     if (byte < 0 || byte >= (int)ARRAY_COUNT(gSaveContext.save.saveInfo.weekEventReg) || mask == 0) {
         return false;
     }
-    // Numbers, not flags: the texts of the dog race and the state of the horse race.
-    if ((byte >= 42 && byte <= 48) || (byte == 92 && (mask & WEEKEVENTREG_HORSE_RACE_STATE_MASK) != 0)) {
+    if (IsNumberEvent(event) || IsProgressEvent(event)) {
         return false;
     }
     return std::find(std::begin(LOCAL_EVENTS), std::end(LOCAL_EVENTS), event) == std::end(LOCAL_EVENTS);
@@ -1630,7 +1647,8 @@ void ReceiveItem(const nlohmann::json& payload, bool isOld) {
     } else if (isOld && !IsUnique(item.item)) {
         return; // nothing tells if this player has it, or had it
     }
-    if (Owns(item.item, item.dungeon)) {
+    // What Takkuri took stays with the Curiosity Shop. The room still has it, but this player buys it back.
+    if (Owns(item.item, item.dungeon) || (isOld && (STOLEN_ITEM_1 == item.item || STOLEN_ITEM_2 == item.item))) {
         return;
     }
 
@@ -2113,6 +2131,29 @@ std::set<FlagId> RoomFlags(const nlohmann::json& payload) {
     return flags;
 }
 
+// What Takkuri took comes back in a new cycle, except for the swords that a new cycle takes away.
+void GiveBackStolen(int item) {
+    if (item == ITEM_SWORD_GILDED) {
+        gSaveContext.save.saveInfo.equips.buttonItems[0][EQUIP_SLOT_B] = ITEM_SWORD_GILDED;
+        SET_EQUIP_VALUE(EQUIP_TYPE_SWORD, EQUIP_VALUE_SWORD_GILDED);
+    } else if (item == ITEM_SWORD_KOKIRI || item == ITEM_SWORD_RAZOR) {
+        if (GET_CUR_EQUIP_VALUE(EQUIP_TYPE_SWORD) == EQUIP_VALUE_SWORD_NONE) {
+            gSaveContext.save.saveInfo.equips.buttonItems[0][EQUIP_SLOT_B] = ITEM_SWORD_KOKIRI;
+            SET_EQUIP_VALUE(EQUIP_TYPE_SWORD, EQUIP_VALUE_SWORD_KOKIRI);
+        }
+    } else if (item == ITEM_SWORD_GREAT_FAIRY) {
+        INV_CONTENT(ITEM_SWORD_GREAT_FAIRY) = ITEM_SWORD_GREAT_FAIRY;
+    } else if (item == ITEM_BOTTLE) {
+        for (int slot = SLOT_BOTTLE_1; slot <= SLOT_BOTTLE_6; slot++) {
+            u8& bottle = gSaveContext.save.saveInfo.inventory.items[slot];
+            if (bottle == ITEM_NONE) {
+                bottle = ITEM_BOTTLE;
+                break;
+            }
+        }
+    }
+}
+
 // The others began a new cycle while this player was away, so the Song of Time never ran on this save.
 // The room clears its own flags (ClearWhatRoomLacks). This one clears those that stay with the player, with
 // the rules of Sram_SaveEndOfCycle.
@@ -2143,6 +2184,22 @@ void ClearMissedCycle() {
     live.chest &= keep.chest;
     live.collectible[0] &= keep.collectible;
     live.clearedRoom = 0;
+
+    SaveInfo& info = gSaveContext.save.saveInfo;
+    for (int dungeon = 0; dungeon < 8; dungeon++) {
+        info.inventory.dungeonItems[dungeon] &= (u8)~1; // the boss key
+        DUNGEON_KEY_COUNT(dungeon) = 0;
+        info.inventory.strayFairies[dungeon] = 0;
+    }
+    info.skullTokenCount = 0;
+    info.unk_EA0 = 0; // the colors of the Gossip Stones
+    memset(info.alienInfo, 0, sizeof(info.alienInfo));
+    info.scarecrowSpawnSongSet = false;
+    Sram_ClearHighscores();
+    GiveBackStolen(STOLEN_ITEM_1);
+    GiveBackStolen(STOLEN_ITEM_2);
+    SET_STOLEN_ITEM_1(STOLEN_ITEM_NONE);
+    SET_STOLEN_ITEM_2(STOLEN_ITEM_NONE);
     SPDLOG_INFO("[MMOnline] This player missed a new cycle: {} flags of the old one are off", cleared);
 }
 
@@ -2445,10 +2502,12 @@ void GivePendingShows() {
 void Handle(const std::string& type, const nlohmann::json& payload) {
     if (type == "WORLD_STATE") {
         sCycle = Int(payload, "cycle", 0);
-        if ((sSaveCycle != 0 && sSaveCycle != sCycle) || MMOnline::Instance->IsProfileFromOtherCycle(sCycle)) {
+        // The save of the server first. It can be from the old cycle too.
+        bool isMissed = MMOnline::Instance->TakeMissedCycle(sCycle) || (sSaveCycle != 0 && sSaveCycle != sCycle);
+        MMOnline::Instance->RestoreProfileInventory(sCycle);
+        if (isMissed) {
             ClearMissedCycle();
         }
-        MMOnline::Instance->RestoreProfileInventory(sCycle);
         // The items first: their flags tell if this player has them already. Then
         // the save loses the items that the room does not have.
         for (const auto& [key, item] : payload.at("items").items()) {
@@ -2702,6 +2761,195 @@ void OnSaveLoad() {
     StopRecording();
     Reset();
     sExpectedGives.clear();
+}
+
+bool IsSettled() {
+    return sCycle != 0 && sShows.empty() && sWaiting.empty();
+}
+
+// One word of the flags of a scene, or null when another scene keeps it.
+static u32* SceneWord(int scene, int word) {
+    FlagId flag{ scene, word, 0 };
+    if (StorageScene(scene, word) != scene) {
+        return nullptr;
+    }
+    return IsLive(flag) ? LiveWord(word) : SavedWord(flag);
+}
+
+// The flags of the room are not in it: they come with WORLD_STATE.
+static bool IsOwnEvent(int event) {
+    return !IsProgressEvent(event) && !IsNumberEvent(event) && !IsSharedEvent(event);
+}
+
+nlohmann::json CaptureOwn() {
+    const SaveInfo& info = gSaveContext.save.saveInfo;
+    const Inventory& inventory = info.inventory;
+    auto clamped = [](const auto& values, int low, int high) {
+        nlohmann::json out = nlohmann::json::array();
+        for (auto value : values) {
+            out.push_back(std::clamp<int>(value, low, high));
+        }
+        return out;
+    };
+    nlohmann::json events = nlohmann::json::array();
+    for (int byte = 0; byte < (int)ARRAY_COUNT(info.weekEventReg); byte++) {
+        int own = 0;
+        for (int bit = 0; bit < 8; bit++) {
+            int event = (byte << 8) | (1 << bit);
+            if (CHECK_WEEKEVENTREG(event) && IsOwnEvent(event)) {
+                own |= 1 << bit;
+            }
+        }
+        events.push_back(own);
+    }
+    nlohmann::json scenes = nlohmann::json::object();
+    for (int scene = 0; scene < SCENE_MAX; scene++) {
+        nlohmann::json words = nlohmann::json::array();
+        bool isEmpty = true;
+        for (int word : ROOM_SCENE_WORDS) {
+            const u32* flags = SceneWord(scene, word);
+            words.push_back(flags != nullptr ? *flags : 0u);
+            isEmpty = isEmpty && words.back() == 0u;
+        }
+        if (!isEmpty) {
+            scenes[std::to_string(scene)] = std::move(words);
+        }
+    }
+    const auto& dpad = gSaveContext.save.shipSaveInfo.dpadEquips;
+    nlohmann::json song = nlohmann::json::array();
+    if (info.scarecrowSpawnSongSet) {
+        song = std::vector<int>(std::begin(info.scarecrowSpawnSong), std::end(info.scarecrowSpawnSong));
+    }
+    return { { "bank", std::min<int>(HS_GET_BANK_RUPEES(), 9999) },
+             { "hearts", std::clamp<int>(info.playerData.healthCapacity, 0x10, 0x140) & ~0xF },
+             // The photo itself stays with the local save.
+             { "quest", inventory.questItems & ~gBitFlags[QUEST_PICTOGRAPH] },
+             { "maps", clamped(inventory.dungeonItems, 0, 7) },
+             { "keys", clamped(inventory.dungeonKeys, -1, 99) },
+             { "fairies", clamped(inventory.strayFairies, 0, 99) },
+             { "tokens",
+               { std::min<u32>(info.skullTokenCount >> 16, 99), std::min<u32>(info.skullTokenCount & 0xFFFF, 99) } },
+             { "stolen", { STOLEN_ITEM_1, STOLEN_ITEM_2 } },
+             { "song", song },
+             { "dpadItems", std::vector<int>(std::begin(dpad.dpadItems[0]), std::end(dpad.dpadItems[0])) },
+             { "dpadSlots", std::vector<int>(std::begin(dpad.dpadSlots[0]), std::end(dpad.dpadSlots[0])) },
+             { "events", events },
+             { "scenes", scenes } };
+}
+
+// The game looks up the button of each note, so only notes that exist may get there.
+static bool IsSafeSong(const nlohmann::json& song) {
+    constexpr int NOTE_SIZE = 8;
+    int notes = 0;
+    for (size_t i = 0; i < song.size(); i += NOTE_SIZE) {
+        int pitch = song[i].get<int>();
+        if (pitch > 0xF && pitch != 0xFF) {
+            return false;
+        }
+        notes += pitch != 0xFF;
+    }
+    return notes >= 8;
+}
+
+std::vector<std::string> RestoreOwn(const nlohmann::json& own) {
+    std::vector<std::string> changed;
+    const nlohmann::json before = CaptureOwn();
+    auto differs = [&](std::initializer_list<const char*> keys) {
+        return std::any_of(keys.begin(), keys.end(), [&](const char* key) { return before[key] != own[key]; });
+    };
+    SaveInfo& info = gSaveContext.save.saveInfo;
+    Inventory& inventory = info.inventory;
+
+    if (differs({ "bank" })) {
+        changed.push_back("bank");
+        HS_SET_BANK_RUPEES((u32)own["bank"].get<int>());
+    }
+    if (differs({ "hearts" }) || ((inventory.questItems ^ own["quest"].get<u32>()) >> QUEST_HEART_PIECE_COUNT) != 0) {
+        changed.push_back("hearts");
+    }
+    info.playerData.healthCapacity = (s16)own["hearts"].get<int>();
+    inventory.questItems = own["quest"].get<u32>() | (inventory.questItems & gBitFlags[QUEST_PICTOGRAPH]);
+    if (differs({ "maps", "keys", "fairies", "tokens" })) {
+        changed.push_back("keys, fairies and tokens");
+    }
+    for (int i = 0; i < (int)ARRAY_COUNT(inventory.dungeonItems); i++) {
+        inventory.dungeonItems[i] = (u8)own["maps"][i].get<int>();
+        inventory.strayFairies[i] = (s8)own["fairies"][i].get<int>();
+    }
+    for (int i = 0; i < (int)ARRAY_COUNT(inventory.dungeonKeys); i++) {
+        inventory.dungeonKeys[i] = (s8)own["keys"][i].get<int>();
+    }
+    info.skullTokenCount = (own["tokens"][0].get<u32>() << 16) | own["tokens"][1].get<u32>();
+
+    if (differs({ "stolen" })) {
+        int stolen[2];
+        for (int i = 0; i < 2; i++) {
+            int item = own["stolen"][i].get<int>();
+            bool isKnown = item == ITEM_BOTTLE || item == ITEM_SWORD_GREAT_FAIRY ||
+                           (item >= ITEM_SWORD_KOKIRI && item <= ITEM_SWORD_GILDED);
+            stolen[i] = isKnown ? item : STOLEN_ITEM_NONE;
+        }
+        changed.push_back("stolen items");
+        SET_STOLEN_ITEM_1(stolen[0]);
+        SET_STOLEN_ITEM_2(stolen[1]);
+    }
+
+    const auto& song = own["song"];
+    if (differs({ "song" }) && (song.empty() || IsSafeSong(song))) {
+        changed.push_back("scarecrow song");
+        info.scarecrowSpawnSongSet = !song.empty();
+        for (size_t i = 0; i < song.size(); i++) {
+            info.scarecrowSpawnSong[i] = (u8)song[i].get<int>();
+        }
+        if (!song.empty()) {
+            // As Sram_OpenSave does.
+            memcpy(gScarecrowSpawnSongPtr, info.scarecrowSpawnSong, sizeof(info.scarecrowSpawnSong));
+        }
+    }
+
+    if (differs({ "dpadItems", "dpadSlots" })) {
+        changed.push_back("D-pad");
+        auto& dpad = gSaveContext.save.shipSaveInfo.dpadEquips;
+        for (int i = 0; i < (int)ARRAY_COUNT(dpad.dpadItems[0]); i++) {
+            int slot = own["dpadSlots"][i];
+            int item = own["dpadItems"][i];
+            bool isArrow = item >= ITEM_BOW_FIRE && item <= ITEM_BOW_LIGHT && slot == SLOT_BOW &&
+                           inventory.items[slot] == ITEM_BOW;
+            bool isHeld = slot < (int)ARRAY_COUNT(inventory.items) && (isArrow || inventory.items[slot] == item);
+            dpad.dpadItems[0][i] = (u8)(isHeld ? item : ITEM_NONE);
+            dpad.dpadSlots[0][i] = (u8)(isHeld ? slot : SLOT_NONE);
+        }
+    }
+
+    bool hasNewFlags = differs({ "events" });
+    for (int byte = 0; byte < (int)ARRAY_COUNT(info.weekEventReg); byte++) {
+        int saved = own["events"][byte];
+        for (int bit = 0; bit < 8; bit++) {
+            if (IsOwnEvent((byte << 8) | (1 << bit))) {
+                u8& events = WEEKEVENTREG(byte);
+                events = (saved & (1 << bit)) != 0 ? (events | (1 << bit)) : (events & ~(1 << bit));
+            }
+        }
+    }
+    for (int scene = 0; scene < SCENE_MAX; scene++) {
+        auto it = own["scenes"].find(std::to_string(scene));
+        for (int i = 0; i < (int)ARRAY_COUNT(ROOM_SCENE_WORDS); i++) {
+            int word = ROOM_SCENE_WORDS[i];
+            u32* flags = SceneWord(scene, word);
+            if (flags == nullptr) {
+                continue;
+            }
+            u32 saved = it != own["scenes"].end() ? (*it)[i].get<u32>() : 0;
+            // The room corrects the shared ones in a moment.
+            hasNewFlags = hasNewFlags || (*flags != saved && (!IsSharedScene(scene) || !IsWorldOn()));
+            *flags = saved;
+            *SavedWord({ scene, word, 0 }) = saved;
+        }
+    }
+    if (hasNewFlags) {
+        changed.push_back("flags");
+    }
+    return changed;
 }
 
 bool HandlePacket(const std::string& type, nlohmann::json& payload, size_t bytes) {

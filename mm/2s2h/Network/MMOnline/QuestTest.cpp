@@ -2,6 +2,7 @@
 // new line of mmonline_test_commands.txt in its folder, and logs the quest twice a second.
 // server/test/mmo_proxy_test.py --case kafei uses it.
 #include "MMOnline.h"
+#include "WorldSync.h"
 
 #include <cstring>
 #include <fstream>
@@ -145,6 +146,39 @@ nlohmann::json CycleFlags() {
     return out;
 }
 
+// Gives the player what only the player save on the server has (WorldSync::CaptureOwn). Another seed gives
+// other values.
+void FillOwn(int seed) {
+    SaveInfo& info = gSaveContext.save.saveInfo;
+    HS_SET_BANK_RUPEES(1000 + seed);
+    info.playerData.healthCapacity = 0x60 + 0x10 * seed;
+    info.inventory.questItems = (info.inventory.questItems & 0x0FFFFFFF) | ((u32)(seed % 4) << QUEST_HEART_PIECE_COUNT);
+    for (int dungeon = 0; dungeon < 4; dungeon++) {
+        info.inventory.dungeonKeys[dungeon] = 1 + (seed + dungeon) % 3;
+        info.inventory.strayFairies[dungeon] = 5 + seed + dungeon;
+    }
+    info.skullTokenCount = ((10 + seed) << 16) | (20 + seed);
+    SET_STOLEN_ITEM_1(ITEM_BOTTLE);
+    SET_STOLEN_ITEM_2(ITEM_SWORD_GREAT_FAIRY);
+    Inventory_DeleteItem(ITEM_SWORD_GREAT_FAIRY, SLOT_SWORD_GREAT_FAIRY);
+    // Eight notes, then the end of the song.
+    memset(info.scarecrowSpawnSong, 0, sizeof(info.scarecrowSpawnSong));
+    constexpr u8 PITCHES[] = { 2, 5, 9, 11, 14 };
+    for (int note = 0; note < 16; note++) {
+        info.scarecrowSpawnSong[note * 8] = note < 8 ? PITCHES[(note * seed + note) % 5] : 0xFF;
+        info.scarecrowSpawnSong[note * 8 + 2] = note < 8 ? 18 : 0;
+        info.scarecrowSpawnSong[note * 8 + 4] = 80;
+    }
+    info.scarecrowSpawnSongSet = true;
+    auto& dpad = gSaveContext.save.shipSaveInfo.dpadEquips;
+    Item_Give(gPlayState, ITEM_DEKU_NUT);
+    dpad.dpadItems[0][seed % 4] = ITEM_DEKU_NUT;
+    dpad.dpadSlots[0][seed % 4] = SLOT_DEKU_NUT;
+    SET_WEEKEVENTREG(WEEKEVENTREG_ENTERED_TERMINA_FIELD);
+    SET_WEEKEVENTREG(WEEKEVENTREG_30_10);
+    gSaveContext.cycleSceneFlags[SCENE_YOUSEI_IZUMI].switch0 |= 1u << (10 + seed);
+}
+
 void Run(const std::string& line) {
     std::istringstream in(line);
     std::string command;
@@ -227,6 +261,17 @@ void Run(const std::string& line) {
     } else if (command == "cycleflags") {
         nlohmann::json flags = CycleFlags();
         SPDLOG_INFO("[MMOnline] Quest test: {} flags of the cycle: {}", flags.size(), flags.dump());
+    } else if (command == "fill") {
+        FillOwn((int)number());
+    } else if (command == "own") {
+        // This player's part of the save.
+        nlohmann::json own = WorldSync::CaptureOwn();
+        own["rupees"] = gSaveContext.save.saveInfo.playerData.rupees;
+        own["cycle"] = WorldSync::CurrentCycle();
+        own["items"] = gSaveContext.save.saveInfo.inventory.items;
+        SPDLOG_INFO("[MMOnline] Quest own {}", own.dump());
+    } else if (command == "rupees") {
+        gSaveContext.save.saveInfo.playerData.rupees = (s16)number();
     } else if (command == "song") {
         PlayTimeSong((int)number());
     } else if (command == "hold") {

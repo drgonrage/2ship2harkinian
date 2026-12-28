@@ -749,8 +749,8 @@ class MMOnline : public Network {
 
     bool IsSaveLoaded() const;
     void RestoreProfileInventory(int cycle);
-    // True when the server knows this save from another cycle of the room.
-    bool IsProfileFromOtherCycle(int cycle);
+    // True, once, when the player save on the server is from another cycle of the room.
+    bool TakeMissedCycle(int cycle);
     // This machine was silent, so another client runs the enemies and NPCs. Follow it
     // for a moment before taking them back, or they would jump to an old state.
     void FollowAfterSilence();

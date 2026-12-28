@@ -12,12 +12,14 @@
 #include <algorithm>
 #include <chrono>
 #include <cstdlib>
+#include <cstring>
 #include <utility>
 
 #include <libultraship/bridge/consolevariablebridge.h>
 #include <spdlog/spdlog.h>
 
 #include "2s2h/BenGui/Notification.h"
+#include "2s2h/Enhancements/Saving/SavingEnhancements.h"
 #include "2s2h/GameInteractor/GameInteractor.h"
 #include "2s2h/SaveManager/SaveManager.h"
 #include "2s2h/ShipInit.hpp"
@@ -53,6 +55,12 @@ struct Profile {
     bool autoSelect = false;
     bool restore = false;
     bool warned = false;
+    // The room began a new cycle after the server got this save.
+    bool missedCycle = false;
+    // This game made the file for the save of the server.
+    bool isNewFile = false;
+    // What was different in the local save.
+    std::vector<std::string> changed;
     int64_t nextWrite = 0;
 } profile;
 
@@ -92,14 +100,29 @@ bool CreateProfileSlot(FileSelectState* menu, int slot, const Json& saved) {
     menu->buttonIndex = gSaveContext.fileNum = slot;
     auto time = gSaveContext.save.time;
     Sram_InitSave(menu, &menu->sramCtx);
+    // The server only keeps the save of a player who has reached Clock Town, so the intro is over. Without the
+    // Ocarina the player is still a Deku Scrub.
+    const bool hasOcarina = saved["inventory"]["items"][SLOT_OCARINA] == ITEM_OCARINA_OF_TIME;
+    gSaveContext.save.isFirstCycle = true;
+    gSaveContext.save.hasTatl = true;
+    gSaveContext.save.playerForm = hasOcarina ? PLAYER_FORM_HUMAN : PLAYER_FORM_DEKU;
+    gSaveContext.save.saveInfo.playerData.threeDayResetCount = hasOcarina ? 1 : 0;
+    memcpy(menu->sramCtx.saveBuf, &gSaveContext.save, sizeof(Save));
     gSaveContext.save.time = time;
     int page = slot * FLASH_SAVE_MAIN_MULTIPLIER;
     Sram_SetFlashPagesDefault(&menu->sramCtx, gFlashSaveStartPages[page], gFlashSpecialSaveNumPages[page]);
     Sram_StartWriteToFlashDefault(&menu->sramCtx);
-    profile.creating = true;
+    profile.creating = profile.isNewFile = true;
     menu->nameBoxAlpha[slot] = menu->nameAlpha[slot] = 200;
     menu->connectorAlpha[slot] = 255;
     return true;
+}
+
+// Not in a game, a talk, a cutscene or while the player gets an item. The save would have only a part of it.
+bool IsSafeMoment() {
+    Player* player = gPlayState != nullptr ? GET_PLAYER(gPlayState) : nullptr;
+    return player != nullptr && SavingEnhancements_CanSave() && WorldSync::IsSettled() &&
+           player->getItemId <= GI_NONE && !(player->stateFlags1 & PLAYER_STATE1_400);
 }
 
 void UpdateProfile(MMOnline& online) {
@@ -112,13 +135,11 @@ void UpdateProfile(MMOnline& online) {
         if (!profile.autoSelect || menu->menuMode != FS_MENU_MODE_CONFIG || menu->configMode != CM_MAIN_MENU)
             return;
         const int slot = saved.at("slot");
-        bool isRestored = false;
         if (profile.creating) {
             Sram_UpdateWriteToFlashDefault(&menu->sramCtx);
             if (menu->sramCtx.status != 0)
                 return;
             profile.creating = false;
-            isRestored = true;
         } else if (!SLOT_OCCUPIED(menu, slot) && CreateProfileSlot(menu, slot, saved)) {
             return;
         }
@@ -128,9 +149,6 @@ void UpdateProfile(MMOnline& online) {
             return;
         }
         // Use the game's load path, including owl saves and all save-load hooks.
-        if (isRestored) {
-            Lobby::LetThrough();
-        }
         menu->buttonIndex = menu->selectedFileIndex = slot;
         menu->menuMode = FS_MENU_MODE_SELECT;
         menu->selectMode = SM_LOAD_GAME;
@@ -167,6 +185,8 @@ void UpdateProfile(MMOnline& online) {
     if (profile.restore) {
         profile.restore = false;
         if (!saved.is_null() && saved["cycle"] == cycle) {
+            if (data.rupees != saved["rupees"])
+                profile.changed.push_back("rupees");
             data.health = std::min<int>(saved["health"].get<int>(), data.healthCapacity);
             data.rupees = std::min<int>(saved["rupees"].get<int>(), CUR_CAPACITY(UPG_WALLET));
             if (data.isMagicAcquired) {
@@ -176,27 +196,46 @@ void UpdateProfile(MMOnline& online) {
             }
             for (size_t i = 0; i < std::size(items); ++i)
                 AMMO(items[i]) = std::min<int>(saved["ammo"][i].get<int>(), limits[i]);
-            Chat::Add("", "Restored your personal resources.");
+            std::string parts;
+            for (const auto& part : profile.changed)
+                parts += (parts.empty() ? "" : ", ") + part;
+            SPDLOG_INFO("[MMOnline] Took the save of the server, different here: {}",
+                        parts.empty() ? "nothing" : parts);
+            Chat::Add("", profile.isNewFile ? "Loaded your save from the server."
+                          : parts.empty()   ? "Your local save matches the server."
+                                            : "Your local save now matches the server. Updated: " + parts + ".");
         }
     }
+    if (!IsSafeMoment())
+        return;
     Json ammo = Json::array();
     for (auto item : items)
         ammo.push_back(std::max<int>(0, AMMO(item)));
-    Json current = {
-        { "slot", gSaveContext.fileNum }, { "name", name },        { "cycle", cycle }, { "health", data.health },
-        { "rupees", data.rupees },        { "magic", data.magic }, { "ammo", ammo }
-    };
+    // What the player just paid or got still runs up or down in the counter, but the bank has it already.
+    const int rupees = std::clamp<int>(data.rupees + gSaveContext.rupeeAccumulator, 0, CUR_CAPACITY(UPG_WALLET));
+    Json current = { { "slot", gSaveContext.fileNum },
+                     { "name", name },
+                     { "cycle", cycle },
+                     { "health", data.health },
+                     { "rupees", rupees },
+                     { "magic", data.magic },
+                     { "ammo", ammo } };
     current["inventory"] = CaptureInventory();
+    current["own"] = WorldSync::CaptureOwn();
     if (current != saved && PlayerSave::Valid(current))
         online.SendJsonToRemote({ { "type", "PROFILE_SAVE" }, { "save", current } });
 }
 } // namespace
 
-bool MMOnline::IsProfileFromOtherCycle(int cycle) {
+bool MMOnline::TakeMissedCycle(int cycle) {
     const auto& saved = profile.saved;
-    return profileLinked && profile.restore && !saved.is_null() && saved["cycle"] != cycle &&
-           saved["slot"] == gSaveContext.fileNum &&
-           saved["name"] == FileName(gSaveContext.save.saveInfo.playerData.playerName);
+    if (!profileLinked || !profile.restore || saved.is_null() || saved["slot"] != gSaveContext.fileNum ||
+        saved["name"] != FileName(gSaveContext.save.saveInfo.playerData.playerName)) {
+        return false;
+    }
+    bool isMissed = profile.missedCycle || saved["cycle"] != cycle;
+    profile.missedCycle = false;
+    return isMissed;
 }
 
 // Restore before the room applies its flags, shared items and trades. Replaying a
@@ -218,6 +257,8 @@ void MMOnline::RestoreProfileInventory(int cycle) {
         if (item != ITEM_NONE && !(bottle ? item >= ITEM_BOTTLE && item <= ITEM_OBABA_DRINK : SLOT(item) == i))
             return;
     }
+    if (CaptureInventory() != data)
+        profile.changed.push_back("items");
     for (int i = 0; i < 48; ++i)
         inv.items[i] = data["items"][i].get<int>();
     for (int i = 0; i < 24; ++i)
@@ -235,6 +276,10 @@ void MMOnline::RestoreProfileInventory(int cycle) {
             item = ITEM_NONE;
         equip.cButtonSlots[0][i + 1] = item == ITEM_NONE ? SLOT_NONE : slot;
         equip.buttonItems[0][i + 1] = item;
+    }
+    if (saved.contains("own")) {
+        auto changed = WorldSync::RestoreOwn(saved["own"]);
+        profile.changed.insert(profile.changed.end(), changed.begin(), changed.end());
     }
     SPDLOG_INFO("[MMOnline] Restored linked inventory for cycle {}", cycle);
 }
@@ -877,6 +922,7 @@ void MMOnline::ProcessIncoming() {
                 if (save.is_null() || PlayerSave::Valid(save)) {
                     profileLinked = true;
                     profile.saved = save;
+                    profile.missedCycle = payload.value("missedCycle", false);
                     profile.autoSelect = !save.is_null() && !IsSaveLoaded();
                     profile.restore = !payload.value("resumed", false) || !IsSaveLoaded();
                     if (profile.restore && save.contains("inventory") && IsSaveLoaded() &&

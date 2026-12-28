@@ -1198,7 +1198,8 @@ def run_songs(args):
         check(clock.get("day") == 2 and 0xC000 <= clock.get("time", 0) < 0xC100,
               "the room clock is at the night of day 2 (day %s, 0x%04X)" % (clock.get("day"), clock.get("time", 0)))
 
-        # Beta is not near Pierre: nobody dances.
+        # Beta is not near Pierre: nobody dances. A request right after a dance counts as part of it.
+        time.sleep(2.1)
         alpha.send(pierre)
         beta.expect("KAKASI_PROMPT")
         beta.send({"type": "KAKASI_VOTE", "agree": False})

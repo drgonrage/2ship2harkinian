@@ -93,8 +93,15 @@ Steam names still override the **Name** field. Steam profiles sign in automatica
 
 - The room keeps the shared clock, world flags, shared collectibles, heart upgrades, quests and story under the existing sharing options.
 - A verified player keeps inventory slots, bottles, equipment, upgrades, C-button assignments, health, magic, rupees and ammunition. Room items, trades and quest flags are reconciled after the personal inventory loads. Every two seconds during gameplay the client sends changed values and retries until acknowledged. A Song of Time empties bottles, clears trades, rupees and ammunition, and resets the Razor Sword. A moon crash returns to the last song checkpoint when available. Restoring respects the current slot's capacities.
-- The first ordinary room slot used while signed in links its slot number and eight game name bytes. A returning player with a matching room slot goes through the game's normal load path. On a new computer, a profile with an inventory creates its linked slot through the game’s new-file routine. An existing file or backup blocks creation. For older resource-only profiles, first sign in and play on the original computer to upload the inventory. Renamed, offline and debug slots cannot overwrite the profile. Local files still hold the complete game save. A different slot can still be played locally.
+- The same save also has what the room does not keep (`own` in `PlayerSave.h`): the bank, the heart containers and pieces, the quest items, the dungeon maps, small keys, stray fairies and Skulltula tokens, what Takkuri stole, the scarecrow song, the D-pad items, the player's own [story flags](#story), and the flags of the scenes. The flags of the scenes belong to the counts: without them the room would give a heart or a key a second time.
+- **At sign-in the save of the server wins.** The game puts these values in place of the local ones, and then a message in the chat names the parts that were different, for example after somebody edited the file. The file on the computer gets them the next time the game saves. A save that the server got from an older game has no `own`, so its first sign-in takes those values from the local save as they are.
+- The client sends nothing during a talk, a cutscene or a minigame, or while an item is on its way. The save would have only a part of it.
+- When the others play the Song of Time, or the moon falls, while a player is away, `PROFILE` has `missedCycle`. The client then resets the flags and counts with the rules of `Sram_SaveEndOfCycle` (`ClearMissedCycle` in `WorldSync.cpp`).
+- These stay in the local save only: the minigame records, the lottery guess, Epona's place, the form and the mask, the photo of the Pictograph Box, the position, the play time, and the flags of a game that is running.
+- The first ordinary room slot used while signed in links its slot number and eight game name bytes. A returning player with a matching room slot goes through the game's normal load path. On a new computer, a profile with an inventory creates its linked slot through the game’s new-file routine, without the intro, and starts in South Clock Town. An existing file or backup blocks creation. For older resource-only profiles, first sign in and play on the original computer to upload the inventory. Renamed, offline and debug slots cannot overwrite the profile. Local files still hold the complete game save. A different slot can still be played locally.
 - Back up the room state file together with its adjacent `.players/` directory, such as `mmo_server_state.json.players/`. Each room and account gets a separate versioned file. Protect that folder because it contains password hashes and personal save data. The server writes via a temporary file and keeps a `.bak` copy. It ignores abandoned temporary files and reads the backup when the main record is damaged. If both copies are unreadable, the server leaves them untouched. The host must restore a working backup.
+
+Run `python3 -B server/test/player_save_test.py` for the player save with real games. It is for Linux and needs `cage`. The hidden games sign in on a new computer, with an edited file, and after a missed Song of Time and a missed moon crash.
 
 Run `python3 -B server/test/profiles_test.py` for the TLS, account and storage tests. It also starts hidden games on Linux. To include the test with an existing save, set `MMO_TEST_SLOT` to an existing normal new-cycle room save. The test copies it to a temporary home. Run `python3 -B steam/test/profiles_test.py` with the built mock Steam library for the identity test.
 
@@ -118,8 +125,8 @@ Each JSON object has a `type` field:
 | --- | --- | --- |
 | `STEAM_IDENTITY` | host helper → server | Once per guest stream, only with the private bridge key. |
 | `PROFILE_AUTH` | client → server | Direct registration or login, when `login` in `ROOM_INFO` is true. |
-| `PROFILE` | server → client | Private linked resources or a new profile with an empty save. |
-| `PROFILE_SAVE` and `PROFILE_SAVED` | both | A validated resource update and its private acknowledgement. |
+| `PROFILE` | server → client | Private linked player save or a new profile with an empty save. `missedCycle` is true when the save is from before a new cycle. |
+| `PROFILE_SAVE` and `PROFILE_SAVED` | both | A validated update of the player save and its private acknowledgement. |
 | `HANDSHAKE` | client → server | First game packet. Carries `room`, `clientId` (0 for a new one) and the full client state. The server answers with `ALL_CLIENT_STATE` and fixes the client id. |
 | `ALL_CLIENT_STATE` | server → client | Full list of clients in the room. Each entry has `self` set for the receiving client. Sent on join, leave and disconnect. |
 | `UPDATE_CLIENT_STATE` | both | One client's slow state changed (scene, room, entrance, form, name). The server stores it and relays it to the room. |
@@ -524,17 +531,20 @@ and Ikana change for everybody, the side quests and what the characters
 remember. It is on by default and works without the other two options. The
 flags go as word 6 of `WORLD_FLAG`, like the quest flags.
 
-Each player keeps some flags for themselves (`LOCAL_EVENTS` in `WorldSync.cpp`):
+Each player keeps some flags for themselves (`PROGRESS_EVENTS` and `LOCAL_EVENTS`
+in `WorldSync.cpp`). The [player save](#what-gets-saved) on the server has only the
+second list:
 
-- The flags that the game clears again. They hold a game or a scene in
+- `PROGRESS_EVENTS`: the flags that the game clears again. They hold a game or a scene in
   progress, such as the swordsman's game, the bomber's hide and seek or Cremia's
   cart while it rolls. `tools/find_local_events.py` lists them.
-- The first view of each place and the first transformation into each form.
+- `LOCAL_EVENTS`: the first view of each place and the first transformation into each form.
 - What each Great Fairy said to the player the first time.
 - The texts of the dog race and the state of the horse race. These bytes hold
   numbers, not flags.
 
-The scarecrow song is not an event flag, so each player keeps their own.
+The scarecrow song is not an event flag, so each player keeps their own. It is in
+the player save too.
 
 The game draws some codes for each save: the lottery numbers, the colors of the
 masks in the Oceanside Spider House and the Bombers' code. The server draws them
@@ -991,7 +1001,7 @@ client and is not synced during the fight.
 | Spawns and effects | Actors that require a local parent, including Deep Pythons and Bio Deku Baba heads, are created by the native scene or parent. Wizrobe fire and Gyorg’s fish come from the attack or cutscene. Puppet visuals and copied Cucco swarms cause no damage. Cucco movement is shared, but each client keeps its own damage counter. |
 | Audio | System sounds and sounds without a position stay local. Ocarina notes use a separate channel. The looping sequence for Saria’s Song is excluded from remote fanfares. |
 
-These rules are in `RemoteAudio.cpp`, `Packets.cpp` (`IsSharedExit`, `IsSceneCutscene`, `IsPoseOnlyNpc`), `BossSync.cpp` (`IsLocalOnly`, `IsNeverSpawned`) and `WorldSync.cpp` (`LOCAL_EVENTS`, `IsSharedScene`, `IsStoryEvent`). An actor without an explicit registration may still follow a shared switch or a parent.
+These rules are in `RemoteAudio.cpp`, `Packets.cpp` (`IsSharedExit`, `IsSceneCutscene`, `IsPoseOnlyNpc`), `BossSync.cpp` (`IsLocalOnly`, `IsNeverSpawned`) and `WorldSync.cpp` (`PROGRESS_EVENTS`, `LOCAL_EVENTS`, `IsSharedScene`, `IsStoryEvent`). An actor without an explicit registration may still follow a shared switch or a parent.
 
 ### Romani Ranch
 

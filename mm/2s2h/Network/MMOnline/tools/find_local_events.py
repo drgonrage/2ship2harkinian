@@ -2,7 +2,7 @@
 """Prints the story flags (weekEventReg) that the game clears again.
 
 Such a flag holds a game or a scene in progress, not something that has
-happened, so each player keeps it (LOCAL_EVENTS in WorldSync.cpp). The Song of
+happened, so each player keeps it (PROGRESS_EVENTS in WorldSync.cpp). The Song of
 Time and the map select of the debug menu do not count: they clear everything.
 The flags of HANDOVER_EVENTS are shared anyway and are left out.
 

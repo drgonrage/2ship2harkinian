@@ -179,6 +179,7 @@ cmake --build server/build                               # server/build/MMOnline
 | `python3 debug_scripts/boss_test.py <place> --auto` | Boss fights, grabs, quests, songs |
 | `python3 server/test/server_relay_test.py` | Server rules, without a game |
 | `python3 -B server/test/profiles_test.py` | TLS, accounts, player saves |
+| `python3 -B server/test/player_save_test.py` | The player save with hidden games: new computer, edited file, missed song and moon crash |
 
 - `--headless` needs `cage` and keeps the game windows off the desktop.
 - `--case world` and `--case songs` start only the server, no game, so they are a quick first check.
@@ -193,7 +194,8 @@ cmake --build server/build                               # server/build/MMOnline
 | Sync something breakable or carried | `sProps` in `EnemyStateTable.c` |
 | Sync moving or special scenery | `EnvironmentSync.cpp` |
 | Add a miniboss | `sMinibosses` in `BossSync.cpp` |
-| Keep a story flag personal | `LOCAL_EVENTS` in `WorldSync.cpp` |
+| Keep a story flag personal | `LOCAL_EVENTS` in `WorldSync.cpp`, or `PROGRESS_EVENTS` when it is on only during a game or a scene |
+| Put more into the player save on the server | `ValidOwn` in `PlayerSave.h`, `CaptureOwn` and `RestoreOwn` in `WorldSync.cpp`, and `ClearMissedCycle` when a new cycle resets it |
 | Add a packet | Send in the client, handle in `Server.cpp` or `World.cpp`, receive in `ProcessIncoming` or `WorldSync::HandlePacket` |
 
 The step-by-step guide is "How To: Add and Sync New Things" in [docs/index.html](docs/index.html).

@@ -52,6 +52,7 @@ bool ValidRecord(const Json& record, bool direct) {
 
 // Match the inventory part of Sram_SaveEndOfCycle. A profile may have been
 // offline for the song, so reconcile it on sign-in as well as on the first write.
+// Its flags and counts ("own") stay as they were: the game resets those (missedCycle).
 void AdvanceProfile(Json& record, const MMOnline::RoomWorld& world) {
     auto& save = record["save"];
     if (!save.contains("inventory") || save["cycle"] >= world.cycle)
@@ -116,7 +117,7 @@ Json Read(const std::string& path, bool direct) {
         if (!fs::exists(candidate))
             continue;
         found = true;
-        if (fs::file_size(candidate) > 4096)
+        if (fs::file_size(candidate) > 64 * 1024)
             continue;
         std::ifstream file(candidate);
         auto data = Json::parse(file, nullptr, false);
@@ -192,7 +193,12 @@ void Server::OpenProfile(Client& client, const std::string& account, bool resume
         client.account = account;
         client.profile = data;
         AdvanceProfile(data, m_worlds.at(client.room));
-        Send(client, { { "type", "PROFILE" }, { "save", data["save"] }, { "resumed", resumed } });
+        // The game has the lists of what a new cycle resets, so it clears the flags and counts of a save
+        // that comes from an older one.
+        const auto& known = client.profile["save"];
+        bool isMissed = !known.is_null() && known["cycle"] != data["save"]["cycle"];
+        Send(client,
+             { { "type", "PROFILE" }, { "save", data["save"] }, { "resumed", resumed }, { "missedCycle", isMissed } });
         SendNotice(client,
                    data["save"].is_null() ? "Signed in. Your first room slot will be linked." : "Player save linked.");
     } catch (const std::exception&) { SendNotice(client, "Player save unavailable. Your local slots are unchanged."); }
