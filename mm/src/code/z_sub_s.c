@@ -1120,7 +1120,8 @@ s32 SubS_AngleDiffLessEqual(s16 angleA, s16 threshold, s16 angleB) {
 }
 
 Path* SubS_GetPathByIndex(PlayState* play, s16 pathIndex, s16 pathIndexNone) {
-    return (pathIndex != pathIndexNone) ? &play->setupPathList[pathIndex] : NULL;
+    // 2S2H [MMOnline] A copy of another player's actor can need a path in a layer of the scene without any.
+    return (pathIndex != pathIndexNone && play->setupPathList != NULL) ? &play->setupPathList[pathIndex] : NULL;
 }
 
 s32 SubS_CopyPointFromPath(Path* path, s32 pointIndex, Vec3f* dst) {
