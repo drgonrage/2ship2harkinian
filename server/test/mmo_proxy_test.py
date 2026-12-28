@@ -2523,10 +2523,20 @@ def run_chat(args):
         yield still < 5, "without the chat, Enter opens the pause menu (%.1f units)" % still
         shot("pause")
         yield "Client %d opened the pause menu" % alpha in log(1), "the guest sees that the host is in the menu"
-        before = len(watcher.positions)
-        watcher.watch(3)
-        sent = sum(sender == alpha for sender, _ in watcher.positions[before:]) / 3
-        yield 17 < sent < 23, "the host sends every step of the world behind its menu (%.1f a second)" % sent
+        other = VirtualKeyboard(os.path.join(root, "wl-1"))
+        try:
+            time.sleep(0.5)
+            other.key("w", True)
+            walked = watcher.moved(watcher.ids["Beta"], 1.0)
+            other.key("w", False)
+            yield "Menu: the world goes on" in log() and walked > 30, (
+                "the guest can walk while the host's pause menu is open (%.0f units)" % walked)
+            before = len(watcher.positions)
+            watcher.watch(3)
+            sent = sum(sender == alpha for sender, _ in watcher.positions[before:]) / 3
+            yield 17 < sent < 23, "the host sends every step of the world behind its menu (%.1f a second)" % sent
+        finally:
+            other.close()
         keyboard.tap("enter")
         watcher.watch(2)
         shot("unpause")

@@ -1212,7 +1212,19 @@ void Play_Update(PlayState* this) {
 
 void Play_PostWorldDraw(PlayState* this) {
     if (IS_PAUSED(&this->pauseCtx)) {
-        KaleidoScopeCall_Draw(this);
+        if (MMOnline_RunsBehindMenu() && R_PAUSE_BG_PRERENDER_STATE == PAUSE_BG_PRERENDER_READY) {
+            // Keep Kaleido's opaque commands together, but execute them after the world and its translucent pass.
+            OPEN_DISPS(this->state.gfxCtx);
+            Gfx* branch = POLY_OPA_DISP;
+            POLY_OPA_DISP = Graph_GfxPlusOne(branch);
+            gSPDisplayList(OVERLAY_DISP++, POLY_OPA_DISP);
+            KaleidoScopeCall_Draw(this);
+            gSPEndDisplayList(POLY_OPA_DISP++);
+            Graph_BranchDlist(branch, POLY_OPA_DISP);
+            CLOSE_DISPS(this->state.gfxCtx);
+        } else {
+            KaleidoScopeCall_Draw(this);
+        }
     }
 
     if (gSaveContext.gameMode == GAMEMODE_NORMAL) {
@@ -1559,7 +1571,12 @@ void Play_DrawMain(PlayState* this) {
                 DebugDisplay_DrawObjects(this);
             }
 
-            Play_DrawMotionBlur(this);
+            if (MMOnline_RunsBehindMenu()) {
+                // Skip the framebuffer copy and blend while the menu is on screen.
+                sMotionBlurStatus = MOTION_BLUR_OFF;
+            } else {
+                Play_DrawMotionBlur(this);
+            }
 
             if ((R_PAUSE_BG_PRERENDER_STATE == PAUSE_BG_PRERENDER_SETUP) ||
                 (gTransitionTileState == TRANS_TILE_SETUP) || (R_PICTO_PHOTO_STATE == PICTO_PHOTO_STATE_SETUP)) {

@@ -665,7 +665,7 @@ template <typename T> size_t ResetVector(T& vec) {
 }
 
 extern "C" void DrawCollisionViewer() {
-    if (gPlayState == nullptr || !CVarGetInteger("gCollisionViewer.Enabled", 0)) {
+    if (gPlayState == nullptr || IS_PAUSED(&gPlayState->pauseCtx) || !CVarGetInteger("gCollisionViewer.Enabled", 0)) {
         return;
     }
 

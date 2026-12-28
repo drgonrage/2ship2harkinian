@@ -151,7 +151,7 @@ void DrawNameTag(PlayState* play, const NameTag* nameTag) {
 
 // Draw all the name tags by leveraging a system heap buffer for majority of the graphics commands
 void DrawNameTags() {
-    if (gPlayState == nullptr || nameTags.size() == 0) {
+    if (gPlayState == nullptr || IS_PAUSED(&gPlayState->pauseCtx) || nameTags.empty()) {
         return;
     }
 

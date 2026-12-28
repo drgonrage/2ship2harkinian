@@ -305,10 +305,9 @@ stopped. A client that is not paused keeps the room clock running.
 
 The world goes on behind the pause menu and the Bombers' Notebook while another
 player of the room plays (`MenuPause.cpp`). The player stands still, because the
-buttons only reach the menu. The picture behind the menu is live. When the player
-is hurt or grabbed, or a text, a cutscene or another scene starts, the menu closes
-as if the player had pressed start. The others see the name of the player in blue as
-long as the menu is open (`paused` in `PLAYER_UPDATE`).
+buttons only reach the menu. The live world is drawn behind the menu. A hit,
+grab, conversation, cutscene or scene change closes the menu. The others see the name
+of the player in blue as long as the menu is open (`paused` in `PLAYER_UPDATE`).
 
 The menu keeps its own 30 frames a second and the world its 20, so the world skips
 every third frame of the menu (`MMOnline_SkipsWorldFrame`). In a skipped frame nothing
