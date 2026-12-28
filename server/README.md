@@ -198,6 +198,9 @@ python3 server/test/mmo_proxy_test.py --case clock   # one case
 - `--case kafei --headless` (Linux and macOS) plays Sakon's Hideout three times with two games: together
   to the end, with a player who comes in later, and with a lost mask. It steers the games through
   `mmonline_test_commands.txt` (`gMMOnline.DebugQuestTest`, see `QuestTest.cpp`).
+- `--case leaving --headless` (Linux and macOS) has one player finish with Kamaro, the frog of the Laundry
+  Pool, the mayor's meeting and the guard of the Bombers' hideout. The other player stays there and must see the
+  same characters as after a reload.
 - `--case busy --headless` (Linux and macOS) has one player play the songs of time while the other rides
   Epona or reads a text, and then when both are free. The way the busy player is found is in
   [Busy players](#busy-players).
@@ -520,6 +523,11 @@ everybody, because the spider dies on every client.
 **Network → MM Online → Sync Quests** shares the items that go to characters. It
 is on by default and works without Share World.
 
+- Some characters look at their story flag only when the scene loads. The game of the
+  player who finished with them moves them away, and the others do the same when the flag
+  arrives (`LEAVING_EVENTS` in `WorldSync.cpp`): Kamaro, the frogs, the visitors in the
+  mayor's office, who then stand in the hall, and the guard of the Bombers' hideout. It
+  waits until the player there has no text or cutscene open.
 - The three trade slots are the same for everybody: the Moon's Tear and the
   deeds, the room key and the letter to Mama, and the letter to Kafei and the
   pendant. When one player hands an item over, all players lose it, and all of

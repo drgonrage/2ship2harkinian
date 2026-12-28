@@ -233,6 +233,9 @@ void Run(const std::string& line) {
     } else if (command == "ocarina") {
         // As if the player had just played this song.
         gPlayState->msgCtx.ocarinaMode = (u16)number();
+        if (int song = (int)number(); song != 0) {
+            gPlayState->msgCtx.lastPlayedSong = (u16)song;
+        }
     } else if (command == "stick") {
         sStickX = (s8)number();
         sStickY = (s8)number();

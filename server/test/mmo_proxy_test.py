@@ -3260,6 +3260,160 @@ def run_kafei(args):
             yield from results
 
 
+def run_leaving(args):
+    """One player finishes with a character. The other one, who stays in the scene, sees the same as after a reload."""
+    kamaro, frog, mayor, guard, viscen, soldier = 0x27A, 0x22, 0x26F, 0x281, 0x26C, 0x26D
+    field, laundry_pool, residence, east = 0x2A << 9, 0x6D << 9, 0x00 << 9, 0x69 << 9
+    kamaro_gone, frog_gone, meeting_over, mayor_paid, code_known = 0x5204, 0x2102, 0x3F80, 0x3C10, 0x4980
+    don_gero, couple = 0x0D, 0x0A
+    # The name, the entrance, the time, the player who does it, and what that player does.
+    pairs = (
+        (("Kamaro, healed by the first player", field, "1 2:00", 0, kamaro_gone),
+         ("Kamaro, healed by the second player", field, "2 2:00", 1, kamaro_gone)),
+        (("the frog of the Laundry Pool", laundry_pool, "1 10:00", 1, frog_gone),
+         ("the guard of the hideout", east, "1 10:00", 1, code_known)),
+        (("the mayor's office", residence | 1 << 4, "1 11:00", 0, meeting_over),
+         ("the mayor's hall", residence, "2 11:00", 0, meeting_over)))
+
+    def play(number):
+        port = args.server_port + 460 + number
+        root = tempfile.mkdtemp(prefix="mmo_leaving_")
+        with open(os.path.join(root, "state.json"), "w") as file:
+            json.dump({"version": 1, "rooms": {"default": {"visited": True, "day": 1, "time": 0x8000}}}, file)
+        server = subprocess.Popen([args.server, "tls=0", "profiles=0", "--port", str(port), "--state",
+                                   os.path.join(root, "state.json")], stdin=subprocess.PIPE,
+                                  stdout=subprocess.DEVNULL, stderr=subprocess.STDOUT)
+        homes = [os.path.join(root, who) for who in ("alpha", "beta")]
+        games = []
+
+        def state(index):
+            rows = [line for line in read_game_log(homes[index]).splitlines() if "Quest state {" in line]
+            return json.loads(rows[-1].split("Quest state ", 1)[1]) if rows else None
+
+        def tell(index, *lines):
+            with open(os.path.join(homes[index], "mmonline_test_commands.txt"), "a") as file:
+                file.write("".join(line + "\n" for line in lines))
+
+        def until(check, seconds):
+            end = time.time() + seconds
+            while time.time() < end:
+                try:
+                    if check():
+                        return True
+                except (TypeError, StopIteration):
+                    pass  # no state yet, or not there
+                time.sleep(0.4)
+            return False
+
+        def is_on(index, event):
+            return bool(bytes.fromhex(state(index)["events"])[event >> 8] & event & 0xFF)
+
+        def is_free(index):
+            now = state(index)
+            if now["text"][0] or now["cs"][0] != -1:
+                tell(index, "press 0x8000 2")
+                return False
+            return True
+
+        def characters(index):
+            """The visible NPCs without the other player, with their number."""
+            return sorted((row[0], row[1]) for row in state(index)["actors"] if row[2] == 4 and row[0] and row[4])
+
+        def place(index, actor):
+            return next(row[3] for row in state(index)["actors"] if row[0] == actor)
+
+        def talk_to_mayor(index):
+            """The first text that he has for this player."""
+            tell(index, "to %d 80" % mayor)
+            time.sleep(1.5)
+            tell(index, "press 0x8000 3")
+            until(lambda: state(index)["text"][0], 4)
+            text = state(index)["text"][1]
+            until(lambda: is_free(index), 20)
+            return text
+
+        def reload(index, entrance):
+            tell(index, "warp %d" % entrance)
+            time.sleep(5)
+            until(lambda: is_free(index), 10)
+            time.sleep(1)
+
+        try:
+            for home, who in zip(homes, ("Alpha", "Beta")):
+                prepare_home(args.repo, args.template, home, who, port, 0xD800, (0.0, 0.0, 0.0), {"DebugQuestTest": 1})
+                with open(home + ".out", "w") as log:
+                    games.append(start_game(args, home, os.environ, log, len(games)))
+                time.sleep(2)
+            if not until(lambda: state(0) and state(1), 60):
+                yield False, "leaving %d: both games start" % number
+                return
+            time.sleep(4)
+            tell(0, "item 0")  # the Ocarina, or Termina Field is the empty one of the first cycle
+            time.sleep(1)
+            for name, entrance, clock, who, event in pairs[number]:
+                other = 1 - who
+                server.stdin.write(("/settime %s\n" % clock).encode())
+                server.stdin.flush()
+                tell(0, "flag %d 0" % event)
+                time.sleep(2.5)
+                for index in (0, 1):
+                    tell(index, "warp %d" % entrance)
+                time.sleep(5)
+                until(lambda: all([is_free(0), is_free(1)]), 15)
+                time.sleep(2)
+                before = characters(other)
+                start = place(other, guard) if event == code_known else None
+
+                if event == kamaro_gone:
+                    tell(who, "to %d 90" % kamaro)
+                    time.sleep(1.5)
+                    tell(who, "ocarina 3 7")
+                elif event == frog_gone:
+                    tell(who, "mask %d" % don_gero, "to %d 40" % frog)
+                    time.sleep(1.5)
+                    tell(who, "press 0x8000 3")
+                elif event == meeting_over and "office" in name:
+                    tell(who, "mask %d" % couple, "to %d 80" % mayor)
+                    time.sleep(1.5)
+                    tell(who, "press 0x8000 3")
+                else:
+                    tell(who, "flag %d 1" % event)
+                time.sleep(1.5)
+
+                def is_done():
+                    is_free(who)
+                    return is_on(other, event)
+
+                yield until(is_done, 60), name + ": the quest step is done"
+                if "office" in name:
+                    until(lambda: is_free(who) and is_on(other, mayor_paid), 25)
+                time.sleep(6)
+                if event == code_known:
+                    now = place(other, guard)
+                    moved = abs(now[0] - start[0]) + abs(now[2] - start[2])
+                    yield moved > 35, "%s: he stands aside for the other player (%d)" % (name, moved)
+                    continue
+                seen = characters(other)
+                text = talk_to_mayor(other) if "office" in name else None
+                reload(other, entrance)
+                after = characters(other)
+                yield before != after and seen == after, "%s: as after a reload (before %s, now %s, reload %s)" % (
+                    name, *[["%X:%X" % row for row in rows] for rows in (before, seen, after)])
+                if text is not None:
+                    again = talk_to_mayor(other)
+                    yield text == again, "%s: the mayor says the same (%X, %X)" % (name, text, again)
+        finally:
+            for number_ in (signal.SIGTERM, signal.SIGKILL if os.name != "nt" else signal.SIGTERM):
+                for game in games:
+                    signal_game(game, number_)
+                time.sleep(1)
+            server.terminate()
+
+    with ThreadPoolExecutor(len(pairs)) as pool:
+        for results in pool.map(lambda number: list(play(number)), range(len(pairs))):
+            yield from results
+
+
 def run_busy(args):
     """A song of time while the other player rides Epona, reads, and is free again."""
     milk_road, clock_town, milk_road_entrance = 0x22, 0x6F, 0x1F << 9
@@ -3730,7 +3884,7 @@ def main():
     parser.add_argument(
         "--case",
         choices=("all", "stable", "clock", "enemy", "death", "world", "songs", "spawn", "kill", "owner", "grass", "environment", "hearts",
-                 "takeover", "progress", "chat", "lobby", "soaring", "temple", "ranch", "ride", "kafei", "busy", "cycle", "obstacles", "things", "dawns"),
+                 "takeover", "progress", "chat", "lobby", "soaring", "temple", "ranch", "ride", "kafei", "leaving", "busy", "cycle", "obstacles", "things", "dawns"),
         default="all",
     )
     args = parser.parse_args()
@@ -3863,6 +4017,11 @@ def main():
 
     if args.case in ("all", "kafei") and os.name != "nt":
         for ok, message in run_kafei(args):
+            print("  %s %s" % ("PASS" if ok else "FAIL", message))
+            passed = passed and ok
+
+    if args.case in ("all", "leaving") and os.name != "nt":
+        for ok, message in run_leaving(args):
             print("  %s %s" % ("PASS" if ok else "FAIL", message))
             passed = passed and ok
 

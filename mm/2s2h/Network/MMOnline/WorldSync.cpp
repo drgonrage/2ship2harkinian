@@ -19,11 +19,15 @@ extern "C" {
 #include "z64horse.h"
 #include "2s2h/ObjectExtension/ActorListIndex.h"
 #include "overlays/actors/ovl_En_Akindonuts/z_en_akindonuts.h"
+#include "overlays/actors/ovl_En_Bombers2/z_en_bombers2.h"
 #include "overlays/actors/ovl_En_Bomjima/z_en_bomjima.h"
 #include "overlays/actors/ovl_En_Bomjimb/z_en_bomjimb.h"
+#include "overlays/actors/ovl_En_Dt/z_en_dt.h"
 #include "overlays/actors/ovl_En_Elfbub/z_en_elfbub.h"
 #include "overlays/actors/ovl_En_Elforg/z_en_elforg.h"
+#include "overlays/actors/ovl_En_Minifrog/z_en_minifrog.h"
 #include "overlays/actors/ovl_En_Si/z_en_si.h"
+#include "overlays/actors/ovl_En_Yb/z_en_yb.h"
 #include "overlays/actors/ovl_Obj_Syokudai/z_obj_syokudai.h"
 
 void EnElforg_ClockTownFairyCollected(EnElforg*, PlayState*);
@@ -452,6 +456,22 @@ constexpr int HANDOVER_EVENTS[] = {
     WEEKEVENTREG_23_20, // brought the Deku Princess back
 };
 
+// These characters look at their flag only when the scene loads. The game of the player who
+// finished with them moves them away itself (UpdateLeaving does it for the others).
+constexpr int LEAVING_EVENTS[] = {
+    WEEKEVENTREG_82_04, // Kamaro is healed
+    WEEKEVENTREG_32_40, // the frogs go back to the mountain, the one of the Laundry Pool too
+    WEEKEVENTREG_32_80,
+    WEEKEVENTREG_33_01,
+    WEEKEVENTREG_33_02,
+    WEEKEVENTREG_RESOLVED_MAYOR_MEETING, // the visitors leave the office of the mayor
+    WEEKEVENTREG_ENTERED_BOMBERS_CODE,   // the guard of the hideout stands aside
+};
+
+bool IsLeavingEvent(int event) {
+    return std::find(std::begin(LEAVING_EVENTS), std::end(LEAVING_EVENTS), event) != std::end(LEAVING_EVENTS);
+}
+
 // The business scrubs and the Moon's Tear stay in the scene until it loads again.
 struct Leaving {
     int event;
@@ -830,7 +850,8 @@ void UpdateBombersStart() {
 
 // An actor of this scene that left when it loaded, or since, comes back from the list
 // of the room, as the scene would spawn it. Its init decides whether it stays.
-void SpawnRoomActors(s16 id, s32 category, const char* what) {
+// With `params`, only the ones with these.
+void SpawnRoomActors(s16 id, s32 category, const char* what, int params = -1) {
     ActorEntry* entries = gPlayState->setupActorList;
     s32 count = ABS(gPlayState->numSetupActors);
     if (entries == nullptr) {
@@ -838,7 +859,7 @@ void SpawnRoomActors(s16 id, s32 category, const char* what) {
     }
     for (s32 i = 0; i < count; i++) {
         ActorEntry* entry = &entries[i];
-        if ((entry->id & 0x1FFF) != id) {
+        if ((entry->id & 0x1FFF) != id || (params >= 0 && entry->params != params)) {
             continue;
         }
         s32 halfDays = ((entry->rot.x & 7) << 7) | (entry->rot.z & 0x7F);
@@ -1126,7 +1147,7 @@ void ApplyEvent(int event, bool on, bool isNew) {
     if (on && event == WEEKEVENTREG_08_80) {
         RemoveClockTownFairy();
     }
-    if (!on || !IsHandoverEvent(event)) {
+    if (!on || !(IsHandoverEvent(event) || IsLeavingEvent(event))) {
         return;
     }
     if (event == WEEKEVENTREG_86_01 || event == WEEKEVENTREG_89_08 || event == WEEKEVENTREG_90_01) {
@@ -1136,8 +1157,89 @@ void ApplyEvent(int event, bool on, bool isNew) {
     sLeaving.push_back({ event, isNew ? NowMs() : 0 });
 }
 
+extern "C" void EnYb_Disappear(EnYb* yb, PlayState* play);
+extern "C" void EnYb_Idle(EnYb* yb, PlayState* play);
+extern "C" void EnMinifrog_SpawnDust(EnMinifrog* frog, PlayState* play);
+extern "C" void EnBombers2_SetupAwaitTalk(EnBombers2* guard);
+extern "C" void EnDt_SetupRegularState(EnDt* mayor, PlayState* play);
+
+// As the actor does it in the game of the player who finished with it. Returns true when the
+// actor needs no more help. The caller waits for the end of a text or a cutscene here.
+bool LeaveLikeThere(Actor* actor, int event) {
+    if (actor->init != nullptr) {
+        return true; // it has yet to look at the flag itself
+    }
+    switch (event) {
+        case WEEKEVENTREG_82_04: {
+            EnYb* kamaro = (EnYb*)actor;
+            if (kamaro->alpha == 0 || !(actor->flags & ACTOR_FLAG_INSIDE_CULLING_VOLUME)) {
+                Actor_Kill(actor); // not there before midnight, or nobody here looks at him
+            } else if (kamaro->actionFunc == EnYb_Idle) {
+                kamaro->actor.flags &= ~ACTOR_FLAG_ATTENTION_ENABLED;
+                kamaro->actionFunc = EnYb_Disappear;
+                MMOnline_KeepNpcHere(actor);
+            }
+            return false; // until he is gone: another game can still send him
+        }
+        case WEEKEVENTREG_32_40:
+        case WEEKEVENTREG_32_80:
+        case WEEKEVENTREG_33_01:
+        case WEEKEVENTREG_33_02:
+            EnMinifrog_SpawnDust((EnMinifrog*)actor, gPlayState);
+            SoundSource_PlaySfxAtFixedWorldPos(gPlayState, &actor->world.pos, 30, NA_SE_EN_NPC_FADEAWAY);
+            Actor_Kill(actor);
+            return true;
+        case WEEKEVENTREG_RESOLVED_MAYOR_MEETING:
+            if (actor->id != ACTOR_EN_DT) {
+                Actor_Kill(actor);
+                return true;
+            }
+            // Without the flag of his Heart Piece he would start to talk to the player here.
+            if (!CHECK_WEEKEVENTREG(WEEKEVENTREG_RECEIVED_MAYOR_HEART_PIECE)) {
+                return false;
+            }
+            ((EnDt*)actor)->npcEnMuto = nullptr;
+            ((EnDt*)actor)->npcEnBaisen = nullptr;
+            EnDt_SetupRegularState((EnDt*)actor, gPlayState);
+            return true;
+        case WEEKEVENTREG_ENTERED_BOMBERS_CODE: {
+            EnBombers2* guard = (EnBombers2*)actor;
+            if (!guard->hasMovedAside) {
+                // As in EnBombers2_Init.
+                s16 side = actor->home.rot.y + 0xC100;
+                actor->world.pos.x = actor->home.pos.x + Math_SinS(side) * 50.0f;
+                actor->world.pos.z = actor->home.pos.z + Math_CosS(side) * 50.0f;
+                guard->hasMovedAside = true;
+                EnBombers2_SetupAwaitTalk(guard);
+            }
+            return true;
+        }
+        default:
+            return true;
+    }
+}
+
 bool IsLeavingActor(const Actor* actor, int event) {
     switch (event) {
+        case WEEKEVENTREG_82_04:
+            return actor->id == ACTOR_EN_YB;
+        case WEEKEVENTREG_32_40:
+        case WEEKEVENTREG_32_80:
+        case WEEKEVENTREG_33_01:
+        case WEEKEVENTREG_33_02: {
+            int frog = event == WEEKEVENTREG_32_40   ? FROG_CYAN
+                       : event == WEEKEVENTREG_32_80 ? FROG_PINK
+                       : event == WEEKEVENTREG_33_01 ? FROG_BLUE
+                                                     : FROG_WHITE;
+            return actor->id == ACTOR_EN_MINIFROG && !EN_FROG_IS_RETURNED(actor) && (actor->params & 0xF) == frog;
+        }
+        case WEEKEVENTREG_RESOLVED_MAYOR_MEETING:
+            return actor->id == ACTOR_EN_DT ||
+                   ((actor->id == ACTOR_EN_MUTO || actor->id == ACTOR_EN_BAISEN || actor->id == ACTOR_EN_HEISHI) &&
+                    actor->params != 0) ||
+                   (actor->id == ACTOR_EN_DAIKU && (actor->params & 0xFF) == 0);
+        case WEEKEVENTREG_ENTERED_BOMBERS_CODE:
+            return actor->id == ACTOR_EN_BOMBERS2;
         case WEEKEVENTREG_74_40:
             return actor->id == ACTOR_OBJ_MOON_STONE;
         case WEEKEVENTREG_RECEIVED_LAND_TITLE_DEED:
@@ -1171,10 +1273,19 @@ void UpdateLeaving() {
     int64_t now = NowMs();
     std::erase_if(sLeaving, [now](const Leaving& leaving) {
         bool isFound = false;
+        if (leaving.event == WEEKEVENTREG_RESOLVED_MAYOR_MEETING && gPlayState->sceneId == SCENE_SONCHONOIE) {
+            // They stand in the hall now.
+            SpawnRoomActors(ACTOR_EN_BAISEN, ACTORCAT_NPC, "Viscen", 0);
+            SpawnRoomActors(ACTOR_EN_HEISHI, ACTORCAT_NPC, "The guard of the mayor", 0);
+        }
         for (int category : { ACTORCAT_NPC, ACTORCAT_PROP, ACTORCAT_ITEMACTION, ACTORCAT_BG, ACTORCAT_MISC }) {
             for (Actor* actor = gPlayState->actorCtx.actorLists[category].first; actor != nullptr;
                  actor = actor->next) {
                 if (actor->update == nullptr || !IsLeavingActor(actor, leaving.event)) {
+                    continue;
+                }
+                if (IsLeavingEvent(leaving.event)) {
+                    isFound = !LeaveLikeThere(actor, leaving.event) || isFound;
                     continue;
                 }
                 if (actor->id == ACTOR_OBJ_MOON_STONE || now - leaving.startMs > MAX_STAY_MS ||
