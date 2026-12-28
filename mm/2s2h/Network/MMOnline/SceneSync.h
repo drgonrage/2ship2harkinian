@@ -28,6 +28,9 @@ s32 MMOnline_FollowsChoice(PlayState* play);
 s32 MMOnline_IsTextOfOthers(PlayState* play);
 // An actor calls this in each frame of a shared scene that comes before its first text.
 void MMOnline_EnterSharedScene(PlayState* play);
+// Another player's game has finished the reunion of Anju and Kafei, before it has started here. With the option that
+// skips it there is no cutscene to join, so it still has to play.
+s32 MMOnline_MissedReunion(PlayState* play);
 
 #ifdef __cplusplus
 }
@@ -58,6 +61,8 @@ struct MMOnlineSharedSceneState {
 
 namespace SceneSync {
 void Register();
+// A quest flag that another player has just set.
+void OnEventOfOthers(int event);
 void OnSceneInit();
 // True while this game plays the scene that belongs to this actor, which then must not follow another game.
 bool RunsHere(const Actor* actor);

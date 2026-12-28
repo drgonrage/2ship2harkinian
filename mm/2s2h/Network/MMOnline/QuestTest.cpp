@@ -279,6 +279,10 @@ void Run(const std::string& line) {
         // On Epona after the next warp, as when the player rides out of a scene.
         Item_Give(gPlayState, ITEM_SONG_EPONA);
         gHorseIsMounted = true;
+    } else if (command == "human") {
+        // After the next warp. The first Song of Time makes a Deku of Link.
+        gSaveContext.save.playerForm = PLAYER_FORM_HUMAN;
+        gSaveContext.save.equippedMask = PLAYER_MASK_NONE;
     } else if (command == "allflags") {
         SetAllFlags();
     } else if (command == "cycleflags") {
@@ -406,6 +410,7 @@ void LogState() {
                     (int)gPlayState->csCtx.scriptIndex, (int)gPlayState->csCtx.curFrame };
     state["text"] = { (int)gPlayState->msgCtx.msgMode, (int)gPlayState->msgCtx.currentTextId,
                       (int)Message_GetState(&gPlayState->msgCtx), (int)gPlayState->msgCtx.choiceIndex };
+    state["form"] = { (int)player->transformation, (int)player->currentMask };
     state["flags"] = (int)(gPlayState->actorCtx.flags & 0xF0);
     state["stopped"] = (int)Environment_IsTimeStopped();
     auto& sw = gPlayState->actorCtx.sceneFlags.switches;
@@ -420,6 +425,8 @@ void LogState() {
     auto& items = gSaveContext.save.saveInfo.inventory.items;
     state["trade"] = { (int)items[SLOT_TRADE_DEED], (int)items[SLOT_TRADE_KEY_MAMA], (int)items[SLOT_TRADE_COUPLE],
                        (int)items[SLOT_MASK_COUPLE], (int)items[SLOT_MASK_KEATON] };
+    state["bottles"] =
+        (int)std::count_if(items + SLOT_BOTTLE_1, items + SLOT_BOTTLE_6 + 1, [](u8 item) { return item != ITEM_NONE; });
     nlohmann::json actors = nlohmann::json::array();
     for (auto& list : gPlayState->actorCtx.actorLists) {
         for (Actor* actor = list.first; actor != nullptr; actor = actor->next) {
@@ -460,7 +467,8 @@ void RegisterQuestTest() {
         Input* input = CONTROLLER1(&gPlayState->state);
         if (sReadFrames > 0 && sButtonFrames == 0 && gPlayState->msgCtx.msgMode != MSGMODE_NONE &&
             gPlayState->state.frames % sReadFrames == 0) {
-            sButtons = BTN_A;
+            // "Which item?" wants the one on C-left.
+            sButtons = gPlayState->msgCtx.currentTextId == 0xFF ? BTN_CLEFT : BTN_A;
             sButtonFrames = 1;
         }
         if (sButtonFrames > 0) {

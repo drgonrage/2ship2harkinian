@@ -82,9 +82,12 @@ Shops, signs, and talks that a player starts. Only scenes that start for the who
       the other one reads slowly. It reports where the texts, the characters or the flags drift apart, and who does
       not get free. The scenes are in the table `SCENES` of `server/test/scene_drift.py`. It also plays the robbery
       without the shared scene, and has to find the drift there.
-- [ ] **3. Anju and Kafei.** Run that test on the whole quest. See [KafeiQuest.md](KafeiQuest.md).
+- [x] **3. Anju and Kafei.** The scene where Kafei shows who he is and the reunion are shared scenes now. The other
+      steps are talks of one player and were in step. See [KafeiQuest.md](KafeiQuest.md). Fixed for all cutscenes: one
+      that was joined could play a second time, and in a later cycle nobody joined one that they knew.
 - [ ] **4. The rest of Clock Town.** Kamaro, the mayor, the Bombers, Madame Aroma, the priority mail, the stray
       fairy and the business scrub.
-- [ ] **5. Everything else**, area by area. Add each scene to the list when its test passes.
+- [ ] **5. Everything else**, area by area. Add each scene to the list when its test passes. Done: Romani's thanks
+      after the defense of the ranch.
 
 Also to test: three or more players, and a slow connection.

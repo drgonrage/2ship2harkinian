@@ -11,6 +11,8 @@
 
 void MMOnline_NotifyNpcBusy(void);
 s32 MMOnline_TakeOverCutscene(s16 csId);
+s32 MMOnline_HasJustJoinedCutscene(s16 csId);
+void MMOnline_CountCutsceneAsPlayed(s16 csId);
 
 ActorCutscene sGlobalCutsceneList[] = {
     // CS_ID_GLOBAL_78
@@ -351,6 +353,10 @@ s16 CutsceneManager_IsNext(s16 csId) {
     if ((csId == sCutsceneMgr.csId) && MMOnline_TakeOverCutscene(csId)) {
         return 1;
     }
+    // Or it has just ended, and the actor could not ask before. Then CutsceneManager_Start does nothing.
+    if ((sCutsceneMgr.csId == CS_ID_NONE) && MMOnline_HasJustJoinedCutscene(csId)) {
+        return 1;
+    }
     // #endregion
     return (sNextCutsceneList[csId >> 3] & (1 << (csId & 7))) ? 1 : 0;
 }
@@ -453,6 +459,13 @@ s16 CutsceneManager_StartWithPlayerCsAndSetFlag(s16 csId, Actor* actor) {
 
 s16 CutsceneManager_Start(s16 csId, Actor* actor) {
     if (!GameInteractor_Should(VB_START_CUTSCENE, true, &csId, actor)) {
+        return CS_ID_NONE;
+    }
+
+    // 2S2H [MMOnline] This player has just seen it with somebody else
+    if ((csId > CS_ID_NONE) && (sCutsceneMgr.csId == CS_ID_NONE) && MMOnline_HasJustJoinedCutscene(csId)) {
+        MMOnline_CountCutsceneAsPlayed(csId);
+        CutsceneManager_ClearWaitingFor(csId);
         return CS_ID_NONE;
     }
 

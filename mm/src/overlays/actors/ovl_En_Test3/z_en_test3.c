@@ -11,6 +11,7 @@
 #include "2s2h/GameInteractor/GameInteractor.h"
 #include "2s2h/BenPort.h"
 #include "2s2h/Network/MMOnline/HideoutSync.h"
+#include "2s2h/Network/MMOnline/SceneSync.h"
 
 #include "objects/object_test3/object_test3.h"
 #include "overlays/actors/ovl_En_Door/z_en_door.h"
@@ -1077,7 +1078,8 @@ s32 EnTest3_ProcessSchedule_CouplesMaskCs(EnTest3* this, PlayState* play, EnTest
                                           ScheduleOutput* scheduleOutput) {
     static Vec3f holdHandsPos = { -420.0f, 210.0f, -162.0f };
 
-    if (CHECK_WEEKEVENTREG(WEEKEVENTREG_COUPLES_MASK_CUTSCENE_FINISHED)) {
+    if (CHECK_WEEKEVENTREG(WEEKEVENTREG_COUPLES_MASK_CUTSCENE_FINISHED) &&
+        !MMOnline_MissedReunion(play)) { // 2S2H [MMOnline]
         sKafeiCoupleCsPhase = ENTEST3_COUPLE_CS_PLAYING;
         Math_Vec3f_Copy(&this->player.actor.world.pos, &holdHandsPos);
         Math_Vec3f_Copy(&this->player.actor.home.pos, &holdHandsPos);

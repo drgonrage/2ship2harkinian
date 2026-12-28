@@ -34,8 +34,12 @@ mainly Sakon's Hideout, plus one crash.
 | **Looks:** a player who plays Kafei looked like Link | Looks like Kafei to the others | `HideoutSync::DrawKafei` |
 | **Clock:** it ran on in the hideout | Stands still, as in the original, unless someone outside keeps it running | `paused` of `TIME_STATE` in `Packets.cpp` |
 | **Second visit** in one session began with the old belt position, also offline | Starts clean | Init of the mask in `z_obj_nozoki.c` |
+| **Kafei's face reveal and the reunion:** every player turned the texts alone, up to 30 seconds apart | One player turns them for all | `SCENES` in `SceneSync.cpp` |
+| **The reunion played twice** for a player whose clock was behind | Once | `MMOnline_HasJustJoinedCutscene` |
+| **The reunion with skipped cutscenes:** only one player saw it. Everybody got the mask | Everybody sees it | `MMOnline_MissedReunion` |
+| **Later cycles:** a player did not join a cutscene again that they had seen in an earlier one | They join it again | `SeenCutscenes` in `Packets.cpp` |
 
-The `MMOnline_*` functions are in `mm/2s2h/Network/MMOnline/HideoutSync.cpp`. The rules are in
+The other `MMOnline_*` functions are in `mm/2s2h/Network/MMOnline/HideoutSync.cpp`. The rules are in
 [server/README.md](server/README.md#sakons-hideout).
 
 ## Not tested
@@ -90,7 +94,7 @@ python3 server/test/mmo_proxy_test.py --case kafei --headless
 
 It plays the hideout three times at once, in about two minutes: together to the end, with a player who comes in later,
 and with a lost mask. `--scene together`, `--scene late` or `--scene lost` runs one of them. It covers only
-the hideout, not the other steps. It passed all 33 checks on this build.
+the hideout. `--case scenes --scene kafei` plays the other steps and reports where the two games drift apart. It passed all 33 checks on this build.
 
 The cases `clock`, `ride`, `environment`, `obstacles` and `dawns` still passed too. Offline, the hideout was
 checked up to the first door that waits for the enemies.

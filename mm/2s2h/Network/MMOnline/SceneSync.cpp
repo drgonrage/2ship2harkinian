@@ -25,6 +25,12 @@ struct SharedScene {
 const std::vector<SharedScene> SCENES = {
     // Sakon robs the lady of the Bomb Shop, and her thanks after it.
     { SCENE_BACKTOWN, { 0x2A30, 0x2A31, 0x2A32, 0x2A33, 0x2A34, 0x2A35, 0x2A36 }, { ACTOR_EN_SUTTARI } },
+    // Kafei shows who he is, in the back room of the Curiosity Shop. The talk before it belongs to one player.
+    { SCENE_AYASHIISHOP, { 0x296C, 0x296D, 0x296E, 0x296F, 0x2970, 0x2971, 0x2972, 0x2973, 0x2974, 0x2975 }, {} },
+    // Anju and Kafei meet again.
+    { SCENE_YADOYA, { 0x2914, 0x2915, 0x2916, 0x2917, 0x2918, 0x2919, 0x291A }, {} },
+    // Romani thanks everybody who defended the ranch. The text of the bottle is in the middle of it, so it counts too.
+    { SCENE_F01, { 0x3331, 0x3332, 0x3333, 0x0060, 0x3334 }, {} },
 };
 
 // A player whose connection hangs does not hold up the others for longer.
@@ -38,6 +44,10 @@ constexpr int64_t KEEP_MS = 10000;
 // From one text to the next, and from the last sign of a scene to its first text.
 constexpr int64_t GAP_MS = 1000;
 constexpr int64_t ENTER_MS = 10000;
+// Kafei comes to Anju in every game within this time.
+constexpr int64_t REUNION_MS = 10000;
+// Her room at the inn.
+constexpr s8 REUNION_ROOM = 2;
 // The end of a text comes after all its pages.
 constexpr int END_OF_TEXT = 1000000;
 
@@ -60,6 +70,8 @@ bool sSharesNothing = false; // for a test
 std::vector<MMOnlineTextStep> sSteps;
 int64_t sEnteredMs = 0;
 int64_t sLastTextMs = 0;
+// When the reunion was over for somebody else, while this player was in the room.
+int64_t sReunionMs = 0;
 // The frame in which another player's step counted here. All who ask in it get the same answer, as with a
 // press of A.
 u32 sTurnedFrame = 0;
@@ -291,7 +303,29 @@ extern "C" void MMOnline_EnterSharedScene(PlayState* play) {
     sEnteredMs = RemoteMotion::Now();
 }
 
+extern "C" s32 MMOnline_MissedReunion(PlayState* play) {
+    int64_t now = RemoteMotion::Now();
+    if (!IsOnline() || sReunionMs == 0 || now - sReunionMs > REUNION_MS || Play_InCsMode(play)) {
+        return false;
+    }
+    // With a cutscene of the others this player goes along with that.
+    for (const auto& [id, client] : MMOnline::Instance->clients) {
+        if (!client.self && client.online && client.sceneNum == play->sceneId && client.cutscene.serial != 0 &&
+            now - client.cutsceneTimeMs < STALE_MS) {
+            return false;
+        }
+    }
+    return true;
+}
+
 namespace SceneSync {
+void OnEventOfOthers(int event) {
+    if (event == WEEKEVENTREG_COUPLES_MASK_CUTSCENE_FINISHED && gPlayState != nullptr &&
+        gPlayState->sceneId == SCENE_YADOYA && gPlayState->roomCtx.curRoom.num == REUNION_ROOM) {
+        sReunionMs = RemoteMotion::Now();
+    }
+}
+
 void Register() {
     COND_HOOK(OnOpenText, true, [](u16* textId, bool* loadFromMessageTable) { sOpened++; });
 }
@@ -300,7 +334,7 @@ void OnSceneInit() {
     sText = OpenText{};
     sCounts.clear();
     sSteps.clear();
-    sEnteredMs = sLastTextMs = 0;
+    sEnteredMs = sLastTextMs = sReunionMs = 0;
     sIsTurned = sIsPressed = false;
 }
 

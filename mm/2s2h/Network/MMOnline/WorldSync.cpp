@@ -108,6 +108,12 @@ struct PendingShow {
     bool raised; // the other player holds it up now
 };
 
+// A reward that another player got from a character who talks to this player too.
+struct HeldReward {
+    SharedItem item;
+    int64_t talkedMs; // when that talk was last seen
+};
+
 struct FlagActivity {
     int64_t startMs = 0;
     int changes = 0;
@@ -149,6 +155,9 @@ std::map<int, std::pair<uint64_t, bool>> sSwitchUses;
 uint64_t sSwitchChangeCount = 0;
 std::map<FlagId, FlagActivity> sActivity;
 std::deque<PendingShow> sShows;
+std::vector<HeldReward> sHeldRewards;
+// The rewards that this player got from a character, and when.
+std::map<std::string, int64_t> sOwnRewards;
 // Items that this player gets from something that is already shared.
 std::map<int, int64_t> sExpectedGives;
 // The chest or item that this player takes now.
@@ -1138,6 +1147,7 @@ void ApplyEvent(int event, bool on, bool isNew) {
         return;
     }
     if (on && isNew) {
+        SceneSync::OnEventOfOthers(event);
         OnRewardFlag(event);
     }
     // Without the hook, so it does not go out again.
@@ -1900,6 +1910,60 @@ void GiveMissedRewards(const nlohmann::json& payload) {
     sCountsBottles = false;
 }
 
+// Whether this character talks to the player of this game now, or hands them something.
+bool IsWithGiver(int giver) {
+    Player* player = GET_PLAYER(gPlayState);
+    const MessageContext& msgCtx = gPlayState->msgCtx;
+    // They can point to an actor that is gone, so only actors of the list are read.
+    for (Actor* actor = gPlayState->actorCtx.actorLists[ACTORCAT_NPC].first; actor != nullptr; actor = actor->next) {
+        if (actor->id == giver && ((msgCtx.msgMode != MSGMODE_NONE && msgCtx.talkActor == actor) ||
+                                   ((player->stateFlags1 & PLAYER_STATE1_TALKING) && player->talkActor == actor) ||
+                                   ((player->getItemId != GI_NONE || (player->stateFlags1 & PLAYER_STATE1_400)) &&
+                                    player->interactRangeActor == actor))) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// The same reward from the same character, a moment ago in this game.
+bool HasOwnReward(const SharedItem& item) {
+    constexpr int64_t SAME_MS = 60000;
+    auto own = sOwnRewards.find(item.key);
+    return own != sOwnRewards.end() && NowMs() - own->second < SAME_MS;
+}
+
+void DropReward(const SharedItem& item) {
+    SPDLOG_INFO("[MMOnline] This player got item {} from character {} too, so it counts once", item.item,
+                GiverOf(item.key));
+    // The flag of the other player can have come first.
+    int& balance = sRewardBalance[GroupOf(item.item, GiverOf(item.key))];
+    balance += balance < 0;
+}
+
+// When two players stand before a character, both can get its reward, each in their own game. The one of the other
+// player waits until the talk here is over: only then it is clear if this player gets their own.
+void UpdateHeldRewards() {
+    constexpr int64_t TALK_END_MS = 2000;
+    int64_t now = NowMs();
+    for (auto it = sHeldRewards.begin(); it != sHeldRewards.end();) {
+        if (HasOwnReward(it->item)) {
+            DropReward(it->item);
+        } else if (it->item.scene == gPlayState->sceneId && IsWithGiver(GiverOf(it->item.key))) {
+            it->talkedMs = now;
+            ++it;
+            continue;
+        } else if (it->item.scene == gPlayState->sceneId && now - it->talkedMs < TALK_END_MS) {
+            ++it;
+            continue;
+        } else {
+            OnRewardItem(it->item);
+            GiveSilently(it->item);
+        }
+        it = sHeldRewards.erase(it);
+    }
+}
+
 void ReceiveItem(const nlohmann::json& payload, bool isOld) {
     if (payload.contains("power")) {
         ReceivePower(Int(payload, "power", -1), (uint32_t)Int(payload, "clientId", 0), isOld);
@@ -1922,6 +1986,14 @@ void ReceiveItem(const nlohmann::json& payload, bool isOld) {
     } else if (!IsUnique(item.item)) {
         if (isOld) {
             return; // GiveMissedRewards does these: the item does not tell if this player had it
+        }
+        if (HasOwnReward(item)) {
+            DropReward(item);
+            return;
+        }
+        if (item.scene == gPlayState->sceneId && IsWithGiver(GiverOf(item.key))) {
+            sHeldRewards.push_back({ item, NowMs() });
+            return;
         }
         OnRewardItem(item);
     }
@@ -2015,6 +2087,7 @@ void OnOwnItem(u8 item) {
         if ((sGiverId == ACTOR_EN_NB || sGiverId == ACTOR_EN_SHN) && HasRewardOf(sGiverId)) {
             shared.key += ":2";
         }
+        sOwnRewards[shared.key] = NowMs();
     }
     SendItem(shared, !IsDungeonItem(item) && item != ITEM_MASK_FIERCE_DEITY);
 }
@@ -2779,6 +2852,13 @@ void GivePendingShows() {
         }
     }
     sShows.clear();
+    for (const HeldReward& held : sHeldRewards) {
+        if (!HasOwnReward(held.item)) {
+            OnRewardItem(held.item);
+            GiveSilently(held.item);
+        }
+    }
+    sHeldRewards.clear();
 }
 
 void Handle(const std::string& type, const nlohmann::json& payload) {
@@ -2992,6 +3072,7 @@ static void Reset() {
     sActivity.clear();
     sOwnShowKey.clear();
     sShows.clear();
+    sHeldRewards.clear();
     sOwnActivities.clear();
     ResetBomberClaims();
     sBombersStart = {};
@@ -3047,6 +3128,7 @@ void OnSaveLoad() {
     Reset();
     sExpectedGives.clear();
     sRewardBalance.clear();
+    sOwnRewards.clear();
 }
 
 void CountBottles() {
@@ -3058,7 +3140,7 @@ void SetTestGiver(int actorId) {
 }
 
 bool IsSettled() {
-    return sCycle != 0 && sShows.empty() && sWaiting.empty();
+    return sCycle != 0 && sShows.empty() && sHeldRewards.empty() && sWaiting.empty();
 }
 
 // One word of the flags of a scene, or null when another scene keeps it.
@@ -3307,6 +3389,7 @@ void Update() {
         sTempFlags.clear();
         sTorches.clear();
         sShows.clear();
+        sHeldRewards.clear();
         sOwnActivities.clear();
         sWasReady = false;
         return;
@@ -3412,6 +3495,7 @@ void Update() {
     UpdateLeaving();
     UpdateTorches();
     UpdateShows();
+    UpdateHeldRewards();
 
     QueueChanges(sCycle);
     SendUnconfirmed();

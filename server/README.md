@@ -209,9 +209,10 @@ python3 server/test/mmo_proxy_test.py --case clock   # one case
 - `--case texts --headless` (Linux and macOS) checks the rules of a [shared scene](#shared-scenes) with a text of
   three pages and a question: who turns it, the answer, the same text twice, a player who hangs, and a player
   with another text.
-- `--case scenes --headless` (Linux and macOS) plays whole scenes in two games and reports where they drift apart:
+- `--case scenes --headless` (Linux and macOS) plays the robbery, the quest of Anju and Kafei and Romani's thanks in two games, also
+  with skipped cutscenes and in a second cycle. It reports where they drift apart:
   a page that opens more than 1.5 seconds later, a character more than 100 units away for 3 seconds, a flag or an
-  item that only one player gets, or a scene that does not end. `--scene robbery` plays one of them. A new scene is
+  item that only one player gets, or a scene that does not end. `--scene kafei` or `--scene romani` plays a part of them. A new scene is
   one row in `SCENES` of `scene_drift.py`. `scene_drift_test.py` tests the comparison without a game.
 - `--case busy --headless` (Linux and macOS) has one player play the songs of time while the other rides
   Epona or reads a text, and then when both are free. The way the busy player is found is in
@@ -530,6 +531,11 @@ the receipts are in the player save (`rewards`). Then the bottles are counted,
 also one that Takkuri took: a player with fewer than the room gave gets empty ones.
 This helps a save that has the flag without the bottle, but not when the player
 brought a bottle that is not from the room.
+
+Two players can get the same reward from the same character, each in their own game and at the same time. The
+server keeps one of them, because they have the same key. The game that got its own ignores the one of the other
+player (`HasOwnReward`). While the character still talks to this player, the reward of the other one waits
+(`UpdateHeldRewards`), as only the end of that talk shows if this player gets their own.
 
 A pickup that counts for the room goes away for everybody in the scene: a heart
 piece, a small key, a stray fairy (also the one in Clock Town and those in
@@ -1049,8 +1055,8 @@ For daytime Epona practice, each player in the same room and scene layer within 
 Either rider can pop a balloon. The actor key includes the scene layer so daytime targets and practice targets stay separate. A pop advances Romani’s own counter once, even if two shots arrive together. The room master also shares the balloon’s movement phase and the order and growth of Grog’s chicks. The lowest client ID among active marchers leads the flock.
 
 During the night defense, any player can shoot an alien. The room master counts
-the kill, sets its next spawn time and shares the outcome of the defense. Each
-player enters Romani’s reward scene and talks to her locally.
+the kill, sets its next spawn time and shares the outcome of the defense. Then every
+game goes to Romani’s thanks, which are a [shared scene](#shared-scenes).
 
 The place of an alien is not sent. Every game works it out from the spawn time and the
 clock. The clock of a game can be 50 units away from the one of the server, and it stands
@@ -1131,9 +1137,10 @@ belongs to. A client joins when it is in the same room and layer and within 1000
 units of that position. When it is in a conversation or a menu, it joins up to 3
 seconds later, or not at all.
 
-A player does not join a cutscene that they have already seen, alone or with
-somebody else. Each client keeps a list for each save file in
-`mmonline_seen_cutscenes.json`, next to the saves. The views of a place at the
+A player does not join a cutscene that they have already seen in this cycle, alone or
+with somebody else. In the next cycle the quests start again, and so do their
+cutscenes. Each client keeps a list for each save file in
+`mmonline_seen_cutscenes.json`, next to the saves, with the cycle of the server. The views of a place at the
 first visit also have an event flag in the save, which counts too. It is set for a
 player who joins one, so it does not play again when they come there later.
 
@@ -1141,7 +1148,13 @@ player who joins one, so it does not play again when they come there later.
   player who started it, or when that player leaves.
 - A joined cutscene is not sent again, so it does not spread from player to player.
 - When a local actor wants the cutscene that runs already, it takes it over
-  (`MMOnline_TakeOverCutscene`), so it does not play twice.
+  (`MMOnline_TakeOverCutscene`), so it does not play twice. Many actors stand still
+  until it is over and only ask then. For 3 seconds after a joined cutscene
+  `CutsceneManager_Start` does nothing for it, and the actor goes on as after its end
+  (`MMOnline_HasJustJoinedCutscene`).
+- With the option that skips the reunion of Anju and Kafei there is no cutscene to join.
+  A player in the room whose game gets the flag of the end first still sees it
+  (`MMOnline_MissedReunion`).
 - The cutscenes of one player alone are not sent: items, masks, doors, and the
   camera of a shop or a conversation.
 - The cameras of the valves, wheels and geysers of the Great Bay Temple are only for the

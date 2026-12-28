@@ -2779,8 +2779,12 @@ struct JoinedCutscene {
     bool scripted = false;
     int64_t startMs = 0;
     u8 startMethod = 0; // How its actor started it there: 0 does not hold the player
+    bool hasRun = false;
 };
 static JoinedCutscene sJoined;
+// The last one that was joined until its end.
+static s16 sEndedCsId = CS_ID_NONE;
+static int64_t sEndedMs = 0;
 // Its actor here, if it is not the player. The game keeps a pointer to it until the
 // end of the cutscene.
 static Actor* sJoinedActor = nullptr;
@@ -2818,35 +2822,62 @@ static bool IsSceneCutscene(s16 csId) {
            std::end(gPlayState->playerCsIds);
 }
 
-// The cutscenes that each save file of this machine has seen. The save itself only
-// remembers a few of them, so they have their own file.
-static std::map<std::string, std::set<std::string>> sSeenCutscenes;
+// The cutscenes that each save file of this machine has seen in this cycle. They play again in the next one, as
+// everything they are about starts again. The save itself only remembers a few of them, so they have their own file.
+struct SeenInCycle {
+    int cycle = 0; // of the server, or 0 when it is not known
+    std::set<std::string> names;
+};
+static std::map<std::string, SeenInCycle> sSeenCutscenes;
 static bool sSeenCutscenesLoaded = false;
 
 static std::string SeenCutscenesPath() {
     return Ship::Context::GetPathRelativeToAppDirectory("mmonline_seen_cutscenes.json", appShortName);
 }
 
-static std::set<std::string>& SeenCutscenes() {
-    if (!sSeenCutscenesLoaded) {
-        sSeenCutscenesLoaded = true;
-        std::ifstream file(SeenCutscenesPath());
-        auto stored = nlohmann::json::parse(file, nullptr, false);
-        if (stored.is_object()) {
-            for (const auto& [save, names] : stored.items()) {
-                if (!names.is_array()) {
-                    continue;
-                }
-                for (const auto& name : names) {
-                    if (name.is_string()) {
-                        sSeenCutscenes[save].insert(name.get<std::string>());
-                    }
-                }
+static void LoadSeenCutscenes() {
+    std::ifstream file(SeenCutscenesPath());
+    auto stored = nlohmann::json::parse(file, nullptr, false);
+    if (!stored.is_object()) {
+        return;
+    }
+    for (const auto& [save, entry] : stored.items()) {
+        // An older file has a list without the cycle. It can be from any of them, so it does not count.
+        if (!entry.is_object() || !entry.contains("names") || !entry["names"].is_array() || !entry.contains("cycle") ||
+            !entry["cycle"].is_number_integer()) {
+            continue;
+        }
+        SeenInCycle& seen = sSeenCutscenes[save];
+        seen.cycle = entry["cycle"].get<int>();
+        for (const auto& name : entry["names"]) {
+            if (name.is_string()) {
+                seen.names.insert(name.get<std::string>());
             }
         }
     }
+}
+
+static void SaveSeenCutscenes() {
+    nlohmann::json stored = nlohmann::json::object();
+    for (const auto& [save, seen] : sSeenCutscenes) {
+        stored[save] = { { "cycle", seen.cycle }, { "names", seen.names } };
+    }
+    std::ofstream file(SeenCutscenesPath());
+    file << stored.dump();
+}
+
+static std::set<std::string>& SeenCutscenes() {
+    if (!sSeenCutscenesLoaded) {
+        sSeenCutscenesLoaded = true;
+        LoadSeenCutscenes();
+    }
     // A new file in the same slot has seen nothing yet.
-    return sSeenCutscenes[std::to_string(gSaveContext.save.shipSaveInfo.fileCreatedAt)];
+    SeenInCycle& seen = sSeenCutscenes[std::to_string(gSaveContext.save.shipSaveInfo.fileCreatedAt)];
+    int cycle = WorldSync::CurrentCycle();
+    if (cycle != 0 && cycle != seen.cycle) {
+        seen = SeenInCycle{ cycle, {} };
+    }
+    return seen.names;
 }
 
 static std::string CutsceneName(s16 csId) {
@@ -2879,8 +2910,7 @@ static void RememberCutscene(s16 csId) {
     if (!SeenCutscenes().insert(CutsceneName(csId)).second) {
         return;
     }
-    std::ofstream file(SeenCutscenesPath());
-    file << nlohmann::json(sSeenCutscenes).dump();
+    SaveSeenCutscenes();
 }
 
 // The numbers of the cutscenes belong to one scene.
@@ -2891,6 +2921,7 @@ static void ForgetCutscenesOfOldScene() {
         sOwnCutscene = MMOnlineCutsceneState{};
         sLastCsId = CS_ID_NONE;
         sSeenCsId = CS_ID_NONE;
+        sEndedCsId = CS_ID_NONE;
         sJoined = JoinedCutscene{};
         sJoinedActor = nullptr;
     }
@@ -3234,6 +3265,8 @@ static void JoinCutscene(uint32_t clientId, const MMOnlineCutsceneState& state) 
         sJoinedActor = nullptr;
         return;
     }
+    sJoined.hasRun = true;
+    sEndedCsId = CS_ID_NONE;
     MMO_DEBUG_LOG("[MMOnline] Joined cutscene {} of client {} (scripted {}, actor {})", state.csId, clientId, scripted,
                   actor != nullptr ? (int)actor->id : -1);
 }
@@ -3256,6 +3289,8 @@ void MMOnline::UpdateRemoteCutscene() {
 
     if (sJoined.clientId != 0) {
         if (CutsceneManager_GetCurrentCsId() != sJoined.csId) {
+            sEndedCsId = sJoined.csId;
+            sEndedMs = now;
             sJoined = JoinedCutscene{};
         } else if (!sJoined.scripted) {
             // The actor of the other player ends it. A script ends by itself.
@@ -3410,6 +3445,18 @@ extern "C" s32 MMOnline_TakeOverCutscene(s16 csId) {
     MMO_DEBUG_LOG("[MMOnline] Cutscene {} taken over by its actor", csId);
     sJoined = JoinedCutscene{};
     return true;
+}
+
+// An actor that stood still during a joined cutscene only asks for it when it is over. True for a moment after that.
+extern "C" s32 MMOnline_HasJustJoinedCutscene(s16 csId) {
+    constexpr int64_t JUST_MS = 3000;
+    return (sJoined.hasRun && sJoined.csId == csId) || (sEndedCsId == csId && NowMs() - sEndedMs < JUST_MS);
+}
+
+extern "C" void MMOnline_CountCutsceneAsPlayed(s16 csId) {
+    MMO_DEBUG_LOG("[MMOnline] Cutscene {} does not play again for its actor", csId);
+    sJoined = JoinedCutscene{};
+    sEndedCsId = CS_ID_NONE;
 }
 
 // The last door that the player of this machine opened. It goes out with the
