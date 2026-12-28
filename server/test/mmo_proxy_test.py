@@ -3414,6 +3414,256 @@ def run_leaving(args):
             yield from results
 
 
+def run_robbery(args):
+    """Sakon robs the lady of the Bomb Shop. Only one player turns the texts, and everybody goes along."""
+    sakon, north = 0x237, 0x6B << 9
+    ouch, thief, thanks = 0x2A30, 0x2A31, (0x2A32, 0x2A33, 0x2A34, 0x2A35, 0x2A36)
+    # The second time the first player is gone in the middle of the text.
+    # The third time the first player comes in then, and has no text.
+    # Then the first player hangs for a while, does nothing, and nobody has a connection any more.
+    names = ("the robbery", "the robbery, the first player leaves", "the robbery, the first player is late",
+             "the robbery, the first player hangs", "the robbery, the first player is idle",
+             "the robbery, the connection is lost",
+             # Only the end: the bag was saved, and she gives the Blast Mask.
+             "her thanks", "her thanks, the first player leaves", "her thanks, the first player hangs",
+             # Only one player hits Sakon, first with the sword and then with something that kills him.
+             "the hit of the first player", "the hit of the second player",
+             "the deadly hit of the first player", "the deadly hit of the second player",
+             "the hits of both players")
+
+    def play(number, skips_story):
+        name = names[number] + (", story skipped" if skips_story else "")
+        port = args.server_port + 470 + number + 20 * skips_story
+        root = tempfile.mkdtemp(prefix="mmo_robbery_")
+        with open(os.path.join(root, "state.json"), "w") as file:
+            json.dump({"version": 1, "rooms": {"default": {"visited": True, "day": 1, "time": 0x8000}}}, file)
+        server = subprocess.Popen([args.server, "tls=0", "profiles=0", "--port", str(port), "--state",
+                                   os.path.join(root, "state.json")], stdin=subprocess.PIPE,
+                                  stdout=subprocess.DEVNULL, stderr=subprocess.STDOUT)
+        homes = [os.path.join(root, who) for who in ("alpha", "beta")]
+        games = []
+
+        def state(index):
+            rows = [line for line in read_game_log(homes[index]).splitlines() if "Quest state {" in line]
+            return json.loads(rows[-1].split("Quest state ", 1)[1]) if rows else None
+
+        def tell(index, *lines):
+            with open(os.path.join(homes[index], "mmonline_test_commands.txt"), "a") as file:
+                file.write("".join(line + "\n" for line in lines))
+
+        def until(check, seconds, press=()):
+            """Waits, while these players press A all the time."""
+            end = time.time() + seconds
+            while time.time() < end:
+                try:
+                    if check():
+                        return True
+                except (TypeError, StopIteration):
+                    pass  # no state yet, or not there
+                for index in press:
+                    tell(index, "press 0x8000 2")
+                time.sleep(0.4)
+            return False
+
+        def text(index):
+            now = state(index)["text"]
+            return now[1] if now[0] else 0
+
+        def place(index):
+            return next(row[3] for row in state(index)["actors"] if row[0] == sakon)
+
+        def apart():
+            """How far Sakon is from himself in the other game."""
+            first, second = place(0), place(1)
+            return int(math.hypot(first[0] - second[0], first[2] - second[2]))
+
+        try:
+            for home, who in zip(homes, ("Alpha", "Beta")):
+                prepare_home(args.repo, args.template, home, who, port, 0xD800, (0.0, 0.0, 0.0), {"DebugQuestTest": 1})
+                # With this option a hit on Sakon leads to the lady at once.
+                config_path = os.path.join(home, "2ship2harkinian.json")
+                with open(config_path) as file:
+                    config = json.load(file)
+                config["CVars"]["gEnhancements"]["Cutscenes"]["SkipStoryCutscenes"] = int(skips_story)
+                with open(config_path, "w") as file:
+                    json.dump(config, file)
+                with open(home + ".out", "w") as log:
+                    games.append(start_game(args, home, os.environ, log, len(games)))
+                time.sleep(2)
+            if not until(lambda: state(0) and state(1), 60):
+                yield False, name + ": both games start"
+                return
+            time.sleep(4)
+            server.stdin.write(b"/settime 1 0:02\n")
+            server.stdin.flush()
+            time.sleep(1.5)
+            if number == 2:
+                tell(1, "warp %d" % north)
+                yield until(lambda: text(1) == ouch, 45), name + ": the other player sees the first text"
+                tell(0, "warp %d" % north)
+                until(lambda: False, 7)
+                yield state(0)["scene"] == state(1)["scene"], name + ": the first player is there"
+                yield until(lambda: text(1) == thief, 8, press=(1,)), name + ": the text goes on"
+                yield until(lambda: text(1) == 0, 8, press=(1,)), name + ": and ends"
+                yield until(lambda: state(0)["text"][0] == 0 and state(0)["cs"][0] == -1, 8, press=(0,)), (
+                    name + ": the first player is free")
+                return
+            if 6 <= number <= 8:
+                for index in (0, 1):
+                    # RECOVERED_STOLEN_BOMB_BAG and the Bombers' Notebook, which has a message of its own.
+                    tell(index, "flag %d 1" % (33 << 8 | 0x08), "item %d" % 0x6D, "warp %d" % (north | 7 << 4))
+                yield until(lambda: text(0) == text(1) == 0x2A34, 45), name + ": she thanks both"
+                until(lambda: False, 4, press=(1,))
+                yield text(0) == text(1) == 0x2A34, "%s: she waits for the first player (%X, %X)" % (
+                    name, text(0), text(1))
+
+                def is_done(index):
+                    tell(index, "own")
+                    rows = [line for line in read_game_log(homes[index]).splitlines() if "Quest own {" in line]
+                    now = state(index)
+                    return (rows and 0x47 in json.loads(rows[-1].split("Quest own ", 1)[1])["items"]
+                            and not now["text"][0] and now["cs"][0] == -1 and not now["player"][3])
+
+                def finish(index, seconds, press):
+                    """Done, and still so after a while: there are moments without a text on the way."""
+                    end = time.time() + seconds
+                    while until(lambda: is_done(index), end - time.time(), press):
+                        if not until(lambda: not is_done(index), 4):
+                            return True
+                    return False
+
+                if number == 6:
+                    yield until(lambda: text(0) == text(1) == 0x2A35, 8, press=(0,)), name + ": both go on together"
+                    yield finish(0, 45, (0, 1)), name + ": the first player has the mask and is free"
+                    yield finish(1, 20, (0, 1)), name + ": the other one too"
+                    return
+                signal_game(games[0], signal.SIGKILL if number == 7 else signal.SIGSTOP)
+                yield finish(1, 45, (1,)), name + ": the other player has the mask and is free"
+                if number == 8:
+                    signal_game(games[0], signal.SIGCONT)
+                    yield finish(0, 45, (0,)), name + ": the first one has it too after that"
+                return
+            for index in (0, 1):
+                tell(index, "warp %d" % north)
+            yield until(lambda: text(0) == ouch and text(1) == ouch, 45), name + ": both see the first text"
+
+            # Beta wants to skip it.
+            until(lambda: False, 4, press=(1,))
+            yield (text(0), text(1)) == (ouch, ouch), "%s: it waits for the first player (%X, %X)" % (
+                name, text(0), text(1))
+            gap = apart()
+            yield gap < 60, "%s: Sakon is at the same place meanwhile (%d apart)" % (name, gap)
+            if number == 1:
+                for signal_ in (signal.SIGTERM, signal.SIGKILL):
+                    signal_game(games[0], signal_)
+                    time.sleep(0.5)
+                yield until(lambda: text(1) == thief, 12, press=(1,)), name + ": the other player goes on alone"
+                yield until(lambda: text(1) == 0, 10, press=(1,)), name + ": and is free"
+                return
+
+            if number == 3:
+                signal_game(games[0], signal.SIGSTOP)
+                yield until(lambda: text(1) == thief, 10, press=(1,)), name + ": the other player goes on"
+                signal_game(games[0], signal.SIGCONT)
+                yield until(lambda: text(0) == thief or not text(0), 8), name + ": the first one catches up"
+                yield until(lambda: not text(0) and not text(1), 12, press=(0, 1)), name + ": both are free"
+                time.sleep(1.5)
+                gap = apart()
+                yield gap < 150, "%s: they chase the same Sakon (%d apart)" % (name, gap)
+                return
+            if number == 4:
+                yield until(lambda: text(1) == thief, 20, press=(1,)), name + ": the other player goes on in the end"
+                yield until(lambda: text(0) == thief, 4), name + ": and takes the first one along"
+                yield until(lambda: not text(0) and not text(1), 25, press=(1,)), name + ": both are free"
+                return
+            if number == 5:
+                server.kill()
+                yield until(lambda: text(1) == thief, 15, press=(1,)), name + ": the second player goes on"
+                yield until(lambda: not text(1), 10, press=(1,)), name + ": and is free"
+                yield text(0) == ouch, name + ": the first one still reads"
+                yield until(lambda: not text(0) and state(0)["cs"][0] == -1, 15, press=(0,)), (
+                    name + ": and is free too")
+                return
+
+            tell(0, "press 0x8000 3")
+            yield until(lambda: text(0) == thief and text(1) == thief, 6), name + ": both see the second text"
+            until(lambda: False, 2, press=(1,))
+            yield (text(0), text(1)) == (thief, thief), "%s: the second one waits too (%X, %X)" % (
+                name, text(0), text(1))
+            yield until(lambda: not text(0) and not text(1), 10, press=(0,)), name + ": the first player lets both go"
+            if number >= 9:
+                bag, bomb_bag, dead = 0x264, (33, 0x08), (79, 0x40)
+
+                def saw(index, actor):
+                    rows = [line for line in read_game_log(homes[index]).splitlines() if "Quest state {" in line]
+                    return any(row[0] == actor for line in rows
+                               for row in json.loads(line.split("Quest state ", 1)[1])["actors"])
+
+                def has(index, event):
+                    return bool(int(state(index)["events"][event[0] * 2:event[0] * 2 + 2], 16) & event[1])
+
+                hitters = (0, 1) if number == 13 else ((number - 9) % 2,)
+                time.sleep(1)
+                if number in (11, 12):
+                    tell(hitters[0], "hitsakon 0xE")
+                    yield until(lambda: has(0, dead) and has(1, dead), 5), name + ": he is dead for both"
+                    yield until(lambda: all(not any(row[0] == sakon for row in state(index)["actors"])
+                                            for index in (0, 1)), 3), name + ": and gone for both"
+                    result = 0x2A33
+                else:
+                    for index in hitters:
+                        if number == 13:
+                            tell(index, "hitsakon 0xF")
+                    if number != 13:
+                        def has_hit():
+                            """A real sword, in front of him. He runs, so it can take more than one try."""
+                            tell(hitters[0], "to 0x237 60", "press 0x4000 3")
+                            return "Sakon is hit" in read_game_log(homes[hitters[0]])
+                        yield until(has_hit, 8), name + ": the sword hits him"
+                    yield until(lambda: saw(0, bag) and saw(1, bag), 3), "%s: he drops the bag for both (%s, %s)" % (
+                        name, saw(0, bag), saw(1, bag))
+                    if not skips_story:
+                        until(lambda: False, 1.5)
+                        try:
+                            gap = apart()
+                        except StopIteration:
+                            gap = -1  # he is gone in one of the games
+                        yield 0 <= gap < 150, "%s: they still see the same Sakon (%d apart)" % (name, gap)
+                    result = 0x2A34
+                until(lambda: result in (text(0), text(1)), 60)
+                yield until(lambda: text(0) == text(1) == result, 4), "%s: the lady knows it (%X, %X)" % (
+                    name, text(0), text(1))
+                if result == 0x2A34:
+                    yield has(0, bomb_bag) and has(1, bomb_bag), name + ": the bag is back for both"
+                return
+            gaps = []
+            while len(gaps) < 6:
+                try:
+                    gaps.append(apart())
+                except StopIteration:
+                    break
+                time.sleep(0.5)
+            yield gaps and max(gaps) < 150, "%s: they chase the same Sakon (%s apart)" % (name, gaps)
+
+            yield until(lambda: text(0) in thanks and text(1) in thanks, 60), name + ": the lady talks to both"
+            until(lambda: False, 3, press=(1,))
+            yield text(0) == text(1) != 0, "%s: she waits for the first player (%X, %X)" % (name, text(0), text(1))
+            yield until(lambda: not text(0) and not text(1), 25, press=(0,)), name + ": both are done with her"
+        finally:
+            for number_ in (signal.SIGTERM, signal.SIGKILL if os.name != "nt" else signal.SIGTERM):
+                for game in games:
+                    signal_game(game, number_)
+                time.sleep(1)
+            server.terminate()
+
+    chosen = [i for i, name in enumerate(names) if not args.scene or args.scene.lower() in name]
+    with ThreadPoolExecutor(3) as pool:
+        # The option only matters for a hit.
+        runs = [(number, False) for number in chosen] + [(number, True) for number in chosen if number >= 9 or not number]
+        for results in pool.map(lambda run: list(play(*run)), runs):
+            yield from results
+
+
 def run_busy(args):
     """A song of time while the other player rides Epona, reads, and is free again."""
     milk_road, clock_town, milk_road_entrance = 0x22, 0x6F, 0x1F << 9
@@ -3884,7 +4134,7 @@ def main():
     parser.add_argument(
         "--case",
         choices=("all", "stable", "clock", "enemy", "death", "world", "songs", "spawn", "kill", "owner", "grass", "environment", "hearts",
-                 "takeover", "progress", "chat", "lobby", "soaring", "temple", "ranch", "ride", "kafei", "leaving", "busy", "cycle", "obstacles", "things", "dawns"),
+                 "takeover", "progress", "chat", "lobby", "soaring", "temple", "ranch", "ride", "kafei", "leaving", "robbery", "busy", "cycle", "obstacles", "things", "dawns"),
         default="all",
     )
     args = parser.parse_args()
@@ -4022,6 +4272,11 @@ def main():
 
     if args.case in ("all", "leaving") and os.name != "nt":
         for ok, message in run_leaving(args):
+            print("  %s %s" % ("PASS" if ok else "FAIL", message))
+            passed = passed and ok
+
+    if args.case in ("all", "robbery") and os.name != "nt":
+        for ok, message in run_robbery(args):
             print("  %s %s" % ("PASS" if ok else "FAIL", message))
             passed = passed and ok
 

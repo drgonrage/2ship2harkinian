@@ -20,6 +20,7 @@
 #include "RemoteMotion.h"
 #include "CartSync.h"
 #include "HideoutSync.h"
+#include "RobberySync.h"
 
 extern "C" {
 #include "z64.h"
@@ -355,6 +356,7 @@ struct MMOnlineClientState {
     bool isInCart = false;
     MMOnlineCartState cart;
     MMOnlineHideoutState hideout;
+    MMOnlineRobberyState robbery;
     // The swamp tour boat that carries this player, or waits for them at its stop.
     // It only moves in their game (ApplyRemoteBoat).
     bool hasBoat = false;

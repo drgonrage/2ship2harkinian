@@ -23,6 +23,7 @@ extern "C" {
 #include "functions.h"
 #include "variables.h"
 #include "overlays/actors/ovl_En_Kakasi/z_en_kakasi.h"
+#include "overlays/actors/ovl_En_Suttari/z_en_suttari.h"
 #include "overlays/actors/ovl_En_Test3/z_en_test3.h"
 #include "overlays/actors/ovl_Obj_Nozoki/z_obj_nozoki.h"
 
@@ -289,6 +290,12 @@ void Run(const std::string& line) {
     } else if (command == "hold") {
         // Onto C-left, to show it to somebody.
         gSaveContext.save.saveInfo.equips.buttonItems[0][EQUIP_SLOT_C_LEFT] = (u8)number();
+    } else if (command == "hitsakon") {
+        // As if a weapon with this effect in his damage table had touched him: 0xF drops the bag, 0xE kills.
+        if (Actor* actor = FindActor(ACTOR_EN_SUTTARI); actor != nullptr) {
+            actor->colChkInfo.damageEffect = (u8)number();
+            ((EnSuttari*)actor)->collider.base.acFlags |= AC_HIT;
+        }
     } else if (command == "kill") {
         // The nearest one, through the normal death of an enemy.
         s16 id = (s16)number();

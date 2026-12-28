@@ -15,7 +15,7 @@ The game places these NPCs only for a player who came in a certain way. The othe
 
 | Encounter | Actor | Where | Trigger | What the others get | Tested |
 | --- | --- | --- | --- | --- | --- |
-| Bomb Shop Lady after the robbery | `EN_BABA` | North Clock Town | `NORTH_CLOCK_TOWN, 7`, once (`81_02`) | See her until she leaves | Two games |
+| Bomb Shop Lady after the robbery | `EN_BABA` | North Clock Town | `NORTH_CLOCK_TOWN, 7`, once (`81_02`) | See her until she leaves. One player turns her texts for all | Two games |
 | Romani's reward | `EN_INVADEPOH` | Romani Ranch | `ROMANI_RANCH, 6`, after the alien night | See her | Two games |
 | Healed Sharp | `EN_PO_COMPOSER` | His cave in Ikana Canyon | `IKANA_CANYON, 10`, after his cutscene | See him when they are in the same room | Two games |
 | Beaver brothers, race | `EN_AZ` | Waterfall Rapids | `WATERFALL_RAPIDS, 1` | See the race. The same brother doesn't wait at the start meanwhile, so nobody else can talk to him | Two games |
@@ -29,7 +29,7 @@ The game places these NPCs only for a player who came in a certain way. The othe
 | Encounter | Actor | Where | Trigger | What the others get | Tested |
 | --- | --- | --- | --- | --- | --- |
 | Pamela comes out or runs home | `EN_PAMERA` | Ikana Canyon, Music Box House | Spring restored, before Stone Tower Temple is cleared. `59_01`, `61_04` and `IKANA_CANYON, 2` choose the part | The same Pamela for everybody | Two games |
-| Sakon robs the Bomb Shop Lady | `EN_SUTTARI`, `EN_BABA` | North Clock Town, first night | Until the robbery was seen (`58_40`) or 0:20 | The same robbery, also for a player who comes in late. The chase after the bag is grabbed is not tested | Two games |
+| Sakon robs the Bomb Shop Lady | `EN_SUTTARI`, `EN_BABA` | North Clock Town, first night | Until the robbery was seen (`58_40`) or 0:20 | The same robbery, also for a player who comes in late. One player turns the texts for all ([rules](../server/README.md#the-robbery-in-north-clock-town)), they chase the same Sakon, and the hit of any player counts | Two games |
 | Kotake outside the potion shop | `EN_TRT2` | Southern Swamp, day 2 | Until she was seen (`15_80`) | The same Kotake, also for a player who comes in late | Two games |
 | Injured Koume | `EN_TRU` | Woods of Mystery | See [Koume](#koume) | See [Koume](#koume) | See [Koume](#koume) |
 

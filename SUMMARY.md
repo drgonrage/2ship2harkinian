@@ -68,6 +68,7 @@ The game logic runs at 20 frames per second.
 | `EnvironmentSync` | Interactive scenery: temple machinery, signs, mines, beans, the ranch. Alien positions are not sent: each game computes them from the spawn times and `MMOnline_InvasionTime` (a smooth copy of the server clock, not `CURRENT_TIME`). |
 | `WorldSync` | Shared progress: flags, chests, items, trades, story. |
 | `CartSync`, `KeatonGrass` | Cremia's ride, and Keaton grass. |
+| `RobberySync` | Sakon robs the lady of the Bomb Shop: one player turns the texts for all, who takes over, and the hits on Sakon. |
 | `HideoutSync` | Kafei's part in Sakon's Hideout: one conveyor belt and result, late players, drawing a player as Kafei. |
 | `QuestTest` | Test aid: a script plays a quest through a file (`gMMOnline.DebugQuestTest`). |
 | `MenuPause`, `Lobby`, `Chat`, `PingMenu`, `Menu` | Pause behaviour, and the user interface. |

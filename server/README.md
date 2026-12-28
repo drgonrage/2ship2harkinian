@@ -201,6 +201,10 @@ python3 server/test/mmo_proxy_test.py --case clock   # one case
 - `--case leaving --headless` (Linux and macOS) has one player finish with Kamaro, the frog of the Laundry
   Pool, the mayor's meeting and the guard of the Bombers' hideout. The other player stays there and must see the
   same characters as after a reload.
+- `--case robbery --headless` (Linux and macOS) plays the robbery of the Bomb Shop's lady with two games.
+  Only the first player may turn the texts. It also has that player leave, come late, hang and do nothing,
+  stops the server in the middle, plays her thanks with the Blast Mask (`--scene thanks`), and has each of
+  them hit Sakon (`--scene hit`), with and without the option that skips the story.
 - `--case busy --headless` (Linux and macOS) has one player play the songs of time while the other rides
   Epona or reads a text, and then when both are free. The way the busy player is found is in
   [Busy players](#busy-players).
@@ -1068,6 +1072,25 @@ The cart leaves the usual sync of the NPCs for that time.
 - While they are away, their games tell the room so every 5 seconds (`WORLD_ACTIVITY` without a scene).
   Cremia is then not at the ranch, and nobody can start a second ride. Without that news she is back
   after 15 seconds, when the ranch loads again.
+
+### The robbery in North Clock Town
+
+Every game plays the robbery and the thanks of the lady itself, but one player turns the texts for all
+(`RobberySync.cpp`): the lowest id of those who are in the same part of it.
+
+- Each player sends in `PLAYER_UPDATE` how far they are (`robbery`, see `RobberyStep`). A game goes on
+  when somebody is further, so a player who was away for a moment catches up.
+- A player who leaves or loses the connection does not count. One who sends nothing does not count after
+  3 seconds. When a text stands for 15 seconds, everybody can turn it.
+- Without a server every player turns their own texts.
+- Sakon follows no other game from the start of the scene until the chase. The clocks of two games are a
+  little apart, and he would miss the start of the scene there.
+- The messages of the Blast Mask and of the Bombers' Notebook are read by each player alone.
+- A hit on Sakon counts for everybody (`sakonHit`): he drops the bag, or an arrow or a bomb kills him, in
+  every game. With both at the same moment he is dead. For a second after a hit he follows no other game,
+  or a game that does not know the hit yet would undo it.
+- The original drops the bag while he is drawn. A player who looks elsewhere gets it 0.2 seconds later.
+- With "Skip Story Cutscenes" the hit of any player leads to the lady at once.
 
 ### Sakon's Hideout
 

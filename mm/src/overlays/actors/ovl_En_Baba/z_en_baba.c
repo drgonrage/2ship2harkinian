@@ -6,7 +6,8 @@
 
 #include "z_en_baba.h"
 #include "2s2h/GameInteractor/GameInteractor.h"
-#include "2s2h/Network/MMOnline/WorldSync.h" // 2S2H [MMOnline]
+#include "2s2h/Network/MMOnline/RobberySync.h" // 2S2H [MMOnline]
+#include "2s2h/Network/MMOnline/WorldSync.h"   // 2S2H [MMOnline]
 
 #define FLAGS (ACTOR_FLAG_ATTENTION_ENABLED | ACTOR_FLAG_FRIENDLY | ACTOR_FLAG_UPDATE_CULLING_DISABLED)
 
@@ -609,11 +610,25 @@ void EnBaba_FollowSchedule_Talk(EnBaba* this, PlayState* play) {
     Math_SmoothStepToS(&this->actor.shape.rot.y, this->actor.yawTowardsPlayer, 5, 0x1000, 0x100);
 }
 
+// 2S2H [MMOnline] After the robbery one player turns the texts for everybody
+static s32 EnBaba_IsTextOver(EnBaba* this, PlayState* play, u8 talkState) {
+    if (!(this->stateFlags & BOMB_SHOP_LADY_STATE_AUTOTALK)) {
+        return (talkState == TEXT_STATE_EVENT) && Message_ShouldAdvance(play);
+    }
+    if ((talkState == TEXT_STATE_NONE) || (talkState == TEXT_STATE_DONE) || (talkState == TEXT_STATE_CLOSING)) {
+        return false;
+    }
+    return MMOnline_IsRobberyTextOver(play, (this->textId == 0x2A34)   ? ROBBERY_STEP_THANKS
+                                            : (this->textId == 0x2A35) ? ROBBERY_STEP_MASK
+                                                                       : ROBBERY_STEP_GOODBYE);
+}
+
 void EnBaba_Talk(EnBaba* this, PlayState* play) {
     u8 talkState = Message_GetState(&play->msgCtx);
+    s32 isTextOver = EnBaba_IsTextOver(this, play, talkState);
 
-    if (talkState == TEXT_STATE_EVENT) {
-        if (Message_ShouldAdvance(play)) {
+    if (isTextOver || (talkState == TEXT_STATE_EVENT)) {
+        if (isTextOver) {
             if (this->stateFlags & BOMB_SHOP_LADY_STATE_END_CONVERSATION) {
                 this->stateFlags &= ~BOMB_SHOP_LADY_STATE_END_CONVERSATION;
                 play->msgCtx.msgMode = MSGMODE_TEXT_CLOSING;

@@ -10,7 +10,8 @@
 #include "overlays/actors/ovl_En_Elf/z_en_elf.h"
 #include "overlays/effects/ovl_Effect_Ss_Solder_Srch_Ball/z_eff_ss_solder_srch_ball.h"
 #include "2s2h/GameInteractor/GameInteractor.h"
-#include "2s2h/Network/MMOnline/WorldSync.h" // 2S2H [MMOnline]
+#include "2s2h/Network/MMOnline/RobberySync.h" // 2S2H [MMOnline]
+#include "2s2h/Network/MMOnline/WorldSync.h"   // 2S2H [MMOnline]
 
 #define FLAGS (ACTOR_FLAG_ATTENTION_ENABLED | ACTOR_FLAG_FRIENDLY | ACTOR_FLAG_UPDATE_CULLING_DISABLED)
 
@@ -208,11 +209,13 @@ void EnSuttari_UpdateCollider(EnSuttari* this, PlayState* play) {
                 if (GameInteractor_Should(VB_SAKON_TAKE_DAMAGE, true, this)) {
                     this->flags1 |= 0x100;
                     this->flags1 &= ~0x40;
+                    MMOnline_ShareSakonHit(SAKON_HIT_BAG); // 2S2H [MMOnline]
                     Enemy_StartFinishingBlow(play, &this->actor);
                 }
             } else if (this->actor.colChkInfo.damageEffect == 0xE) {
                 this->flags1 |= 0x200;
                 this->flags1 &= ~0x40;
+                MMOnline_ShareSakonHit(SAKON_HIT_DEAD); // 2S2H [MMOnline]
             }
         }
     }
@@ -917,6 +920,7 @@ void func_80BAC2FC(EnSuttari* this, PlayState* play) {
             break;
 
         case 15:
+            MMOnline_SetRobberyStep(ROBBERY_STEP_START); // 2S2H [MMOnline]
             if ((this->animIndex == SUTTARI_ANIM_1) && (curFrame == endFrame)) {
                 this->animIndex = SUTTARI_ANIM_2;
                 Actor_ChangeAnimationByInfo(&this->skelAnime, sAnimationInfo, this->animIndex);
@@ -1263,7 +1267,8 @@ void func_80BAD230(EnSuttari* this, PlayState* play) {
 }
 
 void func_80BAD2B4(EnSuttari* this, PlayState* play) {
-    if ((Message_GetState(&play->msgCtx) == TEXT_STATE_EVENT) && Message_ShouldAdvance(play)) {
+    // 2S2H [MMOnline] One player turns the texts for everybody
+    if (MMOnline_IsRobberyTextOver(play, ROBBERY_STEP_OUCH)) {
         if (this->textId == 0x2A30) {
             CutsceneManager_Stop(this->csIdList[0]);
             CutsceneManager_Queue(this->csIdList[1]);
@@ -1279,8 +1284,35 @@ void func_80BAD2B4(EnSuttari* this, PlayState* play) {
     func_80BAB374(this, play);
 }
 
+// 2S2H [MMOnline] The hit of any player counts for everybody
+static void EnSuttari_ShareHit(EnSuttari* this, PlayState* play) {
+    SakonHit ownHit = (this->flags1 & 0x200)                           ? SAKON_HIT_DEAD
+                      : ((this->flags1 & 0x100) || (this->flags2 & 8)) ? SAKON_HIT_BAG
+                                                                       : SAKON_HIT_NONE;
+    SakonHit hit = MMOnline_ShareSakonHit(ownHit);
+
+    if (hit != SAKON_HIT_NONE) {
+        this->flags1 &= ~0x40;
+    }
+    if (hit == SAKON_HIT_DEAD) {
+        this->flags1 &= ~0x100;
+        this->flags1 |= 0x200;
+    } else if (hit == SAKON_HIT_BAG) {
+        if (ownHit == SAKON_HIT_NONE) {
+            this->flags1 |= 0x100;
+            // Who skips the story goes on to the lady at once, as after their own hit
+            this->actor.colChkInfo.damageEffect = 0xF;
+            GameInteractor_Should(VB_SAKON_TAKE_DAMAGE, true, this);
+        }
+        this->flags2 |= 8;
+        if ((this->actor.child == NULL) && MMOnline_MissedSakonsBag()) {
+            Actor_SpawnAsChild(&play->actorCtx, &this->actor, play, ACTOR_EN_NIMOTSU, this->actor.world.pos.x,
+                               this->actor.world.pos.y + 40.0f, this->actor.world.pos.z, 0, 0, 0, -1);
+        }
+    }
+}
+
 void func_80BAD380(EnSuttari* this, PlayState* play) {
-    u8 talkState = Message_GetState(&play->msgCtx);
     Player* player = GET_PLAYER(play);
 
     if ((player->stateFlags1 & PLAYER_STATE1_TALKING) && (play->msgCtx.currentTextId != 0x2A31)) {
@@ -1289,7 +1321,8 @@ void func_80BAD380(EnSuttari* this, PlayState* play) {
     } else {
         this->flags1 &= ~0x8000;
         func_80BABA90(this, 1, 1);
-        if ((this->flags1 & 0x4000) && (talkState == TEXT_STATE_EVENT) && Message_ShouldAdvance(play)) {
+        // 2S2H [MMOnline] One player turns the texts for everybody
+        if ((this->flags1 & 0x4000) && MMOnline_IsRobberyTextOver(play, ROBBERY_STEP_THIEF)) {
             this->flags2 &= ~0x10;
             player->stateFlags1 &= ~PLAYER_STATE1_10000000;
             this->flags1 &= ~0x4000;
@@ -1298,6 +1331,7 @@ void func_80BAD380(EnSuttari* this, PlayState* play) {
             play->msgCtx.stateTimer = 4;
             this->flags1 |= 0x40;
         }
+        EnSuttari_ShareHit(this, play); // 2S2H [MMOnline]
         if (this->flags1 & 0x100) {
             this->flags2 |= 8;
             func_80BAAF1C(this);

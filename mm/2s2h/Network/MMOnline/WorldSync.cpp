@@ -2888,6 +2888,7 @@ void OnSceneInit(s16 scene) {
     BossSync::OnSceneInit();
     CartSync::OnSceneInit();
     HideoutSync::OnSceneInit();
+    RobberySync::OnSceneInit();
     if (!SharesWorld()) {
         return;
     }

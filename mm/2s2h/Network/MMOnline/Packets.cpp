@@ -3622,6 +3622,7 @@ void MMOnline::SendPacket_PlayerUpdate() {
     }
     CartSync::AddToPayload(payload);
     HideoutSync::AddToPayload(payload);
+    RobberySync::AddToPayload(payload);
     if (Actor* boat = FindSwampBoat(); boat != nullptr && BgIngate_MMOnlineIsActive(boat)) {
         payload["boat"] = nlohmann::json::array(
             { boat->world.pos.x, boat->world.pos.y, boat->world.pos.z, (int)boat->shape.rot.y });
@@ -5043,6 +5044,7 @@ void MMOnline::HandlePacket_PlayerUpdate(nlohmann::json& payload) {
     client.isInCart = payload.value("inCart", false);
     CartSync::ReadPayload(payload, client);
     HideoutSync::ReadPayload(payload, client);
+    RobberySync::ReadPayload(payload, client);
     client.hasBoat = payload.contains("boat") && payload["boat"].is_array() && payload["boat"].size() >= 4;
     if (client.hasBoat) {
         const auto& boat = payload["boat"];
@@ -5444,6 +5446,9 @@ void MMOnline::UpdateActorAuthority() {
 // player who holds the actor or talks to it keeps it. A player who only let go of
 // it or stands next to it gives way to one who holds it.
 static bool YieldsToOwnPlayer(Actor* actor, const MMOnlineEnemyState& state) {
+    if (RobberySync::RunsHere(actor)) {
+        return true;
+    }
     if ((actor->id == ACTOR_EN_MA4 && Cutscene_GetSceneLayer(gPlayState) != 0) ||
         (actor->category == ACTORCAT_NPC && (actor->flags & ACTOR_FLAG_TALK_OFFER_AUTO_ACCEPTED)))
         return true;
