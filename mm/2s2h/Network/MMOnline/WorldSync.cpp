@@ -544,6 +544,9 @@ constexpr int LOCAL_EVENTS[] = {
     WEEKEVENTREG_ENTERED_MOON_GORON_TRIAL,
     WEEKEVENTREG_ENTERED_MOON_ZORA_TRIAL,
     WEEKEVENTREG_ENTERED_WOODFALL_TEMPLE_PRISON,
+    // Sold out. Every player buys their own (IsBought, IsSoldOnly), so nobody buys it for the others.
+    WEEKEVENTREG_BOUGHT_CURIOSITY_SHOP_SPECIAL_ITEM,
+    WEEKEVENTREG_RECEIVED_BUSINESS_SCRUB_HEART_PIECE,
 };
 
 bool IsProgressEvent(int event) {
@@ -1107,9 +1110,14 @@ namespace {
 
 void RemoveClockTownFairy();
 
+void OnRewardFlag(int event);
+
 void ApplyEvent(int event, bool on, bool isNew) {
     if (!IsSharedEvent(event) || (CHECK_WEEKEVENTREG(event) != 0) == on) {
         return;
+    }
+    if (on && isNew) {
+        OnRewardFlag(event);
     }
     // Without the hook, so it does not go out again.
     u8& byte = WEEKEVENTREG(event >> 8);
@@ -1625,6 +1633,162 @@ void ReceivePower(int power, uint32_t clientId, bool isOld);
 // `isOld` is true for the items from before this player came. The room gives
 // those to this player too when this player found them: a game that connects
 // again keeps its client id, and a save loaded again may be from before the item.
+// MARK: - Rewards that characters give once
+
+std::set<FlagId> RoomFlags(const nlohmann::json& payload);
+
+// The bottles and the Heart Pieces of characters. A save can have several of them, so the item does not tell if
+// a player had this one. The flag of the reward does: it is on in the save of everybody who got it.
+struct Reward {
+    int event;
+    int item;
+    int giver;
+};
+constexpr Reward REWARDS[] = {
+    { WEEKEVENTREG_57_08, ITEM_CHATEAU, ACTOR_EN_AL },
+    { WEEKEVENTREG_RECEIVED_KOTAKE_BOTTLE, ITEM_LONGSHOT, ACTOR_EN_TRT },
+    { WEEKEVENTREG_RECEIVED_ALIENS_BOTTLE, ITEM_MILK_BOTTLE, ACTOR_EN_INVADEPOH },
+    { WEEKEVENTREG_RECEIVED_BEAVER_RACE_BOTTLE, ITEM_BOTTLE, ACTOR_EN_AZ },
+    { WEEKEVENTREG_RECEIVED_GORON_RACE_BOTTLE, ITEM_GOLD_DUST, ACTOR_EN_GK },
+    { WEEKEVENTREG_RECEIVED_DOGGY_RACETRACK_HEART_PIECE, ITEM_HEART_PIECE, ACTOR_EN_AOB_01 },
+    { WEEKEVENTREG_RECEIVED_DEKU_PLAYGROUND_HEART_PIECE, ITEM_HEART_PIECE, ACTOR_EN_LIFT_NUTS },
+    { WEEKEVENTREG_RECEIVED_HONEY_AND_DARLING_HEART_PIECE, ITEM_HEART_PIECE, ACTOR_EN_FU },
+    { WEEKEVENTREG_RECEIVED_BEAVER_BROS_HEART_PIECE, ITEM_HEART_PIECE, ACTOR_EN_AZ },
+    { WEEKEVENTREG_26_40, ITEM_HEART_PIECE, ACTOR_EN_DNH },
+    { WEEKEVENTREG_RECEIVED_SEAHORSE_HEART_PIECE, ITEM_HEART_PIECE, ACTOR_EN_OT },
+    { WEEKEVENTREG_RECEIVED_SWAMP_SHOOTING_GALLERY_HEART_PIECE, ITEM_HEART_PIECE, ACTOR_EN_SYATEKI_MAN },
+    { WEEKEVENTREG_RECEIVED_TOWN_SHOOTING_GALLERY_HEART_PIECE, ITEM_HEART_PIECE, ACTOR_EN_SYATEKI_MAN },
+    { WEEKEVENTREG_RECEIVED_FROG_CHOIR_HEART_PIECE, ITEM_HEART_PIECE, ACTOR_EN_MINIFROG },
+    { WEEKEVENTREG_RECEIVED_EVAN_HEART_PIECE, ITEM_HEART_PIECE, ACTOR_EN_ZOS },
+    { WEEKEVENTREG_50_02, ITEM_HEART_PIECE, ACTOR_EN_NB },
+    { WEEKEVENTREG_50_04, ITEM_HEART_PIECE, ACTOR_EN_NB },
+    { WEEKEVENTREG_RECEIVED_SPIRIT_HOUSE_HEART_PIECE, ITEM_HEART_PIECE, ACTOR_EN_GB2 },
+    { WEEKEVENTREG_RECEIVED_MARINE_RESEARCH_LAB_FISH_HEART_PIECE, ITEM_HEART_PIECE, ACTOR_EN_COL_MAN },
+    { WEEKEVENTREG_RECEIVED_BANK_HEART_PIECE, ITEM_HEART_PIECE, ACTOR_EN_GINKO_MAN },
+    { WEEKEVENTREG_RECEIVED_MAYOR_HEART_PIECE, ITEM_HEART_PIECE, ACTOR_EN_DT },
+    { WEEKEVENTREG_RECEIVED_SWORDSMANS_SCHOOL_HEART_PIECE, ITEM_HEART_PIECE, ACTOR_EN_KENDO_JS },
+    { WEEKEVENTREG_73_08, ITEM_HEART_PIECE, ACTOR_EN_BJT },
+    { WEEKEVENTREG_RECEIVED_ROSA_SISTERS_HEART_PIECE, ITEM_HEART_PIECE, ACTOR_EN_RZ },
+    { WEEKEVENTREG_RECEIVED_POSTMAN_COUNTING_GAME_HEART_PIECE, ITEM_HEART_PIECE, ACTOR_EN_MM3 },
+    { WEEKEVENTREG_RECEIVED_KEATON_HEART_PIECE, ITEM_HEART_PIECE, ACTOR_EN_KITAN },
+    { WEEKEVENTREG_81_08, ITEM_HEART_PIECE, ACTOR_EN_PST },
+    { WEEKEVENTREG_RECEIVED_FISHERMANS_JUMPING_GAME_HEART_PIECE, ITEM_HEART_PIECE, ACTOR_EN_JGAME_TSN },
+    { WEEKEVENTREG_87_04, ITEM_HEART_PIECE, ACTOR_EN_SHN },
+    { WEEKEVENTREG_87_08, ITEM_HEART_PIECE, ACTOR_EN_SHN },
+    { WEEKEVENTREG_RECEIVED_GOSSIP_STONE_GROTTO_HEART_PIECE, ITEM_HEART_PIECE, ACTOR_EN_GS },
+};
+
+// The item and its character.
+using RewardGroup = std::pair<int, int>;
+// The items that came from a player who is here now, less their flags. The two come some seconds apart, in either
+// order, and the connection can be lost between them.
+std::map<RewardGroup, int> sRewardBalance;
+// The bottles are from the server, and the save does not say which ones they are.
+bool sCountsBottles = false;
+
+const Reward* FindReward(int event) {
+    auto it = std::find_if(std::begin(REWARDS), std::end(REWARDS), [&](const Reward& r) { return r.event == event; });
+    return it != std::end(REWARDS) ? it : nullptr;
+}
+
+RewardGroup GroupOf(int item, int giver) {
+    // Kotake is another actor in the shop when she looks for Koume.
+    return { item == ITEM_HEART_PIECE_2 ? ITEM_HEART_PIECE : item, giver == ACTOR_EN_TRT2 ? ACTOR_EN_TRT : giver };
+}
+
+// The character of an item without a flag: "g:<scene>:<item>:<actor>", see OnOwnItem.
+int GiverOf(const std::string& key) {
+    int scene, item, giver;
+    return std::sscanf(key.c_str(), "g:%d:%d:%d", &scene, &item, &giver) == 3 ? giver : -1;
+}
+
+bool IsRewardGiver(int giver) {
+    return std::any_of(std::begin(REWARDS), std::end(REWARDS), [&](const Reward& r) { return r.giver == giver; });
+}
+
+bool HasRewardOf(int giver) {
+    return std::any_of(std::begin(REWARDS), std::end(REWARDS),
+                       [&](const Reward& r) { return r.giver == giver && CHECK_WEEKEVENTREG(r.event); });
+}
+
+void OnRewardItem(const SharedItem& item) {
+    sRewardBalance[GroupOf(item.item, GiverOf(item.key))]++;
+}
+
+void OnRewardFlag(int event) {
+    if (const Reward* reward = FindReward(event)) {
+        sRewardBalance[{ reward->item, reward->giver }]--;
+    }
+}
+
+// The rewards that the room got while this player was away. It runs before the flags of the room come on.
+void GiveMissedRewards(const nlohmann::json& payload) {
+    if (!IsWorldOn()) {
+        return;
+    }
+    std::set<FlagId> room = RoomFlags(payload);
+    std::map<RewardGroup, SharedItem> given;
+    std::map<RewardGroup, int> missing;
+    int bottles = 0;
+    for (const auto& [key, entry] : payload.at("items").items()) {
+        SharedItem item{};
+        if (entry.contains("power") || !ReadItem(entry, item) || IsUnique(item.item)) {
+            continue;
+        }
+        if (!HasFlag(item)) {
+            given[GroupOf(item.item, GiverOf(item.key))] = item;
+        } else if (IsFilledBottle(item.item)) {
+            bottles++; // from a chest
+        }
+    }
+    for (const Reward& reward : REWARDS) {
+        RewardGroup group{ reward.item, reward.giver };
+        if (!IsSharedEvent(reward.event) || !room.contains({ reward.event >> 8, WORD_EVENT, EventBit(reward.event) })) {
+            continue;
+        }
+        if (!given.contains(group)) {
+            // An option can give the item without the character (AutoBankDeposit). Without any item in the room,
+            // the character is about to give it. Then it comes like for the others.
+            auto other = std::find_if(given.begin(), given.end(), [&](const auto& entry) {
+                return entry.first.first == reward.item && !IsRewardGiver(entry.first.second);
+            });
+            if (other != given.end() && !CHECK_WEEKEVENTREG(reward.event)) {
+                GiveSilently(other->second);
+            }
+            continue;
+        }
+        bottles += IsFilledBottle(reward.item);
+        if (!CHECK_WEEKEVENTREG(reward.event)) {
+            missing[group]++;
+        }
+    }
+    for (const auto& [group, item] : given) {
+        int& balance = sRewardBalance[group];
+        int count = missing[group] - balance;
+        balance = std::max(0, -count);
+        if (sCountsBottles && IsFilledBottle(group.first)) {
+            continue;
+        }
+        for (; count > 0; count--) {
+            SPDLOG_INFO("[MMOnline] This player missed item {} of character {}", group.first, group.second);
+            GiveSilently(item);
+        }
+    }
+
+    // A bottle never goes away, so a player with fewer than the room gave has missed one. This also helps a player
+    // whose flag came on without the bottle.
+    const u8* items = gSaveContext.save.saveInfo.inventory.items;
+    int own = (STOLEN_ITEM_1 == ITEM_BOTTLE) + (STOLEN_ITEM_2 == ITEM_BOTTLE);
+    own += (int)std::count_if(items + SLOT_BOTTLE_1, items + SLOT_BOTTLE_6 + 1, [](u8 i) { return i != ITEM_NONE; });
+    for (; own < bottles; own++) {
+        SPDLOG_INFO("[MMOnline] This player has {} bottles of {}, one more", own, bottles);
+        SharedItem bottle{};
+        bottle.item = ITEM_BOTTLE;
+        GiveSilently(bottle);
+    }
+    sCountsBottles = false;
+}
+
 void ReceiveItem(const nlohmann::json& payload, bool isOld) {
     if (payload.contains("power")) {
         ReceivePower(Int(payload, "power", -1), (uint32_t)Int(payload, "clientId", 0), isOld);
@@ -1644,8 +1808,11 @@ void ReceiveItem(const nlohmann::json& payload, bool isOld) {
         }
         SetFlag(item.flag, true);
         RemovePickups(item.flag);
-    } else if (isOld && !IsUnique(item.item)) {
-        return; // nothing tells if this player has it, or had it
+    } else if (!IsUnique(item.item)) {
+        if (isOld) {
+            return; // GiveMissedRewards does these: the item does not tell if this player had it
+        }
+        OnRewardItem(item);
     }
     // What Takkuri took stays with the Curiosity Shop. The room still has it, but this player buys it back.
     if (Owns(item.item, item.dungeon) || (isOld && (STOLEN_ITEM_1 == item.item || STOLEN_ITEM_2 == item.item))) {
@@ -1733,6 +1900,10 @@ void OnOwnItem(u8 item) {
     if (!IsUnique(item)) {
         // Two characters of a scene can have one.
         shared.key += ":" + std::to_string(sGiverId);
+        // These two give two Heart Pieces in one place. The server drops an item with a known key.
+        if ((sGiverId == ACTOR_EN_NB || sGiverId == ACTOR_EN_SHN) && HasRewardOf(sGiverId)) {
+            shared.key += ":2";
+        }
     }
     SendItem(shared, !IsDungeonItem(item) && item != ITEM_MASK_FIERCE_DEITY);
 }
@@ -2514,6 +2685,7 @@ void Handle(const std::string& type, const nlohmann::json& payload) {
             ReceiveItem(item, true);
         }
         FollowRoomItems(payload.at("items"));
+        GiveMissedRewards(payload);
         ApplyRoomCodes(payload.value("codes", nlohmann::json::object()));
         ClearWhatRoomLacks(payload);
         ReadOwnProgress();
@@ -2761,6 +2933,15 @@ void OnSaveLoad() {
     StopRecording();
     Reset();
     sExpectedGives.clear();
+    sRewardBalance.clear();
+}
+
+void CountBottles() {
+    sCountsBottles = true;
+}
+
+void SetTestGiver(int actorId) {
+    sGiverId = actorId;
 }
 
 bool IsSettled() {
@@ -2815,6 +2996,12 @@ nlohmann::json CaptureOwn() {
             scenes[std::to_string(scene)] = std::move(words);
         }
     }
+    nlohmann::json rewards = nlohmann::json::array();
+    for (const Reward& reward : REWARDS) {
+        if (CHECK_WEEKEVENTREG(reward.event)) {
+            rewards.push_back(reward.event);
+        }
+    }
     const auto& dpad = gSaveContext.save.shipSaveInfo.dpadEquips;
     nlohmann::json song = nlohmann::json::array();
     if (info.scarecrowSpawnSongSet) {
@@ -2834,6 +3021,7 @@ nlohmann::json CaptureOwn() {
              { "dpadItems", std::vector<int>(std::begin(dpad.dpadItems[0]), std::end(dpad.dpadItems[0])) },
              { "dpadSlots", std::vector<int>(std::begin(dpad.dpadSlots[0]), std::end(dpad.dpadSlots[0])) },
              { "events", events },
+             { "rewards", rewards },
              { "scenes", scenes } };
 }
 
@@ -2922,6 +3110,14 @@ std::vector<std::string> RestoreOwn(const nlohmann::json& own) {
     }
 
     bool hasNewFlags = differs({ "events" });
+    if (own.contains("rewards")) {
+        hasNewFlags = hasNewFlags || differs({ "rewards" });
+        for (const Reward& reward : REWARDS) {
+            bool isOn = std::find(own["rewards"].begin(), own["rewards"].end(), reward.event) != own["rewards"].end();
+            u8& events = WEEKEVENTREG(reward.event >> 8);
+            events = isOn ? (events | (reward.event & 0xFF)) : (events & ~(reward.event & 0xFF));
+        }
+    }
     for (int byte = 0; byte < (int)ARRAY_COUNT(info.weekEventReg); byte++) {
         int saved = own["events"][byte];
         for (int bit = 0; bit < 8; bit++) {

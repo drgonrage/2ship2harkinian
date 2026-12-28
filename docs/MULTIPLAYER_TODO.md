@@ -109,6 +109,7 @@ The [chat and command notes](../server/README.md#chat-and-commands) list the key
 - [x] Check a copy of an existing save, reconnects, simultaneous logins, interrupted writes and backup recovery.
 - [x] **Per-player inventory saves** — Restore inventory slots, bottle contents, equipment, upgrades, ammunition and C-button assignments. An empty client creates the linked slot. Shared progress comes from the room. Two profiles kept separate equipment across a song and a simulated moon crash.
 - [x] **Flags and counts of each player** — The server also has the bank, hearts, keys, stray fairies, tokens, stolen items, the scarecrow song, the D-pad items and the player's own flags. It corrects a local file that was edited. A player who was away for a new cycle gets its resets at sign-in.
+- [x] **Rewards from characters** — A player who came later got the flag of a bottle or Heart Piece without the item, for good. Now the item comes too, once. The second Heart Piece of Anju's grandmother and of the swamp tourist guide reaches the others. One player's purchase no longer sells out the Curiosity Shop or the business scrub's Heart Piece for the others.
 - [ ] Play through a Song of Time and a moon crash with linked profiles on two machines. Reconnect both players and compare retained and reset items. The automated test uses a vote and a server restart on day four.
 
 ## Ideas for later

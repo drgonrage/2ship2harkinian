@@ -195,6 +195,7 @@ cmake --build server/build                               # server/build/MMOnline
 | Sync moving or special scenery | `EnvironmentSync.cpp` |
 | Add a miniboss | `sMinibosses` in `BossSync.cpp` |
 | Keep a story flag personal | `LOCAL_EVENTS` in `WorldSync.cpp`, or `PROGRESS_EVENTS` when it is on only during a game or a scene |
+| Add a bottle or Heart Piece that a character gives | `REWARDS` in `WorldSync.cpp` |
 | Put more into the player save on the server | `ValidOwn` in `PlayerSave.h`, `CaptureOwn` and `RestoreOwn` in `WorldSync.cpp`, and `ClearMissedCycle` when a new cycle resets it |
 | Add a packet | Send in the client, handle in `Server.cpp` or `World.cpp`, receive in `ProcessIncoming` or `WorldSync::HandlePacket` |
 

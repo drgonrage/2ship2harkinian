@@ -281,6 +281,8 @@ void MMOnline::RestoreProfileInventory(int cycle) {
         auto changed = WorldSync::RestoreOwn(saved["own"]);
         profile.changed.insert(profile.changed.end(), changed.begin(), changed.end());
     }
+    if (!saved.contains("own") || !saved["own"].contains("rewards"))
+        WorldSync::CountBottles();
     SPDLOG_INFO("[MMOnline] Restored linked inventory for cycle {}", cycle);
 }
 

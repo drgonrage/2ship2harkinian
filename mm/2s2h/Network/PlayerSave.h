@@ -31,11 +31,21 @@ inline bool ValidOwn(const Json& own) {
         return own.contains(name) && list(own[name], size, min, max);
     };
     constexpr int64_t WORD = 0xFFFFFFFF;
-    if (!own.is_object() || own.size() != 13 || !field("bank", 0, 9999) || !field("hearts", 16, 320) ||
-        own["hearts"].get<int>() % 16 != 0 || !field("quest", 0, WORD) || !array("maps", 10, 0, 7) ||
-        !array("keys", 9, -1, 99) || !array("fairies", 10, 0, 99) || !array("tokens", 2, 0, 99) ||
-        !array("stolen", 2, 0, 0x4F) || !array("dpadItems", 4, 0, 255) || !array("dpadSlots", 4, 0, 255) ||
-        !array("events", 100, 0, 255) || !own.contains("song") || !own.contains("scenes"))
+    // The rewards that the player had already, by the number of their story flag. An older save has none.
+    const bool hasRewards = own.contains("rewards");
+    if (hasRewards) {
+        if (!own["rewards"].is_array() || own["rewards"].size() > 64)
+            return false;
+        for (const auto& event : own["rewards"])
+            if (!number(event, 0, 0x63FF))
+                return false;
+    }
+    if (!own.is_object() || own.size() != (hasRewards ? 14 : 13) || !field("bank", 0, 9999) ||
+        !field("hearts", 16, 320) || own["hearts"].get<int>() % 16 != 0 || !field("quest", 0, WORD) ||
+        !array("maps", 10, 0, 7) || !array("keys", 9, -1, 99) || !array("fairies", 10, 0, 99) ||
+        !array("tokens", 2, 0, 99) || !array("stolen", 2, 0, 0x4F) || !array("dpadItems", 4, 0, 255) ||
+        !array("dpadSlots", 4, 0, 255) || !array("events", 100, 0, 255) || !own.contains("song") ||
+        !own.contains("scenes"))
         return false;
     // Without a song it is empty.
     if (!(own["song"].is_array() && own["song"].empty()) && !array("song", 128, 0, 255))

@@ -93,7 +93,7 @@ Steam names still override the **Name** field. Steam profiles sign in automatica
 
 - The room keeps the shared clock, world flags, shared collectibles, heart upgrades, quests and story under the existing sharing options.
 - A verified player keeps inventory slots, bottles, equipment, upgrades, C-button assignments, health, magic, rupees and ammunition. Room items, trades and quest flags are reconciled after the personal inventory loads. Every two seconds during gameplay the client sends changed values and retries until acknowledged. A Song of Time empties bottles, clears trades, rupees and ammunition, and resets the Razor Sword. A moon crash returns to the last song checkpoint when available. Restoring respects the current slot's capacities.
-- The same save also has what the room does not keep (`own` in `PlayerSave.h`): the bank, the heart containers and pieces, the quest items, the dungeon maps, small keys, stray fairies and Skulltula tokens, what Takkuri stole, the scarecrow song, the D-pad items, the player's own [story flags](#story), and the flags of the scenes. The flags of the scenes belong to the counts: without them the room would give a heart or a key a second time.
+- The same save also has what the room does not keep (`own` in `PlayerSave.h`): the bank, the heart containers and pieces, the quest items, the dungeon maps, small keys, stray fairies and Skulltula tokens, what Takkuri stole, the scarecrow song, the D-pad items, the player's own [story flags](#story), the rewards that the player got from characters, and the flags of the scenes. The flags of the scenes belong to the counts: without them the room would give a heart or a key a second time.
 - **At sign-in the save of the server wins.** The game puts these values in place of the local ones, and then a message in the chat names the parts that were different, for example after somebody edited the file. The file on the computer gets them the next time the game saves. A save that the server got from an older game has no `own`, so its first sign-in takes those values from the local save as they are.
 - The client sends nothing during a talk, a cutscene or a minigame, or while an item is on its way. The save would have only a part of it.
 - When the others play the Song of Time, or the moon falls, while a player is away, `PROFILE` has `missedCycle`. The client then resets the flags and counts with the rules of `Sram_SaveEndOfCycle` (`ClearMissedCycle` in `WorldSync.cpp`).
@@ -101,7 +101,7 @@ Steam names still override the **Name** field. Steam profiles sign in automatica
 - The first ordinary room slot used while signed in links its slot number and eight game name bytes. A returning player with a matching room slot goes through the game's normal load path. On a new computer, a profile with an inventory creates its linked slot through the game’s new-file routine, without the intro, and starts in South Clock Town. An existing file or backup blocks creation. For older resource-only profiles, first sign in and play on the original computer to upload the inventory. Renamed, offline and debug slots cannot overwrite the profile. Local files still hold the complete game save. A different slot can still be played locally.
 - Back up the room state file together with its adjacent `.players/` directory, such as `mmo_server_state.json.players/`. Each room and account gets a separate versioned file. Protect that folder because it contains password hashes and personal save data. The server writes via a temporary file and keeps a `.bak` copy. It ignores abandoned temporary files and reads the backup when the main record is damaged. If both copies are unreadable, the server leaves them untouched. The host must restore a working backup.
 
-Run `python3 -B server/test/player_save_test.py` for the player save with real games. It is for Linux and needs `cage`. The hidden games sign in on a new computer, with an edited file, and after a missed Song of Time and a missed moon crash.
+Run `python3 -B server/test/player_save_test.py` for the player save with real games. It is for Linux and needs `cage`. The hidden games sign in on a new computer, with an edited file, and after a missed Song of Time and a missed moon crash. They also check that the rewards of characters reach a late player once.
 
 Run `python3 -B server/test/profiles_test.py` for the TLS, account and storage tests. It also starts hidden games on Linux. To include the test with an existing save, set `MMO_TEST_SLOT` to an existing normal new-cycle room save. The test copies it to a temporary home. Run `python3 -B steam/test/profiles_test.py` with the built mock Steam library for the identity test.
 
@@ -499,6 +499,16 @@ Nothing that a player buys is shared: the All-Night Mask, the bomb bags, the
 Razor Sword, a Hero's Shield, a Powder Keg that costs money and the heart piece
 that the business scrub sells. Prizes of games are shared, although a game costs
 money. Each player also keeps their own rupees and ammunition from elsewhere.
+"Sold out" is therefore a flag of each player.
+
+The bottles and Heart Pieces that characters give have no flag of a chest or a
+pickup, and a save can have several of them. The story flag of the reward is the
+receipt (`REWARDS` in `WorldSync.cpp`). A player who joins gets each item whose
+flag the room has and their save does not (`GiveMissedRewards`). For an account
+the receipts are in the player save (`rewards`). Then the bottles are counted,
+also one that Takkuri took: a player with fewer than the room gave gets empty ones.
+This helps a save that has the flag without the bottle, but not when the player
+brought a bottle that is not from the room.
 
 A pickup that counts for the room goes away for everybody in the scene: a heart
 piece, a small key, a stray fairy (also the one in Clock Town and those in

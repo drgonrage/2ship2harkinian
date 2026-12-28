@@ -100,7 +100,8 @@ class Profiles(ServerCase):
                       dict(tokens=[1]), dict(stolen=[0, 0x50]), dict(song=[0] * 127), dict(song=[256] * 128),
                       dict(song={}), dict(events=[0] * 99), dict(events="x"), dict(dpadItems=[0] * 5),
                       dict(scenes=[]), dict(scenes={"-1": [0] * 5}), dict(scenes={"1": [0] * 4}),
-                      dict(scenes={"1000": [0] * 5}), dict(scenes={"1": [-1] * 5}), dict(more=1)):
+                      dict(scenes={"1000": [0] * 5}), dict(scenes={"1": [-1] * 5}), dict(rewards=5),
+                      dict(rewards=[1] * 65), dict(rewards=[-1]), dict(rewards=[0x6400]), dict(more=1)):
             # The server drops a save that comes within half a second of the last one.
             player.send(dict(type="PROFILE_SAVE", save=dict(SAVE, inventory=inventory(0x13), own=dict(good, **wrong))))
             self.assertIsNone(player.expect("PROFILE_SAVED", 0.55), wrong)
@@ -110,7 +111,7 @@ class Profiles(ServerCase):
         # The biggest one, and a save from an older game before it.
         for save in (dict(SAVE, inventory=inventory(0x13)),
                      dict(SAVE, inventory=inventory(0x13), own=own(113)),
-                     dict(SAVE, inventory=inventory(0x13), own=dict(own(113), song=[]))):
+                     dict(SAVE, inventory=inventory(0x13), own=dict(own(113), song=[], rewards=[0x3908, 0x1780]))):
             player.send(dict(type="PROFILE_SAVE", save=save))
             self.assertEqual(player.expect("PROFILE_SAVED")["save"], save)
             time.sleep(0.55)

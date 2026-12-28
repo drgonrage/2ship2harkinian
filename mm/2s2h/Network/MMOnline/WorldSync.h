@@ -91,6 +91,10 @@ void OnSaveLoad();
 nlohmann::json CaptureOwn();
 // Puts it into the save. Returns the names of the parts that were different.
 std::vector<std::string> RestoreOwn(const nlohmann::json& own);
+// The inventory is from a server save that does not say which rewards the player had.
+void CountBottles();
+// For QuestTest: the next item comes from this character.
+void SetTestGiver(int actorId);
 // False while an item is on its way: its flag is on, but the save does not have it yet.
 bool IsSettled();
 // Consumes a world packet, or returns false and leaves other packets untouched.

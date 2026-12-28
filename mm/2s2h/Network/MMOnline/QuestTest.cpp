@@ -261,6 +261,15 @@ void Run(const std::string& line) {
     } else if (command == "cycleflags") {
         nlohmann::json flags = CycleFlags();
         SPDLOG_INFO("[MMOnline] Quest test: {} flags of the cycle: {}", flags.size(), flags.dump());
+    } else if (command == "reward") {
+        // As when this character gives the item: the actor, the item and the flag of the reward.
+        int giver = (int)number();
+        int item = (int)number();
+        WorldSync::SetTestGiver(giver);
+        Item_Give(gPlayState, (u8)item);
+        if (int event = (int)number(); event != 0) {
+            SET_WEEKEVENTREG(event);
+        }
     } else if (command == "fill") {
         FillOwn((int)number());
     } else if (command == "own") {
