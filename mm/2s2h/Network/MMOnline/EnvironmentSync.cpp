@@ -1304,13 +1304,13 @@ void ReceiveBoat(ObjBoat* boat, Entry& e, const Json& row, unsigned sender, bool
         fabsf(p.y - a->home.pos.y) > 2)
         return;
     // Boats turn gradually and can cut corners. Bound them to the course with room to turn.
-    bool near = false;
+    bool isNear = false; // "near" is a macro on Windows
     for (int i = 1; i <= boat->maxPointIndex; ++i) {
         auto from = boat->pathPoints[i - 1], to = boat->pathPoints[i];
-        near |= p.x >= std::min(from.x, to.x) - 600 && p.x <= std::max(from.x, to.x) + 600 &&
-                p.z >= std::min(from.z, to.z) - 600 && p.z <= std::max(from.z, to.z) + 600;
+        isNear |= p.x >= std::min(from.x, to.x) - 600 && p.x <= std::max(from.x, to.x) + 600 &&
+                  p.z >= std::min(from.z, to.z) - 600 && p.z <= std::max(from.z, to.z) + 600;
     }
-    if (!near)
+    if (!isNear)
         return;
     boat->curPointIndex = row[3];
     boat->direction = row[4];
@@ -2210,7 +2210,8 @@ void TestTemple(int mode) {
                     std::equal(e.key.begin(), e.key.end(), client.ride.begin()))
                     SPDLOG_INFO("[MMOnline] Test temple sees {:x} {:x} part {} above {:.1f} old {:.1f} frame {}", a->id,
                                 (u16)a->params, part, client.puppet->world.pos.y - floor->world.pos.y,
-                                Math_Vec3f_DistXYZ(&client.posRot.pos, &client.puppet->world.pos), frame);
+                                Math_Vec3f_DistXYZ(const_cast<Vec3f*>(&client.posRot.pos), &client.puppet->world.pos),
+                                frame);
         }
     }
     if (frame % 100 == 0)
